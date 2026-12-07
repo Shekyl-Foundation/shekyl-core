@@ -1,6 +1,6 @@
 # Wire size system: rulings
 
-**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-06 (the layout's §6 walk: 4-byte request ids, the share a protocol figure, the charge in wire bytes, a missed reply deadline closes; the cap census).** Nothing here is built. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), a draft for adversarial review.
+**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-06 (the layout's §6 walk: 4-byte request ids, the share a protocol figure, the charge in wire bytes, a missed reply deadline closes; the cap census).** The cell codec, slice 1, is built in `rust/shekyl-link` (as of 2026-12-07, #1654). The receive side is not, and no measured figure is set. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), draft 2.
 
 **Identifier family:** `WSZ-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `WSZ-0`–`WSZ-8` are the rulings below. `CBS-` identifiers are [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md)'s.
 
@@ -104,7 +104,7 @@ Design now, build beside the texture run, figures provisional. "yes, a and this 
 
 1. #1489 lands as the interim bound.
 2. The design goes into the repo as a draft PR: the rulings, the cell layout and the receive-state table. A second agent attacks it.
-3. The build follows in slices, none needing a measured figure: the cell codec; the receive side (admission, pools, deadlines); request ids through the session and chain sync; the send scheduler; the deletions (Levin's fragment code, both packet limits, `SEND_QUEUE_BYTES`). Each figure is a named constant marked provisional, with the measurement that settles it and a release-checklist line.
+3. The build follows in slices, none needing a measured figure: the cell codec (slice 1, built in `rust/shekyl-link`, as of 2026-12-07, #1654); the receive side (admission, pools, deadlines); request ids through the session and chain sync; the send scheduler; the deletions (Levin's fragment code, both packet limits, `SEND_QUEUE_BYTES`). Each figure is a named constant marked provisional, with the measurement that settles it and a release-checklist line.
 4. The texture run proceeds on alpha.12 unchanged: the "before" reading. It sets the piece size, the speed-up curve, K and the floor rate.
 5. The CPU and platform tests run on the built layer. They set F, the pools and the session share, and clear WSZ-1's provisional mark.
 6. The texture run is repeated on the new wire: the "after" reading against the pass mark (`CBS-E5`), which also decides filler (`CBS-E3`).

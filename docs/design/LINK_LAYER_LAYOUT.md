@@ -1,6 +1,6 @@
 # Link layer: cell layout and receive-state table (draft 2, 2026-12-06)
 
-**Status: OPEN — draft 2 (2026-12-06), brought up to the rulings of the §6 walk.** The cell codec is being built ([`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)); the receive side is not, and no figure is set. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
+**Status: OPEN — draft 2 (2026-12-06), brought up to the rulings of the §6 walk.** The cell codec is built in `rust/shekyl-link` (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)); the receive side is not, and no figure is set. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
 
 Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim bound; this design goes to the repo as a draft PR; the build follows in slices with provisional figures; the texture run on alpha.12 is the "before" reading; CPU and platform tests set the measured figures; the texture run is repeated on the new wire; the Noise flip follows on the final wire.
 

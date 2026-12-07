@@ -360,8 +360,8 @@ pub enum CellBuildError {
 ///
 /// `DUMMY` is decided first: an opening dummy carries no message header
 /// (the layout's transition 2). The prefix split is an invariant of the
-/// three-byte check, so a shortfall panics instead of posing as a second
-/// peer refusal.
+/// check at the flags byte, so a shortfall panics instead of posing as a
+/// second peer refusal.
 fn cell_body<'a>(flags: Flags, body: &'a [u8]) -> CellBody<'a> {
     if flags.contains(Flags::DUMMY) {
         CellBody::Dummy
@@ -382,9 +382,10 @@ fn cell_body<'a>(flags: Flags, body: &'a [u8]) -> CellBody<'a> {
 ///
 /// The header is walked in the order [`CellHeader::encode`] writes it:
 /// `length`, then `flags`, then `id`, each span `LENGTH_LEN`, `FLAGS_LEN`
-/// and `ID_LEN`. Checks run as soon as their bytes are in: `length` at two
-/// bytes, the flags and an opening cell's room for its message header at
-/// three. Then the whole cell must be in the input.
+/// and `ID_LEN`. Checks run as soon as their bytes are in: `length` once
+/// its field is in, the flags and an opening cell's room for its message
+/// header once the flags byte is in. The body is the next `body_len`
+/// bytes of that same walk.
 ///
 /// # Errors
 ///
@@ -403,13 +404,14 @@ pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
             length: length.get(),
         });
     }
-    let Some((id_bytes, _)) = after_flags.split_first_chunk::<ID_LEN>() else {
+    let Some((id_bytes, after_header)) = after_flags.split_first_chunk::<ID_LEN>() else {
+        return Ok(Decoded::Incomplete);
+    };
+    let body_len = length.body_len();
+    let Some(wire_body) = after_header.get(..body_len) else {
         return Ok(Decoded::Incomplete);
     };
     let consumed = usize::from(length.get());
-    let Some(wire_body) = input.get(CELL_HEADER_LEN..consumed) else {
-        return Ok(Decoded::Incomplete);
-    };
     let header = CellHeader {
         length,
         flags,

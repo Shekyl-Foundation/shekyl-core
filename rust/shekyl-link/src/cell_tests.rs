@@ -28,12 +28,27 @@ fn opening_body(message: MessageHeader, payload: &[u8]) -> Vec<u8> {
     body
 }
 
+/// §2's field widths, written here rather than taken from the codec, so a
+/// hostile header is the layout's own bytes.
+const SPEC_LENGTH_LEN: usize = 2;
+const SPEC_FLAGS_LEN: usize = 1;
+const SPEC_ID_LEN: usize = 4;
+/// The opening-cell refusal is decided once `length` and `flags` are in.
+const THROUGH_FLAGS: usize = SPEC_LENGTH_LEN + SPEC_FLAGS_LEN;
+/// The four flag bits §2 defines. Kept off `Flags::DEFINED`: widening that
+/// mask without a new bit here is the red edit of the flag walk.
+const LAYOUT_FLAG_BITS: u8 =
+    Flags::OPEN.bits() | Flags::LAST.bits() | Flags::REPLY.bits() | Flags::DUMMY.bits();
+
+const _: () = assert!(SPEC_LENGTH_LEN + SPEC_FLAGS_LEN + SPEC_ID_LEN == CELL_HEADER_LEN);
+
 /// A raw header as a hostile or broken peer may send it.
 fn raw_header(length: u16, flags: u8, id: u32) -> [u8; CELL_HEADER_LEN] {
     let mut out = [0; CELL_HEADER_LEN];
-    out[..2].copy_from_slice(&length.to_le_bytes());
-    out[2] = flags;
-    out[3..].copy_from_slice(&id.to_le_bytes());
+    out[..SPEC_LENGTH_LEN].copy_from_slice(&length.to_le_bytes());
+    out[SPEC_LENGTH_LEN] = flags;
+    let id_at = SPEC_LENGTH_LEN + SPEC_FLAGS_LEN;
+    out[id_at..].copy_from_slice(&id.to_le_bytes());
     out
 }
 
@@ -45,8 +60,8 @@ fn decoded(input: &[u8]) -> (Cell<'_>, usize) {
 }
 
 /// Every `length` a cell can give: under the header it is refused on its
-/// first two bytes; from the header up, the cell is exactly that long, and
-/// one byte short of it is incomplete. Red edit: drop the check in
+/// length field alone; from the header up, the cell is exactly that long,
+/// and one byte short of it is incomplete. Red edit: drop the check in
 /// `CellLength::from_wire`, and lengths 0 to 6 are not refused.
 #[test]
 fn every_length_is_refused_under_the_header_and_read_exactly_from_it() {
@@ -56,7 +71,7 @@ fn every_length_is_refused_under_the_header_and_read_exactly_from_it() {
         let whole = usize::from(length);
         if whole < CELL_HEADER_LEN {
             assert_eq!(
-                decode(&stream[..2]),
+                decode(&stream[..SPEC_LENGTH_LEN]),
                 Err(CellRefusal::LengthUnderHeader { length }),
                 "length {length}"
             );
@@ -81,7 +96,7 @@ fn every_length_is_refused_under_the_header_and_read_exactly_from_it() {
 }
 
 /// Every flag byte: a byte with any bit the layout does not define is
-/// refused on the cell's third byte, naming only those bits; the sixteen
+/// refused once the flags byte is in, naming only those bits; the sixteen
 /// defined unions decode, the body read as the flags say. Red edit: widen
 /// `Flags::DEFINED` by one bit, and that bit decodes.
 #[test]
@@ -95,10 +110,10 @@ fn every_flag_byte_decodes_only_with_defined_bits() {
         let mut bytes =
             raw_header(u16::try_from(CELL_HEADER_LEN + body.len()).unwrap(), raw, 1).to_vec();
         bytes.extend_from_slice(&body);
-        let unknown = raw & !0b1111;
+        let unknown = raw & !LAYOUT_FLAG_BITS;
         if unknown != 0 {
             assert_eq!(
-                decode(&bytes[..3]),
+                decode(&bytes[..THROUGH_FLAGS]),
                 Err(CellRefusal::UnknownFlags { unknown }),
                 "flags {raw:#04x}"
             );
@@ -121,10 +136,10 @@ fn every_flag_byte_decodes_only_with_defined_bits() {
     }
 }
 
-/// An opening cell too short for the message header is refused on its
-/// third byte, before its body arrives; one with exactly the header's room
-/// decodes. Red edit: drop the early check in `decode`, and the three-byte
-/// reads come back incomplete instead of refused.
+/// An opening cell too short for the message header is refused once the
+/// flags byte is in, before its body arrives; one with exactly the
+/// header's room decodes. Red edit: drop the early check in `decode`, and
+/// these reads come back incomplete instead of refused.
 #[test]
 fn an_opening_cell_without_room_for_the_message_header_is_refused_early() {
     for body in 0..MESSAGE_HEADER_LEN {
@@ -136,7 +151,7 @@ fn an_opening_cell_without_room_for_the_message_header_is_refused_early() {
         ] {
             let header = raw_header(length, flags.bits(), 3);
             assert_eq!(
-                decode(&header[..3]),
+                decode(&header[..THROUGH_FLAGS]),
                 Err(CellRefusal::OpenWithoutMessageHeader { length }),
                 "body {body}, flags {flags:?}"
             );
@@ -159,6 +174,24 @@ fn an_opening_cell_without_room_for_the_message_header_is_refused_early() {
             payload: &[]
         }
     );
+}
+
+/// A short read of an opening cell that declares room for the message
+/// header is incomplete. The refusal is the declared length, decided at
+/// the flags byte; a cell that declares enough room is not refused until
+/// its bytes arrive. Red edit: refuse every `OPEN` cell once the flags
+/// byte is in, and this read comes back refused.
+#[test]
+fn a_short_read_of_an_opening_cell_with_room_is_incomplete() {
+    let length = u16::try_from(CELL_HEADER_LEN + MESSAGE_HEADER_LEN).unwrap();
+    for flags in [Flags::OPEN, Flags::OPEN | Flags::LAST | Flags::REPLY] {
+        let header = raw_header(length, flags.bits(), 11);
+        assert_eq!(
+            decode(&header[..THROUGH_FLAGS]),
+            Ok(Decoded::Incomplete),
+            "flags {flags:?}"
+        );
+    }
 }
 
 /// A `DUMMY` cell's body is never parsed: with `OPEN` set and no room for a

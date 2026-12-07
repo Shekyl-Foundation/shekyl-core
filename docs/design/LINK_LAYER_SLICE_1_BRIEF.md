@@ -1,6 +1,6 @@
 # Link layer, slice 1: the cell codec, and the layout brought up to the rulings
 
-**Status: OPEN** — active plan, issued 2026-12-06 (Rick). Slice 1 of the build `WSZ-8` step 3 orders.
+**Status: OPEN** — issued 2026-12-06 (Rick). The cell codec is built in `rust/shekyl-link` (as of 2026-12-07, #1654) and nothing calls it yet. Slice 2, the receive side, waits on §4.
 **For:** the cover lane (also the relay lane).
 **Rulings:** [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) (`WSZ-0` to `WSZ-8` and their amendments); the §6 walk of [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), ruled 2026-12-06 and recorded in `WIRE_SIZE_SYSTEM.md` (*The layout's §6 walk*), with the cap census there.
 **Read at:** dev `598700aa59`. Re-read every anchor at your base.
