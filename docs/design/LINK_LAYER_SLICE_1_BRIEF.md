@@ -30,7 +30,7 @@ One PR, defined by its end state. Two parts.
 **B. The cell codec.** A crate of its own, below the session and above the connector's channel (`WSZ-0`). Name it; say why in the PR.
 - The 7-byte cell header (`length` u16 counting itself, `flags` u8, `id` u32) and the 6-byte message header (`command` u16, `declared` u32), encode and decode, as §2 and §3 lay them out.
 - **Types, not bare integers (§7):** `CellLength`, `Flags`, `MessageId`, `Command`, `Declared` are distinct types. `Declared`, `Cap` and `Charge` exist as types even though slice 1 only uses `Declared`; admission, which turns one into another, is slice 2.
-- **Every refusal in §5 that a cell can show on its own** is a typed decode error with its own cause: length under 7, an unknown flag bit, `OPEN` without room for the message header, a cell over 65,535 bytes. One cause, one variant (Rick, 2026-11-18).
+- **Every refusal in §5 that a cell can show on its own** is a typed decode error with its own cause: length under 7, an unknown flag bit, and `OPEN` without room for the message header. One cause, one variant (Rick, 2026-11-18). A cell over 65,535 bytes cannot be written in the two-byte `length`, so a reader never meets one; a sender is refused it by `CellBuildError::BodyOverCell` (layout §2).
 - `DUMMY` decodes; nothing sends one (`CBS-E3` is open).
 - F, the floor on a non-final cell's body, is a named constant marked provisional, with the measurement that settles it and a release-checklist line (`WSZ-8` step 3). The codec reports a short non-final cell; the rule that closes on it is slice 2's.
 - No session, socket or command-table change. Nothing calls the crate yet.

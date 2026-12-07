@@ -9,8 +9,9 @@
 //! §2 B and §4): admission takes a message's [`Declared`] length, the
 //! command's [`Cap`] and the session's share, and mints the [`Charge`] the
 //! delivered message owns. Slice 1 defines the types so the codec's
-//! [`Declared`] is never compared with a bare integer; nothing reads them
-//! yet.
+//! [`Declared`] is never compared with a bare integer. [`Charge`] holds
+//! that length and nothing else: the receive side mints it, and that
+//! side's drop releases the share. Nothing reads these types yet.
 
 use crate::message::Declared;
 
@@ -37,13 +38,14 @@ impl Cap {
     }
 }
 
-/// Bytes of a session's share held by one admitted message: its declared
-/// length in wire bytes (`WSZ-3`; the §6 walk, item 4).
+/// The declared length a session's share will be charged, in wire bytes
+/// (`WSZ-3`; the §6 walk, item 4).
 ///
-/// Minted only by admission, in this crate (slice 2), and owned by the
-/// message it was charged for: dropping it is the release (§5, transition 15),
-/// so a charge cannot be leaked or released twice. It is neither `Clone`
-/// nor `Copy`, and nothing outside this crate can make one.
+/// In flight for slice 2, which mints one inside this crate when it admits
+/// a message. The message owns it. It is not [`Clone`]: the receive side's
+/// drop is the release (layout §5, transition 15, and §7), and a second
+/// copy could release the share twice. This slice holds the amount only.
+/// There is no constructor until admission, and none outside this crate.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Charge {
     declared: Declared,

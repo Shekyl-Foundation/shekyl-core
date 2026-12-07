@@ -259,7 +259,53 @@ fn cells_in_a_stream_decode_one_after_another() {
     assert_eq!(decode(&[]), Ok(Decoded::Incomplete));
 }
 
+/// The layout's bytes, written out rather than produced by the encoder
+/// (`LINK_LAYER_LAYOUT.md` §2, §3). Little-endian. Each multi-byte field is
+/// an ascending run, so a swapped endianness moves every byte.
+///
+/// Cell header: length 13 (`0d 00`, the cell header plus the message
+/// header), flags `OPEN|LAST` (`03`), id `0x0a090807` (`07 08 09 0a`).
+/// Message header: command `0x0201` (`01 02`), declared `0x06050403`
+/// (`03 04 05 06`). Encode and decode are each asserted against the
+/// literal. Red edit: `to_be_bytes` in either `encode`, and the literal
+/// no longer matches.
+#[test]
+fn the_wire_bytes_are_the_little_endian_layout() {
+    const CELL_HEADER_WIRE: [u8; CELL_HEADER_LEN] = [0x0d, 0x00, 0x03, 0x07, 0x08, 0x09, 0x0a];
+    const MESSAGE_HEADER_WIRE: [u8; MESSAGE_HEADER_LEN] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+
+    let message = MessageHeader {
+        command: Command::new(0x0201),
+        declared: Declared::new(0x0605_0403),
+    };
+    let header = CellHeader::for_body(
+        Flags::OPEN | Flags::LAST,
+        MessageId::new(0x0a09_0807),
+        MESSAGE_HEADER_LEN,
+    )
+    .expect("the message header fits an opening cell");
+    assert_eq!(header.encode(), CELL_HEADER_WIRE);
+    assert_eq!(message.encode(), MESSAGE_HEADER_WIRE);
+    assert_eq!(MessageHeader::decode(&MESSAGE_HEADER_WIRE), message);
+
+    let mut wire = [0u8; CELL_HEADER_LEN + MESSAGE_HEADER_LEN];
+    wire[..CELL_HEADER_LEN].copy_from_slice(&CELL_HEADER_WIRE);
+    wire[CELL_HEADER_LEN..].copy_from_slice(&MESSAGE_HEADER_WIRE);
+    let (cell, consumed) = decoded(&wire);
+    assert_eq!(consumed, wire.len());
+    assert_eq!(cell.header(), header);
+    assert_eq!(
+        cell.body(),
+        CellBody::Opening {
+            message,
+            payload: &[]
+        }
+    );
+}
+
 /// Every command over its whole range, at the declared lengths' bounds.
+/// The byte order is `the_wire_bytes_are_the_little_endian_layout`: this
+/// walk stays green if both directions swap endianness together.
 #[test]
 fn every_command_round_trips_through_the_message_header() {
     for raw in 0..=u16::MAX {

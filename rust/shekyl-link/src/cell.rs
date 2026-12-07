@@ -28,7 +28,7 @@ use crate::message::{MessageHeader, MESSAGE_HEADER_LEN};
 pub const CELL_HEADER_LEN: usize = LENGTH_LEN + FLAGS_LEN + ID_LEN;
 
 /// The largest cell, header included: a two-byte `length` says no more
-/// (`WSZ-1`).
+/// (`WSZ-1`). `as` rather than `usize::from`: [`From`] is not const-stable.
 pub const MAX_CELL_LEN: usize = u16::MAX as usize;
 
 /// The largest body a cell can carry.
@@ -55,7 +55,6 @@ pub const NON_FINAL_BODY_FLOOR: usize = 512;
 const LENGTH_LEN: usize = 2;
 const FLAGS_LEN: usize = 1;
 const ID_LEN: usize = 4;
-const FLAGS_AT: usize = LENGTH_LEN;
 
 // A cell header fits a cell, an opening cell's message header fits its body,
 // and F leaves room in the largest body: an honest sender can always cut a
@@ -93,7 +92,8 @@ impl CellLength {
     /// The body's length: the cell less its header.
     #[must_use]
     pub const fn body_len(self) -> usize {
-        // The constructors hold `self.0 >= CELL_HEADER_LEN`.
+        // The constructors hold `self.0 >= CELL_HEADER_LEN`. `as` rather
+        // than `usize::from`: [`From`] is not const-stable.
         self.0 as usize - CELL_HEADER_LEN
     }
 
@@ -355,21 +355,46 @@ pub enum CellBuildError {
     },
 }
 
+/// What an opening cell's body holds, once [`decode`] has refused a body
+/// shorter than the message header.
+///
+/// `DUMMY` is decided first: an opening dummy carries no message header
+/// (the layout's transition 2). The prefix split is an invariant of the
+/// three-byte check, so a shortfall panics instead of posing as a second
+/// peer refusal.
+fn cell_body<'a>(flags: Flags, body: &'a [u8]) -> CellBody<'a> {
+    if flags.contains(Flags::DUMMY) {
+        CellBody::Dummy
+    } else if flags.opens_a_message() {
+        let (message, payload) = body.split_first_chunk::<MESSAGE_HEADER_LEN>().expect(
+            "an opening cell's body holds the message header: decode refused a shorter one at the flags byte",
+        );
+        CellBody::Opening {
+            message: MessageHeader::decode(message),
+            payload,
+        }
+    } else {
+        CellBody::Continuing { payload: body }
+    }
+}
+
 /// Read one cell from the head of `input`.
 ///
-/// Checks run in the layout's order, each as soon as its bytes are in:
-/// `length` at two bytes, the flags at three, an opening cell's room for
-/// its message header at three. Then the whole cell must be in the input.
+/// The header is walked in the order [`CellHeader::encode`] writes it:
+/// `length`, then `flags`, then `id`, each span `LENGTH_LEN`, `FLAGS_LEN`
+/// and `ID_LEN`. Checks run as soon as their bytes are in: `length` at two
+/// bytes, the flags and an opening cell's room for its message header at
+/// three. Then the whole cell must be in the input.
 ///
 /// # Errors
 ///
 /// A [`CellRefusal`] for each refusal a cell shows on its own.
 pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
-    let Some(&[l0, l1]) = input.first_chunk::<LENGTH_LEN>() else {
+    let Some((length_bytes, after_length)) = input.split_first_chunk::<LENGTH_LEN>() else {
         return Ok(Decoded::Incomplete);
     };
-    let length = CellLength::from_wire(u16::from_le_bytes([l0, l1]))?;
-    let Some(&raw_flags) = input.get(FLAGS_AT) else {
+    let length = CellLength::from_wire(u16::from_le_bytes(*length_bytes))?;
+    let Some((&[raw_flags], after_flags)) = after_length.split_first_chunk::<FLAGS_LEN>() else {
         return Ok(Decoded::Incomplete);
     };
     let flags = Flags::from_wire(raw_flags)?;
@@ -378,35 +403,23 @@ pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
             length: length.get(),
         });
     }
-    let Some(&[_, _, _, i0, i1, i2, i3]) = input.first_chunk::<CELL_HEADER_LEN>() else {
+    let Some((id_bytes, _)) = after_flags.split_first_chunk::<ID_LEN>() else {
         return Ok(Decoded::Incomplete);
     };
     let consumed = usize::from(length.get());
-    let Some(body) = input.get(CELL_HEADER_LEN..consumed) else {
+    let Some(wire_body) = input.get(CELL_HEADER_LEN..consumed) else {
         return Ok(Decoded::Incomplete);
     };
     let header = CellHeader {
         length,
         flags,
-        id: MessageId::new(u32::from_le_bytes([i0, i1, i2, i3])),
-    };
-    let body = if flags.contains(Flags::DUMMY) {
-        CellBody::Dummy
-    } else if flags.contains(Flags::OPEN) {
-        let Some((message, payload)) = body.split_first_chunk::<MESSAGE_HEADER_LEN>() else {
-            return Err(CellRefusal::OpenWithoutMessageHeader {
-                length: length.get(),
-            });
-        };
-        CellBody::Opening {
-            message: MessageHeader::decode(message),
-            payload,
-        }
-    } else {
-        CellBody::Continuing { payload: body }
+        id: MessageId::new(u32::from_le_bytes(*id_bytes)),
     };
     Ok(Decoded::Cell {
-        cell: Cell { header, body },
+        cell: Cell {
+            header,
+            body: cell_body(flags, wire_body),
+        },
         consumed,
     })
 }
