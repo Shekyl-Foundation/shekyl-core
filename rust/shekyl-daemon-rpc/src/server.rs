@@ -756,6 +756,10 @@ mod lifecycle_tests {
         assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
         assert!(reply.ends_with("host=true armed=true"), "{reply}");
         assert!(
+            reply.to_ascii_lowercase().contains("connection: close"),
+            "the answer says the connection closes: {reply}"
+        );
+        assert!(
             counted_at(0).await,
             "the owner's connection leaves the count once it has answered"
         );
