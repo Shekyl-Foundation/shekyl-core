@@ -74,7 +74,7 @@ fn a_recheck_parks_its_session_and_keeps_an_admission_fault() {
 /// stop that lands while a lend waits to replace a stale session is
 /// read by the open itself. The leg is a loopback port nothing listens
 /// on, so a dial would fail as unreachable, not as the stop. Red edit:
-/// drop the stop check from `open_session`.
+/// in `open_session`, take the generation without `allow_lend`.
 #[tokio::test]
 async fn a_stopped_pool_opens_no_session() {
     let pool = pool_to_nothing();
@@ -143,75 +143,63 @@ fn a_pool_whose_runtime_is_gone_lends_nothing() {
     assert_eq!(pool.slots.available_permits(), SESSIONS_PER_CLIENT);
 }
 
-/// **One judgement says whether a session a lend found is lent**
-/// ([`may_lend`]), parked or handed: every combination of a stop, the
+/// **Allowing a lend, then fitting the session, covers every session a
+/// lend finds.** [`allow_lend`] reads the stop once ([`unless_gone`]);
+/// [`AllowedLend::fits`] is the session. Every combination of a stop, the
 /// pool's runtime, the session's generation and the node's close. A stop
 /// fails the lend whatever the session, said as the runtime once it has
 /// gone. With no stop, a session of the current generation that the node
-/// has not closed is lent, and any other is dropped. A runtime that has
-/// gone does not refuse on its own: its end closes every connection, so
-/// its sessions are dropped as closed, and one not yet seen closed is
-/// lent and its exchange says the runtime. Red edits, in `may_lend`: the
-/// stop without `unless_gone`; the stop judged after the session; no
-/// generation check; no closed check.
+/// has not closed fits, and any other does not. A runtime that has gone
+/// does not refuse on its own: its end closes every connection, so its
+/// sessions do not fit once seen closed, and one not yet seen closed is
+/// lent and its exchange says the runtime. Red edits: in `allow_lend`,
+/// skip `unless_gone`; in `unless_gone`, return the stop when the runtime
+/// has gone; in `AllowedLend::fits`, drop the generation check; drop the
+/// closed check.
 #[test]
-fn one_judgement_lends_drops_or_refuses_every_session_a_lend_finds() {
+fn allowing_a_lend_then_fitting_the_session_covers_every_one_a_lend_finds() {
     let stop = ChannelFault::Revoked {
         fingerprint: [3; 32],
     };
     let earlier = Generation::default();
     let current = earlier.next();
-    // (stopped, live, born, closed) and the verdict.
+    // (stopped, live, born, closed) and whether the session fits.
     let table = [
-        (false, true, current, false, MayLend::Lend),
-        (false, true, current, true, MayLend::Drop),
-        (false, true, earlier, false, MayLend::Drop),
-        (false, true, earlier, true, MayLend::Drop),
-        (false, false, current, false, MayLend::Lend),
-        (false, false, current, true, MayLend::Drop),
-        (false, false, earlier, false, MayLend::Drop),
-        (false, false, earlier, true, MayLend::Drop),
-        (true, true, current, false, MayLend::Refuse(stop.clone())),
-        (true, true, current, true, MayLend::Refuse(stop.clone())),
-        (true, true, earlier, false, MayLend::Refuse(stop.clone())),
-        (true, true, earlier, true, MayLend::Refuse(stop.clone())),
-        (
-            true,
-            false,
-            current,
-            false,
-            MayLend::Refuse(ChannelFault::RuntimeGone),
-        ),
-        (
-            true,
-            false,
-            current,
-            true,
-            MayLend::Refuse(ChannelFault::RuntimeGone),
-        ),
-        (
-            true,
-            false,
-            earlier,
-            false,
-            MayLend::Refuse(ChannelFault::RuntimeGone),
-        ),
-        (
-            true,
-            false,
-            earlier,
-            true,
-            MayLend::Refuse(ChannelFault::RuntimeGone),
-        ),
+        (false, true, current, false, Ok(true)),
+        (false, true, current, true, Ok(false)),
+        (false, true, earlier, false, Ok(false)),
+        (false, true, earlier, true, Ok(false)),
+        (false, false, current, false, Ok(true)),
+        (false, false, current, true, Ok(false)),
+        (false, false, earlier, false, Ok(false)),
+        (false, false, earlier, true, Ok(false)),
+        (true, true, current, false, Err(stop.clone())),
+        (true, true, current, true, Err(stop.clone())),
+        (true, true, earlier, false, Err(stop.clone())),
+        (true, true, earlier, true, Err(stop.clone())),
+        (true, false, current, false, Err(ChannelFault::RuntimeGone)),
+        (true, false, current, true, Err(ChannelFault::RuntimeGone)),
+        (true, false, earlier, false, Err(ChannelFault::RuntimeGone)),
+        (true, false, earlier, true, Err(ChannelFault::RuntimeGone)),
     ];
     let rows: std::collections::HashSet<_> = table
         .iter()
-        .map(|(stopped, live, born, closed, _)| (*stopped, *live, born.0, *closed))
+        .map(|(stopped, live, born, closed, _)| (*stopped, *live, *born, *closed))
         .collect();
-    assert_eq!(rows.len(), 16, "every combination, once");
+    assert_eq!(
+        rows.len(),
+        16,
+        "every combination of stop, runtime, generation and close, once"
+    );
+    assert_eq!(table.len(), rows.len(), "the table has no duplicate row");
     for (stopped, live, born, closed, verdict) in table {
+        let state = PoolState {
+            stopped: stopped.then(|| stop.clone()),
+            generation: current,
+            ..PoolState::default()
+        };
         assert_eq!(
-            may_lend(stopped.then_some(&stop), live, current, born, closed),
+            allow_lend(&state, live).map(|allowed| allowed.fits(born, closed)),
             verdict,
             "stopped {stopped}, live {live}, born {born:?}, closed {closed}"
         );
@@ -222,8 +210,8 @@ fn one_judgement_lends_drops_or_refuses_every_session_a_lend_finds() {
 /// on #1642): its stop, a refusal of the key, names a remedy that
 /// cannot help once nothing can open. While the runtime lives, the stop
 /// is said as it is: a runtime alive but not being run does not hold
-/// the caller. Red edits: in `take_idle`, the stop with nothing parked
-/// said without `unless_gone`; the same in `open_session`.
+/// the caller. Red edit: in `allow_lend`, skip `unless_gone`. A look with
+/// nothing parked and an open both allow a lend through it.
 #[test]
 fn a_stopped_pool_whose_runtime_is_gone_says_the_runtime() {
     let home = tokio::runtime::Builder::new_current_thread()

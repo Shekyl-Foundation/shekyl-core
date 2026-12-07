@@ -92,7 +92,7 @@ const KEEPER_TICK: Duration = Duration::from_secs(1);
 
 /// Which renewal of a pool ([`Pool::renew`]) a session was born in. Two
 /// are only ever compared for equality.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct Generation(u64);
 
 impl Generation {
@@ -105,7 +105,7 @@ impl Generation {
 
 /// What a lend's look found ([`Pool::look`]).
 enum Look {
-    /// The pool is stopped: its stop as the lend says it ([`unless_gone`]).
+    /// The pool will not lend: its stop, as [`allow_lend`] says it.
     Stopped(ChannelFault),
     /// A parked session of this generation.
     Lent(Lent),
@@ -274,43 +274,43 @@ fn drop_closed(state: &mut PoolState) {
     state.extras.retain(|idle| !idle.session.is_closed());
 }
 
-/// What a lend does with a session it found, parked or handed to it
-/// ([`may_lend`]).
-#[derive(Debug, PartialEq, Eq)]
-enum MayLend {
-    /// The session is lent.
-    Lend,
-    /// The session is dropped: its task closes it, and frees its permit
-    /// once the node has closed its end. The lend goes on.
-    Drop,
-    /// The pool is stopped: the lend fails with this fault.
-    Refuse(ChannelFault),
+/// A lend the pool has allowed, at one generation. [`allow_lend`] is the
+/// only constructor: the stop is read first, and `generation` is the one
+/// read beside it. A session is judged with [`Self::fits`]. An open stamps
+/// `generation` on the session it starts.
+#[derive(Clone, Copy, Debug)]
+struct AllowedLend {
+    generation: Generation,
 }
 
-/// May a session be lent? The one judgement for a parked session
-/// ([`take_idle`]) and a handed one ([`Pool::take_handed`]).
+impl AllowedLend {
+    /// A session born in `born` that the node has not `closed`.
+    fn fits(self, born: Generation, closed: bool) -> bool {
+        born == self.generation && !closed
+    }
+}
+
+/// Allow a lend, or say the pool's stop. The stop is a fact about the
+/// pool, read once ([`unless_gone`]), beside the generation a session of
+/// this lend must have been born in. Nothing about a session is read here,
+/// so a stopped pool drops no parked session: the caller returns before it
+/// walks them.
 ///
-/// A stop comes first, whatever the session: the lend fails with it, said
-/// through [`unless_gone`]. Otherwise a session of the pool's `current`
-/// generation that the daemon has not `closed` is lent, and any other is
-/// dropped. A runtime that has gone refuses only through a stop: it has
-/// ended every session's connection, so its sessions are dropped as
-/// closed, and the lend's dial says [`ChannelFault::RuntimeGone`].
-fn may_lend(
-    stopped: Option<&ChannelFault>,
-    live: bool,
-    current: Generation,
-    born: Generation,
-    closed: bool,
-) -> MayLend {
-    if let Some(fault) = unless_gone(stopped, live) {
-        return MayLend::Refuse(fault);
+/// A runtime that has gone refuses only through a stop. With no stop it
+/// has ended every session's connection, so [`AllowedLend::fits`] drops
+/// those already seen closed, and a session not yet seen closed is lent.
+/// Its exchange says [`ChannelFault::RuntimeGone`].
+///
+/// # Errors
+///
+/// The pool's stop, through [`unless_gone`].
+fn allow_lend(state: &PoolState, live: bool) -> Result<AllowedLend, ChannelFault> {
+    if let Some(fault) = unless_gone(state.stopped.as_ref(), live) {
+        return Err(fault);
     }
-    if born == current && !closed {
-        MayLend::Lend
-    } else {
-        MayLend::Drop
-    }
+    Ok(AllowedLend {
+        generation: state.generation,
+    })
 }
 
 /// The pool's stop as a lend says it: the stop itself, unless the pool's
@@ -328,56 +328,30 @@ fn unless_gone(stopped: Option<&ChannelFault>, live: bool) -> Option<ChannelFaul
 }
 
 /// A parked session for a lend: the newest extra, then the kept one, of
-/// those [`may_lend`] lends. Each it drops is dropped here. A stopped pool
-/// lends none and drops none: the lend fails with the stop, and the
-/// parked sessions stay until a renewal overtakes them.
+/// those the pool has allowed ([`allow_lend`]) and that fit
+/// ([`AllowedLend::fits`]). Each that does not fit is dropped here. A
+/// stopped pool lends none and drops none: [`allow_lend`] fails before
+/// this walk, and the parked sessions stay until a renewal overtakes them.
 ///
 /// # Errors
 ///
-/// The pool's stop, through [`unless_gone`], whether or not a session is
+/// The pool's stop, through [`allow_lend`], whether or not a session is
 /// parked.
 fn take_idle(state: &mut PoolState, live: bool) -> Result<Option<Lent>, ChannelFault> {
-    let PoolState {
-        stopped,
-        generation,
-        kept,
-        extras,
-        ..
-    } = state;
-    let parked = kept.is_some() || !extras.is_empty();
-    let mut refused = None;
-    let mut stays = |idle: &Idle| match may_lend(
-        stopped.as_ref(),
-        live,
-        *generation,
-        idle.generation,
-        idle.session.is_closed(),
-    ) {
-        MayLend::Lend => true,
-        MayLend::Drop => false,
-        MayLend::Refuse(fault) => {
-            refused = Some(fault);
-            true
-        }
-    };
-    extras.retain(&mut stays);
-    if kept.as_ref().is_some_and(|idle| !stays(idle)) {
-        *kept = None;
+    let allowed = allow_lend(state, live)?;
+    let fits = |idle: &Idle| allowed.fits(idle.generation, idle.session.is_closed());
+    state.extras.retain(&fits);
+    if state.kept.as_ref().is_some_and(|idle| !fits(idle)) {
+        state.kept = None;
     }
-    // With nothing parked there is no session to judge, and the stop is
-    // still the lend's.
-    let refused = if parked {
-        refused
-    } else {
-        unless_gone(stopped.as_ref(), live)
-    };
-    if let Some(fault) = refused {
-        return Err(fault);
-    }
-    Ok(extras.pop().or_else(|| kept.take()).map(|idle| Lent {
-        session: idle.session,
-        generation: idle.generation,
-    }))
+    Ok(state
+        .extras
+        .pop()
+        .or_else(|| state.kept.take())
+        .map(|idle| Lent {
+            session: idle.session,
+            generation: idle.generation,
+        }))
 }
 
 /// Park a session. The first parked session is the kept one; every later
@@ -737,32 +711,24 @@ impl Pool {
         }
     }
 
-    /// A session handed to this lend ([`Self::park`]), judged as a look
-    /// judges a parked one ([`may_lend`]), now that the lend runs: a stop,
-    /// a renewal, the node's close or the end of the pool's runtime may
-    /// have come since the session was given back, or since it was handed.
-    /// A session dropped (`None`) sends the lend to look again; it joins
-    /// the waiters anew, at the back, but keeps its place for a permit.
+    /// A session handed to this lend ([`Self::park`]), allowed as a look
+    /// allows a parked one ([`allow_lend`], [`AllowedLend::fits`]), now
+    /// that the lend runs. A stop, a renewal, the node's close or the end
+    /// of the pool's runtime may have come since the session was given
+    /// back, or since it was handed. A session that does not fit (`None`)
+    /// sends the lend to look again; it joins the waiters anew, at the
+    /// back, but keeps its place for a permit.
     ///
     /// # Errors
     ///
-    /// The pool's stop, through [`unless_gone`]; the session is dropped.
+    /// The pool's stop, through [`allow_lend`]. The handed session is
+    /// dropped: the lend owned it, and the lend has failed.
     fn take_handed(&self, lent: Lent) -> Result<Option<Lent>, ChannelFault> {
-        let verdict = {
-            let state = self.state();
-            may_lend(
-                state.stopped.as_ref(),
-                self.live(),
-                state.generation,
-                lent.generation,
-                lent.session.is_closed(),
-            )
-        };
-        match verdict {
-            MayLend::Lend => Ok(Some(lent)),
-            MayLend::Drop => Ok(None),
-            MayLend::Refuse(fault) => Err(fault),
-        }
+        let state = self.state();
+        let allowed = allow_lend(&state, self.live())?;
+        Ok(allowed
+            .fits(lent.generation, lent.session.is_closed())
+            .then_some(lent))
     }
 
     /// One look for a session by a lend. The stop, the parked sessions and
@@ -770,7 +736,7 @@ impl Pool {
     /// two locks would otherwise lend a session the pool has already
     /// stopped, and a lend that finds nothing joins the waiters in the
     /// same lock, so no session can be parked between its look and its
-    /// wait. A dial reads the stop itself (`open_session`).
+    /// wait. A dial allows the lend itself ([`Self::open_session`]).
     fn look(&self) -> Look {
         let mut state = self.state();
         match take_idle(&mut state, self.live()) {
@@ -856,12 +822,12 @@ impl Pool {
 
     /// Hand `lent` to the longest-waiting lend, or park it when none
     /// waits. One the node has closed is dropped, and closes. Whoever
-    /// takes a session judges it under the pool's state as it is then
-    /// ([`may_lend`]): the waiting lend ([`Self::take_handed`]) or a look
-    /// ([`take_idle`]). One of an earlier generation ([`Self::renew`]) is
-    /// dropped; one of a stopped pool fails the lend, and stays parked if
-    /// a look found it. Its permit is its task's either way, so nothing
-    /// here counts.
+    /// takes a session allows the pool, then fits the session, under the
+    /// pool's state as it is then ([`allow_lend`]): the waiting lend
+    /// ([`Self::take_handed`]) or a look ([`take_idle`]). One of an earlier
+    /// generation ([`Self::renew`]) does not fit and is dropped; one of a
+    /// stopped pool fails the lend, and stays parked if a look found it.
+    /// Its permit is its task's either way, so nothing here counts.
     fn park(&self, lent: Lent) {
         if lent.session.is_closed() {
             return;
@@ -908,10 +874,7 @@ impl Pool {
     async fn open_session(&self, permit: OwnedSemaphorePermit) -> Result<Lent, ChannelFault> {
         let generation = {
             let state = self.state();
-            if let Some(fault) = unless_gone(state.stopped.as_ref(), self.live()) {
-                return Err(fault);
-            }
-            state.generation
+            allow_lend(&state, self.live())?.generation
         };
         let (reply, opening) = oneshot::channel();
         drop(self.runtime.spawn(connection(
