@@ -231,7 +231,9 @@ pub(super) struct RegtestDaemon {
     /// The private directory that holds this daemon's empty configuration
     /// file (`private_config_dir`). Removed with the daemon.
     config_dir: PathBuf,
-    rpc_port: u16,
+    /// Released after this daemon's `Drop` has emptied the directories the
+    /// number names: a field drops after its owner's `drop` body.
+    rpc_number: RpcNumber,
     channel_port: Option<u16>,
     rpc: ControlRpc,
     owner: LocalTarget,
@@ -295,6 +297,40 @@ pub(super) struct RegtestDaemon {
 /// How many times a port probe may draw `:0` before the reserved set is
 /// treated as exhausted. The kernel can hand back a number already reserved.
 const PORT_DRAW_LIMIT: u32 = 64;
+
+/// The RPC numbers of the daemons alive in this process, each held by its
+/// daemon's [`RpcNumber`].
+static LIVE_RPC_NUMBERS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+/// A daemon's RPC number, held for the daemon's life. The number names
+/// the daemon's data and configuration directories, and a spawn empties
+/// the directories its number names. Most daemons never bind the port, so
+/// the kernel would hand the number to a second spawn, which would empty a
+/// live daemon's directories. No draw returns a number a live daemon holds.
+struct RpcNumber(u16);
+
+impl RpcNumber {
+    /// A free port that is none of `reserved` and no live daemon's.
+    fn draw(reserved: &[u16]) -> Self {
+        let mut live = LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut taken = reserved.to_vec();
+        taken.extend(live.iter().copied());
+        let port = RegtestDaemon::free_port_excluding(&taken);
+        live.push(port);
+        Self(port)
+    }
+}
+
+impl Drop for RpcNumber {
+    fn drop(&mut self) {
+        LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|held| *held != self.0);
+    }
+}
 
 /// A loopback TCP port this harness bound and never accepts.
 ///
@@ -1112,7 +1148,8 @@ impl RegtestDaemon {
             reserved.push(held.port());
         }
         let closed_peer = unanswered.as_ref().map(UnansweredPort::peer);
-        let rpc_port = Self::free_port_excluding(&reserved);
+        let rpc_number = RpcNumber::draw(&reserved);
+        let rpc_port = rpc_number.0;
         reserved.push(rpc_port);
         let channel_port = (!released).then(|| Self::free_port_excluding(&reserved));
         reserved.extend(channel_port);
@@ -1336,7 +1373,7 @@ impl RegtestDaemon {
             chain_dir,
             data_dir,
             config_dir,
-            rpc_port,
+            rpc_number,
             channel_port,
             rpc,
             owner,
@@ -1626,7 +1663,7 @@ impl RegtestDaemon {
     /// their own independent per-persona clients against it (each a distinct
     /// TCP connection), rather than sharing this instance's `rpc` client.
     pub(super) fn rpc_port(&self) -> u16 {
-        self.rpc_port
+        self.rpc_number.0
     }
 
     /// Last lines of the daemon's log, for inlining into a test's own
