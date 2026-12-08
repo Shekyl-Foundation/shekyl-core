@@ -251,6 +251,23 @@ fn regenerate_eup3_purse() {
 }
 
 #[test]
+fn closure_history_includes_boundary_blocks_shared_by_snapshots() {
+    // Year ends 11 and 23 share boundaries 11, 7 and 3.
+    let mut history = ClosureHistory::new(12, 4);
+    let closes = [2, 3, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15, 16, 22, 23];
+    let mut closed = 0;
+    for height in 0..=23 {
+        closed += closes.iter().filter(|&&h| h == height).count() as u64;
+        history.observe(height, closed);
+        if height == 11 {
+            assert_eq!(history.snapshot(height, 4), [9, 6, 3]);
+        }
+    }
+    assert_eq!(history.snapshot(23, 4), [15, 13, 12, 9, 6, 3]);
+    assert_eq!(history.snapshot(11, 4), [9, 6, 3]);
+}
+
+#[test]
 fn age_boundaries_assign_every_closed_shard_once() {
     let w = SHARD_LENGTH.to_raw();
     assert_eq!(band_counts([1, w, w - 1]), [1, 1, 0]);
