@@ -179,8 +179,9 @@ harness = false
 required-features = ["bench-internals", "harness", "forged-snapshot"]
 
 # PB-D1 on Chain M (DAEMON_REDB_STORE.md §1.3a.7, shape 8): each measured
-# block's validate, connect and commit on the wall clock, and its
-# section's share, over the max-bundle-1 snapshot. A floor-device row, run
+# block's validate, connect and commit on the wall clock beside its
+# control's, and its section's share, each on its parent's snapshot
+# (max-bundle-<k>-eve). A floor-device row, run
 # by scripts/bench/pb_d1_floor.py; in no capture set.
 [[bench]]
 name = "pb_d1"

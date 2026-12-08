@@ -10,15 +10,17 @@
 # its own, on the stated minimum device (rule 176).
 #
 # Run ON the floor device. Each pass of the bench
-# (rust/shekyl-chain-ingest/benches/pb_d1.rs) runs RUNS times, each from a
-# fresh copy of the max-bundle-1 snapshot, with the fsync probe beside it
-# (fsync_probe.py, §1.3a rule 2):
+# (rust/shekyl-chain-ingest/benches/pb_d1.rs) runs RUNS times, each measured
+# block connected onto a fresh copy of its parent's snapshot
+# (max-bundle-<k>-eve), with the fsync probe beside it (fsync_probe.py,
+# §1.3a rule 2):
 #
 #   whole    each measured block's form, then validate + connect + commit:
-#            the row
-#   section  the same walk, the section's filing and judging timed on their
-#            own before the connect: the section's share, reported
-#            separately (Rick, 2026-12-06)
+#            the row; then its control's, the same block without the
+#            section, on another copy: the difference is the section's share
+#   section  each measured block, the section's filing and judging timed on
+#            their own before the connect: the section's share as its two
+#            calls take it (Rick, 2026-12-06)
 #
 # The probe is the control channel, and it reads a result, never voids one:
 # a stall inside a block's window is written beside that block, so a block
@@ -39,8 +41,8 @@
 # under it (TMPDIR), and so is the probe's file. A memory file system is
 # refused: the commit's flush would cost nothing there.
 #
-# The snapshot comes from the cache SHEKYL_CHAIN_SNAPSHOTS names (the bench
-# replays it from genesis when the cache has none) and Chain M from its pin
+# The snapshots come from the cache SHEKYL_CHAIN_SNAPSHOTS names (the bench
+# replays each from genesis when the cache has none) and Chain M from its pin
 # (rust/shekyl-chain-forge/chains/hosted.toml); the capture records both.
 #
 # Writes docs/benchmarks/pb_d1_floor_<stamp>.json and prints a summary.
@@ -119,18 +121,27 @@ def probed(row, samples):
 
 
 def readings(runs):
-    """Per event: each run's block time, section time and the share, and
-    whether every run of the block is over the floor budget.
+    """Per event: each run's block time, its control's, the section time
+    and the shares, and whether every run of the block is over the floor
+    budget.
 
-    `runs` is a list of {"whole": [rows], "section": [rows]}; the share pairs
-    run i's section with run i's block."""
+    `runs` is a list of {"whole": [rows], "section": [rows]}; the shares
+    pair run i's section and control with run i's block."""
     events = {}
     for i, run in enumerate(runs):
-        for row in run["whole"]:
+        whole = [r for r in run["whole"] if r.get("block", "measured") == "measured"]
+        for row in whole:
             events.setdefault(row["event"], {"height": row["height"], "runs": []})
             events[row["event"]]["runs"].append({"run": i + 1, "block_s": row["block_s"],
                                                  "form_s": row["form_s"],
                                                  "connect_s": row["connect_s"]})
+        for row in run["whole"]:
+            if row.get("block") != "control":
+                continue
+            one = next(r for r in events[row["event"]]["runs"] if r["run"] == i + 1)
+            one.update({"control_s": row["block_s"], "control_form_s": row["form_s"],
+                        "control_connect_s": row["connect_s"],
+                        "control_share": (one["block_s"] - row["block_s"]) / one["block_s"]})
         for row in run["section"]:
             one = next(r for r in events[row["event"]]["runs"] if r["run"] == i + 1)
             one.update({"section_s": row["section_s"], "filing_s": row["filing_s"],
@@ -150,9 +161,11 @@ def text(events):
                      f"{r['filing_s']:.3f} s, judging {r['judging_s']:.3f} s; "
                      f"{r['bundles']} bundles, {r['draws']} draws)"
                      if "section_s" in r else "")
+            control = (f", control {r['control_s']:.3f} s (section by difference "
+                       f"{r['control_share']:.1%})" if "control_s" in r else "")
             lines.append(f"{name} at {event['height']}, run {r['run']}: block "
                          f"{r['block_s']:.3f} s (form {r['form_s']:.3f} s, connect "
-                         f"{r['connect_s']:.3f} s){share}")
+                         f"{r['connect_s']:.3f} s){control}{share}")
         lines.append(f"{name}: {'OVER' if event['over_floor_budget'] else 'within'} "
                      f"the floor budget")
     return "\n".join(lines)
@@ -308,6 +321,13 @@ def _selftest():
     check("share pairs a run's section with its block", one["runs"][0]["share"], 0.25)
     check("share of run 2", one["runs"][1]["share"], 3.0 / 9.0)
     check("over only when every run is over", one["over_floor_budget"], False)
+    control = dict(whole, block="control", block_s=8.0, form_s=5.0, connect_s=3.0)
+    events = readings([{"whole": [dict(whole, block="measured"), control],
+                        "section": [section]}])
+    one = events["max-bundle-1"]["runs"][0]
+    check("the control is not a measured run", len(events["max-bundle-1"]["runs"]), 1)
+    check("the control's share is the difference", one["control_share"], 4.0 / 12.0)
+    check("the control's time", one["control_s"], 8.0)
     events = readings([{"whole": [whole], "section": [section]}])
     check("one run over is over", events["max-bundle-1"]["over_floor_budget"], True)
     samples = [(100.0, 2.0), (101.0, 1600.0), (102.0, 2.0), (103.0, 2.0)]

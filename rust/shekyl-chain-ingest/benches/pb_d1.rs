@@ -5,7 +5,8 @@
 
 //! `PB-D1` on Chain M (`DAEMON_REDB_STORE.md` §1.3a.3 and §1.3a.7, shape
 //! 8; `CHAIN_FORGE.md` `CF-7`): each measured block's validate, connect and
-//! commit, timed on the wall clock, and its section's share of it.
+//! commit, timed on the wall clock, beside its control's, and its
+//! section's share of it.
 //!
 //! Not an instruction count: a wall-clock row, read on the floor device
 //! (rule 176) by `scripts/bench/pb_d1_floor.py`, which runs each pass
@@ -14,21 +15,25 @@
 //!
 //! - `whole`: each measured block's `form`, then its `validate_with_memo`,
 //!   `WriteBatch::connect` and commit (`BlockPath::form`,
-//!   `BlockPath::connect`). Their sum is the row.
-//! - `section`: the same walk, with each measured block's section judged
-//!   on its own before the connect (`BlockPath::connect_judging_section`):
-//!   the section's share, reported separately (Rick, 2026-12-06).
+//!   `BlockPath::connect`), then its control's, the same block without the
+//!   section, offered beside it at its height. The measured block's sum is
+//!   the row; the difference from the control's is the section's share,
+//!   read directly.
+//! - `section`: each measured block, with its section judged on its own
+//!   before the connect (`BlockPath::connect_judging_section`): the
+//!   section's share as its two calls take it (Rick, 2026-12-06).
 //!
 //! # The walk
 //!
-//! The store starts as the snapshot at the first measured block,
-//! `max-bundle-1` (`forged_snapshot`, built by a production replay from
-//! genesis and held to the pinned trace). The driver pops that block and
-//! the one before it, then connects the one before untimed: its count
-//! fills the memo a running node holds there, so the measured block meets
-//! the memo it would meet on a node. Every block after is connected in
-//! corpus order, untimed but for the measured ones, and each measured
-//! block's store is held to the trace's digest at its event.
+//! Each measured block `max-bundle-<k>` is connected onto its parent's
+//! snapshot, `max-bundle-<k>-eve` (`forged_snapshot`, built by a
+//! production replay from genesis and held to the pinned trace), and its
+//! control onto a second copy of the same snapshot, so no block is popped
+//! and both meet the store the chain had. Before either is timed, the
+//! response window's epochs are filed into the driver's memo, untimed
+//! (`BlockPath::remember_window`), as the connect of the parent left them
+//! on a running node. The measured block's store is held to the trace's
+//! digest at its event.
 //!
 //! # What the row leaves out
 //!
@@ -44,10 +49,11 @@
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use shekyl_chain_forge::max_bundle_event;
-use shekyl_chain_ingest::bench_support::{BlockPath, Extends};
+use shekyl_chain_forge::{max_bundle_eve_event, max_bundle_event};
+use shekyl_chain_ingest::bench_support::{extend_at, offer_at, BlockPath};
 use shekyl_chain_ingest::forged_snapshot::{self, CHAIN_M};
 use shekyl_chain_ingest::source::SequenceNo;
+use shekyl_chain_rules::Candidate;
 
 /// The two passes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,10 +81,6 @@ fn wall() -> f64 {
         .as_secs_f64()
 }
 
-/// Blocks popped below the snapshot's tip before the walk: the first
-/// measured block and the one whose connect fills the memo.
-const POPPED: u64 = 2;
-
 fn pass() -> Pass {
     // `cargo bench` passes `--bench`; the pass is the one other argument.
     let named: Vec<String> = std::env::args()
@@ -92,72 +94,108 @@ fn pass() -> Pass {
     }
 }
 
+/// One timed block: `form`, then `validate_with_memo`, `connect` and the
+/// commit, each on the wall clock.
+struct Timed {
+    form_s: f64,
+    connect_s: f64,
+    from: f64,
+    to: f64,
+}
+
+fn whole(chain: &mut BlockPath, candidate: Candidate) -> Timed {
+    let claimed = chain.claims(&candidate);
+    chain.remember_window(&claimed);
+    let from = wall();
+    let started = Instant::now();
+    let formed = chain.form(candidate, &claimed);
+    let form_s = started.elapsed().as_secs_f64();
+    let started = Instant::now();
+    chain.connect(formed, &claimed);
+    let connect_s = started.elapsed().as_secs_f64();
+    Timed {
+        form_s,
+        connect_s,
+        from,
+        to: wall(),
+    }
+}
+
+/// Every count of `candidate`'s transactions and inputs.
+fn shape(candidate: &Candidate) -> (usize, usize) {
+    let inputs = candidate
+        .transactions
+        .iter()
+        .map(|tx| tx.prefix.inputs.len())
+        .sum();
+    (candidate.transactions.len(), inputs)
+}
+
 fn main() {
     let pass = pass();
-    let first = max_bundle_event(1);
-    let at = forged_snapshot::event(CHAIN_M, &first);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .expect("a runtime for the snapshot's replay");
-    let started = Instant::now();
-    let ensured = runtime.block_on(at.ensure());
-    eprintln!("{}", ensured.readiness(&first, started.elapsed()));
-    drop(runtime);
-
-    let mut chain = BlockPath::resumed(|to| at.open(ensured.cached(), to), at.rules());
-    for _ in 0..POPPED {
-        chain.pop();
-    }
-    let below = at
-        .record()
-        .to_raw()
-        .checked_sub(POPPED)
-        .expect("the first measured block is above the chain's first records");
-    let mut walk = Extends::after(&at.corpus(), SequenceNo::from_raw(below));
-
+        .expect("a runtime for the snapshots' replays");
     let mut k = 1u32;
-    let mut measured = at.find_main(&max_bundle_event(k));
-    while let Some(event) = measured {
-        let (record, candidate) = walk
-            .next()
-            .unwrap_or_else(|| panic!("the corpus ends before `{}`", max_bundle_event(k)));
-        let claimed = chain.claims(&candidate);
-        if record != event.record {
-            let formed = chain.form(candidate, &claimed);
-            chain.connect(formed, &claimed);
-            continue;
-        }
+    loop {
+        let name = max_bundle_event(k);
+        let eve = max_bundle_eve_event(k);
+        let at = forged_snapshot::event(CHAIN_M, &eve);
+        let Some(measured) = at.find_main(&name) else {
+            break;
+        };
         assert_eq!(
-            claimed.height,
-            event.height,
-            "`{}` connects at its height",
-            max_bundle_event(k)
+            measured.record.to_raw(),
+            at.record().to_raw() + 1,
+            "`{name}` is the block after `{eve}`"
         );
-        let transactions = candidate.transactions.len();
-        let inputs: usize = candidate
-            .transactions
-            .iter()
-            .map(|tx| tx.prefix.inputs.len())
-            .sum();
+        let started = Instant::now();
+        let ensured = runtime.block_on(at.ensure());
+        eprintln!("{}", ensured.readiness(&eve, started.elapsed()));
+        let corpus = at.corpus();
+        let candidate = extend_at(&corpus, measured.record);
+        let (transactions, inputs) = shape(&candidate);
+        let mut chain = BlockPath::resumed(|to| at.open(ensured.cached(), to), at.rules());
         match pass {
             Pass::Whole => {
-                let from = wall();
-                let started = Instant::now();
-                let formed = chain.form(candidate, &claimed);
-                let form_s = started.elapsed().as_secs_f64();
-                let started = Instant::now();
-                chain.connect(formed, &claimed);
-                let connect_s = started.elapsed().as_secs_f64();
-                let to = wall();
+                let control = offer_at(&corpus, SequenceNo::from_raw(measured.record.to_raw() + 1));
+                assert_eq!(
+                    control.block.header.previous, candidate.block.header.previous,
+                    "`{name}`'s control is offered beside it, onto `{eve}`"
+                );
+                let timed = whole(&mut chain, candidate);
                 println!(
-                    "{{\"pass\":\"whole\",\"event\":\"{}\",\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{form_s:.6},\"connect_s\":{connect_s:.6},\"block_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3}}}",
-                    max_bundle_event(k),
-                    claimed.height.to_raw(),
-                    form_s + connect_s,
+                    "{{\"pass\":\"whole\",\"block\":\"measured\",\"event\":\"{name}\",\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3}}}",
+                    measured.height.to_raw(),
+                    timed.form_s,
+                    timed.connect_s,
+                    timed.form_s + timed.connect_s,
+                    timed.from,
+                    timed.to,
+                );
+                assert_eq!(
+                    chain.tables_digest(),
+                    at.digest_at(&name),
+                    "the store at `{name}` is the trace's"
+                );
+                drop(chain);
+                let (transactions, inputs) = shape(&control);
+                let mut beside = BlockPath::resumed(|to| at.open(ensured.cached(), to), at.rules());
+                let timed = whole(&mut beside, control);
+                println!(
+                    "{{\"pass\":\"whole\",\"block\":\"control\",\"event\":\"{name}\",\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3}}}",
+                    measured.height.to_raw(),
+                    timed.form_s,
+                    timed.connect_s,
+                    timed.form_s + timed.connect_s,
+                    timed.from,
+                    timed.to,
                 );
             }
             Pass::Section => {
+                let claimed = chain.claims(&candidate);
+                chain.remember_window(&claimed);
                 let formed = chain.form(candidate, &claimed);
                 let from = wall();
                 let share = chain.connect_judging_section(formed, &claimed);
@@ -165,23 +203,20 @@ fn main() {
                 let filing_s = share.filing.as_secs_f64();
                 let judging_s = share.judging.as_secs_f64();
                 println!(
-                    "{{\"pass\":\"section\",\"event\":\"{}\",\"height\":{},\"bundles\":{},\"draws\":{},\"filing_s\":{filing_s:.6},\"judging_s\":{judging_s:.6},\"section_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3}}}",
-                    max_bundle_event(k),
-                    claimed.height.to_raw(),
+                    "{{\"pass\":\"section\",\"event\":\"{name}\",\"height\":{},\"bundles\":{},\"draws\":{},\"filing_s\":{filing_s:.6},\"judging_s\":{judging_s:.6},\"section_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3}}}",
+                    measured.height.to_raw(),
                     share.bundles,
                     share.draws,
                     filing_s + judging_s,
                 );
+                assert_eq!(
+                    chain.tables_digest(),
+                    at.digest_at(&name),
+                    "the store at `{name}` is the trace's"
+                );
             }
         }
-        assert_eq!(
-            chain.tables_digest(),
-            at.digest_at(&max_bundle_event(k)),
-            "the store at `{}` is the trace's",
-            max_bundle_event(k)
-        );
         k += 1;
-        measured = at.find_main(&max_bundle_event(k));
     }
     assert!(k > 1, "Chain M's manifest names no measured block");
 }

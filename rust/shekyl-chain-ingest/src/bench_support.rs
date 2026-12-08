@@ -68,7 +68,7 @@ use shekyl_chain_rules::{
     ReferenceClaims, RuleSet, StructurallyValid, Substrate, Target,
 };
 use shekyl_chain_store::apply_policy::ApplyPolicy;
-use shekyl_chain_store::store::{ChainStore, Horizons};
+use shekyl_chain_store::store::{ChainStore, Horizons, SnapshotView};
 use shekyl_types::{BlockHash, BlockHeight, PowHash, Timestamp};
 
 use crate::corpus::CorpusSource;
@@ -368,6 +368,23 @@ impl BlockPath {
         share
     }
 
+    /// File the response window's epochs for a block connecting at
+    /// `claimed`'s height into the memo, untimed, as the connect of the
+    /// block below it left them on a running node: a driver
+    /// [`Self::resumed`] at a block's parent starts with an empty memo,
+    /// which only a node that has just started holds.
+    ///
+    /// # Panics
+    ///
+    /// The store faults or a row the window names is missing: a stale
+    /// chain.
+    pub fn remember_window(&mut self, claimed: &Claimed) {
+        let read = self.store.begin_read().expect("the bench store reads");
+        let view = SnapshotView::new(&read);
+        remember_window_epochs(&view, claimed.height, &claimed.rule_set, &mut self.memo)
+            .unwrap_or_else(|fault| panic!("the window's epochs at {}: {fault:?}", claimed.height));
+    }
+
     /// The store's tables digest at its tip: what a forged chain's trace
     /// carries at each named event.
     ///
@@ -496,57 +513,6 @@ where
     }
 }
 
-/// A forged chain's extends after a record, in corpus order: what a walk
-/// forward from an event's snapshot connects.
-pub struct Extends {
-    source: CorpusSource<BufReader<File>>,
-}
-
-impl Extends {
-    /// The extends of `corpus` after `record`.
-    ///
-    /// # Panics
-    ///
-    /// The corpus does not read or ends before `record`.
-    #[must_use]
-    pub fn after(corpus: &Path, record: SequenceNo) -> Self {
-        let mut source = CorpusSource::open(BufReader::new(
-            File::open(corpus).expect("the fetched corpus opens"),
-        ))
-        .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"));
-        loop {
-            let next = source
-                .next()
-                .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
-                .unwrap_or_else(|| panic!("the corpus ends before record {}", record.to_raw()));
-            if next.seq == record {
-                return Self { source };
-            }
-        }
-    }
-}
-
-impl Iterator for Extends {
-    type Item = (SequenceNo, Candidate);
-
-    /// The next extend and its record.
-    ///
-    /// # Panics
-    ///
-    /// The corpus does not read, or holds a rewind or an offer: a walk
-    /// forward connects one branch.
-    fn next(&mut self) -> Option<Self::Item> {
-        let next = self
-            .source
-            .next()
-            .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))?;
-        match next.event {
-            IngestEvent::Extend(candidate) => Some((next.seq, *candidate)),
-            other => panic!("record {} is not an extend: {other:?}", next.seq.to_raw()),
-        }
-    }
-}
-
 /// The store's file in a driver's directory.
 const STORE_FILE: &str = "chain.redb";
 
@@ -579,6 +545,30 @@ fn next_height(hashes: &[BlockHash]) -> BlockHeight {
 /// other than an extend there.
 #[must_use]
 pub fn extend_at(corpus: &Path, record: SequenceNo) -> Candidate {
+    match event_at(corpus, record) {
+        IngestEvent::Extend(candidate) => *candidate,
+        other => panic!("record {} is not an extend: {other:?}", record.to_raw()),
+    }
+}
+
+/// The block `corpus` offers at `record`, off the main branch: a measured
+/// block's control on a forged chain, offered beside it at its height
+/// (`CHAIN_FORGE.md` `CF-7`).
+///
+/// # Panics
+///
+/// The corpus does not read, ends before `record`, or writes something
+/// other than an offer there.
+#[must_use]
+pub fn offer_at(corpus: &Path, record: SequenceNo) -> Candidate {
+    match event_at(corpus, record) {
+        IngestEvent::Offer(candidate) => *candidate,
+        other => panic!("record {} is not an offer: {other:?}", record.to_raw()),
+    }
+}
+
+/// What `corpus` writes at `record`.
+fn event_at(corpus: &Path, record: SequenceNo) -> IngestEvent {
     let mut source = CorpusSource::open(BufReader::new(
         File::open(corpus).expect("the fetched corpus opens"),
     ))
@@ -589,10 +579,7 @@ pub fn extend_at(corpus: &Path, record: SequenceNo) -> Candidate {
             .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
             .unwrap_or_else(|| panic!("the corpus ends before record {}", record.to_raw()));
         if next.seq == record {
-            return match next.event {
-                IngestEvent::Extend(candidate) => *candidate,
-                other => panic!("record {} is not an extend: {other:?}", record.to_raw()),
-            };
+            return next.event;
         }
     }
 }
