@@ -95,6 +95,22 @@ impl From<TerminalErrorKind> for shekyl_engine_state::pending_post_block::Termin
     }
 }
 
+/// What the watchdog does with a retryable refusal of a send the journal
+/// already holds (`DAEMON_SUBMIT_VERDICT.md` §2.6).
+///
+/// A first refusal is a different write: the reservation returns to
+/// `consumer_held`. This answer is only the probe of bytes already saved
+/// on the row. One match, so a new cause cannot grow a second policy in
+/// the probe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldProbe {
+    /// The reference left the daemon's chain. Stop re-offering those bytes
+    /// and ask. The send ends when its end date is final.
+    StopResubmits,
+    /// The daemon has not reached the reference. Offer the same bytes again.
+    OfferAgain,
+}
+
 /// Retryable daemon-rejection sub-discriminant
 /// (`docs/design/DAEMON_SUBMIT_VERDICT.md` §2.5).
 ///
@@ -105,28 +121,40 @@ impl From<TerminalErrorKind> for shekyl_engine_state::pending_post_block::Termin
 /// resubmits after the per-cause wait. This is the third lifecycle
 /// class next to [`TerminalErrorKind`] (reservation gone) and
 /// [`AmbiguousErrorKind`] (reservation held awaiting a verdict).
+///
+/// A send the journal already holds is not that write.
+/// [`Self::held_probe`] is what the watchdog does with the same cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RetryableRejectCause {
-    /// The FCMP++ reference is no longer canonical / the curve-tree
-    /// root moved (reorg). Disposition (§2.5): rebuild the **proof**
-    /// over the same input selection against a fresh root — the CT-5d
-    /// re-anchor path — then resubmit. This is the formerly-deferred
-    /// `ProofStale` signal, now daemon-attested.
+    /// The FCMP++ reference is no longer the daemon's canonical root.
+    ///
+    /// A first refusal returns the reservation to `consumer_held`, so the
+    /// next submit can re-anchor the same inputs. A probe of a send the
+    /// journal already holds does not rebuild ([`HeldProbe::StopResubmits`]).
     StaleRoot,
 
-    /// The reference block is canonical but younger than the FCMP++
-    /// reference minimum age (the wallet built too close to the tip).
-    /// Disposition: timed backoff, then resubmit the same bytes.
+    /// The reference block is canonical but younger than the minimum age.
+    /// The first submit and a held send's probe both offer the same bytes
+    /// again after the wait ([`HeldProbe::OfferAgain`]).
     ReferenceTooRecent,
 
-    /// The reference block hash is unknown to this daemon (typically:
-    /// daemon not yet synced to it). Disposition: sync-gated — consult
-    /// daemon health context; wait for sync and resubmit-same-bytes,
-    /// or treat as [`Self::StaleRoot`] if the daemon is synced and
-    /// still does not know the reference (§2.5, own-daemon-gated per
-    /// §7.2).
+    /// The daemon does not know the reference block yet. The first submit
+    /// and a held send's probe both offer the same bytes again once it does
+    /// ([`HeldProbe::OfferAgain`]). A daemon that is synced and still does
+    /// not know the reference is the same answer.
     ReferenceNotFound,
+}
+
+impl RetryableRejectCause {
+    /// The watchdog's answer for a send the journal already holds.
+    #[must_use]
+    pub(crate) const fn held_probe(self) -> HeldProbe {
+        match self {
+            Self::StaleRoot => HeldProbe::StopResubmits,
+            Self::ReferenceTooRecent | Self::ReferenceNotFound => HeldProbe::OfferAgain,
+        }
+    }
 }
 
 /// Ambiguous submit-side daemon-rejection sub-discriminant. R9

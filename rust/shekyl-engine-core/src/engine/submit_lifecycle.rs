@@ -74,32 +74,32 @@
 //!   reference not found). While the bytes may still be in their window
 //!   they are neither admitted nor terminally dead. The kernel's
 //!   [`ProbeOutcome`] has no retryable arm by construction, so the driver
-//!   handles the two dispositions itself (`RetryableRejectCause`). A stale
-//!   root needs a fresh reference, a human-authorized rebuild (§7.1): the
-//!   driver stops re-offering the bytes until the user resends them and
-//!   raises [`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`], since the
-//!   same bytes would only be refused again. A reference too recent, or one
-//!   the daemon does not know yet, is a daemon behind the bytes: the same
-//!   bytes can still be admitted once it catches up, so the watchdog keeps
-//!   re-offering them and raises no alarm. A refusal ends nothing (Rick,
-//!   2026-12-07). A send ends when its end date is final on the wallet's
-//!   own chain (`WalletLedger::end_final_sends`), and by then it is no
-//!   longer held.
+//!   asks the cause ([`RetryableRejectCause::held_probe`]). A stale root
+//!   stops the re-offer until the user resends and raises
+//!   [`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`]: the same bytes
+//!   would only be refused again, and the probe does not rebuild them. A
+//!   reference too recent, or one the daemon does not know yet, is a daemon
+//!   behind the bytes: the same bytes can still be admitted once it catches
+//!   up, so the watchdog keeps re-offering them and raises no alarm. A
+//!   refusal ends nothing (Rick, 2026-12-07). A send ends when its end date
+//!   is final on the wallet's own chain (`WalletLedger::end_final_sends`),
+//!   and by then it is no longer held.
 
 use std::collections::{HashMap, HashSet};
 
-use shekyl_rpc_client::Rejection;
 use shekyl_types::{BlockHash, BlockHeight, TxHash};
 
 use super::diagnostics::{PendingTxDiagnostic, WatchdogAlarmReason, WatchdogProbeOutcome};
 use super::dispatch_durability::LedgerCommit;
 pub(crate) use super::dispatch_durability::ReleasePersistence;
+use super::error::HeldProbe;
 use super::local_pending_tx::RescanRequest;
 use super::submit_watchdog::{
     apply_probe_outcome, escape_ladder_step, AlarmReason, HeldSubmit, ProbeDisposition,
     ProbeOutcome, WatchdogConfig, WatchdogStep,
 };
 use super::traits::{DaemonEngine, DaemonHealth, TxSubmitOutcome};
+use super::transaction_submitter::{classify_rejection, ClassifiedRejection};
 
 /// One held send, read once for the user-facing list.
 ///
@@ -796,22 +796,15 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
         TxSubmitOutcome::AlreadyInChain { .. } => {
             ProbeVerdict::Kernel(ProbeOutcome::ConfirmedInChain)
         }
-        TxSubmitOutcome::Rejected { cause, .. } => match cause {
-            // Terminal: under single-egress a definite terminal verdict
-            // proves the bytes are in neither pool nor chain (§7.1).
-            Rejection::Malformed
-            | Rejection::FeeTooLow
-            | Rejection::DoubleSpendConflict
-            | Rejection::ConsensusRule(_)
-            | Rejection::Unrecognized => ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal),
-            // Retryable, stale: needs a fresh reference — a
-            // human-authorized rebuild, not an automatic one.
-            Rejection::StaleRoot => ProbeVerdict::ReferenceStale,
-            // Retryable, a daemon behind the bytes: the same bytes again,
-            // once it catches up (`RetryableRejectCause`'s dispositions).
-            Rejection::ReferenceTooRecent | Rejection::ReferenceUnknown => {
-                ProbeVerdict::ReferenceNotYetServed
+        // One map from the daemon's cause. A retryable cause answers the probe.
+        TxSubmitOutcome::Rejected { cause, .. } => match classify_rejection(&cause) {
+            ClassifiedRejection::Terminal(_) => {
+                ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal)
             }
+            ClassifiedRejection::Retryable(cause) => match cause.held_probe() {
+                HeldProbe::StopResubmits => ProbeVerdict::ReferenceStale,
+                HeldProbe::OfferAgain => ProbeVerdict::ReferenceNotYetServed,
+            },
         },
     }
 }

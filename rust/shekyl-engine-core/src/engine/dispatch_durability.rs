@@ -362,7 +362,6 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit, send_end: SendEnd
         VerdictEdit::LockAtSyncedHeight { txid } => {
             let height = wallet.ledger.height().to_raw();
             wallet.stamp_send_lock_baseline(&txid, height);
-            wallet.end_final_sends(send_end);
         }
         VerdictEdit::LockAtClaimedHeight {
             txid,
@@ -370,10 +369,9 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit, send_end: SendEnd
         } => {
             let synced = wallet.ledger.height().to_raw();
             wallet.stamp_send_lock_baseline(&txid, claimed_height.min(synced));
-            wallet.end_final_sends(send_end);
         }
         VerdictEdit::LockAtDispatchHeight { txid } => {
-            lock_unverdicted_send(wallet, &txid, send_end);
+            place_unverdicted_lock(wallet, &txid);
         }
         VerdictEdit::TerminalRefusal { txid } => {
             wallet.retire_retained_tx_key(&txid);
@@ -384,6 +382,21 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit, send_end: SendEnd
             wallet.send_journal.undo_dispatch(&txid);
         }
     }
+    // One site. `places_lock` is the predicate: a round trip can outlast
+    // the send's end date, and the merges in it passed over a row with no
+    // lock. A refusal does not end a send.
+    if edit.places_lock() {
+        wallet.end_final_sends(send_end);
+    }
+}
+
+/// Lock a dispatch with no verdict and reconcile, without the end step.
+/// The stamp is conditional. The reconcile is not: an abandon can have
+/// placed the baseline already, and a refresh can have confirmed the send
+/// during the round trip.
+fn place_unverdicted_lock(wallet: &mut WalletLedger, txid: &[u8; 32]) {
+    wallet.send_journal.lock_unverdicted_dispatch(txid);
+    wallet.reconcile_send_journal(None);
 }
 
 /// Lock a dispatch this session sent whose verdict was lost, at the row's
@@ -399,11 +412,7 @@ pub(crate) fn lock_unverdicted_send(
     txid: &[u8; 32],
     send_end: SendEndRule,
 ) {
-    // The stamp is conditional. The post-pass is not: an abandon can have
-    // placed the baseline already, and the end step still has to read it
-    // when the round trip outlasted the end date.
-    wallet.send_journal.lock_unverdicted_dispatch(txid);
-    wallet.reconcile_send_journal(None);
+    place_unverdicted_lock(wallet, txid);
     wallet.end_final_sends(send_end);
 }
 

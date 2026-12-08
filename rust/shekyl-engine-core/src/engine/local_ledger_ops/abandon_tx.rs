@@ -41,8 +41,9 @@
 //! interleave, so a failed-save rollback could clobber a confirm or
 //! leave a `Dispatched` row without its locks. Under exclusive write:
 //! a crash never splits the edge from the migration, a failed save rolls
-//! both back against the pre-abandon shape, and the success outcome
-//! matches what was written.
+//! the journal back to the pre-image of every row the write changed
+//! (the abandoned send, and any other send whose end date that write
+//! released), and the success outcome matches what was written.
 
 use shekyl_engine_state::{AbandonEdge, SendState};
 use shekyl_types::TxHash;
@@ -121,23 +122,20 @@ impl<
         // lock — so concurrent merge/watchdog block until we finish.
         let mut guard = self.ledger.write();
         let send_end = guard.send_end;
-        match guard.ledger.abandon_send(&key, send_end) {
-            (AbandonEdge::AlreadyAbandoned, _) => {
+        let abandon = guard.ledger.abandon_send(&key, send_end);
+        match abandon.edge {
+            AbandonEdge::AlreadyAbandoned => {
                 // Committed by a prior successful abandon_tx_persisted
                 // (failure paths roll back), so disk already matches.
                 Ok(AbandonTxOutcome::AlreadyAbandoned)
             }
-            (AbandonEdge::NotFound, _) => Err(AbandonTxError::NotFound),
-            (AbandonEdge::Forbidden { state }, _) => Err(AbandonTxError::StateForbids { state }),
-            (AbandonEdge::Applied { previous, locked }, was_pending) => {
-                // Fail closed under the same exclusive guard: restore the
-                // pre-abandon shape. State, the baseline the edge stamped
-                // on a send still in its round trip, and pending are the
-                // full undo.
+            AbandonEdge::NotFound => Err(AbandonTxError::NotFound),
+            AbandonEdge::Forbidden { state } => Err(AbandonTxError::StateForbids { state }),
+            AbandonEdge::Applied { .. } => {
+                // Fail closed under the same exclusive guard: put back
+                // every row this write changed.
                 let durability = self.save_or_rollback(&mut guard, |state| {
-                    state
-                        .ledger
-                        .unabandon_send(&key, previous, locked, was_pending);
+                    state.ledger.undo_abandon(abandon);
                 })?;
                 // Abandon does not broadcast. An applied write stands.
                 super::super::dispatch_durability::accept_applied(&durability);

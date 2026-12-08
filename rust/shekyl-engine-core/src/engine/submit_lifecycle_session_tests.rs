@@ -11,7 +11,7 @@
 //! The hermetic stubs stay in the parent; this module is its child.
 
 use super::*;
-use shekyl_rpc_client::Publication;
+use shekyl_rpc_client::{Publication, Rejection};
 
 /// Presence branching — absent leg: the probe returns `Submitted`
 /// (the tx was evicted / never landed, the resubmit *is* the remedy)
@@ -249,8 +249,6 @@ async fn a_reported_resend_replaces_the_overdue_sight() {
 /// resend as a terminal release.
 #[tokio::test]
 async fn a_resend_refused_stale_keeps_the_locks_and_stops_resubmits() {
-    use shekyl_rpc_client::Rejection;
-
     let tx = txid(1);
     let host = StubHost::new(1_000)
         .with_held(held(1, 1_000))

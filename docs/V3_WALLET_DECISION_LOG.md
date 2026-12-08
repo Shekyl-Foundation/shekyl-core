@@ -7721,7 +7721,9 @@ re-offering the same bytes (`RetryableRejectCause`'s dispositions). A send
 no daemon ever answered ends at the same height. `tx_resend`'s `ended` is
 true only when the refusal itself released the inputs, which a retryable
 refusal never does. A resend of an id the end step has already released is
-not held, and the message says the funds are free.
+not held. The message says the funds are free when those outputs are
+still unspent, and that they are not available when the ledger shows
+them spent or gone.
 
 **Why.** The first fix for stressnet issue 3a released a send on a stale
 refusal once the wallet had synced past the dispatch height plus the proof's

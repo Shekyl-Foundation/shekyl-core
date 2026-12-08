@@ -462,8 +462,10 @@ pub enum PendingTxDiagnostic {
     /// returned to `consumer_held` with its re-anchor substrate and
     /// `output_locks` intact. The consumer resubmits via
     /// `submit(rid, seen_gen)` after the per-cause wait (`StaleRoot`:
-    /// reprove against a fresh root; `ReferenceTooRecent`: timed
-    /// backoff; `ReferenceNotFound`: sync-gated).
+    /// re-anchor the same inputs; `ReferenceTooRecent` and
+    /// `ReferenceNotFound`: offer the same bytes again). A probe of a
+    /// send the journal already holds asks the cause's `held_probe`
+    /// instead, and does not rebuild.
     SubmitRetryablyRejected {
         /// The reservation returned to `consumer_held`.
         reservation_id: ReservationId,

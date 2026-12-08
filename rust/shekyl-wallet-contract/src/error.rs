@@ -3144,8 +3144,9 @@ impl From<ResendError> for WalletRpcError {
     /// inputs. A terminal refusal does. A retryable refusal does not — a
     /// stale root stops the wallet's resubmits and asks for a new payment,
     /// and a reference the daemon has not reached is offered again. A send
-    /// the end step has already released is not held (`-29121`), and the
-    /// message says the funds are free.
+    /// the end step has already released is not held (`-29121`). The
+    /// message says the funds are free when those outputs are still
+    /// unspent.
     fn from(err: ResendError) -> Self {
         match err {
             ResendError::NotHeld(standing) => Self::TxNotHeld {

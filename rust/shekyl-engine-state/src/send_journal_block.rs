@@ -345,14 +345,17 @@ impl SendState {
 /// user-facing answer (rule 82).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbandonEdge {
-    /// The edge applied. `previous` and `locked` are what a fail-closed
-    /// rollback restores when the durable save of the abandon fails.
+    /// The edge applied. `previous` is the state before the edge. `locked`
+    /// reports whether the edge placed a baseline on a send still in its
+    /// round trip. The fail-closed undo is the pre-image
+    /// [`crate::AbandonSend`] carries: the end step may also have released
+    /// this row and every other send whose end date is already final, and
+    /// this pair does not name those rows.
     Applied {
         /// State the row held before the edge.
         previous: SendState,
         /// Whether the edge locked a send still in its round trip at its
-        /// dispatch height ([`SendJournalBlock::mark_abandoned`]); a
-        /// rollback clears that baseline.
+        /// dispatch height ([`SendJournalBlock::mark_abandoned`]).
         locked: bool,
     },
     /// The row is already `Abandoned` — idempotent no-op (SJ-DQ-8).

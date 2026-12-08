@@ -11,7 +11,7 @@ use std::future::Future;
 use shekyl_curve_tree::{BlockHash, BlockHeight, CurveTreeRoot, ReferenceBlock};
 
 use super::super::curve_tree_actor::CurveTreeHandleError;
-use shekyl_engine_state::{LedgerBlock, SendState};
+use shekyl_engine_state::LedgerBlock;
 
 use super::super::diagnostics::{
     emit_pending_tx_diagnostic, DiscardReason, PendingTxDiagnostic, WatchdogAlarmReason,
@@ -20,7 +20,7 @@ use super::super::dispatch_durability::{commit_release, LedgerCommit};
 use super::super::error::{PendingTxError, SendError, SignerError, SubmitError};
 use super::super::fee_estimator::FeeEstimator;
 use super::super::fee_snapshot::FeeSnapshotSource;
-use super::super::held_sends::UnheldSend;
+use super::super::held_sends::{carried_inputs_free, unheld_standing, UnheldSend};
 use super::super::output_selector::OutputSelector;
 use super::super::pending::{
     OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
@@ -91,12 +91,10 @@ where
         self.ledger.with_wallet_ledger(|wallet| {
             match wallet.send_journal.rows.get(&tx_hash.to_bytes()) {
                 None => UnheldSend::Unknown,
-                Some(row) => match row.state {
-                    SendState::Confirmed { .. } => UnheldSend::Confirmed,
-                    SendState::PresumedDead | SendState::TerminalRejected => UnheldSend::Released,
-                    SendState::Abandoned => UnheldSend::Abandoned,
-                    SendState::Dispatched => UnheldSend::Pending,
-                },
+                Some(row) => unheld_standing(
+                    row.state,
+                    carried_inputs_free(row, &wallet.ledger.transfers),
+                ),
             }
         })
     }

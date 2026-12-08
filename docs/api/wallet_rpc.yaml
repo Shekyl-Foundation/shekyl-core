@@ -701,9 +701,10 @@ info:
   # reference-stale. A reference too recent or unknown to the daemon raises
   # no alarm, and the wallet keeps resubmitting. tx_resend's -29106 data
   # carries ended, true only when that refusal released the inputs. A
-  # resend of a send the end step already released is -29121, and the
-  # message says the funds are free (alpha.12 stressnet issues 03, 3a
-  # and 04).
+  # resend of a send the end step already released is -29121. The
+  # message says the funds are free when those outputs are still
+  # unspent, and that they are not available when the ledger shows them
+  # spent or gone (alpha.12 stressnet issues 03, 3a and 04).
   # api_version stays 1.
   version: 0.36.0
   description: >
@@ -3067,7 +3068,9 @@ components:
         send when its end date (its reference height plus the maximum
         reference age) is final on the wallet's own chain, the wallet's
         reorg depth past it, whatever any daemon says. A resend of that
-        id is -29121, and the message says the funds are free. No verdict
+        id is -29121. The message says the funds are free when those
+        outputs are still unspent, and that they are not available when
+        the ledger shows them spent or gone. No verdict
         is -29107. -29121 TX_NOT_HELD, -29122 TX_BYTES_MISSING.
       properties:
         id:

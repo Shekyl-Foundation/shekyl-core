@@ -4538,13 +4538,17 @@ async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
             "the submit waits in the round trip"
         );
         let send_end = ledger.send_end_rule();
-        let (edge, _) = ledger
+        let abandon = ledger
             .write()
             .ledger
             .abandon_send(&txid.to_bytes(), send_end);
         assert!(
-            matches!(edge, shekyl_engine_state::AbandonEdge::Applied { .. }),
-            "the user abandons the send mid round trip: {edge:?}"
+            matches!(
+                abandon.edge,
+                shekyl_engine_state::AbandonEdge::Applied { .. }
+            ),
+            "the user abandons the send mid round trip: {:?}",
+            abandon.edge
         );
 
         if lost_answer {
