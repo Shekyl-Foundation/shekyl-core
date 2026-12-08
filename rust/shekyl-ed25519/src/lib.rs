@@ -279,29 +279,36 @@ impl Group for EdwardsPoint {
     }
 }
 
+/// The identity's canonical encoding: `y = 1`, the sign bit clear.
+const IDENTITY_ENCODING: [u8; 32] = {
+    let mut bytes = [0; 32];
+    bytes[0] = 1;
+    bytes
+};
+
 impl GroupEncoding for EdwardsPoint {
     type Repr = [u8; 32];
 
-    /// The point `bytes` encode, or none when they encode no point or a point
-    /// with a torsion component. Canonicity is not tested: of the forty
-    /// encodings with `y` not below `p` or a sign bit over `x = 0`, three
-    /// decode, each to the identity, and every other is refused as off the
-    /// curve or torsioned (`tests::a_non_canonical_encoding_decodes_to_the_identity_or_not_at_all`).
-    /// A caller that must refuse a non-canonical encoding tests it itself, as
-    /// [`Ciphersuite::read_G`](::ciphersuite::Ciphersuite::read_G) does by re-encoding.
-    // The torsion test is called through a closure, as serai's macro expanded
-    // it: that spelling compiles to the code `dev` built before the wrapper was
-    // written out, where a method call or a function compiles differently.
-    #[allow(clippy::redundant_closure_call)]
+    /// The point `bytes` encode, or none when they encode no point, a point
+    /// with a torsion component, or a point by an encoding that is not its
+    /// canonical one. Of the forty encodings with `y` not below `p` or a sign
+    /// bit over `x = 0`, dalek decodes some, and the torsion test leaves three:
+    /// `y = p + 1` under either sign bit and `y = 1` under a set one, each the
+    /// identity. The identity is taken only from its canonical encoding
+    /// (`y = 1`, the sign bit clear), so every point decoded here was read from
+    /// its canonical encoding (`tests::every_non_canonical_encoding_is_refused`).
     fn from_bytes(bytes: &Self::Repr) -> CtOption<Self> {
         let decompressed = CompressedEdwardsY(*bytes).decompress();
         // A refused encoding stands in as the identity, so the torsion test
         // has a point to read; the choice carries the refusal.
         let point = decompressed.unwrap_or(DEdwardsPoint::identity());
+        // The identity is the one point a non-canonical encoding decodes to
+        // past the torsion test; only its canonical encoding is taken.
+        let canonical =
+            !point.ct_eq(&DEdwardsPoint::identity()) | bytes.as_slice().ct_eq(&IDENTITY_ENCODING);
         CtOption::new(
             Self(point),
-            choice(black_box(decompressed).is_some())
-                & choice((|point: DEdwardsPoint| point.is_torsion_free())(point)),
+            choice(black_box(decompressed).is_some()) & choice(point.is_torsion_free()) & canonical,
         )
     }
 
