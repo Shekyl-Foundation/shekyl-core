@@ -141,7 +141,7 @@ Read at dev `598700aa59`. Eight caps a message may be sent under have no Shekyl 
 | Bundle notice | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`rust/shekyl-levin/src/payload/bundles.rs:54`) | the archival lane |
 | Bundle bodies reply | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`bundles.rs:60`) | the archival lane |
 | Compact block notice | 4 MiB | inherited envelope (`rust/shekyl-levin/src/ingress.rs:144`) | the cover lane |
-| Missing-transactions request | 2,528 B | derived: a request naming `MAX_BLOCK_TXS` indices, ⌊`block_weight_max_bytes` ÷ `MIN_TX_WEIGHT`⌋ = 302 (`missing_tx_request_len`, `rust/shekyl-levin/src/payload/notifies.rs`); one cell | the cover lane |
+| Missing-transactions request | 2,536 B | derived: a request naming `MAX_BLOCK_TXS` indices, ⌊`block_weight_max_bytes` ÷ `MIN_TX_WEIGHT`⌋ = 303 (`missing_tx_request_len`, `rust/shekyl-levin/src/payload/notifies.rs`); one cell | the cover lane |
 | Pool refill request | 4 MiB | inherited envelope (`ingress.rs:154`) | the cover lane |
 | Block bodies reply | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`rust/shekyl-levin/src/payload/sync.rs:113`) | the cover lane |
 

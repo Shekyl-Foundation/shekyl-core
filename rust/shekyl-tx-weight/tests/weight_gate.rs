@@ -280,14 +280,16 @@ fn predict_weight_equals_built_weight_across_every_fee_varint_boundary() {
 }
 
 /// `MIN_TX_WEIGHT` against built bytes of each non-coinbase class. The lightest
-/// spend (one solo input, two outputs, a one-byte fee) is the floor itself, at
-/// its lightest depth. A bond post (a `Release` beside one funding spend) and an
-/// emission claim with no fee spend weigh more. The emission input is the
-/// shortest `shekyl-archival-retention`'s writer accepts: one epoch, empty
-/// holdings, a one-byte backing proof, and its two hybrid keys and two hybrid
-/// signatures at canonical length, so every legal claim weighs at least this.
-/// Bites if the floor drifts from the codec either way: above a shape that
-/// builds, or below the lightest one.
+/// spend the writer emits (one solo input, two outputs, a one-byte fee, and
+/// the `0x01` transaction pubkey) is the floor plus that pubkey, at its
+/// lightest depth. The floor omits the pubkey because a listed transaction
+/// does not have to carry it. A bond post (a `Release` beside one funding
+/// spend) and an emission claim with no fee spend weigh more. The emission
+/// input is the shortest `shekyl-archival-retention`'s writer accepts: one
+/// epoch, empty holdings, a one-byte backing proof, and its two hybrid keys
+/// and two hybrid signatures at canonical length, so every legal claim weighs
+/// at least this. Bites if the floor drifts from the codec either way: above
+/// a shape that builds, or away from the lightest spend the writer emits.
 #[test]
 fn every_class_weighs_at_least_the_floor_and_the_lightest_spend_is_it() {
     use shekyl_archival_retention::bond_wire::{HoldingsDescriptor, HoldingsKind, ShardSet};
@@ -295,7 +297,7 @@ fn every_class_weighs_at_least_the_floor_and_the_lightest_spend_is_it() {
         ArchivalRewardEmissionVin, MembershipOnlyBacking, WorkEpochClaim,
     };
     use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
-    use shekyl_wire::transaction::weight::MIN_TX_WEIGHT;
+    use shekyl_wire::transaction::weight::{EXTRA_PUBKEY_FIELD_WEIGHT, MIN_TX_WEIGHT};
     use shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS;
     use shekyl_wire::{BondPost, BondPostKind, Holdings, Input};
 
@@ -366,8 +368,9 @@ fn every_class_weighs_at_least_the_floor_and_the_lightest_spend_is_it() {
         checked += 2;
     }
     assert_eq!(
-        MIN_TX_WEIGHT, lightest_spend,
-        "the floor is the lightest spend"
+        lightest_spend,
+        MIN_TX_WEIGHT + EXTRA_PUBKEY_FIELD_WEIGHT,
+        "the writer emits the tx pubkey the floor omits"
     );
 
     let vin = ArchivalRewardEmissionVin {

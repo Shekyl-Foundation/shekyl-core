@@ -18,7 +18,7 @@ use shekyl_levin::{
 /// an arbitrary `u32` command is connection-fatal at ingress. Sample from
 /// defined commands whose table cap is above the generated payload sizes;
 /// the handshake's derived cap would fail 0..8192, and the missing-
-/// transactions request's (2009, 2,528 bytes) would fail 0..4096.
+/// transactions request's (2009, 2,536 bytes) would fail 0..4096.
 const WIDE_CAP_COMMANDS: &[u32] = &[2002, 2008, 2010, 2018];
 
 /// Feed a byte stream to a fresh reader on an established session in

@@ -293,8 +293,8 @@ impl PortableMap for NewTransactions {
 /// announced body that lists more is no valid block.
 pub const MAX_BLOCK_TXS: usize = cap_usize(BLOCK_WEIGHT_MAX_BYTES) / MIN_TX_WEIGHT;
 
-// The figure at the provisional maximum block weight: 4,000,000 / 13,231.
-const _: () = assert!(MAX_BLOCK_TXS == 302);
+// The figure at the provisional maximum block weight: 4,000,000 / 13,198.
+const _: () = assert!(MAX_BLOCK_TXS == 303);
 
 /// The key of [`RequestCompactMissingTx::block_hash`].
 const KEY_BLOCK_HASH: &str = "block_hash";
@@ -343,9 +343,9 @@ pub const fn missing_tx_request_len(indices: usize) -> u64 {
 /// lightest transaction, not chosen.
 pub const CAP_REQUEST_COMPACT_MISSING_TX: u64 = missing_tx_request_len(MAX_BLOCK_TXS);
 
-// 2,528 bytes: 9 storage header, 1 member count, 45 block hash, 35 height,
-// 20 index key and tag, 2 of blob length and 2,416 of indices. One cell.
-const _: () = assert!(CAP_REQUEST_COMPACT_MISSING_TX == 2_528);
+// 2,536 bytes: 9 storage header, 1 member count, 45 block hash, 35 height,
+// 20 index key and tag, 2 of blob length and 2,424 of indices. One cell.
+const _: () = assert!(CAP_REQUEST_COMPACT_MISSING_TX == 2_536);
 
 /// Refuse an index list past [`MAX_BLOCK_TXS`]: the codec checks it on both
 /// sides, not its callers.

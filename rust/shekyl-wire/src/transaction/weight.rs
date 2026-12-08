@@ -196,6 +196,7 @@ pub const fn spend_weight_beside(
             pseudo_outs: spends,
             fcmp: fcmp_proof_len(spends, layers),
             multisig_extra: 0,
+            tx_pubkey: true,
         },
         n_out,
         layers.get(),
@@ -215,6 +216,10 @@ struct FieldParts {
     pseudo_outs: usize,
     fcmp: usize,
     multisig_extra: usize,
+    /// The `0x01` transaction pubkey. A built spend carries one. A listed
+    /// transaction does not have to (CEN-I19): the coinbase grammar requires
+    /// it, and the general subject does not.
+    tx_pubkey: bool,
 }
 
 /// The field sum. Public callers go through [`spend_weight`] and
@@ -227,8 +232,14 @@ const fn field_weight(parts: &FieldParts, n_out: usize, depth_byte: u8, fee: u64
         pseudo_outs,
         fcmp,
         multisig_extra,
+        tx_pubkey,
     } = *parts;
-    let extra_len = EXTRA_PUBKEY_FIELD_WEIGHT
+    let pubkey = if tx_pubkey {
+        EXTRA_PUBKEY_FIELD_WEIGHT
+    } else {
+        0
+    };
+    let extra_len = pubkey
         + extra_kem_field_weight(n_out)
         + extra_leaf_hashes_field_weight(n_out)
         + multisig_extra;
@@ -286,6 +297,7 @@ const fn to_key_weight(
             pseudo_outs: n_in,
             fcmp,
             multisig_extra,
+            tx_pubkey: true,
         },
         n_out,
         depth_byte,
@@ -404,17 +416,25 @@ pub(super) const fn derive_input_cap() -> usize {
 }
 
 /// The lightest spend: one solo input, CEN-I1's two outputs and a one-byte
-/// fee, at the depth whose proof is shortest.
+/// fee, at the depth whose proof is shortest, without the `0x01` transaction
+/// pubkey. A listed transaction's extra does not require that field.
 const fn lightest_spend_weight() -> usize {
     let mut lightest = usize::MAX;
     let mut depth = MIN_SPEND_LAYERS;
     while depth <= MAX_TREE_DEPTH {
-        let weight = spend_weight(
-            1,
+        let layers = SpendLayers::known(depth).as_proof();
+        let weight = field_weight(
+            &FieldParts {
+                vin_count: 1,
+                vin_bytes: INPUT_TO_KEY_WEIGHT,
+                auth_bytes: pqc_auth_weight(),
+                pseudo_outs: 1,
+                fcmp: fcmp_proof_len(1, layers),
+                multisig_extra: 0,
+                tx_pubkey: false,
+            },
             MIN_NON_COINBASE_OUTPUTS,
-            SpendLayers::known(depth).as_proof(),
-            0,
-            pqc_auth_weight(),
+            layers.get(),
             0,
         );
         if weight < lightest {
@@ -427,7 +447,9 @@ const fn lightest_spend_weight() -> usize {
 
 /// The weight no non-coinbase transaction falls below: the lightest spend, a
 /// single solo input with CEN-I1's two outputs and a one-byte fee at its
-/// lightest depth.
+/// lightest depth, and no `0x01` transaction pubkey. A built spend carries
+/// that field and weighs [`EXTRA_PUBKEY_FIELD_WEIGHT`] more; consensus does
+/// not require it off the coinbase.
 ///
 /// The most non-coinbase transactions a block of weight `W` holds is
 /// `W / MIN_TX_WEIGHT`; the coinbase is apart from that count (CEN-F1: one per
