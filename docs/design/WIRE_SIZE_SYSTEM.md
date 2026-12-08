@@ -84,6 +84,8 @@ Rejected: a node-wide total divided by the connection count. A peer cannot know 
 
 K's value comes from the texture run. **Amended 2026-12-05 (`WSZ-8`):** K is derived from the protocol.
 
+**Amended 2026-12-07 (Rick, [`CAP_DERIVATION_BRIEF.md`](CAP_DERIVATION_BRIEF.md)):** K is one unfinished peer-started message per command, per session, per direction. A second message of a command whose last is still unfinished closes the session; a sender queues it until the first is done. K's value follows: the number of peer-started commands whose cap exceeds what one cell carries, computed at compile time from the command table. It is 6 today. A derivation that brings a cap within one cell drops that command out of K. The bullets above read with this amendment: "opening one more than K" is opening a second of one command.
+
 ### WSZ-7. The send-side schedule — RULED 2026-11-21 (Rick)
 One schedule that cannot see content.
 
@@ -124,7 +126,7 @@ The eight points [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6 left open, w
 
 ### Item 3. One-cell messages and a full share — RULED 2026-12-06 (Rick: "yes, the share becomes a protocol figure")
 - **The share is a protocol figure,** the same on every node, like K: the largest message a peer may start, plus room for its one-cell messages. The node-wide bound stays local: the share times this node's own session ceiling.
-- **A peer that exceeds its share is closed,** as K+1 closes it (the layout's transition 6). An honest peer never reaches it, so no honest request is left without an answer.
+- **A peer that exceeds its share is closed,** as a second unfinished message of one command closes it (the layout's transition 6). An honest peer never reaches it, so no honest request is left without an answer.
 - **Amends `WSZ-4`** ("refused" becomes "closed" for messages a peer starts). Item 1 (a refusal signal) falls away; item 5 reduces to replies, which K does not count.
 - Accepted: a node that is behind may hold a smaller chain-dependent cap than its peer and close an honest sender. The layout's transition 5 already has that exposure.
 - **Rick, with the ruling:** the caps were "inherited from Monero with no basis in Shekyl at all". The share cannot be set until every cap a peer may start under is derived from Shekyl's own figures (the census below).

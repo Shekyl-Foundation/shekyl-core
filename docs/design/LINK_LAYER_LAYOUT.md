@@ -65,7 +65,7 @@ Checks run in the order listed. "Close" means close the session and release ever
 3. The id is Open: close.
 4. The command is unknown, or is a reply command: close.
 5. `declared` exceeds the command's cap (chain-state caps supplied by the session layer): close.
-6. The cell lacks `LAST` and K entries are already Open: close.
+6. The cell lacks `LAST` and a message of the same command is already Open: close. K, the most entries one session holds at once, is the number of peer-started commands whose cap exceeds what one cell carries (`WSZ-6`, amended 2026-12-07).
 7. The session's share cannot cover `declared`: close.
 8. Otherwise charge `declared`, set the total deadline and the second-cell deadline, enter Open.
 
@@ -97,7 +97,7 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
 
 1. **Refusal signal (`WSZ-4`).** Fell away with item 3: nothing is refused any more, so nothing is signalled (2026-12-06).
 2. **Id width.** **RULED 2026-12-06:** 4 bytes. Ids never wrap in practice, so no rule has to tell an old id from a new one; 2 bytes would save under 1 % of a link's bytes and let a late reply aim at a newer request.
-3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, the same on every node: the largest message a peer may start, plus room for its one-cell messages. A peer past its share is closed (transition 7), as K+1 closes it (transition 6); an honest peer never reaches it. Amends `WSZ-4`.
+3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, the same on every node: the largest message a peer may start, plus room for its one-cell messages. A peer past its share is closed (transition 7), as a second unfinished message of one command closes it (transition 6); an honest peer never reaches it. Amends `WSZ-4`.
 4. **What the charge counts.** **RULED 2026-12-06:** wire bytes, the message's `declared` length. Decoding's extra memory is a derived upper-bound multiple per command, with a test that decodes each command's largest legal message; the multiple sets node-wide memory, never the share.
 5. **Discarding and K.** Closed by item 3 (2026-12-06); items 6 and 7 then deleted Discarding.
 6. **A reply whose deadline passes mid-flight.** **RULED 2026-12-06:** the session closes (transition 14), as a missed deadline on a message the peer started does (transition 13). Amends `WSZ-5`.
@@ -114,9 +114,8 @@ Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing
 
 ## 8. What the receive side waits on
 
-The receive side (slice 2: admission, the share, the deadlines) waits on two things:
+The receive side (slice 2: admission, the share, the deadlines) waits on the cap census. K is ruled (`WSZ-6`, amended 2026-12-07): one unfinished peer-started message per command, its value counted at compile time from the command table, so it moves with the census on its own.
 
-- **K's value,** derived from the protocol's own concurrency (`WSZ-8`, amended 2026-12-05): the most messages a peer legitimately starts on one session in one direction that run longer than one cell. It is a protocol constant, brought to Rick as a design item.
-- **The cap census** ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), 2026-12-06): every cap a message may be sent under derived from Shekyl's own figures, each with a const assertion tying it to its derivation. The share is the largest of them plus room for one-cell messages, so it cannot be set before them.
+- **The cap census** ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), 2026-12-06; [`CAP_DERIVATION_BRIEF.md`](CAP_DERIVATION_BRIEF.md)): every cap a message may be sent under derived from Shekyl's own figures, each with a const assertion tying it to its derivation. The share is the largest of them plus room for one-cell messages, so it cannot be set before them.
 
 Not in this draft: the send-side scheduler's speed-up curve, every measured figure (F, the share, deadlines, piece size), and the command table's request and reply pairing, which is mechanical.
