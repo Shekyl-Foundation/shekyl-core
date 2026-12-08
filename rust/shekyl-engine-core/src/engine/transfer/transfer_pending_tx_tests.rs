@@ -4770,16 +4770,28 @@ async fn a_submit_dropped_mid_round_trip_hands_the_send_to_the_watchdog() {
     assert!(WatchdogHost::dispatched_this_session(&pending, &txid));
 }
 
-/// A submitter that waits in the round trip until told, then loses the
-/// answer: the daemon was unreachable once the bytes were offered.
-struct LosesTheAnswerWhenTold(Arc<tokio::sync::Notify>);
+/// A submitter that waits in the round trip until told, then answers: an
+/// accept, or a lost answer (the daemon was unreachable once the bytes were
+/// offered).
+struct AnswersWhenTold {
+    gate: Arc<tokio::sync::Notify>,
+    accept: bool,
+}
 
-impl TransactionSubmitter for LosesTheAnswerWhenTold {
-    async fn submit(&self, _tx: DurableTxBytes) -> Result<SubmitSuccess, SubmitterError> {
-        self.0.notified().await;
-        Err(SubmitterError::Ambiguous {
-            kind: AmbiguousErrorKind::DaemonUnavailable,
-        })
+impl TransactionSubmitter for AnswersWhenTold {
+    async fn submit(&self, tx: DurableTxBytes) -> Result<SubmitSuccess, SubmitterError> {
+        let hash = canonical_tx_id(&tx.into_bytes());
+        self.gate.notified().await;
+        if self.accept {
+            Ok(SubmitSuccess::Broadcast {
+                hash,
+                kind: BroadcastKind::Accepted,
+            })
+        } else {
+            Err(SubmitterError::Ambiguous {
+                kind: AmbiguousErrorKind::DaemonUnavailable,
+            })
+        }
     }
 }
 
@@ -4801,7 +4813,10 @@ async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
             WalletGreedyOutputSelector,
             DaemonFeeEstimator,
             test_fee_snapshot_source(),
-            Arc::new(LosesTheAnswerWhenTold(Arc::clone(&gate))),
+            Arc::new(AnswersWhenTold {
+                gate: Arc::clone(&gate),
+                accept: false,
+            }),
             Arc::clone(&ledger),
             Some(tree),
             Arc::new(TracingDiagnosticSink),
@@ -4862,15 +4877,29 @@ async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
     }
 }
 
+/// How a submit's round trip ends.
+#[derive(Clone, Copy, Debug)]
+enum RoundTripEnd {
+    Accepted,
+    LostAnswer,
+    Dropped,
+}
+
 /// A submit whose round trip outlasts its send's end date: the merges in it
-/// pass over the row, which has no lock yet, and when the answer is lost (or
-/// the submit is dropped) the lock it places is read by the end step in the
-/// same write, as at every merge. The send ends there, its inputs free.
-/// Red edit: drop the end step from the lost-answer stamp, and the send is
-/// held past its end until a later merge or the next open.
+/// pass over the row, which has no lock yet, and whatever ends the round
+/// trip (an accept, a lost answer, a dropped submit) places a lock that the
+/// end step reads in the same write, as at every merge. The send ends there,
+/// its inputs free. Red edits: drop the end step from the lost-answer stamp
+/// (the lost answer and the drop stay held), or from the accept's stamp (the
+/// accept stays held), and the send is held past its end until a later
+/// merge or the next open.
 #[tokio::test]
 async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
-    for lost_answer in [false, true] {
+    for ending in [
+        RoundTripEnd::Accepted,
+        RoundTripEnd::LostAnswer,
+        RoundTripEnd::Dropped,
+    ] {
         let gate = Arc::new(tokio::sync::Notify::new());
         let (ledger, _tree_dir, tree) =
             funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
@@ -4879,7 +4908,10 @@ async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
             WalletGreedyOutputSelector,
             DaemonFeeEstimator,
             test_fee_snapshot_source(),
-            Arc::new(LosesTheAnswerWhenTold(Arc::clone(&gate))),
+            Arc::new(AnswersWhenTold {
+                gate: Arc::clone(&gate),
+                accept: matches!(ending, RoundTripEnd::Accepted),
+            }),
             Arc::clone(&ledger),
             Some(tree),
             Arc::new(TracingDiagnosticSink),
@@ -4900,33 +4932,42 @@ async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
             "the submit waits in the round trip"
         );
         let row = ledger.read().ledger.send_journal.rows[&txid.to_bytes()].clone();
-        merge_blocks_to(&ledger, ends_at(&ledger, &row), Vec::new());
+        merge_blocks_to(&ledger, the_ruled_end(&row), Vec::new());
         assert_eq!(
             ledger.read().ledger.send_journal.rows[&txid.to_bytes()].lock_baseline,
             None,
             "the merges passed over a row with no lock"
         );
 
-        if lost_answer {
-            gate.notify_one();
-            assert!(
-                matches!(submit.await, Err(SubmitError::DaemonAmbiguous { .. })),
-                "the answer was lost"
-            );
-        } else {
-            drop(submit);
+        match ending {
+            RoundTripEnd::Accepted => {
+                gate.notify_one();
+                assert!(submit.await.is_ok(), "the daemon accepted");
+            }
+            RoundTripEnd::LostAnswer => {
+                gate.notify_one();
+                assert!(
+                    matches!(submit.await, Err(SubmitError::DaemonAmbiguous { .. })),
+                    "the answer was lost"
+                );
+            }
+            RoundTripEnd::Dropped => drop(submit),
         }
 
-        assert_eq!(pending.outstanding(), 0, "the reservation let go");
+        assert_eq!(
+            pending.outstanding(),
+            0,
+            "{ending:?}: the reservation let go"
+        );
         assert_eq!(
             held_and_locked(&ledger, &txid),
             (false, false),
-            "lost answer {lost_answer}: the send ended and its inputs are free"
+            "{ending:?}: the send ended and its inputs are free"
         );
         assert_eq!(
             ledger.read().ledger.send_journal.rows[&txid.to_bytes()].state,
             shekyl_engine_state::SendState::PresumedDead,
-            "lost answer {lost_answer}"
+            "{ending:?}"
         );
     }
 }

@@ -4395,9 +4395,14 @@ run is ≈ `m · K · T` ≈ 8 min plus setup; `R = 24` graded runs plus
 controls ≈ 4–5 h, sequential (runs are not parallelized — scheduler
 contention across concurrent runs would be an unmodeled timing input).
 That figure predates BD-Q3 Rule 2: a persona's next round now waits for
-its previous record's end date, `FCMP_REFERENCE_BLOCK_MAX_AGE` blocks
-past its reference (≈ 50 min at the chain row's rate), so each round
-after the first costs at least that.
+its previous record's release, which comes when the scan's frontier
+covers the record's end date, `FCMP_REFERENCE_BLOCK_MAX_AGE` blocks past
+its reference. The reference sits `REF_ANCHOR_AGE` (6) below the sealing
+tip and the frontier `ARCHIVAL_REORG_DEPTH_BLOCKS` (720) below the tip, so
+each round after the first waits 814 blocks, ≈ 6.8 h at the chain row's
+rate: ≈ 20 h a run at `m = 4`, and weeks for the 24 graded runs and 8
+controls. The harness bounds the gap between receipts by that hold, not
+the run by a fixed figure (`gf7_sealing_run.rs`, `receipt_gap_bound`).
 
 #### 19.8.3 Controls (adapted to the live form; a failed control grades the run INVALID)
 

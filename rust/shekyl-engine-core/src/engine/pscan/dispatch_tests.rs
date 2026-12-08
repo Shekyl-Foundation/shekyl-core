@@ -1546,7 +1546,12 @@ async fn gf7_emits_bond_post_dispatched_per_submit() {
 /// tick's tip (a block between the seed and the tick, the loop before), and
 /// the first tick sends nothing; seal beside a post still selectable, and
 /// the second slot's post loses the second tick to the resend and is never
-/// sent.
+/// sent. Then the persona's next round: its terminal record holds the slot
+/// to its end date (BD-Q3 Rule 2), so nothing is sealed while the scan is one
+/// block short of it, and the tick whose scan covers it releases the record
+/// and seals and sends round 1. Red edits: release a terminal record before
+/// its end date (round 1 goes out a tick early), or only past it (round 1
+/// never goes out at the end).
 #[cfg(feature = "gf7-hooks")]
 #[tokio::test]
 async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
@@ -1557,8 +1562,10 @@ async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
             },
         ))
     };
-    let (mut driver, _store, broadcast) =
-        driver_with_posts(Vec::new(), vec![ambiguous(), terminal(), terminal()]);
+    let (mut driver, _store, broadcast) = driver_with_posts(
+        Vec::new(),
+        vec![ambiguous(), terminal(), terminal(), terminal()],
+    );
     let (observer, seeder) = crate::engine::gf7_sealing_run::one_wallet_seams();
     driver.set_observer(observer);
     driver.set_seeder(seeder);
@@ -1591,6 +1598,40 @@ async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
         sent(&broadcast),
         vec![first, first, second],
         "with every live post terminal, the next slot is sealed and sent at this tip"
+    );
+
+    // Slot 0's end date, from its sealed reference and the consensus limit.
+    let reference = driver
+        .store()
+        .read(|block| {
+            block
+                .posts()
+                .iter()
+                .find(|post| post.tx_bytes == first.as_bytes())
+                .map(|post| post.reference_height)
+        })
+        .await
+        .expect("read the seal")
+        .expect("slot 0's round-0 record is held");
+    let end = reference.to_raw() + crate::consensus_constants::FCMP_REFERENCE_BLOCK_MAX_AGE;
+
+    tick_with(&mut driver, end, &[], &[], end - 1).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first, second],
+        "one block short of its end date, the terminal record still holds the slot"
+    );
+
+    tick_with(&mut driver, end + 2, &[], &[], end).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![
+            first,
+            first,
+            second,
+            "gf7-sealing-run synthetic post slot=0 round=1"
+        ],
+        "the scan covers the end date: the record is released and round 1 goes out"
     );
 }
 

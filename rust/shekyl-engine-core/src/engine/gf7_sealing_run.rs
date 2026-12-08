@@ -36,8 +36,10 @@
 //!   to its end date (BD-Q3 Rule 2) before the persona's next round can be
 //!   sealed under the one-live-post-per-persona rule.
 //! - Runs are sequential (scheduler contention across concurrent runs would
-//!   be an unmodeled timing input) and multi-hour by design (§19.8.2
-//!   wall-clock budget names ≈ 4–5 h).
+//!   be an unmodeled timing input). Each round after the first waits out the
+//!   previous record's hold ([`round_hold_blocks`], 814 blocks, ≈ 6.8 h at the
+//!   background miner's rate), so a run takes ≈ 20 h and the session's 32
+//!   runs weeks (§19.8.2 wall-clock budget).
 //!
 //! Run with (from `rust/`):
 //!
@@ -67,12 +69,14 @@ use std::time::{Duration, Instant};
 
 use shekyl_engine_state::pending_post_block::{PendingBondPost, PendingPostState, SealAdmission};
 use shekyl_standoff::gf7::{BroadcastTimelineObserver, TimelineEvent};
-use shekyl_types::{ChainCount, PCanonicalId, PSlot};
+use shekyl_types::{BlockCount, ChainCount, PCanonicalId, PSlot};
 use tokio::sync::RwLock;
 
 use super::bond_plan::canonical_reference;
 use super::pscan::dispatch::{DispatchConfig, SealingSeeder};
+use super::pscan::end_date::REFERENCE_MAX_AGE;
 use super::pscan::start::{PScanHandle, SealingRunOverrides, DEFAULT_PSCAN_CADENCE};
+use super::pscan::task::PScanConfig;
 use super::regtest_e2e::{staker_wallet, try_generate_blocks, RegtestDaemon};
 use super::{Engine, SoloSigner};
 
@@ -116,15 +120,38 @@ const MINER_MAX_CONSECUTIVE_FAILURES: u32 = 3;
 // would need a truncating cast; whole-second + subsec terms stay in u64.)
 const CADENCE_MS: u64 =
     DEFAULT_PSCAN_CADENCE.as_secs() * 1000 + DEFAULT_PSCAN_CADENCE.subsec_millis() as u64;
-/// Per-run receipt deadline. A round costs `K` ticks (60 s each) plus a
-/// dispersal draw; `m = 4` rounds ≈ 8–12 min. Past 30 min something is wedged
-/// and the run must fail loudly (an incomplete run is ungradeable, and a
-/// silent partial artifact would corrupt the pooled statistic). The figure
-/// predates BD-Q3 Rule 2, which holds each round's terminally refused record
-/// to its end date (`REFERENCE_MAX_AGE` blocks, ≈ 50 min at
-/// [`BACKGROUND_MINE_INTERVAL`]) before the persona's next round can be
-/// sealed (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8.2, wall-clock budget).
-const RUN_DEADLINE: Duration = Duration::from_secs(30 * 60);
+/// Blocks a round's record holds its persona past the tip it was sealed at.
+/// The daemon refuses the synthetic bytes terminally, and BD-Q3 Rule 2 holds
+/// a terminally refused record to its end date, `REFERENCE_MAX_AGE` blocks
+/// past its reference, which sits `REF_ANCHOR_AGE` below the sealing tip.
+/// The release reads the scan's frontier, which trails the tip by the scan's
+/// reorg depth (`reorg_depth`), so the persona's next round waits until the
+/// tip is this far past the seal: 814 blocks at the production depth of 720.
+fn round_hold_blocks(reorg_depth: BlockCount) -> u64 {
+    REFERENCE_MAX_AGE.to_raw() - shekyl_curve_tree::REF_ANCHOR_AGE.to_raw() + reorg_depth.to_raw()
+}
+/// The margin over the derived gap between receipts, as a percentage: the
+/// same 25 % [`DISPATCH_ALARM_HORIZON_BLOCKS`](super::pscan::dispatch::DISPATCH_ALARM_HORIZON_BLOCKS)
+/// takes over its floor. It absorbs the background miner's RPC time on top of
+/// its sleep and up to [`MINER_MAX_CONSECUTIVE_FAILURES`] missed blocks.
+const RECEIPT_GAP_MARGIN_PERCENT: u32 = 25;
+/// The longest a healthy run goes without a new receipt: one round's hold at
+/// the background miner's rate, plus the `K` ticks that send a wallet's posts
+/// one per tick, one more for the tick that reads the release, and the
+/// dispersal draw (at most `T`), with [`RECEIPT_GAP_MARGIN_PERCENT`] on top.
+/// The first receipts come sooner (the stagger and `K` ticks), so the same
+/// bound covers the wait for them. A run that goes this long without one is
+/// wedged and fails loudly: an incomplete run is ungradeable, and a silent
+/// partial artifact would corrupt the pooled statistic. A bound per receipt
+/// rather than per run catches a wedge within one round's hold; a healthy run
+/// takes `m − 1` holds, ≈ 20 h at the production depth
+/// (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8.2, wall-clock budget).
+fn receipt_gap_bound(reorg_depth: BlockCount) -> Duration {
+    let hold_blocks = u32::try_from(round_hold_blocks(reorg_depth)).expect("hold fits u32");
+    let ticks = u32::try_from(PERSONAS_PER_WALLET + 2).expect("tick count fits u32");
+    let derived = BACKGROUND_MINE_INTERVAL * hold_blocks + DEFAULT_PSCAN_CADENCE * ticks;
+    derived + derived * RECEIPT_GAP_MARGIN_PERCENT / 100
+}
 /// Poll interval for the receipt-driven re-seeding loop.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -511,7 +538,8 @@ async fn one_run(
     // Receipt-driven rounds (§19.8.2 posts row): each wallet's seeder seals
     // round `j+1` in a dispatch tick once round `j`'s receipt has arrived
     // and its record has left the block. The loop only watches.
-    let deadline = Instant::now() + RUN_DEADLINE;
+    let gap_bound = receipt_gap_bound(PScanConfig::production().reorg_depth);
+    let mut last_receipt = (0usize, Instant::now());
     loop {
         // Miner health first: a dead generator freezes the chain, and every
         // receipt recorded after that violates the §19.8.2 chain row. The
@@ -542,11 +570,15 @@ async fn one_run(
         if all_done {
             break;
         }
+        let total = sink.lock().expect("receipt sink poisoned").len();
+        if total > last_receipt.0 {
+            last_receipt = (total, Instant::now());
+        }
         assert!(
-            Instant::now() < deadline,
-            "{} run {run}: receipts incomplete after {}s — wedged run fails loudly",
+            last_receipt.1.elapsed() < gap_bound,
+            "{} run {run}: no new receipt in {}s ({total} so far) — wedged run fails loudly",
             arm.label(),
-            RUN_DEADLINE.as_secs()
+            gap_bound.as_secs()
         );
         tokio::time::sleep(POLL_INTERVAL).await;
     }
@@ -572,7 +604,7 @@ async fn one_run(
 /// runs and the `R = 8` positive-control runs, sequentially, appending each
 /// run's receipts to the artifact.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "WI-4 §19.8 sealing re-run; needs SHEKYLD_BIN + gf7-hooks; multi-hour by design"]
+#[ignore = "WI-4 §19.8 sealing re-run; needs SHEKYLD_BIN + gf7-hooks; ≈ 20 h a run by design"]
 async fn gf7_sealing_run_writes_receipts_artifact() {
     let artifact = artifact_path();
     assert!(
