@@ -46,13 +46,44 @@ pub const BLOCK_WEIGHT_LONG_TERM_WINDOW: u64 = GENERATED_BLOCK_WEIGHT_LONG_TERM_
 /// The short-term median's window in blocks (CEN-G6b): the median of
 /// `weight` over the last `min(window, height)` blocks, clamped to
 /// `[LTEM, S · LTEM]` by [`effective_median`](crate::effective_median);
-/// the block-weight limit is twice the result.
+/// the block-weight limit is twice the result, up to
+/// [`BLOCK_WEIGHT_MAX_BYTES`].
 ///
 /// Generated from `config/consensus_constants.json`
 /// `block_weight_short_term_window_blocks`. One reader, one key: the
 /// median. The C++ `CRYPTONOTE_REWARD_BLOCKS_WINDOW` is defined from the
 /// same key.
 pub const BLOCK_WEIGHT_SHORT_TERM_WINDOW: u64 = GENERATED_BLOCK_WEIGHT_SHORT_TERM_WINDOW;
+
+/// The consensus maximum block weight in bytes at the shipped parameters —
+/// the default of [`EconomicParams::block_weight_max_bytes`].
+///
+/// Generated from `config/consensus_constants.json` `block_weight_max_bytes`
+/// (4 000 000, provisional, ruled 2026-12-07). The block-weight limit is the
+/// smaller of the limit multiple times the effective median and this
+/// ([`block_weight_limit`](crate::block_weight_limit)), so the long-term
+/// median's growth no longer moves the largest block without bound. It is
+/// the bytes bound only; a block also passes the verification-cost bound.
+/// Production reads the field.
+pub const BLOCK_WEIGHT_MAX_BYTES: u64 = GENERATED_BLOCK_WEIGHT_MAX_BYTES;
+
+// The shipped governor passes the door `validate` runs: the surge factor,
+// the limit multiple and the clamp in their ranges, and the zone's limit
+// within the maximum. Const-evaluated, so a JSON edit that breaks it fails
+// the build rather than the first `EconomicParams::default()`.
+const _: () = assert!(
+    crate::block_weight::BlockWeightGovernor::try_new(
+        GENERATED_BLOCK_WEIGHT_SURGE_FACTOR,
+        GENERATED_BLOCK_WEIGHT_LIMIT_MULTIPLE,
+        GENERATED_BLOCK_WEIGHT_LONG_TERM_CLAMP,
+        GENERATED_BLOCK_WEIGHT_FULL_REWARD_ZONE,
+        GENERATED_BLOCK_WEIGHT_MAX_BYTES,
+    )
+    .is_ok(),
+    "config/consensus_constants.json: the block-weight governor is malformed, or \
+     block_weight_full_reward_zone_bytes × block_weight_limit_multiple_scaled exceeds \
+     block_weight_max_bytes"
+);
 
 /// The emission curve's asymptote in atomic units
 /// (`emission_curve_asymptote` from `config/economics_params.json`) — the
@@ -205,6 +236,7 @@ struct EconomicParamsWire {
     block_weight_surge_factor: u64,
     block_weight_limit_multiple: u64,
     long_term_weight_clamp: u64,
+    block_weight_max_bytes: u64,
 }
 
 impl TryFrom<EconomicParamsWire> for EconomicParams {
@@ -230,6 +262,7 @@ impl TryFrom<EconomicParamsWire> for EconomicParams {
             block_weight_surge_factor: w.block_weight_surge_factor,
             block_weight_limit_multiple: w.block_weight_limit_multiple,
             long_term_weight_clamp: w.long_term_weight_clamp,
+            block_weight_max_bytes: w.block_weight_max_bytes,
         };
         p.validate()?;
         Ok(p)
@@ -300,6 +333,15 @@ pub struct EconomicParams {
     /// [`long_term_weight`](crate::long_term_weight)). Authority:
     /// `block_weight_long_term_clamp_scaled`.
     pub long_term_weight_clamp: u64,
+    /// The consensus maximum block weight, in bytes: the limit is the smaller
+    /// of [`Self::block_weight_limit_multiple`] times the effective median and
+    /// this ([`block_weight_limit`](crate::block_weight_limit)). It ends the
+    /// limit's growth with the long-term median. [`Self::validate`] refuses a
+    /// set whose `full_reward_zone × block_weight_limit_multiple` exceeds it.
+    /// Authority: `block_weight_max_bytes` (4 000 000, provisional, ruled
+    /// 2026-12-07; the measurement ledger's `block-weight-max-bytes` row names
+    /// the derivation that replaces it).
+    pub block_weight_max_bytes: u64,
 }
 
 impl Default for EconomicParams {
@@ -323,6 +365,7 @@ impl Default for EconomicParams {
             block_weight_surge_factor: GENERATED_BLOCK_WEIGHT_SURGE_FACTOR,
             block_weight_limit_multiple: GENERATED_BLOCK_WEIGHT_LIMIT_MULTIPLE,
             long_term_weight_clamp: GENERATED_BLOCK_WEIGHT_LONG_TERM_CLAMP,
+            block_weight_max_bytes: BLOCK_WEIGHT_MAX_BYTES,
         };
         // Build-generated constants must satisfy the frozen shape; the unit test
         // `shipped_defaults_are_well_formed` is the loud gate, this is the
@@ -396,6 +439,8 @@ impl EconomicParams {
             self.block_weight_surge_factor,
             self.block_weight_limit_multiple,
             self.long_term_weight_clamp,
+            self.full_reward_zone,
+            self.block_weight_max_bytes,
         )?)
     }
 
@@ -557,7 +602,7 @@ mod escalation_param_tests {
                 "escalation_knee_n":100000,"escalation_asymptote_share":{asymptote},
                 "staker_emission_share":{share},"staker_emission_decay":{decay},
                 "block_weight_surge_factor":4,"block_weight_limit_multiple":2000000,
-                "long_term_weight_clamp":1700000}}"#
+                "long_term_weight_clamp":1700000,"block_weight_max_bytes":4000000}}"#
         )
     }
 

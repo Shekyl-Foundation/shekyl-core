@@ -120,16 +120,16 @@ pub struct EffectiveMedian {
     /// store records beside it.
     pub long_term_effective_median: LongTermWeight,
     /// The short-term median clamped to `[LTEM, S · LTEM]` (CEN-G6b). The
-    /// block-weight limit is twice this; the penalty (F14b) prices against
-    /// it.
+    /// block-weight limit is twice this, up to the maximum block weight; the
+    /// penalty (F14b) prices against it.
     pub effective_median: BlockWeight,
 }
 
 impl EffectiveMedian {
     /// The block-weight limit: the set's limit multiple of the effective
-    /// median ([`shekyl_economics::block_weight_limit`], twice it at the
-    /// shipped parameters). Saturating — a limit that wrapped would refuse
-    /// every block.
+    /// median, up to its maximum block weight
+    /// ([`shekyl_economics::block_weight_limit`]; `min(2 · M, 4 000 000)` at
+    /// the shipped parameters). Exact: the limit is at most the maximum.
     #[must_use]
     pub fn limit(&self, params: &EconomicParams) -> BlockWeight {
         BlockWeight::from_raw(shekyl_economics::block_weight_limit(

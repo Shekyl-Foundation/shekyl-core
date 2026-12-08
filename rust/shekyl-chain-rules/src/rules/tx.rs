@@ -208,6 +208,19 @@ pub(crate) const fn max_tx_weight() -> usize {
     shekyl_wire::transaction::TX_WEIGHT_LIMIT
 }
 
+// The largest legal transaction and the largest coinbase fit in a block at
+// the maximum block weight (ruled 2026-12-07): a transaction CEN-H3 admits
+// is never one no block can carry. Within one parameter set the wire's
+// derivation makes the two `zone / 2`, which `EconomicParams::validate`'s
+// `zone × multiple ≤ max` covers; this holds the wire's actual constants
+// against the shipped maximum, where both crates are visible, so a change
+// to the wire's derivation that outgrows the maximum fails the build.
+const _: () = assert!(
+    (max_tx_weight() + shekyl_wire::transaction::COINBASE_RESERVE) as u128
+        <= shekyl_economics::BLOCK_WEIGHT_MAX_BYTES as u128,
+    "the largest transaction plus the largest coinbase exceeds block_weight_max_bytes"
+);
+
 // SHT-Q2's static relation (RULED, Rick 2026-09-29): no transaction's
 // archival length reaches a shard's `W`. The chain is `archival_len ≤
 // serialized_len ≤ weight ≤ max_tx_weight()` for every non-coinbase class —

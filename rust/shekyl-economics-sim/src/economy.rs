@@ -303,7 +303,8 @@ mod tests {
     /// The miner's-net rule as the sim runs it, production's fill offered
     /// each body at [`TemplateRule::offered_fee`], lists exactly what a walk
     /// of the rule lists: one body at a time, each while the block stays
-    /// under twice the median and `(S − σ)·δ ≤ (S − b)·fee`, `δ` the reward
+    /// under twice the median, up to the maximum block weight (the 10 000 000
+    /// median is past it), and `(S − σ)·δ ≤ (S − b)·fee`, `δ` the reward
     /// the body costs. Drawn over medians, body weights, fees, shares, burns,
     /// emission states and counts.
     #[test]
@@ -353,7 +354,7 @@ mod tests {
             let mut walked = 0u64;
             while walked < count {
                 let next = bodies + weight;
-                if next + coinbase > median * 2 {
+                if next + coinbase > (median * 2).min(economic.block_weight_max_bytes) {
                     break;
                 }
                 let (Ok(now), Ok(then)) = (walk_from.reward_at(bodies), walk_from.reward_at(next))

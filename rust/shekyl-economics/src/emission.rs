@@ -108,12 +108,15 @@ pub fn penalty_free_weight(median_weight: u64, params: &EconomicParams) -> u64 {
 /// is no post-tail era in which it would recover — which is why the
 /// penalty is the LAST operator, not an emission stage.
 ///
-/// Shape: the effective median `M` is [`penalty_free_weight`]; at or below
-/// it no penalty; above the limit `k·M` ([`block_weight_limit`], `k` the
-/// set's [`EconomicParams::block_weight_limit_multiple`]) the block is
-/// rejected ([`EmissionError::BlockTooBig`]); otherwise the reward is
-/// `amount · (1 − ((w − M)/((k − 1)·M))²)`, zero at the limit. With
-/// `k − 1 = e / s` in lowest terms and `x = w − M`:
+/// Shape: the effective median `M` is [`penalty_free_weight`]; above the
+/// limit `min(k·M, max)` ([`block_weight_limit`], `k` the set's
+/// [`EconomicParams::block_weight_limit_multiple`], `max` its
+/// [`EconomicParams::block_weight_max_bytes`]) the block is rejected
+/// ([`EmissionError::BlockTooBig`]); at or below `M` no penalty; otherwise
+/// the reward is `amount · (1 − ((w − M)/((k − 1)·M))²)`, zero at `k·M`.
+/// The maximum moves where blocks stop, never the curve: where it binds, a
+/// block at the maximum is paid the curve's value there, which is above
+/// zero. With `k − 1 = e / s` in lowest terms and `x = w − M`:
 ///
 /// ```text
 /// reward = ⌊⌊amount · (e·M − s·x) · (e·M + s·x) / (e·M)⌋ / (e·M)⌋
@@ -142,25 +145,24 @@ pub(crate) fn apply_weight_penalty(
     current_block_weight: u64,
     params: &EconomicParams,
 ) -> Result<u64, EmissionError> {
+    // The refusal first: a median above the maximum (an input the chain's
+    // clamps do not produce, but a caller may pass) must not let a block
+    // under the median but over the maximum through the penalty-free arm.
+    if current_block_weight > block_weight_limit(median_weight, params) {
+        return Err(EmissionError::BlockTooBig);
+    }
     let median = penalty_free_weight(median_weight, params);
-
     if current_block_weight <= median {
         return Ok(amount);
     }
-    // The limit in u128: the comparison must not wrap for medians near
-    // u64::MAX, which consensus never produces but the FFI edge cannot
-    // assume away.
     let median = u128::from(median);
     let current = u128::from(current_block_weight);
-    if current > median * u128::from(params.block_weight_limit_multiple) / u128::from(SCALE) {
-        return Err(EmissionError::BlockTooBig);
-    }
 
     let (e, s) = limit_excess_in_lowest_terms(params);
     let em = e * median;
     let sx = s * (current - median);
-    // `sx ≤ em` because `current` is at most the limit, so this does not
-    // underflow; at `e = s = 1` it is `2M − w`.
+    // `sx ≤ em` because `current` is at most the limit, which is at most
+    // `k·M`, so this does not underflow; at `e = s = 1` it is `2M − w`.
     let multiplicand = (em - sx)
         .checked_mul(em + sx)
         .ok_or(EmissionError::Overflow)?;
@@ -246,7 +248,8 @@ impl PrePenaltyEmission {
     ///
     /// # Errors
     ///
-    /// [`EmissionError::BlockTooBig`] above twice the median;
+    /// [`EmissionError::BlockTooBig`] above the limit
+    /// ([`block_weight_limit`]);
     /// [`EmissionError::Overflow`] where the penalty's product leaves `u128`.
     pub fn penalised(
         self,
@@ -451,7 +454,7 @@ pub fn base_emission_at(height: u64, params: &EconomicParams) -> Result<u64, Emi
 /// M_r-neutral paid reward: [`paid_block_reward`] at baseline volume
 /// (`M_r = 1`).
 ///
-/// Kept as the 81-vector KAT's call shape so those pins stay on one
+/// Kept as the 87-vector KAT's call shape so those pins stay on one
 /// function. C++ marshals [`paid_block_reward`] through `shekyl_block_reward`,
 /// not this alias. Domain and overflow behaviour are those of
 /// `apply_weight_penalty` (crate-private).
@@ -470,19 +473,24 @@ pub fn block_reward_with_penalty(
     )
 }
 
-/// The block weight limit implied by an effective median: `k · max(median,
-/// zone)`, `k` the set's [`EconomicParams::block_weight_limit_multiple`] in
-/// [`SCALE`] units (`2 · max(median, zone)` at the shipped `k`).
+/// The block weight limit implied by an effective median:
+/// `min(k · max(median, zone), max_bytes)`, `k` the set's
+/// [`EconomicParams::block_weight_limit_multiple`] in [`SCALE`] units and
+/// `max_bytes` its [`EconomicParams::block_weight_max_bytes`]
+/// (`min(2 · max(median, zone), 4 000 000)` at the shipped set).
 ///
-/// Exposed so a caller that must REPORT the limit it rejected against reads it
-/// from the same place the rejection came from, instead of recomputing the
-/// clamp and risking a message that disagrees with the decision.
-/// Saturating: the true limit above `u64::MAX / 2` is unrepresentable, and a
-/// saturated value is only ever used for diagnostics.
+/// The one reader of the maximum: the penalty's refusal
+/// ([`apply_weight_penalty`]), the validator's limit, the pool's capacity
+/// and the template's fill all take the limit from here, so a caller that
+/// must REPORT the limit it rejected against reads it from the same place
+/// the rejection came from. The multiple is taken in `u128` and the minimum
+/// before narrowing, so the result is exact: it is at most `max_bytes`.
 pub fn block_weight_limit(median_weight: u64, params: &EconomicParams) -> u64 {
-    let median = u128::from(median_weight.max(params.full_reward_zone));
-    let limit = median * u128::from(params.block_weight_limit_multiple) / u128::from(SCALE);
-    u64::try_from(limit).unwrap_or(u64::MAX)
+    let median = u128::from(penalty_free_weight(median_weight, params));
+    let by_median = median * u128::from(params.block_weight_limit_multiple) / u128::from(SCALE);
+    let max = params.block_weight_max_bytes;
+    // The minimum is at most `max`, a u64, so it narrows without loss.
+    u64::try_from(by_median).map_or(max, |by_median| by_median.min(max))
 }
 
 /// Advance `already_generated_coins` by a block reward.
@@ -1191,12 +1199,21 @@ mod tests {
             (2100000, 3937500, 0, true, 240000000000),
             (2100000, 3937500, 2048000000000, true, 239999885558),
             (2100000, 3937500, 2756434948434199641, true, 85972194423),
-            (2100000, 4199999, 0, true, 975237),
-            (2100000, 4199999, 2048000000000, true, 975237),
-            (2100000, 4199999, 2756434948434199641, true, 349347),
-            (2100000, 4200000, 0, true, 0),
-            (2100000, 4200000, 2048000000000, true, 0),
-            (2100000, 4200000, 2756434948434199641, true, 0),
+            // The maximum block weight (4 000 000) binds below twice this
+            // median: a block at it is paid the curve's value there, and a
+            // block past it is refused before the curve reaches zero.
+            (2100000, 4000000, 0, true, 185759637188),
+            (2100000, 4000000, 2048000000000, true, 185759548610),
+            (2100000, 4000000, 2756434948434199641, true, 66542348518),
+            (2100000, 4000001, 0, false, 0),
+            (2100000, 4000001, 2048000000000, false, 0),
+            (2100000, 4000001, 2756434948434199641, false, 0),
+            (2100000, 4199999, 0, false, 0),
+            (2100000, 4199999, 2048000000000, false, 0),
+            (2100000, 4199999, 2756434948434199641, false, 0),
+            (2100000, 4200000, 0, false, 0),
+            (2100000, 4200000, 2048000000000, false, 0),
+            (2100000, 4200000, 2756434948434199641, false, 0),
             (2100000, 4200001, 0, false, 0),
             (2100000, 4200001, 2048000000000, false, 0),
             (2100000, 4200001, 2756434948434199641, false, 0),
@@ -1275,8 +1292,14 @@ mod tests {
 
     #[test]
     fn block_reward_with_penalty_never_panics_at_u64_extremes() {
-        let p = EconomicParams::default();
+        let p = uncapped();
         const ZONE: u64 = 300_000;
+        // At the shipped maximum every weight here is refused before the
+        // curve: the arithmetic below is reachable only by a set that lifts it.
+        assert_eq!(
+            block_reward_with_penalty(u64::MAX / 2 + 1, u64::MAX, 0, &EconomicParams::default()),
+            Err(EmissionError::BlockTooBig)
+        );
 
         // A median above u64::MAX/2: `2 * median` is not representable in u64.
         // current = u64::MAX then sits JUST BELOW the doubled median, i.e. deep
@@ -1329,11 +1352,11 @@ mod tests {
     ///
     /// The wrapped value is recomputed here with `wrapping_mul` rather than
     /// asserted from memory, so the test shows the divergence instead of
-    /// claiming it. This is Rust-only: the shared 81-vector table pins the
+    /// claiming it. This is Rust-only: the shared 87-vector table pins the
     /// TRANSITION and every one of its rows sits where the two agree.
     #[test]
     fn c2a_prime_layer1_penalty_diverges_from_the_legacy_u64_wrap() {
-        let p = EconomicParams::default();
+        let p = uncapped();
 
         // 2^33 median, block at 1.5x: the legacy multiplicand is
         // 0.75 * 2^66, which is exactly 0 modulo 2^64 — the most legible
@@ -1365,7 +1388,7 @@ mod tests {
     /// `base * multiplicand` leaves `u128`.
     #[test]
     fn block_reward_with_penalty_exact_domain_boundary() {
-        let p = EconomicParams::default();
+        let p = uncapped();
         let base_u64 = base_block_reward(0, &p).unwrap();
         let base = u128::from(base_u64);
 
@@ -1392,13 +1415,78 @@ mod tests {
         );
     }
 
+    /// The shipped set with its maximum block weight lifted to `u64::MAX`,
+    /// for tests whose subject is the curve's arithmetic at medians the
+    /// maximum now refuses. A sweep may carry such a set; the shipped one
+    /// cannot, and each test using this one says so.
+    fn uncapped() -> EconomicParams {
+        EconomicParams {
+            block_weight_max_bytes: u64::MAX,
+            ..EconomicParams::default()
+        }
+    }
+
+    /// `min(2 · max(median, zone), 4 000 000)` at the shipped set: the
+    /// zone's floor, the double median, the maximum from the median where
+    /// they meet, and no wrap past `u64::MAX`.
     #[test]
-    fn block_weight_limit_reports_the_effective_double_median() {
+    fn block_weight_limit_is_the_double_median_up_to_the_maximum() {
         let p = EconomicParams::default();
+        assert_eq!(p.block_weight_max_bytes, 4_000_000);
         assert_eq!(block_weight_limit(0, &p), 600_000);
-        assert_eq!(block_weight_limit(2_100_000, &p), 4_200_000);
-        // Saturating rather than wrapping — diagnostics only.
-        assert_eq!(block_weight_limit(u64::MAX, &p), u64::MAX);
+        assert_eq!(block_weight_limit(1_999_999, &p), 3_999_998);
+        assert_eq!(block_weight_limit(2_000_000, &p), 4_000_000);
+        assert_eq!(block_weight_limit(2_100_000, &p), 4_000_000);
+        assert_eq!(block_weight_limit(u64::MAX, &p), 4_000_000);
+        // A median above the maximum still has the maximum as its limit.
+        assert_eq!(block_weight_limit(9_000_000, &p), 4_000_000);
+        // Lifted, the multiple decides alone and `u64::MAX` is the limit.
+        assert_eq!(block_weight_limit(u64::MAX, &uncapped()), u64::MAX);
+        assert_eq!(block_weight_limit(2_100_000, &uncapped()), 4_200_000);
+    }
+
+    /// The maximum moves where blocks stop, never the curve: for every
+    /// weight it admits, the capped and the lifted sets pay the same; one
+    /// byte past it the capped set refuses. A median above the maximum
+    /// refuses a block between the two, which the penalty-free arm would
+    /// otherwise have paid whole.
+    #[test]
+    fn the_maximum_bounds_the_limit_and_leaves_the_curve() {
+        let capped = EconomicParams::default();
+        let lifted = uncapped();
+        let max = capped.block_weight_max_bytes;
+        let amount = 1_024_000_000_000;
+        for median in [1_500_000, 2_000_000, 2_100_000, 3_000_000, 3_999_999] {
+            let mut checked = 0;
+            for w in [median, median + 1, (median + max) / 2, max - 1, max] {
+                if w > max {
+                    continue;
+                }
+                assert_eq!(
+                    apply_weight_penalty(amount, median, w, &capped),
+                    apply_weight_penalty(amount, median, w, &lifted),
+                    "median {median}, weight {w}"
+                );
+                checked += 1;
+            }
+            assert!(checked > 0, "median {median}");
+            assert_eq!(
+                apply_weight_penalty(amount, median, max + 1, &capped),
+                Err(EmissionError::BlockTooBig),
+                "median {median}"
+            );
+        }
+        // Where the ceiling binds (2·M > max) the block at it is still paid.
+        assert!(apply_weight_penalty(amount, 2_100_000, max, &capped).unwrap() > 0);
+        // A median above the maximum: under it, but over the maximum.
+        assert_eq!(
+            apply_weight_penalty(amount, 9_000_000, max + 1, &capped),
+            Err(EmissionError::BlockTooBig)
+        );
+        assert_eq!(
+            apply_weight_penalty(amount, 9_000_000, max, &capped),
+            Ok(amount)
+        );
     }
 
     /// FL-R12′: the accumulator advances THROUGH the emission-curve
@@ -1499,11 +1587,13 @@ mod tests {
             // A median below the zone is floored at it.
             (1_331_200_000_000, 0, z + 1, Ok(1_331_199_999_985)),
             (u64::MAX, 3 * z, 5 * z, Ok(10_248_191_152_060_862_008)),
+            // The maximum block weight binds under `2 · 7z`.
+            (409_600_000_000, 7 * z, 4_000_000, Ok(74_303_854_875)),
             (
-                u64::MAX,
-                u64::MAX / 2,
-                u64::MAX / 2 + u64::MAX / 8,
-                Err(EmissionError::Overflow),
+                409_600_000_000,
+                7 * z,
+                4_000_001,
+                Err(EmissionError::BlockTooBig),
             ),
         ] {
             assert_eq!(
@@ -1512,6 +1602,17 @@ mod tests {
                 "amount {amount}, median {median}, weight {w}"
             );
         }
+        // The `u128` overflow refusal, at a median only a set without the
+        // maximum reaches; the shipped set refuses the block first.
+        let (median, w) = (u64::MAX / 2, u64::MAX / 2 + u64::MAX / 8);
+        assert_eq!(
+            apply_weight_penalty(u64::MAX, median, w, &uncapped()),
+            Err(EmissionError::Overflow)
+        );
+        assert_eq!(
+            apply_weight_penalty(u64::MAX, median, w, &p),
+            Err(EmissionError::BlockTooBig)
+        );
     }
 
     /// E16-7: the limit multiple is read from the set. At 3× the limit is
@@ -1683,14 +1784,15 @@ mod tests {
     /// leaves `u128`), the count is still given and is the real root
     /// exactly, against a 256-bit comparison of `A·s²·w·(2x + w)` with
     /// `fee·D²`; and the integer penalty admits every body it counts and
-    /// refuses within the bound past it.
+    /// refuses within the bound past it. The shipped maximum block weight
+    /// refuses every such block, so the sets here lift it.
     #[test]
     fn the_count_is_exact_at_the_growth_schedules_medians() {
         let mut cases = 0u64;
         for tenths in [15u64, 20, 25, 40] {
             let p = EconomicParams {
                 block_weight_limit_multiple: tenths * SCALE / 10,
-                ..EconomicParams::default()
+                ..uncapped()
             };
             let (e, s) = limit_excess_in_lowest_terms(&p);
             let v = TxVolume::per_block(p.tx_volume_baseline);
