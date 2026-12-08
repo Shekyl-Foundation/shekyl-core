@@ -38,9 +38,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use shekyl_address::MultisigAddressPayload;
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockCount, BlockHeight};
 
 use crate::group_payee::{GroupFingerprint, StoredGroupAddress};
+use crate::pending_post_block::end_date;
 
 /// Current send-journal block schema version.
 ///
@@ -73,7 +74,13 @@ use crate::group_payee::{GroupFingerprint, StoredGroupAddress};
 /// the block stores each paid group's address once
 /// ([`SendJournalBlock::group_address`]). Strict-equality gating,
 /// pre-genesis, no migration: a version-6 wallet is restored from its seed.
-pub const SEND_JOURNAL_BLOCK_VERSION: u32 = 7;
+/// Version `8` (2026-12-07): [`SendRecord::reference_height`] — the height
+/// of the reference block the saved bytes' proof is anchored to. A
+/// dispatched send ends when its WR-Q3 end date is final on the wallet's
+/// own chain ([`SendEndRule`]), and that date is keyed on this height,
+/// never on the dispatch height. Strict-equality gating, pre-genesis, no
+/// migration: a version-7 wallet is restored from its seed.
+pub const SEND_JOURNAL_BLOCK_VERSION: u32 = 8;
 
 /// The wallet's own outputs that must not be spent again yet, keyed by
 /// `global_output_index`: for each, a transaction spending it is already
@@ -338,11 +345,18 @@ impl SendState {
 /// user-facing answer (rule 82).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbandonEdge {
-    /// The edge applied. `previous` is what a fail-closed rollback
-    /// restores when the durable save of the abandon fails.
+    /// The edge applied. `previous` is the state before the edge. `locked`
+    /// reports whether the edge placed a baseline on a send still in its
+    /// round trip. The fail-closed undo is the pre-image
+    /// [`crate::AbandonSend`] carries: the end step may also have released
+    /// this row and every other send whose end date is already final, and
+    /// this pair does not name those rows.
     Applied {
         /// State the row held before the edge.
         previous: SendState,
+        /// Whether the edge locked a send still in its round trip at its
+        /// dispatch height ([`SendJournalBlock::mark_abandoned`]).
+        locked: bool,
     },
     /// The row is already `Abandoned` — idempotent no-op (SJ-DQ-8).
     AlreadyAbandoned,
@@ -363,6 +377,10 @@ pub enum AbandonEdge {
 pub struct SendRecord {
     /// Wallet synced height at dispatch.
     pub dispatched_at_height: BlockHeight,
+    /// The height of the reference block the proof in [`Self::tx_bytes`]
+    /// is anchored to: the bytes that left, after any re-anchor. The send's
+    /// end date is keyed on it ([`SendEndRule::ends_at`]).
+    pub reference_height: BlockHeight,
     /// Realized fee of the built transaction, in atomic units — parsed
     /// from the wire tx (the same cleartext value the chain sees),
     /// never an estimator output (roadmap R-4).
@@ -439,6 +457,87 @@ impl SendRecord {
     #[must_use]
     pub fn is_in_flight(&self) -> bool {
         self.state.locks_carried_inputs() && self.lock_baseline.is_some()
+    }
+
+    /// Whether this send's end date is final on the wallet's own chain at
+    /// `synced`: [`SendEndRule::ends_at`] of its reference height. Past it no
+    /// block on any chain the wallet tolerates can include the transaction.
+    /// The one predicate behind the end step
+    /// ([`crate::WalletLedger::end_final_sends`]) and the resend's `ended`.
+    #[must_use]
+    pub fn end_is_final(&self, synced: BlockHeight, rule: SendEndRule) -> bool {
+        synced >= rule.ends_at(self.reference_height)
+    }
+}
+
+/// The two heights a send records when it is dispatched. Named, so the two
+/// cannot trade places at a call site: the end date is keyed on the
+/// reference, and a dispatch height in its place would end a send late or,
+/// after a re-anchor, early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DispatchHeights {
+    /// The wallet's synced height at dispatch
+    /// ([`SendRecord::dispatched_at_height`]).
+    pub dispatched_at: BlockHeight,
+    /// The height of the reference block the bytes' proof is anchored to
+    /// ([`SendRecord::reference_height`]).
+    pub reference: BlockHeight,
+}
+
+/// When a dispatched send ends (Rick, 2026-12-07): once its WR-Q3 end date
+/// is final on the wallet's own chain.
+///
+/// The end date is `reference_height + max_age`, the last height at which a
+/// block can include the transaction ([`end_date`]). It is final once the
+/// wallet has synced `max_reorg_depth` blocks past it, so no reorg the wallet
+/// tolerates can bring back a chain on which the bytes are still listable.
+/// Nothing else ends a send: a daemon's stale refusal only stops the
+/// watchdog's resubmits and raises the alarm, and a send no daemon ever
+/// answered ends at the same height.
+///
+/// Both spans are the caller's. `max_age` is the consensus
+/// `FCMP_REFERENCE_BLOCK_MAX_AGE`, which the caller pins (WR-Q3's
+/// invariant: the end date assumes the limit never rises). `max_reorg_depth`
+/// is the session's: `WalletSafetyConstants::max_reorg_depth`, raised by a
+/// session override when one is in force.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SendEndRule {
+    /// The consensus reference age limit.
+    pub max_age: BlockCount,
+    /// The session's reorg depth.
+    pub max_reorg_depth: BlockCount,
+}
+
+impl SendEndRule {
+    /// The first synced height at which a send referencing
+    /// `reference_height` has ended. Saturating: a height that overflows
+    /// never arrives, which only holds the inputs longer.
+    #[must_use]
+    pub const fn ends_at(self, reference_height: BlockHeight) -> BlockHeight {
+        end_date(reference_height, self.max_age).saturating_add(self.max_reorg_depth)
+    }
+}
+
+/// The one rule for a dispatch with no verdict: a `Dispatched` or
+/// `Confirmed` row without a baseline is locked at its own dispatch
+/// height, as an accept would have locked it. A refresh can confirm the
+/// send before the verdict returns; the baseline has to be there, because
+/// a reorg returns that row to `Dispatched` and keeps the baseline. Shared
+/// by the open-time sweep
+/// ([`SendJournalBlock::lock_unverdicted_dispatches`]), the in-session
+/// stamp ([`SendJournalBlock::lock_unverdicted_dispatch`]) and the abandon
+/// of a send still in its round trip ([`SendJournalBlock::mark_abandoned`]).
+/// Returns whether it stamped.
+fn lock_unverdicted(row: &mut SendRecord) -> bool {
+    let awaiting_verdict = matches!(
+        row.state,
+        SendState::Dispatched | SendState::Confirmed { .. }
+    );
+    if awaiting_verdict && row.lock_baseline.is_none() {
+        row.lock_baseline = Some(row.dispatched_at_height.to_raw());
+        true
+    } else {
+        false
     }
 }
 
@@ -545,7 +644,7 @@ impl SendJournalBlock {
     pub fn record_dispatched_payees(
         &mut self,
         txid: [u8; 32],
-        dispatched_at_height: BlockHeight,
+        heights: DispatchHeights,
         fee: u64,
         recipients: Vec<JournalRecipient>,
         inputs: Vec<SendInputRef>,
@@ -555,14 +654,7 @@ impl SendJournalBlock {
             .into_iter()
             .map(|recipient| recipient.store(self))
             .collect();
-        self.record_dispatched(
-            txid,
-            dispatched_at_height,
-            fee,
-            recipients,
-            inputs,
-            tx_bytes,
-        );
+        self.record_dispatched(txid, heights, fee, recipients, inputs, tx_bytes);
     }
 
     /// Birth a dispatch-authored row (pin-1 form: before the bytes can
@@ -570,7 +662,8 @@ impl SendJournalBlock {
     /// `Σ inputs − Σ recipients − fee`; a wallet-built send that does
     /// not balance is a build-path defect, not a runtime condition.
     /// `tx_bytes` are the signed bytes about to leave
-    /// ([`SendRecord::tx_bytes`]).
+    /// ([`SendRecord::tx_bytes`]); `heights` are the row's dispatch height
+    /// and the height of the block their proof is anchored to.
     ///
     /// A group on `recipients` is a fingerprint. Production dispatch uses
     /// [`Self::record_dispatched_payees`], which stores the address as it
@@ -580,7 +673,7 @@ impl SendJournalBlock {
     pub fn record_dispatched(
         &mut self,
         txid: [u8; 32],
-        dispatched_at_height: BlockHeight,
+        heights: DispatchHeights,
         fee: u64,
         recipients: Vec<SendRecipient>,
         inputs: Vec<SendInputRef>,
@@ -600,7 +693,8 @@ impl SendJournalBlock {
         self.rows.insert(
             txid,
             SendRecord {
-                dispatched_at_height,
+                dispatched_at_height: heights.dispatched_at,
+                reference_height: heights.reference,
                 fee,
                 recipients,
                 change_amount,
@@ -618,10 +712,12 @@ impl SendJournalBlock {
         self.rows.get(txid)?.tx_bytes.as_deref()
     }
 
-    /// Place the F14 lock on every `Dispatched` row that has none: a
-    /// dispatch whose verdict was never recorded, because the process
-    /// ended between the dispatch save and the verdict (a crash, a kill,
-    /// or an ambiguous verdict nobody resolved before close).
+    /// Place the F14 lock on every `Dispatched` or `Confirmed` row that has
+    /// none: a dispatch whose verdict was never recorded, because the
+    /// process ended between the dispatch save and the verdict (a crash or
+    /// a kill), including one a refresh confirmed first. In a running
+    /// session a lost verdict is stamped when it is lost
+    /// ([`Self::lock_unverdicted_dispatch`]).
     ///
     /// Called once when the wallet opens, before anything can submit, so
     /// no row stamped here is in flight in this session. The bytes may
@@ -632,14 +728,26 @@ impl SendJournalBlock {
     /// and, because it was dispatched before this session, asks the user
     /// rather than resending (§5.3). Returns the number of rows stamped.
     pub fn lock_unverdicted_dispatches(&mut self) -> usize {
-        let mut stamped = 0;
-        for row in self.rows.values_mut() {
-            if matches!(row.state, SendState::Dispatched) && row.lock_baseline.is_none() {
-                row.lock_baseline = Some(row.dispatched_at_height.to_raw());
-                stamped += 1;
-            }
-        }
-        stamped
+        self.rows
+            .values_mut()
+            .map(lock_unverdicted)
+            .filter(|stamped| *stamped)
+            .count()
+    }
+
+    /// Place the F14 lock on the one `Dispatched` row `txid` if it has none:
+    /// a dispatch this session sent whose verdict did not come back (the
+    /// daemon's answer was lost, or the submit was dropped before it came).
+    ///
+    /// The same rule as [`Self::lock_unverdicted_dispatches`], applied in
+    /// the session: the bytes may be on the network, so the inputs are
+    /// locked as an accept would have locked them, baselined at the row's
+    /// own dispatch height. This session dispatched the row, so the
+    /// watchdog re-offers the same bytes on its own (§5.3 rung 1). Returns
+    /// whether the row was stamped; a row with a baseline, in another state,
+    /// or absent is left as it is.
+    pub fn lock_unverdicted_dispatch(&mut self, txid: &[u8; 32]) -> bool {
+        self.rows.get_mut(txid).is_some_and(lock_unverdicted)
     }
 
     /// Drop the saved bytes of every row that can no longer need them,
@@ -716,12 +824,14 @@ impl SendJournalBlock {
     /// [`Self::spend_locks`] and from the watchdog's held
     /// projection.
     ///
-    /// Two callers, one meaning — "the wait is over without a
-    /// confirmation." The watchdog reaches here from its confirmed-absent
-    /// horizon (`DAEMON_SUBMIT_VERDICT.md` §2.6 invariant 2); the merge
-    /// reconciler reaches here when the ledger *refutes* the send
-    /// ([`crate::WalletLedger::reconcile_send_journal`] step 3). Neither
-    /// authorizes a rebuild (§2.6 invariant 3).
+    /// Three callers, one meaning — "the wait is over without a
+    /// confirmation." The watchdog reaches here on a terminal refusal of the
+    /// re-offered bytes (`DAEMON_SUBMIT_VERDICT.md` §2.6 invariant 2); the
+    /// merge reconciler reaches here when the ledger *refutes* the send
+    /// ([`crate::WalletLedger::reconcile_send_journal`] step 3); and the end
+    /// step reaches here once the send's end date is final
+    /// ([`crate::WalletLedger::end_final_sends`]). None authorizes a
+    /// rebuild (§2.6 invariant 3).
     ///
     /// An `Abandoned` row keeps its user-authored state but the baseline
     /// clears the same way: releasing evidence is what ends an
@@ -756,14 +866,26 @@ impl SendJournalBlock {
     /// watchdog's confirmed-absent evidence releases them
     /// ([`Self::mark_presumed_dead`]'s `Abandoned` arm) or a late
     /// confirmation supersedes them.
+    ///
+    /// A `Dispatched` row with no baseline is a send whose verdict has not
+    /// come back: once the wallet is open
+    /// ([`Self::lock_unverdicted_dispatches`]), only a submit still in its
+    /// round trip leaves one. Its reservation holds its inputs, and the
+    /// bytes may be out. The abandon locks it at its dispatch height, the
+    /// rule for any dispatch without a verdict (`lock_unverdicted`), so the
+    /// journal holds the inputs whatever the round trip ends in: a lost
+    /// answer or a dropped submit lets the reservation go and stamps only
+    /// a `Dispatched` row, and the open's sweep could not tell this row
+    /// from one whose locks were released before it was abandoned.
     pub fn mark_abandoned(&mut self, txid: &[u8; 32]) -> AbandonEdge {
         let Some(row) = self.rows.get_mut(txid) else {
             return AbandonEdge::NotFound;
         };
         if row.state.is_abandonable() {
             let previous = row.state;
+            let locked = lock_unverdicted(row);
             row.state = SendState::Abandoned;
-            AbandonEdge::Applied { previous }
+            AbandonEdge::Applied { previous, locked }
         } else if matches!(row.state, SendState::Abandoned) {
             AbandonEdge::AlreadyAbandoned
         } else {

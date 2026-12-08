@@ -314,7 +314,12 @@ then.
   `should_reanchor` at `REBUILD_AT` (`reference.rs:116`, `:249-257`; CT-5d,
   `engine/traits/pending_tx.rs:218-232`), is too loose here: a post sealed
   at age 6 and sent after a restart ten blocks later would go out at
-  age 16.
+  age 16. Neither the re-sign nor the first send happens before the
+  post's due (Rick, 2026-12-07): one predicate, `is_due`
+  (`engine/bond_plan.rs`), gates the plan's sign, the re-sign and the
+  first send, so a reorg that takes the tip below the due holds the post
+  until the chain is back at it, and the delay BD-Q2 drew is never cut
+  short.
 - **Sent** means a submit was *attempted*. The state is recorded durably
   before the submit call, so a crash during the call counts as sent. That
   is conservative: it can only hold funds longer, never create a second

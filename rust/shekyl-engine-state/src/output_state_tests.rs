@@ -42,7 +42,10 @@ fn locked(gindex: u64) -> InFlightSpendLocks {
     let mut journal = SendJournalBlock::empty();
     journal.record_dispatched(
         [7; 32],
-        BlockHeight::from_raw(90),
+        crate::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(90),
+            reference: BlockHeight::from_raw(90),
+        },
         0,
         Vec::new(),
         vec![SendInputRef {

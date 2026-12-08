@@ -1,0 +1,62 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! WI-3 dispatch selection (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2 part 2,
+//! gates 1 and 2): which signed post one tick sends. Pure, so the driver in
+//! [`super::dispatch`] and its tests read the same predicate.
+
+use std::collections::BTreeSet;
+
+use shekyl_engine_state::pending_post_block::end_date;
+use shekyl_engine_state::{PendingBondPost, PendingPostState};
+use shekyl_types::{ChainCount, PCanonicalId};
+
+use super::end_date::REFERENCE_MAX_AGE;
+use crate::engine::bond_plan::{canonical_reference, is_due};
+
+/// Select the single signed post to send this tick, or `None` (§3.2 part 2).
+///
+/// Candidates are live signed posts that saw no terminal verdict and whose
+/// transaction can still land:
+///
+/// - [`PendingPostState::Pending`] — the first send, only while its reference
+///   is the canonical one for `tip` (BD-Q3 Rule 1: the first send carries
+///   reference age 6), and only once it is due ([`is_due`]): a tip a reorg
+///   took below the due sends nothing. One whose reference aged is re-signed
+///   first, never sent stale;
+/// - [`PendingPostState::Dispatched`] — the byte-identical resubmit probe,
+///   unless the persona is **held** (a success-equivalent verdict was
+///   observed this session; the record is awaiting pscan confirmation and
+///   resending adds nothing — F31 early-returns, F40 re-claims).
+///
+/// Excluded, durably: a post with a **terminal verdict recorded** (BD-Q3
+/// Rule 2), held to its end date and never resent; and a post **past its end
+/// date** (WR-Q3), first send included. `tip.next_height()` is the earliest
+/// height a send can land at, and past [`end_date`] every daemon refuses the
+/// reference: the send would waste traffic and show one origin re-offering
+/// dead bytes. The scan's own frontier, not the tip, decides the release.
+///
+/// Ordering: lowest reference height, then persona id — pinned so a backlog
+/// replays deterministically. The posts left behind wait for subsequent
+/// ticks (one-per-tick: co-launching a backlog links the wallet's personas
+/// by simultaneity).
+pub(super) fn select_dispatch_candidate<'a>(
+    posts: &'a [PendingBondPost],
+    tip: ChainCount,
+    held: &BTreeSet<PCanonicalId>,
+) -> Option<&'a PendingBondPost> {
+    let canonical = canonical_reference(tip);
+    posts
+        .iter()
+        .filter(|p| p.terminal.is_none())
+        .filter(|p| tip.next_height() <= end_date(p.reference_height, REFERENCE_MAX_AGE))
+        .filter(|p| match p.state {
+            PendingPostState::Pending => {
+                Some(p.reference_height) == canonical && is_due(p.due, tip)
+            }
+            PendingPostState::Dispatched { .. } => !held.contains(&p.persona),
+        })
+        .min_by_key(|p| (p.reference_height, p.persona))
+}

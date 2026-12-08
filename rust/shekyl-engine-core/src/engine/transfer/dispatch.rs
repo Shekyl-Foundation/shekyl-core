@@ -11,7 +11,7 @@
 
 use super::super::diagnostics::{emit_pending_tx_diagnostic, PendingTxDiagnostic};
 use super::super::dispatch_durability::{
-    commit_dispatch, DispatchRecord, DurableTxBytes, LedgerCommit,
+    commit_dispatch, lock_unverdicted_send, DispatchRecord, DurableTxBytes, LedgerCommit,
 };
 use super::super::error::SubmitError;
 use super::super::fee_estimator::FeeEstimator;
@@ -35,6 +35,10 @@ pub(super) struct DispatchFacts {
     /// The recipients the journal records. A group still carries its
     /// address; the journal stores it with the row.
     pub(super) recipients: Vec<shekyl_engine_state::JournalRecipient>,
+    /// The height of the reference block the bytes' proof is anchored to,
+    /// saved on the row: the send's end date is keyed on it
+    /// ([`SendRecord::end_is_final`](shekyl_engine_state::SendRecord::end_is_final)).
+    pub(super) reference_height: shekyl_curve_tree::BlockHeight,
 }
 
 #[allow(private_bounds)]
@@ -88,6 +92,7 @@ where
             selected,
             retained,
             recipients,
+            reference_height,
         } = dispatch;
         let saved = self.ledger.with_wallet_ledger_mut(|wallet| {
             // The input set is resolved here, under the write guard the
@@ -114,6 +119,7 @@ where
                     recipients,
                     inputs,
                     tx_bytes,
+                    reference_height,
                 },
             )
         });
@@ -132,6 +138,8 @@ where
                 Ok(durable)
             }
             Err(source) => {
+                // Nothing left the wallet: the reservation goes back to
+                // `consumer_held` with its output locks, as before the flip.
                 if let Some(flight) = state.in_flight.remove(&id) {
                     state.consumer_held.insert(id, flight.entry);
                 }
@@ -145,6 +153,18 @@ where
                 })
             }
         }
+    }
+
+    /// Lock the dispatched send `txid` at its dispatch height in memory,
+    /// for a submit that ended before it named a verdict
+    /// ([`UnverdictedDispatchGuard`](super::reservation_cleanup::UnverdictedDispatchGuard)).
+    /// Nothing is saved here: the next save writes the lock, and a crash
+    /// before it leaves a row the open sweep locks the same way.
+    pub(super) fn lock_unverdicted_in_memory(&self, txid: &TxHash) {
+        let send_end = self.ledger.send_end_rule();
+        self.ledger.with_wallet_ledger_mut(|wallet| {
+            lock_unverdicted_send(wallet, &txid.to_bytes(), send_end);
+        });
     }
 
     /// The saved network-exposed bytes of the held send `tx_hash`, cloned
@@ -164,12 +184,10 @@ where
     /// Drop the saved bytes of every send that can no longer need them
     /// ([`SendJournalBlock::prune_settled_tx_bytes`](shekyl_engine_state::SendJournalBlock::prune_settled_tx_bytes)):
     /// by row state, with confirmations kept until they are deeper than the
-    /// wallet's reorg margin. Re-derivable housekeeping: it rides the next
-    /// save.
+    /// session's reorg depth (the one its send end rule uses). Re-derivable
+    /// housekeeping: it rides the next save.
     pub(crate) fn prune_settled_send_bytes(&self) {
-        let margin = shekyl_engine_state::WalletSafetyConstants::DEFAULTS
-            .max_reorg_depth
-            .to_raw();
+        let margin = self.ledger.send_end_rule().max_reorg_depth.to_raw();
         self.ledger.with_wallet_ledger_mut(|wallet| {
             let synced = wallet.ledger.height();
             wallet.send_journal.prune_settled_tx_bytes(synced, margin);

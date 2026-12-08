@@ -7,9 +7,8 @@
 # The trybuild harnesses whose fixture build is too long for a pull
 # request, run by nightly.yml's trybuild-ignored job. The set lives here,
 # in the tree under test, for the reason ignored_set_economics_sim.sh
-# gives: a scheduled workflow runs the default branch's copy of nightly.yml
-# over every branch in its matrix, so each branch judges itself by this
-# file.
+# gives: the copy of nightly.yml that runs a leg need not be the tested
+# tree's own, so each branch judges itself by this file.
 #
 # What the tests are. Each `tests/trybuild.rs` compiles programs as a
 # separate crate that depends on the crate under test and compares rustc's

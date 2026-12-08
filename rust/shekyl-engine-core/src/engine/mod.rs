@@ -489,14 +489,14 @@ pub use shekyl_address::ShekylAddress;
 // `shekyl-scanner`; do not wrap or redefine (type-placement).
 pub use shekyl_scanner::ScannableBlock;
 
-pub use held_sends::{HeldSend, HeldSends, ResendError};
+pub use held_sends::{HeldSend, HeldSends, ResendError, UnheldSend};
 pub use output_selector::{
     OutputCandidate, OutputSelector, SelectedInputs, SelectedOutputs, WalletGreedyOutputSelector,
 };
 pub use pending::{
-    FeePriority, GroupDestination, PendingTx, ReservationExtension, ReservationId,
-    ReservationTTLConfig, SnapshotId, SubmitOutcome, TxDestination, TxHash, TxRecipient,
-    TxRecipientSummary, TxRequest, DEFAULT_RESERVATION_TTL,
+    FeePriority, GroupDestination, OutstandingReservations, PendingTx, ReservationExtension,
+    ReservationId, ReservationTTLConfig, SnapshotId, SubmitOutcome, TxDestination, TxHash,
+    TxRecipient, TxRecipientSummary, TxRequest, DEFAULT_RESERVATION_TTL,
 };
 pub use submit::SubmitReceipt;
 // The P-scan lifecycle surface (WI-1): handle + start error + cadence default,

@@ -20,8 +20,11 @@ use super::super::dispatch_durability::{commit_release, LedgerCommit};
 use super::super::error::{PendingTxError, SendError, SignerError, SubmitError};
 use super::super::fee_estimator::FeeEstimator;
 use super::super::fee_snapshot::FeeSnapshotSource;
+use super::super::held_sends::{carried_inputs_free, unheld_standing, UnheldSend};
 use super::super::output_selector::OutputSelector;
-use super::super::pending::{PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest};
+use super::super::pending::{
+    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
+};
 use super::super::signer::{Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
 use super::super::spend_readiness::{unserved, Unserved};
@@ -84,6 +87,34 @@ where
         LocalPendingTx::held_bytes_for(self, tx_hash)
     }
 
+    fn unheld_send(&self, tx_hash: &TxHash) -> UnheldSend {
+        self.ledger.with_wallet_ledger(|wallet| {
+            match wallet.send_journal.rows.get(&tx_hash.to_bytes()) {
+                None => UnheldSend::Unknown,
+                Some(row) => unheld_standing(
+                    row.state,
+                    carried_inputs_free(row, &wallet.ledger.transfers),
+                ),
+            }
+        })
+    }
+
+    fn stop_resubmits(&self, tx_hash: TxHash) -> bool {
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .insert(tx_hash)
+    }
+
+    fn resubmits_stopped(&self, tx_hash: &TxHash) -> bool {
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .contains(tx_hash)
+    }
+
     fn prune_settled_send_bytes(&self) {
         LocalPendingTx::prune_settled_send_bytes(self);
     }
@@ -104,11 +135,13 @@ where
     }
 
     fn release_alarms(&self, live: &HashSet<TxHash>) {
-        self.state
-            .lock()
-            .expect("pending-tx state lock poisoned")
+        let mut state = self.state.lock().expect("pending-tx state lock poisoned");
+        state
             .raised_alarms
             .retain(|tx_hash, _| live.contains(tx_hash));
+        state
+            .resubmits_stopped
+            .retain(|tx_hash| live.contains(tx_hash));
     }
 
     fn clear_alarm(&self, tx_hash: &TxHash) {
@@ -154,11 +187,12 @@ where
         // State first, then the ledger. A build holds the state lock
         // across a ledger read, so the reverse order deadlocks behind a
         // writer waiting on that read.
-        let (session, alarms) = {
+        let (session, alarms, stopped) = {
             let state = self.state.lock().expect("pending-tx state lock poisoned");
             (
                 state.dispatched_this_session.clone(),
                 state.raised_alarms.clone(),
+                state.resubmits_stopped.clone(),
             )
         };
         self.ledger.with_wallet_ledger(|wallet| {
@@ -174,6 +208,7 @@ where
                         sent_height: row.dispatched_at_height,
                         has_bytes: row.tx_bytes.is_some(),
                         dispatched_this_session: session.contains(&tx_hash),
+                        resubmits_stopped: stopped.contains(&tx_hash),
                         latched: alarms.get(&tx_hash).copied(),
                     }
                 })
@@ -184,6 +219,11 @@ where
     fn adopt_into_session(&self, tx_hash: TxHash) {
         LocalPendingTx::adopt_into_session(self, tx_hash);
         self.clear_alarm(&tx_hash);
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .remove(&tx_hash);
     }
 
     fn emit(&self, event: PendingTxDiagnostic) {
@@ -459,13 +499,14 @@ where
         self.discard_sync(id, reason)
     }
 
-    fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError> {
-        self.signal_mempool_evicted_sync(rid)
-    }
-
-    fn outstanding(&self) -> usize {
+    fn outstanding_reservations(&self) -> OutstandingReservations {
         let state = self.state.lock().expect("pending-tx state lock poisoned");
-        state.consumer_held.len() + state.in_flight.len()
+        let mut unsubmitted: Vec<ReservationId> = state.consumer_held.keys().copied().collect();
+        unsubmitted.sort_unstable();
+        OutstandingReservations {
+            unsubmitted,
+            submitting: state.in_flight.len(),
+        }
     }
 
     #[cfg(test)]

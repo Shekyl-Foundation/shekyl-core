@@ -1,0 +1,55 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The schedule of gui-drift.yml: the GUI wallet's pin, read against the same
+# branch of the wallet, on main and dev.
+#
+# A scheduled workflow runs from the default branch only, so a schedule in
+# gui-drift.yml itself would run main's copy of it over both branches. This file
+# holds the crons and nothing else, and calls gui-drift.yml once per branch,
+# each at that branch's own ref (`@main`, `@dev`), so each branch's legs run
+# under that branch's own copy of the body, in one run. Inside a call the
+# `github` context is this run's (`github.sha` is main's head,
+# `github.event_name` is `schedule`); the body names every ref it checks
+# out, and its jobs are named `<this job> / <job>` in the run. Each job is
+# named for its branch, and grants every permission the body's jobs ask for:
+# a call is the ceiling of what the body can do.
+# scripts/ci/check_scheduled_callers.py holds this file to the body.
+
+name: schedule/gui-drift
+
+on:
+  schedule:
+    # Daily, 04:23 UTC.
+    - cron: "23 4 * * *"
+
+# Each call is granted what its body asks for, below; nothing here runs.
+permissions: {}
+
+jobs:
+  main:
+    name: main
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/gui-drift.yml@main
+    with:
+      branch: main
+      cadence: daily
+    secrets: inherit
+  dev:
+    name: dev
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/gui-drift.yml@dev
+    with:
+      branch: dev
+      cadence: daily
+    secrets: inherit

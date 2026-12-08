@@ -250,27 +250,50 @@ pub(crate) fn outcome_to_result(outcome: TxSubmitOutcome) -> Result<SubmitSucces
     }
 }
 
-/// Split a [`Rejection`] into the terminal / retryable error classes
-/// per the §2.5 disposition table. Factored out of [`outcome_to_result`]
-/// so the cause→class mapping is a single, testable site.
-fn submitter_error_from_cause(cause: &Rejection) -> SubmitterError {
-    let terminal = |kind| SubmitterError::RejectedTerminal { kind };
-    let retryable = |cause| SubmitterError::RejectedRetryable { cause };
+/// A daemon [`Rejection`] in the two classes a completed verdict can be.
+/// The one map from the wire cause. [`submitter_error_from_cause`] projects
+/// it onto [`SubmitterError`]; the held-send probe asks a retryable cause
+/// [`RetryableRejectCause::held_probe`](super::error::RetryableRejectCause::held_probe).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClassifiedRejection {
+    /// The bytes are refused for good.
+    Terminal(TerminalErrorKind),
+    /// The input selection still stands. The cause says what happens next.
+    Retryable(RetryableRejectCause),
+}
+
+/// The one map from a daemon [`Rejection`] to its class.
+pub(crate) fn classify_rejection(cause: &Rejection) -> ClassifiedRejection {
     match cause {
-        Rejection::Malformed => terminal(TerminalErrorKind::Malformed),
+        Rejection::Malformed => ClassifiedRejection::Terminal(TerminalErrorKind::Malformed),
         // Terminal with its row, which rides inside the cause (IG-Q76). A
-        // row this wallet cannot carry whole takes the fail-safe
-        // disposition.
-        Rejection::ConsensusRule(row) => match CenRowName::parse(&row.0) {
-            Some(row) => terminal(TerminalErrorKind::ConsensusRule { row }),
-            None => terminal(TerminalErrorKind::Unrecognized),
-        },
-        Rejection::FeeTooLow => terminal(TerminalErrorKind::FeeTooLow),
-        Rejection::DoubleSpendConflict => terminal(TerminalErrorKind::DoubleSpend),
-        Rejection::Unrecognized => terminal(TerminalErrorKind::Unrecognized),
-        Rejection::StaleRoot => retryable(RetryableRejectCause::StaleRoot),
-        Rejection::ReferenceTooRecent => retryable(RetryableRejectCause::ReferenceTooRecent),
-        Rejection::ReferenceUnknown => retryable(RetryableRejectCause::ReferenceNotFound),
+        // row this wallet cannot carry whole takes the fail-safe disposition.
+        Rejection::ConsensusRule(row) => {
+            ClassifiedRejection::Terminal(match CenRowName::parse(&row.0) {
+                Some(row) => TerminalErrorKind::ConsensusRule { row },
+                None => TerminalErrorKind::Unrecognized,
+            })
+        }
+        Rejection::FeeTooLow => ClassifiedRejection::Terminal(TerminalErrorKind::FeeTooLow),
+        Rejection::DoubleSpendConflict => {
+            ClassifiedRejection::Terminal(TerminalErrorKind::DoubleSpend)
+        }
+        Rejection::Unrecognized => ClassifiedRejection::Terminal(TerminalErrorKind::Unrecognized),
+        Rejection::StaleRoot => ClassifiedRejection::Retryable(RetryableRejectCause::StaleRoot),
+        Rejection::ReferenceTooRecent => {
+            ClassifiedRejection::Retryable(RetryableRejectCause::ReferenceTooRecent)
+        }
+        Rejection::ReferenceUnknown => {
+            ClassifiedRejection::Retryable(RetryableRejectCause::ReferenceNotFound)
+        }
+    }
+}
+
+/// Project [`classify_rejection`] onto the submitter's error.
+pub(crate) fn submitter_error_from_cause(cause: &Rejection) -> SubmitterError {
+    match classify_rejection(cause) {
+        ClassifiedRejection::Terminal(kind) => SubmitterError::RejectedTerminal { kind },
+        ClassifiedRejection::Retryable(cause) => SubmitterError::RejectedRetryable { cause },
     }
 }
 

@@ -25,15 +25,21 @@
 //! Geometry, controls, and grading are **pre-committed** in §19.8.2–§19.8.4;
 //! this file implements them and adds nothing. Notably:
 //!
-//! - Posts are synthetic bytes seeded directly into `.wallet.pending` through
-//!   the engine-held `pending_gate` (the WI-2 two-writer discipline).
-//!   The receipt emit precedes the send (dispatch phase 3), so the receipt
-//!   instant is outcome-independent; the daemon's terminal rejection of the
-//!   synthetic bytes retires the record, which is what permits re-seeding
-//!   round `j+1` under the one-live-post-per-persona rule.
+//! - Posts are synthetic bytes. Each wallet's own dispatch tick seeds them
+//!   ([`RoundSeeder`], the sealing seam's `SealingSeeder`), inside the
+//!   tick's select seal and at the tip that tick reads, so no block can land
+//!   between a seed and the tick that sends it (Rick, 2026-12-08). A
+//!   synthetic post cannot be re-signed: one seeded at a count the tick no
+//!   longer reads would never be sent. The receipt emit precedes the send
+//!   (dispatch phase 3), so the receipt instant is outcome-independent. The
+//!   daemon refuses the synthetic bytes terminally, and the record is held
+//!   to its end date (BD-Q3 Rule 2) before the persona's next round can be
+//!   sealed under the one-live-post-per-persona rule.
 //! - Runs are sequential (scheduler contention across concurrent runs would
-//!   be an unmodeled timing input) and multi-hour by design (§19.8.2
-//!   wall-clock budget names ≈ 4–5 h).
+//!   be an unmodeled timing input). Each round after the first waits out the
+//!   previous record's hold ([`round_hold_blocks`], 814 blocks, ≈ 6.8 h at the
+//!   background miner's rate), so a run takes ≈ 20 h and the session's 32
+//!   runs weeks (§19.8.2 wall-clock budget).
 //!
 //! Run with (from `rust/`):
 //!
@@ -63,13 +69,14 @@ use std::time::{Duration, Instant};
 
 use shekyl_engine_state::pending_post_block::{PendingBondPost, PendingPostState, SealAdmission};
 use shekyl_standoff::gf7::{BroadcastTimelineObserver, TimelineEvent};
-use shekyl_types::{ChainCount, PCanonicalId, PSlot};
+use shekyl_types::{BlockCount, ChainCount, PCanonicalId, PSlot};
 use tokio::sync::RwLock;
 
-use super::pscan::dispatch::{DispatchConfig, PendingPostStore, PendingSealStore};
-use super::pscan::start::{
-    pending_post_store_for_engine, PScanHandle, SealingRunOverrides, DEFAULT_PSCAN_CADENCE,
-};
+use super::bond_plan::canonical_reference;
+use super::pscan::dispatch::{DispatchConfig, SealingSeeder};
+use super::pscan::end_date::REFERENCE_MAX_AGE;
+use super::pscan::start::{PScanHandle, SealingRunOverrides, DEFAULT_PSCAN_CADENCE};
+use super::pscan::task::PScanConfig;
 use super::regtest_e2e::{staker_wallet, try_generate_blocks, RegtestDaemon};
 use super::{Engine, SoloSigner};
 
@@ -113,11 +120,38 @@ const MINER_MAX_CONSECUTIVE_FAILURES: u32 = 3;
 // would need a truncating cast; whole-second + subsec terms stay in u64.)
 const CADENCE_MS: u64 =
     DEFAULT_PSCAN_CADENCE.as_secs() * 1000 + DEFAULT_PSCAN_CADENCE.subsec_millis() as u64;
-/// Per-run receipt deadline. A round costs `K` ticks (60 s each) plus a
-/// dispersal draw; `m = 4` rounds ≈ 8–12 min. Past 30 min something is wedged
-/// and the run must fail loudly (an incomplete run is ungradeable, and a
-/// silent partial artifact would corrupt the pooled statistic).
-const RUN_DEADLINE: Duration = Duration::from_secs(30 * 60);
+/// Blocks a round's record holds its persona past the tip it was sealed at.
+/// The daemon refuses the synthetic bytes terminally, and BD-Q3 Rule 2 holds
+/// a terminally refused record to its end date, `REFERENCE_MAX_AGE` blocks
+/// past its reference, which sits `REF_ANCHOR_AGE` below the sealing tip.
+/// The release reads the scan's frontier, which trails the tip by the scan's
+/// reorg depth (`reorg_depth`), so the persona's next round waits until the
+/// tip is this far past the seal: 814 blocks at the production depth of 720.
+fn round_hold_blocks(reorg_depth: BlockCount) -> u64 {
+    REFERENCE_MAX_AGE.to_raw() - shekyl_curve_tree::REF_ANCHOR_AGE.to_raw() + reorg_depth.to_raw()
+}
+/// The margin over the derived gap between receipts, as a percentage: the
+/// same 25 % [`DISPATCH_ALARM_HORIZON_BLOCKS`](super::pscan::dispatch::DISPATCH_ALARM_HORIZON_BLOCKS)
+/// takes over its floor. It absorbs the background miner's RPC time on top of
+/// its sleep and up to [`MINER_MAX_CONSECUTIVE_FAILURES`] missed blocks.
+const RECEIPT_GAP_MARGIN_PERCENT: u32 = 25;
+/// The longest a healthy run goes without a new receipt: one round's hold at
+/// the background miner's rate, plus the `K` ticks that send a wallet's posts
+/// one per tick, one more for the tick that reads the release, and the
+/// dispersal draw (at most `T`), with [`RECEIPT_GAP_MARGIN_PERCENT`] on top.
+/// The first receipts come sooner (the stagger and `K` ticks), so the same
+/// bound covers the wait for them. A run that goes this long without one is
+/// wedged and fails loudly: an incomplete run is ungradeable, and a silent
+/// partial artifact would corrupt the pooled statistic. A bound per receipt
+/// rather than per run catches a wedge within one round's hold; a healthy run
+/// takes `m − 1` holds, ≈ 20 h at the production depth
+/// (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8.2, wall-clock budget).
+fn receipt_gap_bound(reorg_depth: BlockCount) -> Duration {
+    let hold_blocks = u32::try_from(round_hold_blocks(reorg_depth)).expect("hold fits u32");
+    let ticks = u32::try_from(PERSONAS_PER_WALLET + 2).expect("tick count fits u32");
+    let derived = BACKGROUND_MINE_INTERVAL * hold_blocks + DEFAULT_PSCAN_CADENCE * ticks;
+    derived + derived * RECEIPT_GAP_MARGIN_PERCENT / 100
+}
 /// Poll interval for the receipt-driven re-seeding loop.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -265,9 +299,9 @@ fn wallet_seed(
 
 /// The synthetic persona id for one (arm, run, wallet, slot). Stable across
 /// the wallet's `m` rounds: the one-live-post-per-persona rule then serializes
-/// re-seeding naturally (round `j+1`'s push is refused until round `j`'s
-/// record was terminally rejected and removed), which is exactly the §19.8.2
-/// "appended after round `j`'s receipts arrive" discipline.
+/// re-seeding naturally (round `j+1`'s seal is refused until round `j`'s
+/// record has left the block), with the §19.8.2 "appended after round `j`'s
+/// receipts arrive" discipline on top ([`RoundSeeder`]).
 fn synthetic_persona(arm_tag: u64, run: usize, wallet: usize, slot: usize) -> PCanonicalId {
     let mut state = 0x7063_616e_5f69_6421
         ^ (arm_tag << 56)
@@ -281,23 +315,30 @@ fn synthetic_persona(arm_tag: u64, run: usize, wallet: usize, slot: usize) -> PC
     PCanonicalId::from_bytes(bytes)
 }
 
-/// One synthetic pending bond post, signed and due at count 0 so it is
-/// sent at once. The bytes are deliberately garbage: the
+/// One synthetic pending bond post, as a wallet holds it between its sign
+/// and its first send: due at `due`, the count the seeding tick reads, and
+/// proved against that count's canonical reference (BD-Q2, BD-Q3 Rule 1).
+/// The tick that seeds it sends it ([`RoundSeeder`]). The bytes are deliberately garbage: the
 /// channel under grade ends at the emit (§19.8.5 rejects the full WI-2
-/// funding path), and the daemon's terminal rejection is what retires the
-/// record for the next round's seed.
-fn synthetic_post(persona: PCanonicalId, slot: usize, round: usize) -> PendingBondPost {
+/// funding path).
+fn synthetic_post(
+    persona: PCanonicalId,
+    slot: usize,
+    round: usize,
+    due: ChainCount,
+) -> PendingBondPost {
     PendingBondPost {
         wait: None,
         p_slot: PSlot::from_raw(u32::try_from(slot).expect("slot fits u32")),
         persona,
         tx_bytes: format!("gf7-sealing-run synthetic post slot={slot} round={round}").into_bytes(),
         posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
-        due: ChainCount::from_raw(0),
+        due,
         funded_through: shekyl_types::BlockHeight::from_raw(0),
         funding_gindexes: Vec::new(),
         state: PendingPostState::Pending,
-        reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
+        reference_height: canonical_reference(due)
+            .expect("the pre-mine puts the chain past the first legal reference"),
         terminal: None,
     }
 }
@@ -332,39 +373,90 @@ struct WalletTask {
     arc: Arc<RwLock<Engine<SoloSigner>>>,
     _tmp: tempfile::TempDir,
     handle: PScanHandle,
-    /// Rounds seeded so far, per slot (index = slot ordinal).
-    seeded_rounds: [usize; PERSONAS_PER_WALLET],
+    /// Rounds sealed so far, per slot (index = slot ordinal), as the wallet's
+    /// [`RoundSeeder`] counts them.
+    seeded: Arc<Mutex<[usize; PERSONAS_PER_WALLET]>>,
 }
 
-/// Seed one round's post for `(wallet, slot)` through the wallet's
-/// [`PendingPostStore`] (built once per wallet — the store is two `Arc`s over
-/// engine + write lock, invariant for the wallet's lifetime, so the 500 ms
-/// retry poll must not rebuild it per call). Returns whether the push was
-/// accepted (refused while the previous round's record is still live — the
-/// caller retries on the next poll).
-async fn try_seed<S>(
-    store: &PendingPostStore<S>,
+/// One wallet's seeder (the sealing seam's `SealingSeeder`): called inside
+/// each of the wallet's dispatch ticks, at the tip that tick reads, it seals
+/// the next synthetic post for the first slot whose previous round's receipt
+/// has arrived, through the block's own admission (refused while the slot's
+/// previous record is still live). It seals only when nothing else in the
+/// block can be selected, every live post having a terminal verdict (the
+/// synthetic bytes always end there): a tick sends one post, the lowest
+/// reference first, so a post sealed beside a never-sent post or a resend
+/// would wait for a later tick, whose tip it would no longer match.
+pub(crate) struct RoundSeeder {
     arm_tag: u64,
     run: usize,
     wallet: usize,
-    slot: usize,
-    round: usize,
-) -> bool
-where
-    S: PendingSealStore,
-{
-    let persona = synthetic_persona(arm_tag, run, wallet, slot);
-    let post = synthetic_post(persona, slot, round);
-    store
-        .mutate(|block| {
-            // Through the shared admission, like production: the harness must
-            // not be the one caller able to seed an overlapping reservation.
-            let g = block.generation();
-            let pushed = block.seal_post(post, g) == SealAdmission::Admit;
-            (pushed, pushed)
-        })
-        .await
-        .expect("seed pending post")
+    sink: Arc<Mutex<Vec<Receipt>>>,
+    seeded: Arc<Mutex<[usize; PERSONAS_PER_WALLET]>>,
+}
+
+impl SealingSeeder for RoundSeeder {
+    fn seed(
+        &mut self,
+        block: &mut shekyl_engine_state::pending_post_block::PendingPostBlock,
+        tip: ChainCount,
+    ) -> bool {
+        if block.posts().iter().any(|post| post.terminal.is_none()) {
+            return false;
+        }
+        let mut seeded = self.seeded.lock().expect("seeded rounds poisoned");
+        for (slot, round) in seeded.iter_mut().enumerate() {
+            if *round >= POSTS_PER_PERSONA || receipt_count(&self.sink, self.wallet, slot) < *round
+            {
+                continue;
+            }
+            let persona = synthetic_persona(self.arm_tag, self.run, self.wallet, slot);
+            let generation = block.generation();
+            if block.seal_post(synthetic_post(persona, slot, *round, tip), generation)
+                == SealAdmission::Admit
+            {
+                *round += 1;
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// One wallet's two sealing seams: the recorder that stamps its receipts
+/// into the run's sink, and the seeder that reads them.
+fn wallet_seams(
+    arm: Arm,
+    run: usize,
+    wallet: usize,
+    epoch: Instant,
+    sink: &Arc<Mutex<Vec<Receipt>>>,
+) -> (ReceiptRecorder, RoundSeeder) {
+    (
+        ReceiptRecorder {
+            arm: arm.label(),
+            run,
+            wallet,
+            epoch,
+            sink: sink.clone(),
+        },
+        RoundSeeder {
+            arm_tag: arm.tag(),
+            run,
+            wallet,
+            sink: sink.clone(),
+            seeded: Arc::new(Mutex::new([0; PERSONAS_PER_WALLET])),
+        },
+    )
+}
+
+/// The production arm's seams for one wallet of run 0, for the driver test
+/// that pins the seeding (`pscan::dispatch_tests`): the same recorder and
+/// seeder the run installs.
+pub(crate) fn one_wallet_seams() -> (Box<dyn BroadcastTimelineObserver>, Box<dyn SealingSeeder>) {
+    let sink = Arc::new(Mutex::new(Vec::new()));
+    let (recorder, seeder) = wallet_seams(Arm::Production, 0, 0, Instant::now(), &sink);
+    (Box::new(recorder), Box::new(seeder))
 }
 
 /// Count receipts per (wallet, slot) in the sink.
@@ -395,40 +487,27 @@ async fn one_run(
     let epoch = Instant::now();
     let mut stagger_state = 0x7068_695f_6472_6177 ^ (arm_tag << 40) ^ ordinal(run);
 
-    // Fresh wallets, created sequentially (KDF-bound), each seeded with round
-    // 0 for both personas before its task starts — the first sweep's dispatch
-    // tick then has work immediately. The wallet's `PendingPostStore` is
-    // built here, once, and reused by every retry poll.
+    // Fresh wallets, created sequentially (KDF-bound). Each wallet's posts
+    // are sealed by its own dispatch ticks ([`RoundSeeder`]), so its first
+    // sweep's tick seals and sends round 0.
     let mut wallets: Vec<(Arc<RwLock<Engine<SoloSigner>>>, tempfile::TempDir)> =
         Vec::with_capacity(WALLETS);
-    let mut stores = Vec::with_capacity(WALLETS);
     for wallet in 0..WALLETS {
         let seed = wallet_seed(arm_tag, run, wallet);
         let (arc, tmp, _principal) =
             staker_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(0)).await;
-        let write_lock = arc.read().await.pending_gate.clone();
-        let store = pending_post_store_for_engine(arc.clone(), write_lock);
-        for slot in 0..PERSONAS_PER_WALLET {
-            let pushed = try_seed(&store, arm_tag, run, wallet, slot, 0).await;
-            assert!(pushed, "round-0 seed must land on a fresh wallet");
-        }
         wallets.push((arc, tmp));
-        stores.push(store);
     }
 
     // φ ~ U[0, T): the task start instant is the phase (§19.8.2). Every
     // stagger sleep runs inside its own spawn so the draws are relative to
     // the run epoch, not cumulative.
     let mut starts = Vec::with_capacity(WALLETS);
+    let mut seeded = Vec::with_capacity(WALLETS);
     for (wallet, (arc, _)) in wallets.iter().enumerate() {
         let stagger_ms = splitmix64(&mut stagger_state) % CADENCE_MS;
-        let observer = ReceiptRecorder {
-            arm: arm.label(),
-            run,
-            wallet,
-            epoch,
-            sink: sink.clone(),
-        };
+        let (observer, seeder) = wallet_seams(arm, run, wallet, epoch, &sink);
+        seeded.push(seeder.seeded.clone());
         let arc_for_start = arc.clone();
         let dispatch_override = arm.dispatch_override();
         starts.push(tokio::spawn(async move {
@@ -438,6 +517,7 @@ async fn one_run(
                 SealingRunOverrides {
                     observer: Box::new(observer),
                     dispatch_config: dispatch_override,
+                    seeder: Box::new(seeder),
                 },
             )
             .await
@@ -445,20 +525,21 @@ async fn one_run(
         }));
     }
     let mut tasks: Vec<WalletTask> = Vec::with_capacity(WALLETS);
-    for ((arc, tmp), start) in wallets.into_iter().zip(starts) {
+    for (((arc, tmp), start), seeded) in wallets.into_iter().zip(starts).zip(seeded) {
         let handle = start.await.expect("staggered start task");
         tasks.push(WalletTask {
             arc,
             _tmp: tmp,
             handle,
-            seeded_rounds: [1; PERSONAS_PER_WALLET],
+            seeded,
         });
     }
 
-    // Receipt-driven re-seeding (§19.8.2 posts row): round `j+1` is appended
-    // after round `j`'s receipt arrives; the push is refused while round
-    // `j`'s record is still live (terminal rejection pending), so we retry.
-    let deadline = Instant::now() + RUN_DEADLINE;
+    // Receipt-driven rounds (§19.8.2 posts row): each wallet's seeder seals
+    // round `j+1` in a dispatch tick once round `j`'s receipt has arrived
+    // and its record has left the block. The loop only watches.
+    let gap_bound = receipt_gap_bound(PScanConfig::production().reorg_depth);
+    let mut last_receipt = (0usize, Instant::now());
     loop {
         // Miner health first: a dead generator freezes the chain, and every
         // receipt recorded after that violates the §19.8.2 chain row. The
@@ -471,10 +552,10 @@ async fn one_run(
             arm.label()
         );
         let mut all_done = true;
-        for (wallet, (task, store)) in tasks.iter_mut().zip(&stores).enumerate() {
-            for slot in 0..PERSONAS_PER_WALLET {
+        for (wallet, task) in tasks.iter().enumerate() {
+            let seeded_rounds = *task.seeded.lock().expect("seeded rounds poisoned");
+            for (slot, &seeded) in seeded_rounds.iter().enumerate() {
                 let got = receipt_count(&sink, wallet, slot);
-                let seeded = task.seeded_rounds[slot];
                 assert!(
                     got <= seeded,
                     "wallet {wallet} slot {slot}: {got} receipts for {seeded} seeded posts — \
@@ -484,22 +565,20 @@ async fn one_run(
                 if got < POSTS_PER_PERSONA {
                     all_done = false;
                 }
-                if got == seeded && seeded < POSTS_PER_PERSONA {
-                    let round = seeded;
-                    if try_seed(store, arm_tag, run, wallet, slot, round).await {
-                        task.seeded_rounds[slot] += 1;
-                    }
-                }
             }
         }
         if all_done {
             break;
         }
+        let total = sink.lock().expect("receipt sink poisoned").len();
+        if total > last_receipt.0 {
+            last_receipt = (total, Instant::now());
+        }
         assert!(
-            Instant::now() < deadline,
-            "{} run {run}: receipts incomplete after {}s — wedged run fails loudly",
+            last_receipt.1.elapsed() < gap_bound,
+            "{} run {run}: no new receipt in {}s ({total} so far) — wedged run fails loudly",
             arm.label(),
-            RUN_DEADLINE.as_secs()
+            gap_bound.as_secs()
         );
         tokio::time::sleep(POLL_INTERVAL).await;
     }
@@ -525,7 +604,7 @@ async fn one_run(
 /// runs and the `R = 8` positive-control runs, sequentially, appending each
 /// run's receipts to the artifact.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "WI-4 §19.8 sealing re-run; needs SHEKYLD_BIN + gf7-hooks; multi-hour by design"]
+#[ignore = "WI-4 §19.8 sealing re-run; needs SHEKYLD_BIN + gf7-hooks; ≈ 20 h a run by design"]
 async fn gf7_sealing_run_writes_receipts_artifact() {
     let artifact = artifact_path();
     assert!(

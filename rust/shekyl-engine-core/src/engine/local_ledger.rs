@@ -115,6 +115,13 @@ pub(crate) struct LedgerState {
     /// instead of leaving the wallet claiming staker-hood while every
     /// staking op fails. Empties naturally at reopen (fresh state).
     pub(crate) slots_adopted_this_session: std::collections::BTreeSet<u32>,
+    /// When a dispatched send ends in this session
+    /// ([`SendEndRule`](shekyl_engine_state::SendEndRule)): the consensus age
+    /// limit and the session's reorg depth, which a session override can
+    /// raise. Fixed at open, since the overrides are; read by the merge's
+    /// end step and by the watchdog's answer to a refusal, so both apply one
+    /// rule.
+    pub(crate) send_end: shekyl_engine_state::SendEndRule,
 }
 
 impl LedgerState {
@@ -124,6 +131,18 @@ impl LedgerState {
     /// [`Self::slots_adopted_this_session`].
     pub(crate) fn recovery_pending_reopen(&self) -> bool {
         !self.slots_adopted_this_session.is_empty()
+    }
+
+    /// The merge's ledger post-passes, under this session's send end rule
+    /// ([`WalletLedger::reconcile_after_scan_merge`]): retention, the
+    /// send-journal edges, then the end step. The one call the merge makes,
+    /// so the rule a merge applies is the one the session opened with.
+    pub(crate) fn reconcile_after_scan_merge(
+        &mut self,
+        reorg_fork_height: Option<shekyl_types::BlockHeight>,
+    ) {
+        self.ledger
+            .reconcile_after_scan_merge(reorg_fork_height, self.send_end);
     }
 }
 
@@ -161,17 +180,23 @@ pub struct LocalLedger {
 
 impl LocalLedger {
     /// Wrap the given [`WalletLedger`] / [`LedgerIndexes`] pair under
-    /// a fresh [`RwLock`].
+    /// a fresh [`RwLock`], with the session's send end rule
+    /// ([`LedgerState::send_end`]).
     ///
     /// Used by the engine constructors (`Engine::create`,
     /// `Engine::open_full`) when assembling the engine from
     /// freshly-loaded persisted state.
-    pub(crate) fn new(ledger: WalletLedger, indexes: LedgerIndexes) -> Self {
+    pub(crate) fn new(
+        ledger: WalletLedger,
+        indexes: LedgerIndexes,
+        send_end: shekyl_engine_state::SendEndRule,
+    ) -> Self {
         Self {
             state: RwLock::new(LedgerState {
                 ledger,
                 indexes,
                 slots_adopted_this_session: std::collections::BTreeSet::new(),
+                send_end,
             }),
         }
     }
@@ -293,7 +318,13 @@ impl LocalLedger {
              Pass Vec::new() for the V3.0 empty-ledger path; the V3.1 substrate replaces \
              this assertion with the real ingestion body without a signature change."
         );
-        Self::new(WalletLedger::empty(), LedgerIndexes::empty())
+        Self::new(
+            WalletLedger::empty(),
+            LedgerIndexes::empty(),
+            super::pscan::end_date::send_end_rule(
+                shekyl_engine_state::WalletSafetyConstants::DEFAULTS.max_reorg_depth,
+            ),
+        )
     }
 }
 
