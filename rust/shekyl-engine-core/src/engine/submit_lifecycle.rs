@@ -74,7 +74,7 @@
 //!   reference not found). While the bytes may still be in their window
 //!   they are neither admitted nor terminally dead. The kernel's
 //!   [`ProbeOutcome`] has no retryable arm by construction, so the driver
-//!   asks the cause ([`RetryableRejectCause::held_probe`]). A stale root
+//!   asks the cause (`RetryableRejectCause::held_probe`). A stale root
 //!   stops the re-offer until the user resends and raises
 //!   [`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`]: the same bytes
 //!   would only be refused again, and the probe does not rebuild them. A

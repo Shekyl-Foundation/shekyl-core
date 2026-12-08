@@ -243,8 +243,10 @@ pub struct AbandonSend {
     pub edge: AbandonEdge,
     /// Whether the txid left `sync_state.pending_tx_hashes`.
     pub was_pending: bool,
-    txid: [u8; 32],
-    preimage: Vec<([u8; 32], SendRecord)>,
+    /// The canonical transaction id.
+    txid: shekyl_types::TxHash,
+    /// The rows this write changed, by transaction id.
+    preimage: Vec<(shekyl_types::TxHash, SendRecord)>,
 }
 
 impl WalletLedger {
@@ -574,7 +576,7 @@ impl WalletLedger {
         AbandonSend {
             edge,
             was_pending,
-            txid: *txid,
+            txid: shekyl_types::TxHash::from_bytes(*txid),
             preimage,
         }
     }
@@ -585,15 +587,15 @@ impl WalletLedger {
         &self,
         txid: &[u8; 32],
         send_end: SendEndRule,
-    ) -> Vec<([u8; 32], SendRecord)> {
+    ) -> Vec<(shekyl_types::TxHash, SendRecord)> {
         let synced = self.ledger.height();
         let mut rows = Vec::new();
         if let Some(row) = self.send_journal.rows.get(txid) {
-            rows.push((*txid, row.clone()));
+            rows.push((shekyl_types::TxHash::from_bytes(*txid), row.clone()));
         }
         for (other, row) in &self.send_journal.rows {
             if other != txid && row.is_in_flight() && row.end_is_final(synced, send_end) {
-                rows.push((*other, row.clone()));
+                rows.push((shekyl_types::TxHash::from_bytes(*other), row.clone()));
             }
         }
         rows
@@ -616,21 +618,23 @@ impl WalletLedger {
             preimage,
             ..
         } = abandon;
+        let target = txid.to_bytes();
         let mut target_restored = false;
         for (id, previous) in preimage {
-            let Some(slot) = self.send_journal.rows.get_mut(&id) else {
+            let key = id.to_bytes();
+            let Some(slot) = self.send_journal.rows.get_mut(&key) else {
                 continue;
             };
             if !matches!(slot.state, SendState::Abandoned | SendState::PresumedDead) {
                 continue;
             }
             *slot = previous;
-            if id == txid {
+            if key == target {
                 target_restored = true;
             }
         }
-        if target_restored && was_pending && !self.sync_state.pending_tx_hashes.contains(&txid) {
-            self.sync_state.pending_tx_hashes.push(txid);
+        if target_restored && was_pending && !self.sync_state.pending_tx_hashes.contains(&target) {
+            self.sync_state.pending_tx_hashes.push(target);
         }
     }
 

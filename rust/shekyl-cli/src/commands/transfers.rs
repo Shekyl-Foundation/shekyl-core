@@ -441,31 +441,65 @@ fn report_refusal(rpc: &RpcSession, context: &str, e: &RpcError) -> crate::outco
 
 /// The daemon's refusal cause (`-29106`'s `cause`, `row` beside a
 /// consensus refusal) in words a user can act on.
+///
+/// `ended` is present only on a resend. Absent means a submit: this
+/// command discards the reservation, so nothing of the attempt remains.
+/// `ended: false` means the resend left the send held, so the remedy must
+/// not tell the user to build another payment while this one can still land.
 fn refusal_words(data: &Value) -> Option<String> {
     let cause = data.get("cause")?.as_str()?;
-    Some(match cause {
-        "double_spend_conflict" => "the network already has a transaction spending one of \
-             its inputs — an earlier send of yours, or one from another copy of this wallet. \
-             Refresh and check your history before sending again"
-            .to_owned(),
-        "fee_too_low" => "the fee is below what the network accepts now; build it again".to_owned(),
-        "malformed" => {
-            "the daemon could not accept the transaction as built; build it again".to_owned()
+    let held = data.get("ended").and_then(Value::as_bool) == Some(false);
+    let fact = match cause {
+        "double_spend_conflict" => {
+            "the network already has a transaction spending one of \
+             its inputs — an earlier send of yours, or one from another copy of this wallet"
         }
-        "stale_root" => "the block this transaction was built against is no longer one the \
-             daemon can use. Build the payment again"
-            .to_owned(),
-        "reference_too_recent" | "reference_not_found" => "the daemon has not reached the block \
-             this transaction was built against yet. The same transaction can be offered again \
-             once it has"
-            .to_owned(),
-        "consensus_rule" => match data.get("row").and_then(Value::as_str) {
-            Some(row) => format!("the chain refuses it under consensus rule {row}"),
-            None => "the chain refuses it under a consensus rule".to_owned(),
-        },
-        "unrecognized" => "the daemon refused it for a reason this wallet does not know".to_owned(),
+        "fee_too_low" => "the fee is below what the network accepts now",
+        "malformed" => "the daemon could not accept the transaction as built",
+        "stale_root" => {
+            "the block this transaction was built against is no longer one the \
+             daemon can use"
+        }
+        "reference_too_recent" | "reference_not_found" => {
+            "the daemon has not reached the block this transaction was built against yet"
+        }
+        "consensus_rule" => {
+            let named = match data.get("row").and_then(Value::as_str) {
+                Some(row) => format!("the chain refuses it under consensus rule {row}"),
+                None => "the chain refuses it under a consensus rule".to_owned(),
+            };
+            return Some(format!("{named}. {}", refusal_remedy(cause, held)));
+        }
+        "unrecognized" => "the daemon refused it for a reason this wallet does not know",
         _ => return None,
-    })
+    };
+    Some(format!("{fact}. {}", refusal_remedy(cause, held)))
+}
+
+/// What the user should do next. A held send is one a resend left in
+/// progress (`ended: false`).
+fn refusal_remedy(cause: &str, held: bool) -> &'static str {
+    if held {
+        match cause {
+            "reference_too_recent" | "reference_not_found" => {
+                "The wallet will offer this same transaction again once the daemon has caught \
+                 up. Do not send this payment again yourself"
+            }
+            _ => {
+                "This send is still in progress and its funds stay locked. Do not send this \
+                 payment again"
+            }
+        }
+    } else {
+        match cause {
+            "reference_too_recent" | "reference_not_found" => {
+                "Nothing was sent. Wait until the daemon has caught up, then build the payment \
+                 again"
+            }
+            "double_spend_conflict" => "Refresh and check your history before sending again",
+            _ => "Build the payment again",
+        }
+    }
 }
 
 /// `tx alarm`: the held sends that need your decision (A19).
@@ -556,22 +590,52 @@ mod tests {
         assert_eq!(refusal_words(&json!({"detail": "x"})), None);
     }
 
-    /// A stale root asks for a new payment. A reference the daemon has not
-    /// reached does not: the same transaction can be offered again.
+    /// A submit discards the reservation, so every refusal says to build
+    /// again (after waiting, when the daemon has not reached the block).
+    /// A resend that leaves the send held (`ended: false`) does not: a
+    /// stale root stays locked, and a daemon that has not caught up gets
+    /// the same transaction offered again by the wallet.
     #[test]
-    fn a_reference_the_daemon_has_not_reached_is_offered_again() {
-        let stale =
+    fn a_held_resend_does_not_ask_for_a_second_payment() {
+        let submit_stale =
             refusal_words(&json!({"verdict": "rejected", "cause": "stale_root"})).expect("worded");
-        assert!(stale.contains("Build the payment again"), "{stale}");
-        let behind =
+        assert!(
+            submit_stale.contains("Build the payment again"),
+            "{submit_stale}"
+        );
+        let held_stale =
+            refusal_words(&json!({"verdict": "rejected", "cause": "stale_root", "ended": false}))
+                .expect("worded");
+        assert!(held_stale.contains("funds stay locked"), "{held_stale}");
+        assert!(
+            !held_stale.contains("Build the payment again"),
+            "{held_stale}"
+        );
+
+        let submit_behind =
             refusal_words(&json!({"verdict": "rejected", "cause": "reference_too_recent"}))
                 .expect("worded");
-        assert!(behind.contains("offered again"), "{behind}");
-        assert!(!behind.contains("Build the payment again"), "{behind}");
-        let unknown =
-            refusal_words(&json!({"verdict": "rejected", "cause": "reference_not_found"}))
-                .expect("worded");
-        assert_eq!(behind, unknown);
+        assert!(
+            submit_behind.contains("build the payment again"),
+            "{submit_behind}"
+        );
+        let held_behind = refusal_words(
+            &json!({"verdict": "rejected", "cause": "reference_too_recent", "ended": false}),
+        )
+        .expect("worded");
+        assert!(
+            held_behind.contains("offer this same transaction again"),
+            "{held_behind}"
+        );
+        assert!(
+            !held_behind.contains("Build the payment again"),
+            "{held_behind}"
+        );
+        let held_unknown = refusal_words(
+            &json!({"verdict": "rejected", "cause": "reference_not_found", "ended": false}),
+        )
+        .expect("worded");
+        assert_eq!(held_behind, held_unknown);
     }
     use crate::resolve::FeePriority;
     use serde_json::json;
