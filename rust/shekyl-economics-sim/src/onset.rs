@@ -968,18 +968,34 @@ mod tests {
     }
 
     #[test]
-    fn growth_schedule_year_fees_exceed_u64_so_the_aggregate_is_u128() {
-        // The reason `A1YearAgg`'s annual sums are u128: in the tail era the
-        // penalty costs a block almost nothing, the growth schedule's blocks
-        // carry their demand, and its yearly fees pass the chain's u64 — a
-        // u64 field would have had to clip, silently. Pins that the case is
-        // real and that the aggregate carries it. The case arises on the
-        // flat arm, where the fee does not fall as the traffic grows.
-        let params = SimParams::section_12_14_control();
-        let config = in_the_tail_era(all_scenarios(&params).remove(2));
+    fn growth_schedule_year_fees_need_u128_once_the_maximum_is_lifted() {
+        // `A1YearAgg`'s annual sums are u128 because a year of fees is not a
+        // chain quantity. On the shipped maximum the growth schedule stops
+        // at the cap, and a year's fees fit in u64. Lift the maximum and
+        // the flat arm carries its demand: the penalty costs a block almost
+        // nothing in the tail, the fee does not fall as the traffic grows,
+        // and the year passes u64. A u64 field would clip that sweep.
+        let flat = SimParams::section_12_14_control();
+        let config = in_the_tail_era(all_scenarios(&flat).remove(2));
         assert_eq!(config.name, crate::scenarios::SUSTAINED_GROWTH);
-        let aggs = a1_year_aggs(&params, &config);
-        assert_tail_era(&params, &aggs);
+        let shipped = a1_year_aggs(&flat, &config);
+        assert_tail_era(&flat, &shipped);
+        let capped = shipped.last().expect("60 years");
+        assert!(
+            capped.whole_fees_atomic <= u128::from(u64::MAX),
+            "y{}: the shipped maximum should keep {} inside u64",
+            capped.year,
+            capped.whole_fees_atomic
+        );
+        let lifted = flat
+            .with_more(vec![crate::baseline::Override::parse(&format!(
+                "economic.block_weight_max_bytes={}",
+                u64::MAX
+            ))
+            .expect("well-formed")])
+            .expect("u64::MAX holds the zone's limit");
+        let aggs = a1_year_aggs(&lifted, &config);
+        assert_tail_era(&lifted, &aggs);
         let last = aggs.last().expect("60 years");
         assert!(
             last.whole_fees_atomic > u128::from(u64::MAX),
@@ -987,7 +1003,7 @@ mod tests {
             last.year,
             last.whole_fees_atomic
         );
-        // And the year-share floor on it is the plain floor, not a clipped one.
+        // The year-share floor on the wide sum is the plain floor, not a clipped one.
         assert_eq!(
             year_share_atomic(last.whole_fees_atomic, SCALE),
             last.whole_fees_atomic

@@ -2359,9 +2359,10 @@ supply (the burn is a fraction of fees that grow `1.2^year`; the supply is
 bounded by the `2³²` SKL asymptote), so `calc_burn_pct`'s supply ratio → 0,
 `burn_pct → 0`, and the fee leg vanishes while fees keep growing. That is the
 model behaving honestly on an impossible input, not arithmetic failing — the
-sim's year aggregates are `u128` so that a year of those fees (past `u64::MAX`
-from ≈ y52) is carried, never clipped
-(`onset::growth_schedule_year_fees_exceed_u64_so_the_aggregate_is_u128`). The
+sim's year aggregates are `u128` so a cell that lifts the maximum still
+carries a year of those fees past `u64::MAX`; on the shipped maximum the
+same year fits
+(`onset::growth_schedule_year_fees_need_u128_once_the_maximum_is_lifted`). The
 late-chain tail starts with most of the supply already emitted, hence its early
 crossover.
 

@@ -210,10 +210,12 @@ pub struct A1YearAgg {
     /// clearance ratio). Sum of the production `split_block_emission` staker leg.
     ///
     /// The four annual sums are `u128`, not the chain's `u64`: a *year* of
-    /// fees is not a chain quantity, and under the growth schedule run to 60 y
-    /// (`onset.rs`) it passes `u64::MAX` from ≈ year 52. A `u64` here would
-    /// have to clip, and a clipped aggregate fails silently — it stays
-    /// valid-looking while the ratio it feeds goes wrong.
+    /// fees is not a chain quantity. On the shipped maximum the growth
+    /// schedule's year fits in `u64`, because a block stops at the maximum.
+    /// A cell that lifts `block_weight_max_bytes` carries the uncapped
+    /// demand, and that year's fees pass `u64::MAX` (`onset.rs`). A `u64`
+    /// here would clip that sweep and stay valid-looking while the ratio
+    /// it feeds goes wrong.
     pub emission_leg_atomic: u128,
     /// Whole fee burn over the year (pre-share), **atomic units**. The fee leg
     /// is [`year_share_atomic`]`(this, share_milli(n))` — production's
