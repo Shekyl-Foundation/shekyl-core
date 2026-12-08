@@ -28,7 +28,7 @@ use std::sync::Mutex;
 use shekyl_types::{BlockCount, ChainCount, PSlot, TxHash};
 
 use super::*;
-use crate::engine::bond_plan::PlanAttempt;
+use crate::engine::bond_plan::{canonical_reference, PlanAttempt};
 use crate::engine::transaction_submitter::BroadcastKind;
 use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding, PlanWait};
 use shekyl_engine_state::PendingPostBlock;

@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_archival_retention::ARCHIVAL_REORG_DEPTH_BLOCKS;
-use shekyl_engine_state::pending_post_block::{end_date, EndedRelease, RecordKind, TerminalCause};
+use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind, TerminalCause};
 
 pub(crate) use super::end_date::{terminal_cause, REFERENCE_MAX_AGE};
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
@@ -40,7 +40,7 @@ use shekyl_standoff::draw::bounded_uniform;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
 use tokio_util::sync::CancellationToken;
 
-use crate::engine::bond_plan::{canonical_reference, is_due, FundingPlace};
+use crate::engine::bond_plan::FundingPlace;
 use crate::engine::pending_post_gate::{Coverage, PendingPostGate};
 use crate::engine::stake_timing::OsRngGapAdapter;
 
@@ -71,6 +71,8 @@ use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitSuccess, 
 // The sealed-block store and its locked write path live in
 // `pscan/pending_store.rs`; the driver is one of its writers.
 pub(crate) use super::pending_store::{PendingPostStore, PendingSealStore};
+// Selection (pure, gates 1 and 2): `pscan/dispatch_select.rs`.
+use super::dispatch_select::select_dispatch_candidate;
 // The plan half of the tick (BD-Q3): the signing seam, what to sign, the
 // endings decided from the scan's evidence.
 use super::plan_tick::{plan_pass, report_plan_endings, sign_due, PlanPass};
@@ -177,55 +179,6 @@ pub(crate) enum DispatchError {
     /// `source()` chain.
     #[error("sealing the pending-post block failed: {0}")]
     Store(#[source] Box<dyn std::error::Error + Send + Sync>),
-}
-
-// ---------------------------------------------------------------------------
-// Selection (pure — gates 1 and 2)
-// ---------------------------------------------------------------------------
-
-/// Select the single signed post to send this tick, or `None` (§3.2 part 2).
-///
-/// Candidates are live signed posts that saw no terminal verdict and whose
-/// transaction can still land:
-///
-/// - [`PendingPostState::Pending`] — the first send, only while its reference
-///   is the canonical one for `tip` (BD-Q3 Rule 1: the first send carries
-///   reference age 6), and only once it is due ([`is_due`]): a tip a reorg
-///   took below the due sends nothing. One whose reference aged is re-signed
-///   first, never sent stale;
-/// - [`PendingPostState::Dispatched`] — the byte-identical resubmit probe,
-///   unless the persona is **held** (a success-equivalent verdict was
-///   observed this session; the record is awaiting pscan confirmation and
-///   resending adds nothing — F31 early-returns, F40 re-claims).
-///
-/// Excluded, durably: a post with a **terminal verdict recorded** (BD-Q3
-/// Rule 2), held to its end date and never resent; and a post **past its end
-/// date** (WR-Q3), first send included. `tip.next_height()` is the earliest
-/// height a send can land at, and past [`end_date`] every daemon refuses the
-/// reference: the send would waste traffic and show one origin re-offering
-/// dead bytes. The scan's own frontier, not the tip, decides the release.
-///
-/// Ordering: lowest reference height, then persona id — pinned so a backlog
-/// replays deterministically. The posts left behind wait for subsequent
-/// ticks (one-per-tick: co-launching a backlog links the wallet's personas
-/// by simultaneity).
-fn select_dispatch_candidate<'a>(
-    posts: &'a [PendingBondPost],
-    tip: ChainCount,
-    held: &BTreeSet<PCanonicalId>,
-) -> Option<&'a PendingBondPost> {
-    let canonical = canonical_reference(tip);
-    posts
-        .iter()
-        .filter(|p| p.terminal.is_none())
-        .filter(|p| tip.next_height() <= end_date(p.reference_height, REFERENCE_MAX_AGE))
-        .filter(|p| match p.state {
-            PendingPostState::Pending => {
-                Some(p.reference_height) == canonical && is_due(p.due, tip)
-            }
-            PendingPostState::Dispatched { .. } => !held.contains(&p.persona),
-        })
-        .min_by_key(|p| (p.reference_height, p.persona))
 }
 
 // ---------------------------------------------------------------------------
