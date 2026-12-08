@@ -59,7 +59,11 @@ async fn counted_in_front_of(node: SocketAddr) -> (SocketAddr, Arc<AtomicUsize>)
 /// A wallet server whose key node A enrolled, dialling A through a
 /// counting listener, holding node B's bundle: each refresh is `-29217`
 /// with its advice, and once the refusal is said A is not dialled again
-/// (the first refresh's overlapping first calls may each reach it). The
+/// (the first refresh's overlapping first calls, its readers' and the
+/// cadence driver's tip poll, may each reach it; one allowed before the
+/// refusal latched may reach it after the refresh returns, so the baseline
+/// is read once the handshake deadline, the bound on every open, has
+/// passed). The
 /// control is the same key and the same listener with A's own bundle: the
 /// refresh succeeds through the listener, so the bundle alone made the
 /// difference.
@@ -110,6 +114,9 @@ async fn another_nodes_bundle_is_not_recognised_and_is_not_retried() {
             "{attempt} refresh: the advice says what to check"
         );
         assert!(refused.data.is_none(), "{attempt} refresh: {refused:?}");
+        if attempt == "first" {
+            tokio::time::sleep(shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE).await;
+        }
         dialled.push(accepted.load(Ordering::SeqCst));
     }
     assert!(dialled[0] >= 1, "the first refresh reached node A");

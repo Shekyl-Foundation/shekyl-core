@@ -29,6 +29,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
+use shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE;
 use shekyl_rpc_channel::handshake::{MESSAGE1_WIRE_LEN, MESSAGE2_LEN};
 use shekyl_rpc_transport::channel::{bundle_text, create_client_key, Leg, RemoteNode};
 use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
@@ -278,11 +279,15 @@ async fn responder(answer: Answer) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
 /// refreshes twice: each refusal is `code` with `advice` and no data, and
 /// once the refusal is said the responder is not dialled again.
 ///
-/// The first refresh may reach it more than once: the refresh's readers
-/// whose first calls overlap each run the identity handshake
-/// (`DaemonClient::ensure_identity`), and each lend made before the first
-/// refusal latches the pool dials. What the refusal stops is every dial
-/// after it.
+/// The first refresh may reach it more than once: the wallet's readers
+/// whose first calls overlap (the refresh's, and the cadence driver's tip
+/// poll, which the refresh does not wait for) each run the identity
+/// handshake (`DaemonClient::ensure_identity`), and each lend allowed
+/// before the first refusal latches the pool dials. What the refusal stops
+/// is every dial after it. A dial allowed before the latch may still reach
+/// the responder after the refresh returns, so the baseline is read once
+/// the handshake deadline, the pool's bound on every open, has passed
+/// since: by then each such open has dialled or failed.
 async fn refused_and_not_dialled_again(answer: Answer, code: i64, advice: &str) {
     let dir = TempDir::new().expect("tempdir");
     let (at, accepted) = responder(answer).await;
@@ -318,6 +323,9 @@ async fn refused_and_not_dialled_again(answer: Answer, code: i64, advice: &str) 
             "{attempt} refresh: the advice says what to check"
         );
         assert!(error.get("data").is_none(), "{attempt} refresh: {error}");
+        if attempt == "first" {
+            tokio::time::sleep(HANDSHAKE_DEADLINE).await;
+        }
         dialled.push(accepted.load(Ordering::SeqCst));
     }
     assert!(dialled[0] >= 1, "the first refresh reached the endpoint");

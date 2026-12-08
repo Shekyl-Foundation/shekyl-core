@@ -628,16 +628,18 @@ mod tests {
     async fn clones_storing_their_verdicts_at_once_all_get_the_stored_one() {
         const CLONES: usize = 16;
         const RACE_ROUNDS: usize = 25;
+        // One daemon for every round; the barrier is reused, each round's
+        // CLONES asks passing it once.
+        let reply = version_reply(|_| {});
+        let all_asked = std::sync::Arc::new(std::sync::Barrier::new(CLONES));
+        let node = {
+            let all_asked = std::sync::Arc::clone(&all_asked);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                all_asked.wait();
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
         for round in 0..RACE_ROUNDS {
-            let reply = version_reply(|_| {});
-            let all_asked = std::sync::Arc::new(std::sync::Barrier::new(CLONES));
-            let node = {
-                let all_asked = std::sync::Arc::clone(&all_asked);
-                FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
-                    all_asked.wait();
-                    fake_owner::ok_json(reply.as_bytes())
-                })
-            };
             let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
             let asks: Vec<_> = (0..CLONES)
                 .map(|_| {
