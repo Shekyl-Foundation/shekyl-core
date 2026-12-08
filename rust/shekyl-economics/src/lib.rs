@@ -42,8 +42,8 @@ pub use digest::{params_digest, DIGEST_FORMAT_VERSION};
 pub use emission::{
     advance_already_generated, base_block_reward, base_emission_at, block_reward_with_penalty,
     block_weight_limit, effective_emission, neutral_height_reaching, paid_block_reward,
-    penalty_free_weight, projected_already_generated, tail_subsidy_per_block, EmissionError,
-    PrePenaltyEmission,
+    penalty_free_weight, projected_already_generated, tail_subsidy_per_block, BlockWithinLimit,
+    EmissionError, PrePenaltyEmission,
 };
 pub use emission_share::{
     compute_emission_split, emission_share, emission_share_at, split_block_emission,

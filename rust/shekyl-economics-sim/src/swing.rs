@@ -135,13 +135,15 @@ pub fn forfeit_at_the_ceiling(
         params,
     )
     .expect("a mid-chain supply is priced");
+    let ceiling = shekyl_economics::BlockWithinLimit::new(
+        block_weight_penalty_free(run),
+        block_weight_max(run),
+        params,
+    )
+    .expect("the ceiling is the block-weight limit");
     let at_ceiling = emission
-        .penalised(
-            block_weight_penalty_free(run),
-            block_weight_max(run),
-            params,
-        )
-        .expect("the ceiling is within twice the median");
+        .penalised(ceiling, params)
+        .expect("a block within the limit is priced");
     emission.to_raw() - at_ceiling
 }
 

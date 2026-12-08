@@ -319,7 +319,7 @@ fn write_row(out: &mut impl Write, row: &Row, scope: Scope) -> fmt::Result {
     }
     writeln!(out, "{predictability}")?;
     for (i, year) in ADVERSARY_YEARS.iter().enumerate() {
-        let pick = |f: &dyn Fn(&Adversaries) -> f64| -> String {
+        let mean = |f: &dyn Fn(&Adversaries) -> f64| -> String {
             let v: Vec<f64> = row
                 .folds
                 .iter()
@@ -328,19 +328,31 @@ fn write_row(out: &mut impl Write, row: &Row, scope: Scope) -> fmt::Result {
                 .collect();
             mr(&v, 3)
         };
+        let pick = |f: &dyn Fn(&Adversaries) -> Option<f64>| -> String {
+            let v: Vec<Option<f64>> = row
+                .folds
+                .iter()
+                .filter_map(|fo| fo.adversaries.get(i))
+                .map(f)
+                .collect();
+            if v.iter().any(Option::is_none) {
+                return "not a block".to_string();
+            }
+            mr(&v.into_iter().flatten().collect::<Vec<_>>(), 3)
+        };
         writeln!(
             out,
             "   adversaries y{year}: ratchet cost/production at f 0/5/20/33% {} / {} / {} / {} (production {} SKL) | inducer net/penalty at 0.5/5/20% {} / {} / {} | shard advance cost {} gain {} SKL",
-            pick(&|a| a.ratchet_ratio[0]),
-            pick(&|a| a.ratchet_ratio[1]),
-            pick(&|a| a.ratchet_ratio[2]),
-            pick(&|a| a.ratchet_ratio[3]),
+            pick(&|a| a.ratchet_ratio.map(|ratio| ratio[0])),
+            pick(&|a| a.ratchet_ratio.map(|ratio| ratio[1])),
+            pick(&|a| a.ratchet_ratio.map(|ratio| ratio[2])),
+            pick(&|a| a.ratchet_ratio.map(|ratio| ratio[3])),
             pick(&|a| a.ratchet_cost),
-            pick(&|a| a.inducer_net[0]),
-            pick(&|a| a.inducer_net[1]),
-            pick(&|a| a.inducer_net[2]),
-            pick(&|a| a.shard_advance_cost),
-            pick(&|a| a.shard_advance_gain)
+            pick(&|a| a.inducer_net.map(|net| net[0])),
+            pick(&|a| a.inducer_net.map(|net| net[1])),
+            pick(&|a| a.inducer_net.map(|net| net[2])),
+            mean(&|a| a.shard_advance_cost),
+            mean(&|a| a.shard_advance_gain)
         )?;
     }
     Ok(())

@@ -12,14 +12,15 @@ use crate::volume::TxVolume;
 pub enum EmissionError {
     #[error("arithmetic overflow projecting emission")]
     Overflow,
-    /// The block exceeds twice the effective median and earns no reward.
+    /// The block's weight is past [`block_weight_limit`] for its median, so
+    /// it is not a [`BlockWithinLimit`] and earns no reward.
     ///
     /// A CONSENSUS REJECTION, not an internal fault: the caller is expected to
     /// reject the block. It is an `Err` rather than `Ok(0)` because a zero
-    /// reward is a legitimate result at exactly `2 * median`, and collapsing
-    /// the two would make an invalid block indistinguishable from a valid one
-    /// that happens to pay nothing.
-    #[error("block weight exceeds twice the effective median")]
+    /// reward is a legitimate result at the limit, and collapsing the two
+    /// would make an invalid block indistinguishable from a valid one that
+    /// pays nothing.
+    #[error("block weight exceeds the block-weight limit")]
     BlockTooBig,
 }
 
@@ -108,11 +109,13 @@ pub fn penalty_free_weight(median_weight: u64, params: &EconomicParams) -> u64 {
 /// is no post-tail era in which it would recover — which is why the
 /// penalty is the LAST operator, not an emission stage.
 ///
-/// Shape: the effective median `M` is [`penalty_free_weight`]; above the
-/// limit `min(k·M, max)` ([`block_weight_limit`], `k` the set's
+/// Shape: the effective median `M` is [`penalty_free_weight`]. The weight
+/// is a [`BlockWithinLimit`]: past the limit `min(k·M, max)`
+/// ([`block_weight_limit`], `k` the set's
 /// [`EconomicParams::block_weight_limit_multiple`], `max` its
-/// [`EconomicParams::block_weight_max_bytes`]) the block is rejected
-/// ([`EmissionError::BlockTooBig`]); at or below `M` no penalty; otherwise
+/// [`EconomicParams::block_weight_max_bytes`]) there is no such value
+/// ([`EmissionError::BlockTooBig`] at [`paid_block_reward`]). At or below
+/// `M` no penalty; otherwise
 /// the reward is `amount · (1 − ((w − M)/((k − 1)·M))²)`, zero at `k·M`.
 /// The maximum moves where blocks stop, never the curve: where it binds, a
 /// block at the maximum is paid the curve's value there, which is above
@@ -141,16 +144,14 @@ pub fn penalty_free_weight(median_weight: u64, params: &EconomicParams) -> u64 {
 /// in the same way the shipped arithmetic refuses them.
 pub(crate) fn apply_weight_penalty(
     amount: u64,
-    median_weight: u64,
-    current_block_weight: u64,
+    block: BlockWithinLimit,
     params: &EconomicParams,
 ) -> Result<u64, EmissionError> {
-    // The refusal first: a median above the maximum (an input the chain's
-    // clamps do not produce, but a caller may pass) must not let a block
-    // under the median but over the maximum through the penalty-free arm.
-    if current_block_weight > block_weight_limit(median_weight, params) {
-        return Err(EmissionError::BlockTooBig);
-    }
+    // The weight is within the limit, including when the median itself is
+    // above the maximum: that pair is not a [`BlockWithinLimit`], so it
+    // cannot take the penalty-free arm.
+    let median_weight = block.median_weight;
+    let current_block_weight = block.block_weight;
     let median = penalty_free_weight(median_weight, params);
     if current_block_weight <= median {
         return Ok(amount);
@@ -211,11 +212,10 @@ pub fn paid_block_reward(
     tx_volume: TxVolume,
     params: &EconomicParams,
 ) -> Result<u64, EmissionError> {
-    PrePenaltyEmission::of(already_generated_coins, tx_volume, params)?.penalised(
-        median_weight,
-        current_block_weight,
-        params,
-    )
+    let emission = PrePenaltyEmission::of(already_generated_coins, tx_volume, params)?;
+    let block = BlockWithinLimit::new(median_weight, current_block_weight, params)
+        .ok_or(EmissionError::BlockTooBig)?;
+    emission.penalised(block, params)
 }
 
 /// The paid emission of one block before the weight penalty — the first
@@ -244,20 +244,18 @@ impl PrePenaltyEmission {
         effective_emission(already_generated_coins, tx_volume, params).map(Self)
     }
 
-    /// The paid reward at `current_block_weight` under `median_weight`.
+    /// The paid reward at `block`. The weight is a [`BlockWithinLimit`], so
+    /// this does not refuse [`EmissionError::BlockTooBig`].
     ///
     /// # Errors
     ///
-    /// [`EmissionError::BlockTooBig`] above the limit
-    /// ([`block_weight_limit`]);
     /// [`EmissionError::Overflow`] where the penalty's product leaves `u128`.
     pub fn penalised(
         self,
-        median_weight: u64,
-        current_block_weight: u64,
+        block: BlockWithinLimit,
         params: &EconomicParams,
     ) -> Result<u64, EmissionError> {
-        apply_weight_penalty(self.0, median_weight, current_block_weight, params)
+        apply_weight_penalty(self.0, block, params)
     }
 
     /// How many bodies of `weight`, laid one after another on a block of
@@ -479,18 +477,59 @@ pub fn block_reward_with_penalty(
 /// `max_bytes` its [`EconomicParams::block_weight_max_bytes`]
 /// (`min(2 · max(median, zone), 4 000 000)` at the shipped set).
 ///
-/// The one reader of the maximum: the penalty's refusal
-/// ([`apply_weight_penalty`]), the validator's limit, the pool's capacity
-/// and the template's fill all take the limit from here, so a caller that
-/// must REPORT the limit it rejected against reads it from the same place
-/// the rejection came from. The multiple is taken in `u128` and the minimum
-/// before narrowing, so the result is exact: it is at most `max_bytes`.
+/// The one reader of the maximum. [`BlockWithinLimit::new`] is the refusal,
+/// and the validator's limit, the pool's capacity and the template's fill
+/// take the limit from here, so a caller that must report the limit it
+/// rejected against reads it from the same place the rejection came from.
+/// The multiple is taken in `u128` and the minimum before narrowing, so the
+/// result is exact: it is at most `max_bytes`.
 pub fn block_weight_limit(median_weight: u64, params: &EconomicParams) -> u64 {
     let median = u128::from(penalty_free_weight(median_weight, params));
     let by_median = median * u128::from(params.block_weight_limit_multiple) / u128::from(SCALE);
     let max = params.block_weight_max_bytes;
     // The minimum is at most `max`, a u64, so it narrows without loss.
     u64::try_from(by_median).map_or(max, |by_median| by_median.min(max))
+}
+
+/// A block weight at or under [`block_weight_limit`] for its median.
+///
+/// The median is the one the limit was taken from. [`Self::new`] is the
+/// refusal: a weight past the limit is not a value of this type, and neither
+/// is a block at a median that is itself past the maximum. [`paid_block_reward`]
+/// is the raw door; it maps `None` to [`EmissionError::BlockTooBig`].
+/// [`PrePenaltyEmission::penalised`] prices one and does not refuse the
+/// weight again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockWithinLimit {
+    median_weight: u64,
+    block_weight: u64,
+}
+
+impl BlockWithinLimit {
+    /// `block_weight` when it is at or under [`block_weight_limit`] at
+    /// `median_weight`. `None` when it is past that limit.
+    #[must_use]
+    pub fn new(median_weight: u64, block_weight: u64, params: &EconomicParams) -> Option<Self> {
+        if block_weight > block_weight_limit(median_weight, params) {
+            return None;
+        }
+        Some(Self {
+            median_weight,
+            block_weight,
+        })
+    }
+
+    /// The median [`Self::new`] checked the weight against.
+    #[must_use]
+    pub fn median_weight(self) -> u64 {
+        self.median_weight
+    }
+
+    /// The block weight.
+    #[must_use]
+    pub fn block_weight(self) -> u64 {
+        self.block_weight
+    }
 }
 
 /// Advance `already_generated_coins` by a block reward.
@@ -510,6 +549,33 @@ mod tests {
 
     use super::*;
     use crate::params::EconomicParams;
+
+    /// [`apply_weight_penalty`] at a raw weight. `BlockTooBig` is
+    /// [`BlockWithinLimit::new`] refusing the weight; the curve prices only
+    /// a weight it admitted.
+    fn penalise(
+        amount: u64,
+        median_weight: u64,
+        block_weight: u64,
+        params: &EconomicParams,
+    ) -> Result<u64, EmissionError> {
+        let block = BlockWithinLimit::new(median_weight, block_weight, params)
+            .ok_or(EmissionError::BlockTooBig)?;
+        apply_weight_penalty(amount, block, params)
+    }
+
+    /// [`PrePenaltyEmission::penalised`] at a raw weight, same door as
+    /// [`penalise`].
+    fn price_at(
+        emission: PrePenaltyEmission,
+        median_weight: u64,
+        block_weight: u64,
+        params: &EconomicParams,
+    ) -> Result<u64, EmissionError> {
+        let block = BlockWithinLimit::new(median_weight, block_weight, params)
+            .ok_or(EmissionError::BlockTooBig)?;
+        emission.penalised(block, params)
+    }
 
     /// Genesis block on the design curve: `2³² · 10⁹ >> 22` = 1 024 SKL.
     const GENESIS_BLOCK_REWARD: u64 = 1_024_000_000_000;
@@ -1276,14 +1342,12 @@ mod tests {
             let full = penalty_free_weight(median, &p);
             assert_eq!(full, median.max(zone), "median {median}");
             assert_eq!(
-                emission.penalised(median, full, &p),
+                price_at(emission, median, full, &p),
                 Ok(emission.to_raw()),
                 "whole at the full weight, median {median}"
             );
             assert!(
-                emission
-                    .penalised(median, full + 1, &p)
-                    .expect("within the limit")
+                price_at(emission, median, full + 1, &p).expect("within the limit")
                     < emission.to_raw(),
                 "penalised one byte past it, median {median}"
             );
@@ -1463,30 +1527,27 @@ mod tests {
                     continue;
                 }
                 assert_eq!(
-                    apply_weight_penalty(amount, median, w, &capped),
-                    apply_weight_penalty(amount, median, w, &lifted),
+                    penalise(amount, median, w, &capped),
+                    penalise(amount, median, w, &lifted),
                     "median {median}, weight {w}"
                 );
                 checked += 1;
             }
             assert!(checked > 0, "median {median}");
             assert_eq!(
-                apply_weight_penalty(amount, median, max + 1, &capped),
+                penalise(amount, median, max + 1, &capped),
                 Err(EmissionError::BlockTooBig),
                 "median {median}"
             );
         }
         // Where the ceiling binds (2·M > max) the block at it is still paid.
-        assert!(apply_weight_penalty(amount, 2_100_000, max, &capped).unwrap() > 0);
+        assert!(penalise(amount, 2_100_000, max, &capped).unwrap() > 0);
         // A median above the maximum: under it, but over the maximum.
         assert_eq!(
-            apply_weight_penalty(amount, 9_000_000, max + 1, &capped),
+            penalise(amount, 9_000_000, max + 1, &capped),
             Err(EmissionError::BlockTooBig)
         );
-        assert_eq!(
-            apply_weight_penalty(amount, 9_000_000, max, &capped),
-            Ok(amount)
-        );
+        assert_eq!(penalise(amount, 9_000_000, max, &capped), Ok(amount));
     }
 
     /// FL-R12′: the accumulator advances THROUGH the emission-curve
@@ -1597,7 +1658,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                apply_weight_penalty(amount, median, w, &p),
+                penalise(amount, median, w, &p),
                 want,
                 "amount {amount}, median {median}, weight {w}"
             );
@@ -1606,11 +1667,11 @@ mod tests {
         // maximum reaches; the shipped set refuses the block first.
         let (median, w) = (u64::MAX / 2, u64::MAX / 2 + u64::MAX / 8);
         assert_eq!(
-            apply_weight_penalty(u64::MAX, median, w, &uncapped()),
+            penalise(u64::MAX, median, w, &uncapped()),
             Err(EmissionError::Overflow)
         );
         assert_eq!(
-            apply_weight_penalty(u64::MAX, median, w, &p),
+            penalise(u64::MAX, median, w, &p),
             Err(EmissionError::BlockTooBig)
         );
     }
@@ -1628,21 +1689,18 @@ mod tests {
         let m = p.full_reward_zone;
         assert_eq!(block_weight_limit(m, &p), 3 * m);
         let amount = 1_000_000_000_000;
-        assert_eq!(apply_weight_penalty(amount, m, 3 * m, &p), Ok(0));
-        assert!(apply_weight_penalty(amount, m, 2 * m, &p).unwrap() > 0);
+        assert_eq!(penalise(amount, m, 3 * m, &p), Ok(0));
+        assert!(penalise(amount, m, 2 * m, &p).unwrap() > 0);
         assert_eq!(
-            apply_weight_penalty(amount, m, 3 * m + 1, &p),
+            penalise(amount, m, 3 * m + 1, &p),
             Err(EmissionError::BlockTooBig)
         );
         // Halfway to the limit, the penalty is a quarter: (1 − (1/2)²).
-        assert_eq!(
-            apply_weight_penalty(amount, m, 2 * m, &p),
-            Ok(750_000_000_000)
-        );
+        assert_eq!(penalise(amount, m, 2 * m, &p), Ok(750_000_000_000));
         // A multiple on the tenth grain reduces with s > 1: 2.5× is e/s = 3/2.
         p.block_weight_limit_multiple = 25 * SCALE / 10;
         assert_eq!(limit_excess_in_lowest_terms(&p), (3, 2));
-        assert_eq!(apply_weight_penalty(amount, m, 5 * m / 2, &p), Ok(0));
+        assert_eq!(penalise(amount, m, 5 * m / 2, &p), Ok(0));
     }
 
     /// The least `t` with `t·(t − 1)·A·s²·w² ≥ (e·M)²`: one more than the
@@ -1729,7 +1787,7 @@ mod tests {
                                         assert!(!real_cost_fits(covered + 1), "{at}");
                                     }
                                     let reward =
-                                        |j: u64| emission.penalised(median, start + j * weight, &p);
+                                        |j: u64| price_at(emission, median, start + j * weight, &p);
                                     let mut refused = None;
                                     for j in 1..=steps {
                                         let cost = reward(j - 1).expect("in the limit")
@@ -1812,7 +1870,7 @@ mod tests {
                         // The penalty's product must be formed at the start,
                         // as the fill's run forms it at the body that
                         // crosses the median.
-                        if emission.penalised(median, start, &p).is_err() {
+                        if price_at(emission, median, start, &p).is_err() {
                             continue;
                         }
                         for weight in [median >> 18, median >> 14, median >> 10] {
@@ -1840,7 +1898,7 @@ mod tests {
                                 let limit = block_weight_limit(median, &p);
                                 let steps = (limit - start) / weight;
                                 let reward =
-                                    |j: u64| emission.penalised(median, start + j * weight, &p);
+                                    |j: u64| price_at(emission, median, start + j * weight, &p);
                                 let last = steps.min(covered.saturating_add(1 << 16));
                                 let refused = (1..=last).find(|&j| {
                                     reward(j - 1).expect("in the limit")
