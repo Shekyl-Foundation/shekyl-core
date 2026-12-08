@@ -87,7 +87,7 @@ impl Forge {
         persona: Option<u32>,
         shard: Option<u64>,
     ) -> Result<Option<BlockHeight>, ForgeFault> {
-        let tip = self.chain.last().expect("genesis at least").height;
+        let tip = self.tip_height();
         match what {
             Check::TreeDepthThree => self.check_tree_depth(tip).await.map(|()| None),
             Check::SeedBoundary => self.check_seed_boundary(tip).map(|()| None),
@@ -126,15 +126,11 @@ impl Forge {
                     .ok_or_else(|| failed(what, "the persona has not joined"))?;
                 let id_of = joined.persona.id();
                 let held = ShardId::from_raw(id);
-                let served = self.chain[index(tip)]
-                    .archival
-                    .settlements()
-                    .iter()
-                    .any(|row| {
-                        row.persona == id_of
-                            && row.shard == held
-                            && row.row.outcome() == SettlementOutcome::Served
-                    });
+                let served = self.mined_at(tip).archival.settlements().iter().any(|row| {
+                    row.persona == id_of
+                        && row.shard == held
+                        && row.row.outcome() == SettlementOutcome::Served
+                });
                 if served {
                     Ok(None)
                 } else {
@@ -195,7 +191,8 @@ impl Forge {
     async fn check_tree_depth(&mut self, tip: BlockHeight) -> Result<(), ForgeFault> {
         const DEPTH_OF_THREE_LAYERS: u8 = 2;
         let what = Check::TreeDepthThree;
-        let listed = self.chain[index(tip)]
+        let listed = self
+            .mined_at(tip)
             .template
             .transactions
             .last()
@@ -236,7 +233,7 @@ impl Forge {
     /// a spend.
     fn check_seed_boundary(&self, tip: BlockHeight) -> Result<(), ForgeFault> {
         let what = Check::SeedBoundary;
-        let genesis = self.chain[0].hash;
+        let genesis = self.genesis_hash();
         let first = self
             .chain
             .iter()
@@ -274,7 +271,8 @@ impl Forge {
                 format!("the tip {tip} is not epoch {epoch}'s pass {pass}"),
             ));
         }
-        let served: Vec<ShardId> = self.chain[index(tip)]
+        let served: Vec<ShardId> = self
+            .mined_at(tip)
             .archival
             .settlements()
             .iter()
@@ -370,7 +368,8 @@ impl Forge {
             .close_height
             .checked_sub_count(BlockCount::ONE)
             .expect("a shard closes above genesis");
-        let hash = self.chain[index(before_close)]
+        let hash = self
+            .mined_at(before_close)
             .template
             .transactions
             .first()
@@ -452,8 +451,12 @@ impl Forge {
         }
         let connecting = cut + BlockCount::ONE;
         let network = self.scenario().network_id();
-        let spender =
-            spender_owning_before(network, &self.chain, funding.paid_at, &[funding.output_key]);
+        let spender = spender_owning_before(
+            network,
+            self.whole_chain(),
+            funding.paid_at,
+            &[funding.output_key],
+        );
         let persona = harness_persona();
         let amount = spender
             .owned_input(

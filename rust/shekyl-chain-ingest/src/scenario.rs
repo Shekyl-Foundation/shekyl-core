@@ -1057,6 +1057,16 @@ impl<P: Pow> Scenario<P> {
         self.next_tx_secret = ADOPTED_STORE_TX_SECRETS;
     }
 
+    /// Continue the template counter after `tip`, the counter the adopted
+    /// chain's tip was built with: a forging resumed from a snapshot of its
+    /// own chain mines the blocks a forging from genesis mines from there
+    /// (`CHAIN_FORGE.md` `CF-7`). Only such a forging calls it; any other
+    /// adopted store keeps [`Self::adopt_store`]'s counter, above every
+    /// one its chain used.
+    pub fn continue_templates_after(&mut self, tip: u64) {
+        self.next_tx_secret = tip + 1;
+    }
+
     /// Every table of the store as stored bytes (`TableRows`), for a
     /// differential against another driver's store.
     pub async fn table_rows(

@@ -598,10 +598,11 @@ async fn receipt_tamper(forge: &mut Forge) {
                 .await
                 .unwrap_or_else(|outcome| panic!("block {height} lands: {outcome}"));
             let hash = block.hash;
+            let parent = block.template.block.header.previous;
             chain.push(block);
             if let Some(drawn) = bundle_for(
                 scenario,
-                &chain,
+                parent,
                 &witness,
                 &[holder],
                 &every_draw_passes,

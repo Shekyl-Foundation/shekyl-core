@@ -726,6 +726,39 @@ impl Spender {
         }
     }
 
+    /// What output `index_in_tx` of `tx` carries for `owner`, as the
+    /// scanner recovers it: its key image and its amount. `None` for an
+    /// output `owner` does not own. No path is assembled: a reader that
+    /// walks a chain's spends to learn which outputs they took and paid
+    /// (the chain forge's resume, `CHAIN_FORGE.md` `CF-7`).
+    #[must_use]
+    pub fn scan_owned(
+        owner: &Owner<'_>,
+        tx: &Transaction,
+        index_in_tx: u64,
+    ) -> Option<(KeyImage, AtomicUnits)> {
+        recover(owner, tx, index_in_tx).ok().map(|recovered| {
+            (
+                recovered.key_image.key_image,
+                AtomicUnits::from_raw(recovered.scanned.amount),
+            )
+        })
+    }
+
+    /// The key image of a watched output ([`Self::own`]) a pushed block
+    /// has listed, for `owner`. Panics if no pushed block listed
+    /// `output_key` or `owner` does not own it.
+    #[must_use]
+    pub fn owned_key_image(&self, owner: &Owner<'_>, output_key: [u8; 32]) -> KeyImage {
+        let located = self
+            .located
+            .get(&output_key)
+            .expect("a watched output some pushed block listed");
+        Self::scan_owned(owner, &located.tx, located.index_in_tx)
+            .expect("the owner owns the watched output")
+            .0
+    }
+
     /// Source a watched output ([`Self::own`]) that a pushed block has
     /// listed, for `owner`, anchored for a spend connecting at
     /// `connecting`. Panics if no pushed block listed `output_key`.

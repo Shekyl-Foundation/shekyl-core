@@ -381,8 +381,10 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "snapshot stays crate-private, over an optional edge to "
     "shekyl-chain-forge's pin. Enabled from shekyl-engine-core's dev edge, "
     "whose body-fill walks open the snapshot as a daemon's chain store "
-    "before the daemon starts, and from the emission-claim and PB-D1 bench "
-    "rows' required-features. A shipped build opens no forged chain",
+    "before the daemon starts, from shekyl-chain-forge's dev edge, whose "
+    "executor resumes a forging from its chain's checkpoint (CF-7), and "
+    "from the emission-claim and PB-D1 bench rows' required-features. A "
+    "shipped build opens no forged chain",
     (
         "shekyl-p2p-session",
         "harness",

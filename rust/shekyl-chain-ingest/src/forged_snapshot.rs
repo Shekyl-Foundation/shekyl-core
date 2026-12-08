@@ -27,8 +27,11 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use shekyl_archival_retention::BundleBody;
 use shekyl_chain_forge::hosted::{self, Fetched};
 use shekyl_chain_forge::{close_shard, EventRecord, Manifest, MAIN_BRANCH};
+use shekyl_chain_rules::Candidate;
+use shekyl_types::archival::BundleReferences;
 use shekyl_types::{BlockHeight, ShardId};
 use shekyl_wire::block::Block;
 use shekyl_wire::Transaction;
@@ -56,6 +59,21 @@ pub struct PrefixBlock {
     pub block: Block,
     /// Its listed bodies.
     pub listed: Vec<Transaction>,
+    /// The bundle references it carried, `None` when it admitted none.
+    pub bundle_references: Option<BundleReferences>,
+    /// The body each reference names, in section order.
+    pub bundle_bodies: Vec<BundleBody>,
+}
+
+impl PrefixBlock {
+    fn of(candidate: Candidate) -> Self {
+        Self {
+            block: candidate.block,
+            listed: candidate.transactions,
+            bundle_references: candidate.bundle_references,
+            bundle_bodies: candidate.bundle_bodies,
+        }
+    }
 }
 
 /// The main chain the corpus at `corpus` holds once record `last` is
@@ -80,11 +98,7 @@ fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
     {
         match next.event {
             IngestEvent::Extend(candidate) => {
-                let candidate = *candidate;
-                main.push(PrefixBlock {
-                    block: candidate.block,
-                    listed: candidate.transactions,
-                });
+                main.push(PrefixBlock::of(*candidate));
             }
             IngestEvent::Rewind { to } => {
                 main.truncate(usize::try_from(to.to_raw()).expect("a height fits") + 1);
@@ -99,10 +113,7 @@ fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
                         .expect("an offer's parent is on the chain");
                     branch.clear();
                 }
-                branch.push(PrefixBlock {
-                    block: candidate.block,
-                    listed: candidate.transactions,
-                });
+                branch.push(PrefixBlock::of(candidate));
                 if fork + 1 + branch.len() > main.len() {
                     main.truncate(fork + 1);
                     main.append(&mut branch);

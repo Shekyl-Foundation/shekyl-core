@@ -32,8 +32,10 @@ toml = { workspace = true }
 [dev-dependencies]
 # The scenario driver, public under the TEST_ONLY `forge` feature (seam T5):
 # the executor builds every block through it. This edge is `forge`'s one
-# enabler.
-shekyl-chain-ingest = { path = "../shekyl-chain-ingest", features = ["forge"] }
+# enabler. The TEST_ONLY `forged-snapshot` is the checkpoint a forging
+# resumes from (`CHAIN_FORGE.md` `CF-7`): the event's snapshot, built by a
+# replay from genesis, and the chain's prefix below it.
+shekyl-chain-ingest = { path = "../shekyl-chain-ingest", features = ["forge", "forged-snapshot"] }
 # The corpus the executor writes, through the format's one writer.
 shekyl-corpus = { path = "../shekyl-corpus" }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["seeded-rng"] }

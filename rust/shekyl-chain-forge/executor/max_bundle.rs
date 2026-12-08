@@ -45,7 +45,8 @@ use shekyl_chain_ingest::scenario_shard::{
     closed_shards, first_admissible_compact_join, maturity, ClosedShard,
 };
 use shekyl_chain_rules::{CenRow, SettlementEpochBlocks};
-use shekyl_harness_spender::{MinerWallet, Owner, Persona, Recipient, Spender};
+use shekyl_crypto_pq::held_key_image::HeldKeyImage;
+use shekyl_harness_spender::{MinedBlock, MinerWallet, Owner, Persona, Recipient, Spender};
 use shekyl_network::Network;
 use shekyl_tx_weight::{
     predict_weight, InputCount, OutputCount, SpendLayers, DESIGN_LOAD_SPENDS,
@@ -142,16 +143,31 @@ fn no_ballast() -> ForgeFault {
     ForgeFault::Plan("a fan-out step comes first: no ballast".into())
 }
 
-/// The weight of `mined`'s coinbase: the block's weight less its listed
-/// bodies'.
-fn coinbase_weight(mined: &Mined) -> u64 {
+/// The weight of `block`'s coinbase, its miner transaction: production
+/// weighs a block as that and its listed bodies (`block_weight`), so a
+/// block this forging mined and one of a resumed forging's prefix read the
+/// same.
+fn coinbase_weight(block: &shekyl_wire::block::Block) -> u64 {
+    u64::try_from(block.miner_transaction.weight()).expect("a weight fits")
+}
+
+/// [`coinbase_weight`] of a block this forging mined, held to the weight
+/// its verdict derived less its listed bodies'.
+fn mined_coinbase_weight(mined: &Mined) -> u64 {
     let listed: u64 = mined
         .template
         .transactions
         .iter()
         .map(|tx| u64::try_from(tx.weight()).expect("a weight fits"))
         .sum();
-    mined.weights.weight.to_raw() - listed
+    let weight = coinbase_weight(&mined.template.block);
+    assert_eq!(
+        weight,
+        mined.weights.weight.to_raw() - listed,
+        "block {}'s verdict weighs its coinbase as production does",
+        mined.height
+    );
+    weight
 }
 
 /// A spend's layers: one more than the depth its proof states.
@@ -383,6 +399,209 @@ pub fn planned_sections(
     Ok(sections)
 }
 
+/// A join a resumed forging's prefix carries: the persona's slot, the block
+/// that listed it, and the two outputs it paid the persona.
+pub(super) struct WalkedJoin {
+    pub(super) slot: u32,
+    pub(super) height: BlockHeight,
+    pub(super) backing_key: [u8; 32],
+    pub(super) fee_key: [u8; 32],
+}
+
+/// One listed transaction of a prefix block, as the walk reads it.
+enum Read<'a> {
+    /// A spend of the kept coinbase at this height.
+    Coinbase(u64, &'a Transaction),
+    /// A spend of a watched output, by its key image.
+    Owned([u8; 32], &'a Transaction),
+}
+
+impl Forge {
+    /// Rebuild the ballast and the joins from a resumed forging's prefix
+    /// (`CHAIN_FORGE.md` `CF-7`), each ballast spend paying `outputs`: the
+    /// state a forging from genesis held at the checkpoint, derived from
+    /// the chain the way the steps built it.
+    ///
+    /// Each block's spends are read by their inputs' key images. A spend of
+    /// a kept coinbase takes the next one [`Forge::reserve`] hands out, as
+    /// the step that built it did; one that pays the miner is a fan-out
+    /// spend, every output watched, and one that pays a persona is a join,
+    /// the slots in coinbase order. A spend of a watched output takes the
+    /// oldest, as [`Ballast::take`] does, and its change, the one output
+    /// above an atomic unit, is watched in the order the spends took the
+    /// pool, not the block's listing order. Every listed body took one
+    /// [`Forge::next_spend`]. The spender owns each block's new outputs
+    /// before it scans the block, as a forging's does.
+    pub(super) fn walk_prefix(&mut self, outputs: usize) -> Result<Vec<WalkedJoin>, ForgeFault> {
+        let prefix = std::mem::take(&mut self.prefix);
+        let walked = self.walk(&prefix, outputs);
+        self.prefix = prefix;
+        walked
+    }
+
+    fn walk(
+        &mut self,
+        prefix: &[super::PrefixBlock],
+        outputs: usize,
+    ) -> Result<Vec<WalkedJoin>, ForgeFault> {
+        let network = self.scenario().network_id();
+        let wallet = MinerWallet::harness_regtest();
+        let owner = Owner::miner(wallet);
+        let mut spender = Spender::on::<shekyl_harness_spender::Linked<'_>>(network, &[]);
+        let mut pool: VecDeque<WatchedOutput> = VecDeque::new();
+        let mut kept: std::collections::HashMap<[u8; 32], u64> = std::collections::HashMap::new();
+        let mut joins: Vec<WalkedJoin> = Vec::new();
+        for block in prefix {
+            let linked = shekyl_harness_spender::Linked::new(&block.block, &block.listed);
+            let h = MinedBlock::height(&linked);
+            let read: Vec<Read<'_>> = block
+                .listed
+                .iter()
+                .map(|tx| {
+                    let images: Vec<[u8; 32]> = tx
+                        .prefix
+                        .inputs
+                        .iter()
+                        .filter_map(|input| match input {
+                            shekyl_wire::Input::ToKey { key_image, .. } => Some(*key_image),
+                            _ => None,
+                        })
+                        .collect();
+                    match images.as_slice() {
+                        [image] => Ok(kept
+                            .get(image)
+                            .map_or(Read::Owned(*image, tx), |&coinbase| {
+                                Read::Coinbase(coinbase, tx)
+                            })),
+                        _ => Err(ForgeFault::Plan(format!(
+                            "block {h} lists a spend of {} inputs; the resumed steps build one",
+                            images.len()
+                        ))),
+                    }
+                })
+                .collect::<Result<_, _>>()?;
+            let mut coinbases: Vec<(u64, &Transaction)> = read
+                .iter()
+                .filter_map(|read| match read {
+                    Read::Coinbase(coinbase, tx) => Some((*coinbase, *tx)),
+                    Read::Owned(..) => None,
+                })
+                .collect();
+            coinbases.sort_by_key(|(coinbase, _)| *coinbase);
+            let mut watched: Vec<[u8; 32]> = Vec::new();
+            for (coinbase, tx) in coinbases {
+                let reserved = self.reserve(h)?;
+                if reserved.to_raw() != coinbase {
+                    return Err(ForgeFault::Plan(format!(
+                        "block {h} spends coinbase {coinbase}; the next kept is {reserved}"
+                    )));
+                }
+                if Spender::scan_owned(&owner, tx, 0).is_some() {
+                    for output in &tx.prefix.outputs {
+                        watched.push(output.key);
+                        pool.push_back(WatchedOutput {
+                            key: output.key,
+                            paid_at: h,
+                        });
+                    }
+                } else {
+                    let slot = u32::try_from(joins.len()).expect("a slot fits");
+                    joins.push(WalkedJoin {
+                        slot,
+                        height: h,
+                        backing_key: tx.prefix.outputs[0].key,
+                        fee_key: tx.prefix.outputs[1].key,
+                    });
+                }
+            }
+            let owned: Vec<([u8; 32], &Transaction)> = read
+                .iter()
+                .filter_map(|read| match read {
+                    Read::Owned(image, tx) => Some((*image, *tx)),
+                    Read::Coinbase(..) => None,
+                })
+                .collect();
+            if !owned.is_empty() {
+                let matured = pool
+                    .iter()
+                    .take_while(|watched| watched.paid_at.to_raw() + maturity() <= h.to_raw())
+                    .count();
+                if matured < owned.len() {
+                    return Err(ForgeFault::Plan(format!(
+                        "block {h} spends {} watched outputs; {matured} are spendable",
+                        owned.len()
+                    )));
+                }
+                let front: Vec<[u8; 32]> = pool
+                    .iter()
+                    .take(owned.len())
+                    .map(|watched| *spender.owned_key_image(&owner, watched.key).as_bytes())
+                    .collect();
+                let mut by_place: Vec<(usize, &Transaction)> = owned
+                    .iter()
+                    .map(|(image, tx)| {
+                        front
+                            .iter()
+                            .position(|taken| taken == image)
+                            .map(|place| (place, *tx))
+                            .ok_or_else(|| {
+                                ForgeFault::Plan(format!(
+                                    "block {h} spends an output that is not among the {} oldest \
+                                     watched",
+                                    owned.len()
+                                ))
+                            })
+                    })
+                    .collect::<Result<_, _>>()?;
+                by_place.sort_by_key(|(place, _)| *place);
+                pool.drain(..owned.len());
+                for (_, tx) in by_place {
+                    let change: Vec<[u8; 32]> = tx
+                        .prefix
+                        .outputs
+                        .iter()
+                        .zip(0u64..)
+                        .filter(|(_, index)| {
+                            Spender::scan_owned(&owner, tx, *index)
+                                .is_some_and(|(_, amount)| amount.to_raw() > 1)
+                        })
+                        .map(|(output, _)| output.key)
+                        .collect();
+                    let [change] = change.as_slice() else {
+                        return Err(ForgeFault::Plan(format!(
+                            "a ballast spend of block {h} pays {} outputs above an atomic unit; \
+                             it pays its change in one",
+                            change.len()
+                        )));
+                    };
+                    watched.push(*change);
+                    pool.push_back(WatchedOutput {
+                        key: *change,
+                        paid_at: h,
+                    });
+                }
+            }
+            for _ in &block.listed {
+                self.next_spend();
+            }
+            for key in watched {
+                spender.own(key);
+            }
+            spender.push(&linked);
+            if let Ok(HeldKeyImage::Held(image)) = spender.coinbase_key_image(wallet, h) {
+                kept.insert(*image.as_bytes(), h.to_raw());
+            }
+        }
+        self.ballast = Some(Ballast {
+            outputs,
+            spender,
+            pushed: 0,
+            pool,
+        });
+        Ok(joins)
+    }
+}
+
 impl Ballast {
     /// Push every block of `chain` the spender has not seen.
     fn sync(&mut self, chain: &[Mined]) {
@@ -436,6 +655,14 @@ impl Ballast {
 }
 
 impl Forge {
+    /// The tip's coinbase weight: held to its verdict when this forging
+    /// mined it.
+    fn tip_coinbase_weight(&self) -> u64 {
+        self.chain
+            .last()
+            .map_or_else(|| coinbase_weight(self.tip_block()), mined_coinbase_weight)
+    }
+
     /// The ballast, once [`Action::FanOut`] has started it.
     ///
     /// [`Action::FanOut`]: shekyl_chain_forge::Action::FanOut
@@ -480,7 +707,7 @@ impl Forge {
         }
         let connecting = self.connecting();
         let network = self.scenario().network_id();
-        let spender = Spender::on(network, &self.chain);
+        let spender = self.spender_on(network);
         let rate = self.scenario().connecting_default_rate().await;
         let wallet = self.scenario().wallet();
         let sized = spender.spend_coinbase_paying(
@@ -492,7 +719,7 @@ impl Forge {
         );
         let fee = fee_at(&sized, rate);
         let weight = u64::try_from(sized.weight()).expect("a weight fits");
-        let coinbase = coinbase_weight(self.chain.last().expect("genesis at least"));
+        let coinbase = self.tip_coinbase_weight();
         let design_load = design_load(layers_of(&sized)?, fee, coinbase)?;
         let per_block = design_load.saturating_sub(coinbase).div_ceil(weight);
         let spends =
@@ -505,7 +732,7 @@ impl Forge {
         }
         self.ballast = Some(Ballast {
             outputs,
-            spender: Spender::on(network, &self.chain),
+            spender: self.spender_on(network),
             pushed: self.chain.len(),
             pool: VecDeque::new(),
         });
@@ -541,7 +768,7 @@ impl Forge {
                 "{now} shards closed, the plan knows {known}"
             )));
         }
-        let close_height = self.chain.last().expect("a block connected").height;
+        let close_height = self.tip_height();
         self.closed.extend((known..now).map(|shard| ClosedShard {
             shard: ShardId::from_raw(shard),
             close_height,
@@ -551,8 +778,8 @@ impl Forge {
 
     /// One line on stderr: where a ballast step stands, so a long forging
     /// that stops says how far it got and what the limit was.
-    async fn report(&mut self, what: &str) {
-        let height = self.chain.last().expect("genesis at least").height;
+    pub(super) async fn report(&mut self, what: &str) {
+        let height = self.tip_height();
         let pool = self
             .ballast
             .as_ref()
@@ -600,7 +827,7 @@ impl Forge {
             .map_err(|fault| ForgeFault::Plan(format!("the connector's facts: {fault}")))?;
         let limit = facts.medians.limit(params).to_raw();
         let rate = self.scenario().connecting_default_rate().await;
-        let coinbase = coinbase_weight(self.chain.last().expect("genesis at least"));
+        let coinbase = self.tip_coinbase_weight();
         let wallet = self.scenario().wallet();
         let next_kept = BlockHeight::from_raw(self.next_kept());
         let ballast = self.ballast.as_mut().ok_or_else(no_ballast)?;
@@ -854,7 +1081,7 @@ impl Forge {
                 .map(|(join, slot)| (slot, join.prefix.outputs[0].key, join.prefix.outputs[1].key))
                 .collect();
             self.mine_ballasted(joins).await?;
-            let block = self.chain.last().expect("the join block");
+            let block = self.last_mined();
             assert!(
                 block.judged_by.contains(&CenRow::J15),
                 "J15 judged block {connecting}'s joins"
@@ -1132,7 +1359,7 @@ impl Forge {
             let signers: Vec<&Persona> = self.personas.values().map(|j| &j.persona).collect();
             let drawn_bundle = bundle_for(
                 self.scenario.as_ref().expect("home"),
-                &self.chain,
+                block.template.block.header.previous,
                 &witness,
                 &signers,
                 &every_draw_passes,
@@ -1219,7 +1446,7 @@ impl Forge {
         let connecting = self.connecting();
         let params = shekyl_economics::economic_params();
         let rate = self.scenario().connecting_default_rate().await;
-        let coinbase = coinbase_weight(self.chain.last().expect("genesis at least"));
+        let coinbase = self.tip_coinbase_weight();
         let wallet = MinerWallet::harness_regtest();
         let outputs = usize::try_from(shape.outputs).expect("a count fits");
         // The layers, read off a sized ballast spend at this height.
