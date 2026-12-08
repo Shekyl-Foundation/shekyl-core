@@ -895,6 +895,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-economics"
+version = "3.1.0"
+dependencies = [
+ "blake2",
+ "serde",
+ "serde_json",
+ "shekyl-units",
+ "thiserror",
+]
+
+[[package]]
 name = "shekyl-ed25519"
 version = "0.5.0"
 dependencies = [
@@ -1016,6 +1027,7 @@ name = "shekyl-levin"
 version = "3.1.0"
 dependencies = [
  "shekyl-crypto-hash",
+ "shekyl-economics",
  "shekyl-net-address",
  "shekyl-peer-bounds",
  "shekyl-portable-storage",
