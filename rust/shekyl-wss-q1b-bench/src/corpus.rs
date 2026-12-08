@@ -33,7 +33,7 @@ use shekyl_consensus::COINBASE_LOCK_WINDOW;
 use shekyl_curve_tree::reference::REFERENCE_BLOCK_MIN_AGE;
 use shekyl_curve_tree::segment::FINALITY_DEPTH_BLOCKS;
 use shekyl_economics::block_weight::BLOCK_WEIGHT_SURGE_FACTOR;
-use shekyl_economics::emission::block_weight_limit;
+use shekyl_economics::block_weight_limit;
 use shekyl_economics::EconomicParams;
 use shekyl_fcmp::tree::{chunk_width, SELENE_CHUNK_WIDTH};
 use shekyl_tx_weight::{predict_weight, InputCount, OutputCount, ProofLayers, MAX_OUTPUTS};

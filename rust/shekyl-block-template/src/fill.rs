@@ -52,12 +52,12 @@ use shekyl_economics::{
 /// total with a checked add.
 #[derive(Clone, Copy, Debug)]
 pub struct Fill<'a> {
-    /// Median and weight of the block so far, on this fill's parameter set.
+    /// Median and weight of the block so far, on the parameter set that
+    /// admitted them. The set travels with the weight.
     block: BlockWithinLimit<'a>,
     /// The coinbase this block is priced at. Bodies sit on top of it.
     coinbase_weight: u64,
     emission: PrePenaltyEmission,
-    params: &'a EconomicParams,
     fees: u64,
     reward: u64,
 }
@@ -125,7 +125,6 @@ impl<'a> Fill<'a> {
             block,
             coinbase_weight,
             emission,
-            params,
             fees: 0,
             reward,
         })
@@ -165,7 +164,6 @@ impl<'a> Fill<'a> {
             block,
             coinbase_weight,
             emission,
-            params,
             fees,
             reward,
         })
@@ -176,7 +174,7 @@ impl<'a> Fill<'a> {
     /// [`BlockWithinLimit::new`] is that limit, so
     /// [`Self::bodies_weight_bound`] never reports room the penalty refuses.
     fn block_limit(&self) -> u64 {
-        block_weight_limit(self.block.median_weight(), self.params)
+        block_weight_limit(self.block.median_weight(), self.block.params())
     }
 
     /// The coinbase weight the block is priced at.
@@ -197,7 +195,7 @@ impl<'a> Fill<'a> {
     /// [`penalty_free_weight`], and not past [`Self::bodies_weight_bound`].
     #[must_use]
     pub fn penalty_free_bodies(&self) -> u64 {
-        let free_block = penalty_free_weight(self.block.median_weight(), self.params);
+        let free_block = penalty_free_weight(self.block.median_weight(), self.block.params());
         let under_free = free_block.saturating_sub(self.coinbase_weight);
         under_free.min(self.bodies_weight_bound())
     }
@@ -252,7 +250,7 @@ impl<'a> Fill<'a> {
         let Some(block_weight) = self.block.block_weight().checked_add(weight) else {
             return Decision::Refuse(Refusal::Limit);
         };
-        let params: &'a EconomicParams = self.params;
+        let params: &'a EconomicParams = self.block.params();
         let Some(block) = BlockWithinLimit::new(self.block.median_weight(), block_weight, params)
         else {
             return Decision::Refuse(Refusal::Limit);
@@ -338,7 +336,7 @@ impl<'a> Fill<'a> {
         let free = self.penalty_free_bodies();
         let mut taken = self.admit_unpenalised(weight, fee, count);
         if weight > 0 {
-            let free_weight = penalty_free_weight(self.block.median_weight(), self.params);
+            let free_weight = penalty_free_weight(self.block.median_weight(), self.block.params());
             while taken < count && self.block_weight() <= free_weight {
                 if !self.admit(weight, fee) {
                     return self.admission(start, free, weight, fee, count, taken);
@@ -412,7 +410,7 @@ impl<'a> Fill<'a> {
         // In range: `admitted·weight` is at most the room, and
         // `admitted·fee` at most the coinbase's headroom.
         let next = self.block.block_weight() + admitted * weight;
-        self.block = BlockWithinLimit::new(self.block.median_weight(), next, self.params)
+        self.block = BlockWithinLimit::new(self.block.median_weight(), next, self.block.params())
             .expect("the unpenalised prefix stays within the limit");
         self.fees += admitted * fee;
         admitted
@@ -423,7 +421,7 @@ impl<'a> Fill<'a> {
     /// refusal, admitted together. Zero where the economics helper cannot
     /// count the root, and the caller walks.
     fn admit_penalised(&mut self, weight: u64, fee: u64, count: u64) -> u64 {
-        let params = self.params;
+        let params = self.block.params();
         let median = self.block.median_weight();
         let start_weight = self.block.block_weight();
         let start_fees = self.fees;
@@ -524,8 +522,12 @@ impl<'a> Fill<'a> {
         let block_weight = bodies_weight
             .checked_add(self.coinbase_weight)
             .ok_or(EmissionError::Overflow)?;
-        let block = BlockWithinLimit::new(self.block.median_weight(), block_weight, self.params)
-            .ok_or(EmissionError::BlockTooBig)?;
+        let block = BlockWithinLimit::new(
+            self.block.median_weight(),
+            block_weight,
+            self.block.params(),
+        )
+        .ok_or(EmissionError::BlockTooBig)?;
         self.emission.penalised(block)
     }
 

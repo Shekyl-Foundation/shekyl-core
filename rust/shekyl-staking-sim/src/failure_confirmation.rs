@@ -791,7 +791,7 @@ impl PairEpochDrawCap {
 
 /// Bytes one settlement epoch may carry when the median sits at the zone.
 ///
-/// [`block_weight_limit`](shekyl_economics::emission::block_weight_limit) is
+/// [`block_weight_limit`](shekyl_economics::block_weight_limit) is
 /// `k · max(median, zone)`, read from the shipped [`EconomicParams`](shekyl_economics::EconomicParams).
 /// At genesis the median sits at the zone, so the limit is `k` times the
 /// zone. The zone alone is smaller by that multiple, and at the shipped set
@@ -804,7 +804,7 @@ impl GenesisEpochWeightBudget {
     fn from_shipped_params() -> Self {
         let economics = shekyl_economics::EconomicParams::default();
         let per_block =
-            shekyl_economics::emission::block_weight_limit(economics.full_reward_zone, &economics);
+            shekyl_economics::block_weight_limit(economics.full_reward_zone, &economics);
         Self(per_block * SETTLEMENT_EPOCH_BLOCKS)
     }
 
@@ -1595,7 +1595,7 @@ mod tests {
         );
         let economics = shekyl_economics::EconomicParams::default();
         let per_block =
-            shekyl_economics::emission::block_weight_limit(economics.full_reward_zone, &economics);
+            shekyl_economics::block_weight_limit(economics.full_reward_zone, &economics);
         assert_eq!(
             b.block_weight_budget_per_seb,
             per_block * SETTLEMENT_EPOCH_BLOCKS

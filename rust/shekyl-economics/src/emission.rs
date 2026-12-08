@@ -5,6 +5,7 @@
 //! the M_r-neutral view (`max(curve, TAIL)`) used as the fee-ladder operand,
 //! not a stage of the paid pipeline.
 
+use crate::block_weight::{penalty_free_weight, BlockWithinLimit};
 use crate::params::{EconomicParams, SCALE};
 use crate::volume::TxVolume;
 
@@ -93,15 +94,6 @@ pub fn effective_emission(
     Ok(modulated.max(tail_subsidy_per_block(params)?))
 }
 
-/// The heaviest block weight the penalty pays in full: `median_weight`,
-/// raised to [`EconomicParams::full_reward_zone`] when the median sits
-/// below it. The paid amount does not enter. A caller that has not priced
-/// an emission yet asks this, not a method on one.
-#[must_use]
-pub fn penalty_free_weight(median_weight: u64, params: &EconomicParams) -> u64 {
-    median_weight.max(params.full_reward_zone)
-}
-
 /// The quadratic median-weight penalty applied to an already-composed
 /// PAID amount (FL-R12′'s ordering rule: **floors belong to emission;
 /// penalties apply to the paid quantity**). Applying this before the tail
@@ -111,11 +103,13 @@ pub fn penalty_free_weight(median_weight: u64, params: &EconomicParams) -> u64 {
 ///
 /// Shape: the effective median `M` is [`penalty_free_weight`]. The weight
 /// is a [`BlockWithinLimit`]: past the limit `min(k·M, max)`
-/// ([`block_weight_limit`], `k` the set's
+/// ([`block_weight_limit`](crate::block_weight_limit), `k` the set's
 /// [`EconomicParams::block_weight_limit_multiple`], `max` its
 /// [`EconomicParams::block_weight_max_bytes`]) there is no such value
-/// ([`EmissionError::BlockTooBig`] at [`paid_block_reward`]). At or below
-/// `M` no penalty; otherwise
+/// ([`EmissionError::BlockTooBig`] at [`paid_block_reward`]). A median above
+/// the maximum still admits a weight at or under the maximum, and that
+/// weight is at or under `M`, so it is paid in full. At or below `M` no
+/// penalty; otherwise
 /// the reward is `amount · (1 − ((w − M)/((k − 1)·M))²)`, zero at `k·M`.
 /// The maximum moves where blocks stop, never the curve: where it binds, a
 /// block at the maximum is paid the curve's value there, which is above
@@ -147,11 +141,13 @@ pub(crate) fn apply_weight_penalty(
     block: BlockWithinLimit<'_>,
 ) -> Result<u64, EmissionError> {
     // The weight was admitted against `block.params`, and the curve uses
-    // that same set. A median above the maximum is not a
-    // [`BlockWithinLimit`], so it cannot take the penalty-free arm.
-    let params = block.params;
-    let median_weight = block.median_weight;
-    let current_block_weight = block.block_weight;
+    // that same set. `current` is at most the limit, which is at most
+    // `k·M`, so `sx` does not pass `em`. A median above the maximum is
+    // still admitted when the weight is at or under the maximum; that
+    // weight is at or under `M` and takes the penalty-free arm.
+    let params = block.params();
+    let median_weight = block.median_weight();
+    let current_block_weight = block.block_weight();
     let median = penalty_free_weight(median_weight, params);
     if current_block_weight <= median {
         return Ok(amount);
@@ -468,77 +464,6 @@ pub fn block_reward_with_penalty(
     )
 }
 
-/// The block weight limit implied by an effective median:
-/// `min(k · max(median, zone), max_bytes)`, `k` the set's
-/// [`EconomicParams::block_weight_limit_multiple`] in [`SCALE`] units and
-/// `max_bytes` its [`EconomicParams::block_weight_max_bytes`]
-/// (`min(2 · max(median, zone), 4 000 000)` at the shipped set).
-///
-/// The one reader of the maximum. [`BlockWithinLimit::new`] is the refusal,
-/// and the validator's limit, the pool's capacity and the template's fill
-/// take the limit from here, so a caller that must report the limit it
-/// rejected against reads it from the same place the rejection came from.
-/// The multiple is taken in `u128` and the minimum before narrowing, so the
-/// result is exact: it is at most `max_bytes`.
-pub fn block_weight_limit(median_weight: u64, params: &EconomicParams) -> u64 {
-    let median = u128::from(penalty_free_weight(median_weight, params));
-    let by_median = median * u128::from(params.block_weight_limit_multiple) / u128::from(SCALE);
-    let max = params.block_weight_max_bytes;
-    // The minimum is at most `max`, a u64, so it narrows without loss.
-    u64::try_from(by_median).map_or(max, |by_median| by_median.min(max))
-}
-
-/// A block weight at or under [`block_weight_limit`] for its median, on the
-/// parameter set that admitted it.
-///
-/// The set is part of the value. [`PrePenaltyEmission::penalised`] prices
-/// the weight on this set and cannot be given another: a weight a 3× set
-/// admits is not a weight the shipped set can price. [`Self::new`] is the
-/// refusal. A weight past the limit is not a value of this type, and neither
-/// is a block at a median that is itself past the maximum.
-/// [`paid_block_reward`] is the raw door; it maps `None` to
-/// [`EmissionError::BlockTooBig`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BlockWithinLimit<'a> {
-    median_weight: u64,
-    block_weight: u64,
-    params: &'a EconomicParams,
-}
-
-impl<'a> BlockWithinLimit<'a> {
-    /// `block_weight` when it is at or under [`block_weight_limit`] at
-    /// `median_weight` on `params`. `None` when it is past that limit.
-    #[must_use]
-    pub fn new(median_weight: u64, block_weight: u64, params: &'a EconomicParams) -> Option<Self> {
-        if block_weight > block_weight_limit(median_weight, params) {
-            return None;
-        }
-        Some(Self {
-            median_weight,
-            block_weight,
-            params,
-        })
-    }
-
-    /// The median [`Self::new`] checked the weight against.
-    #[must_use]
-    pub fn median_weight(self) -> u64 {
-        self.median_weight
-    }
-
-    /// The block weight.
-    #[must_use]
-    pub fn block_weight(self) -> u64 {
-        self.block_weight
-    }
-
-    /// The parameter set [`Self::new`] checked the weight against.
-    #[must_use]
-    pub fn params(self) -> &'a EconomicParams {
-        self.params
-    }
-}
-
 /// Advance `already_generated_coins` by a block reward.
 ///
 /// One entry point for both C++ connect paths. Under FL-R12′ the
@@ -555,6 +480,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::block_weight::{block_weight_limit, penalty_free_weight, BlockWithinLimit};
     use crate::params::EconomicParams;
 
     /// [`apply_weight_penalty`] at a raw weight. `BlockTooBig` is
