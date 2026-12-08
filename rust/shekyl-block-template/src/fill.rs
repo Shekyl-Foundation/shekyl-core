@@ -169,9 +169,15 @@ impl<'a> Fill<'a> {
         })
     }
 
-    /// Twice the median: the block limit this fill admits under.
+    /// Twice the median, up to the set's maximum block weight
+    /// ([`EconomicParams::block_weight_max_bytes`]): the block limit this
+    /// fill admits under. The maximum is taken here, not only through the
+    /// penalty's refusal, so [`Self::bodies_weight_bound`] and
+    /// [`Self::penalty_free_bodies`] never report room the validator refuses.
     fn block_limit(&self) -> u64 {
-        self.median_weight.saturating_mul(2)
+        self.median_weight
+            .saturating_mul(2)
+            .min(self.params.block_weight_max_bytes)
     }
 
     /// The coinbase weight the block is priced at.
@@ -212,7 +218,8 @@ impl<'a> Fill<'a> {
     }
 
     /// Offer a body of `weight` paying `fee`. Admitted — and counted — when
-    /// the block stays within the block limit, twice the median weight, and
+    /// the block stays within the block limit, twice the median weight up to
+    /// the maximum block weight, and
     /// the body does not lower the gross coinbase; otherwise refused and nothing changes, so
     /// a producer goes on to the next body.
     pub fn admit(&mut self, weight: u64, fee: u64) -> bool {
@@ -639,14 +646,48 @@ mod tests {
         all
     }
 
-    /// The set at limit multiple `multiple` ([`SCALE`] units), validated.
+    /// The set at limit multiple `multiple` ([`SCALE`] units), validated,
+    /// with its maximum block weight lifted to `u64::MAX`. The walks here
+    /// run at medians up to 2⁵⁰ bytes, which the shipped maximum would stop
+    /// at its 4 000 000 bytes before any of the arithmetic they test;
+    /// `the_fill_stops_at_the_maximum_block_weight` holds the shipped set.
     fn params_at(multiple: u64) -> EconomicParams {
         let p = EconomicParams {
             block_weight_limit_multiple: multiple,
+            block_weight_max_bytes: u64::MAX,
             ..EconomicParams::default()
         };
         p.validate().expect("a valid multiple");
         p
+    }
+
+    /// At the shipped set, under a median whose double passes the maximum
+    /// block weight, the fill's bound is the maximum less the coinbase, a
+    /// run stops at the maximum on `Limit`, the block there is paid above
+    /// zero, and the run is the walk it stands for.
+    #[test]
+    fn the_fill_stops_at_the_maximum_block_weight() {
+        let p = params();
+        let v = volume(&p);
+        let cb = coinbase_weight();
+        let max = p.block_weight_max_bytes;
+        let median = max / 2 + p.full_reward_zone;
+        let empty = Fill::empty(median, cb, 0, v, &p).expect("priced");
+        assert_eq!(empty.bodies_weight_bound(), max - cb);
+        assert_eq!(empty.penalty_free_bodies(), median - cb);
+        let mut run = empty;
+        let admission = run.admit_up_to(1_000, 1_000_000_000_000_000, u64::MAX);
+        assert_eq!(admission.refusal, Some(Refusal::Limit));
+        assert!(run.block_weight() <= max);
+        assert!(run.block_weight() + 1_000 > max, "stopped at the maximum");
+        assert!(run.reward() > 0, "the curve is above zero at the maximum");
+        assert!(parity(
+            empty,
+            1_000,
+            1_000_000_000_000_000,
+            &[0, 1, 1_000, u64::MAX],
+            "the maximum"
+        ));
     }
 
     /// `admit_up_to` against the walk it stands for, `count` single offers
@@ -895,8 +936,10 @@ mod tests {
 
         // A median of 2⁵⁰ on the curve's first reward: the penalty's
         // product leaves `u128` at the first excess byte, so the penalty
-        // zone is refused and the run stops at the median.
+        // zone is refused and the run stops at the median. Only a set
+        // without the maximum block weight reaches it.
         let huge = 1u64 << 50;
+        let p = params_at(2 * SCALE);
         let empty = Fill::empty(huge, cb, 0, v, &p).expect("priced");
         let mut run = empty;
         let admission = run.admit_up_to(1 << 33, 0, u64::MAX);

@@ -1739,10 +1739,10 @@ fn pool_stats_reply() -> String {
 }
 
 /// `txpool stats` with both legs: the pool's statistics and
-/// `daemon_status`' weight limit the backlog is measured against (600000,
-/// so the zone is 300000).
+/// `daemon_status`' effective median the backlog is measured against
+/// (300000, the zone).
 #[test]
-fn print_pool_stats_reads_the_stats_and_the_weight_limit() {
+fn print_pool_stats_reads_the_stats_and_the_weight_median() {
     let (address, log) = route_server_recording(vec![
         (rpc::<wire::TxpoolStats>(), pool_stats_reply()),
         (rpc::<wire::DaemonStatus>(), status_reply(100)),
@@ -1756,6 +1756,30 @@ fn print_pool_stats_reads_the_stats_and_the_weight_limit() {
     );
     params_of::<wire::TxpoolStats>(&log);
     params_of::<wire::DaemonStatus>(&log);
+}
+
+/// Where the maximum block weight binds, the limit is no longer twice the
+/// median: at a median of 2 100 000 the limit is 4 000 000, and a pool of
+/// 4 100 000 is two blocks of penalty-free weight, not the three that half
+/// the limit would count. Red edit: measure against `block_weight_max / 2`.
+#[test]
+fn the_pool_backlog_reads_the_median_not_half_the_limit() {
+    let mut status = daemon_status_value(100);
+    status["block_weight_max"] = serde_json::json!(4_000_000);
+    status["block_weight_median"] = serde_json::json!(2_100_000);
+    let reply = rpc_result(serde_json::json!({
+        "count": 3, "weight_total": 4_100_000, "weight_min": 2_000, "weight_max": 400_000,
+        "weight_median": 3_000, "fee_total": "3000000000", "private_count": 2,
+    }));
+    let address = route_server(vec![
+        (rpc::<wire::TxpoolStats>(), reply),
+        (rpc::<wire::DaemonStatus>(), rpc_result(status)),
+    ]);
+    let out = run(&["txpool", "stats"], Some(&address)).expect("renders");
+    assert!(
+        out.contains("estimated 2 block (4 minutes) backlog"),
+        "{out}"
+    );
 }
 
 /// A pool-stats reply missing a member is named, not rendered with a zero.

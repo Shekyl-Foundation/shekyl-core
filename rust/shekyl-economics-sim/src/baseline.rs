@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(
             header,
             "baseline params digest:    9aded74c2c705bfc3dacdfc26e68f89a8df12e19cdd78a4d6029088dfeec036b\n\
-             baseline consensus digest: 62a95a90866f76029eee435168c529fd142d584830abdb3e1227f22d3806eff6\n\
+             baseline consensus digest: e7695d86740f94c6ddad9d83e877c808daa139329444068bcf9cf037841c5f0a\n\
              baseline relay digest:     ac865b99bf2914f7087fe8d9b96b7ffc2d53a42e32e1d645e7b75de6bc3eac85\n\
              overrides: (none)\n\
              \n"

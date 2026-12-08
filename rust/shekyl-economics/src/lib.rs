@@ -61,8 +61,8 @@ pub use fee::{
 };
 pub use params::{
     blocks_per_year, calc_stake_ratio, economic_params, EconomicParams, EconomicParamsError,
-    BLOCKS_PER_YEAR, CALIBRATION_GENERATION, EMISSION_CURVE_ASYMPTOTE, FULL_REWARD_ZONE,
-    STAKER_EMISSION_DECAY, STAKER_EMISSION_SHARE,
+    BLOCKS_PER_YEAR, BLOCK_WEIGHT_MAX_BYTES, CALIBRATION_GENERATION, EMISSION_CURVE_ASYMPTOTE,
+    FULL_REWARD_ZONE, STAKER_EMISSION_DECAY, STAKER_EMISSION_SHARE,
 };
 pub use relay_policy::{
     relay_policy, relay_policy_digest, RelayPolicy, RelayPolicyError, BASIS_POINTS,

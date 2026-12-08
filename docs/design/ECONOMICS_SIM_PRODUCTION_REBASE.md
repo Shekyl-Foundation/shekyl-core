@@ -5967,6 +5967,28 @@ The threshold is the zone at which the net fee drops below the penalty at the ta
 
 Each of these three rows lies within about 5 % of a regime edge in zone size.
 
+
+### 5.40 The maximum block weight: what it moves in the sim, predicted before the regeneration (2026-12-08)
+
+**The change.** Rick ruled on 2026-12-07 that blocks have a consensus maximum weight, `block_weight_max_bytes` = 4 000 000 B, provisional. The CEN-I4 lane built it on 2026-12-08 (`feat/block-weight-max-bytes`). The block-weight limit is `min(multiple × effective median, block_weight_max_bytes)` (`shekyl_economics::block_weight_limit`), and the fill's limit takes the same maximum (`Fill::block_limit`), so the sim's producer and stuffer stop at it. The penalty curve below the maximum, both medians, the 1.7 clamp, S and the fee ladder are unchanged. The maximum is an `EconomicParams` field, so a cell can override it (`economic.block_weight_max_bytes`).
+
+**The mechanism.** The limit is twice the effective median, which is at most S × LTEM. The maximum binds only where the effective median passes 2 000 000 B. Then a block stops at 4 000 000 B, and is paid the curve's value there, which is above zero. The long-term median is fed by blocks no heavier than the maximum, so it stops growing near it, and the fee ladder carries what the room does not.
+
+**Predictions** (registered before the regeneration). Figures are from the committed fixtures at `dev` `718cc4b1f9`.
+
+| # | Measure | At `dev` | Predicted |
+| --- | --- | --- | --- |
+| B40-1 | `--stage2` sustained growth at y20: carried/demanded per block, the LTEM at year end | 1 006.7/1 597.8, 22 569 K | Carried at most about 4 000 000 B ÷ the ordinary weight, 300 to 380 a block; the LTEM at most 4 000 K. This is the subject assertion: the maximum reached the fold. |
+| B40-2 | Every cell whose effective median stays at or under 2 000 000 B | | Unmoved. That is the baseline, the inherited zone's transition (its LTEM reaches about 1 MB), A6's ceiling line (600 000 B at S = 2) and slew, and the recorded baseline fixture, whose records do not move; only its `params_digest` moves (format `0x07`). |
+| B40-3 | Sustained growth and high history on both `--stage2` arms: archive, shards, drops, A1's burden clearance, A4's ROI and Δpool | §5.39.1's figures | §5.31's direction, much larger: from the year the effective median passes 2 MB, less is carried, more is dropped (expired, evicted and refused), the archive and the shard count fall, fewer fees are burned, and the ROI and Δpool fall. The archive at y20 falls by more than half. |
+| B40-4 | A4's per-shard stuffer cost (one-shot and sustained) | | Unmoved: it prices a shape, not a block. Low confidence. |
+| B40-5 | N = 90 cells in the slices (`--esr10`, `--eup4`, `--jg-grid`, `--economies`): the zone is 1 911 096 B, so the limit at the zone is 3 822 192 B | | Unmoved where demand holds the effective median at the zone. Where a burst lifts it past 2 000 000 B (boom-bust, sustained growth), the burst year carries less and drops more. Low confidence on which cells. |
+| B40-6 | `--growth-trace` | the committed trace | The inherited zone's periods are unmoved while the LTEM is under about 1 MB. Later periods, wherever the effective median passes 2 MB, carry at most the maximum. |
+
+**Not regenerated here, and why.** The full J × G grid (`--jg-grid`, on demand) folds zones of N = 105, 120 and 150 spends (2 227 995 to 3 182 850 B), and the full economies table (`--economies`, on demand) folds N = 150. Each of those zones' limit at the zone is above 4 000 000 B, so `EconomicParams::validate` refuses the set, and the cell cannot fold. How the sim treats a zone above half the maximum is a question for Rick: lift the maximum in those cells (the old figures, a chain the ruling forbids), raise it to the zone's limit (a ceiling that binds at the zone), or drop the cells. The ruling's §3 derives the ceiling beside the zone, so these cells are that derivation's to define. The per-PR slices (the inherited zone and N = 90) fold.
+
+**Regenerated** under `SHEKYL_PINNED_REGEN_DECISION="2026-12-08 §5.40: the maximum block weight (block_weight_max_bytes)"`, through whichever of these the run shows moved: `record::tests::regen_baseline_fixture`, `stage2::tests::regen_stage2_narration_fixtures`, `esr10::tests::regen_esr10_narration_fixtures`, `eup4::tests::regen_eup4_narration_fixtures`, `jg_grid::tests::regen_jg_grid_narration_fixtures` (the nightly slice), `growth_trace::tests::regen_growth_trace_narration_fixture` and `whole_economy::tests::regen_economies_nightly_fixtures`.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
@@ -6123,6 +6145,108 @@ cooldown (2 epochs) keep their values. Each was derived on runs taken on
 the registered plateau arm against the abstract purse, so each derivation
 is marked to be repeated at the coupling half, on the production arm and
 the economy's purse.
+
+### 6.3 EUP-3 coupling, Round 0 — RULED (Rick, 2026-12-07)
+
+The abstract purse pays 100/240 ≈ 0.42 SKL per shard per reward epoch. At the
+inherited zone the brief estimates 56, 1.25 and 0.016 SKL at years 1, 10 and
+30 respectively (A-honest, gross, as built). These are arithmetic estimates
+from the economy table. At year 10 the N = 90 estimate (0.60) is 1.44 times
+the abstract baseline, while the inherited estimate is three times baseline.
+Read the year-10 prediction separately for each zone.
+
+| Choice | Rick’s ruling, 2026-12-07 | Reason |
+| --- | --- | --- |
+| C-1 · Archive scale | **(a) Sample 240 closed shards.** Give the sample 240 times the economy's SKL per closed shard per epoch. Sample by calendar band in proportion to closed shards and retain each sampled shard's relative depth for the production reward weight. | A full-archive population would also need a defensible scaling rule for actors and their capital. Sampling preserves the purse per shard and makes the capital assumption explicit. |
+| C-2 · Time | **(a) Independent snapshots** at years 1, 2, 5, 10, 20, 30, 60, 100 and 135. Hold each year's conditions fixed while the population settles. Report seed spread and flag cells that fail to settle. | Nine snapshots locate coverage transitions. An epoch-by-epoch trajectory would then answer a specific question about the timing of a transition. |
+| C-3 · Purse source | **(b) Commit a small table and its digest.** The economics sim writes it. The staking sim reads it. Use two implementation PRs. | The writer can be checked against its fold independently. The reader can test population behavior and reproduce the pin vectors without running the economy. |
+| C-4 · Cost and capital | **Sweep both.** At each endowment, expressed in multiples of the 0.75 SKL bond, report the highest tested operating cost at which deep coverage holds and the next tested cost. Give both in SKL/shard/epoch and as fractions of that year's purse per shard. | Price and endowment are unmeasured. Report a one-sided bound when the grid finds just one side and show any disconnected covered intervals. |
+
+**Writer (A-3, ruled).** Fold gross A-honest, B and A-stuffed, inherited zone and N = 90,
+`w_ref` 3,000, as-built and held-15% **emission** share. Nine years give
+108 keyed rows at the baseline traffic and economy seed, including all 36
+A-stuffed rows in the same digest. The first reader run covers A-honest and B.
+The table also supplies the stuffed chain’s closure rate and pay per shard. Convert `YearFig`'s
+per-block staker emission, fee-pool and penalty means to SKL per 10,000-block
+epoch. Their sum is the purse. Export the same fold's year-end circulating
+supply (generated less destroyed), archival bytes and bytes by age. Difference
+`burden::closed_shards` at cumulative byte boundaries to count closures in
+each band (last 10 years, preceding 30, older) and since the preceding
+**year**, including years omitted from the table. This assigns a boundary
+shard once and yields the year's mean closures per epoch.
+
+**Reader.** Print the digest, row key, three inflows, total purse, closed
+shards and scaled purse for each run. Compute R18's `emis_frac` as emission
+divided by total. Scale closures per epoch by 240/archive shards for sample
+turnover, carrying fractional arrivals across epochs. Use relative depth
+within the byte partition for reward and deep coverage. An empty calendar
+band has no holders-per-shard reading. Multiply per-byte storage and egress
+rates by `shekyl_types::SHARD_LENGTH` (3,000,000 bytes), charging L19i's
+three reads per challenged pair per epoch. Report the tested deep-coverage
+criterion (`cDeepU < 0.05`) beside the cost bracket.
+
+**Starting states (A-1, ruled).** Run every cell with paired seeds from both
+an empty pool and a full pool of bonded incumbents. Use the starting fractions
+0 and 1. Report each start’s settled measures, seed spread and settling status
+in the same cell. Mark a gap between settled states there as a candidate for
+an epoch-by-epoch trajectory. A clean release refunds the incumbent’s bond.
+
+**Scale and ceiling (A-2, ruled).** One sampled shard represents
+`archive_closed_shards / 240` real shards. For each actor endowment of `k`
+bond floors, show its represented capital in SKL,
+`k × 0.75 × archive_closed_shards / 240`, and divide that amount by the
+snapshot’s circulating SKL for its supply share. Flag any cell that reaches
+80 holders on a shard as **at the actor ceiling**. An equilibrium estimate
+there would require a larger actor pool.
+
+**Population measures.** Production is the default. Bond every held shard at
+0.75 SKL. Report holders per shard by band, a seat's annualized gross and
+net earnings per SKL of posted bond, and the archive-wide lock as a share of circulating supply
+(sum of real band counts × mean bonded holders × floor, divided by supply).
+At six holders everywhere this reproduces gate 7's lock on matching inputs. Sweep
+personas per operator and operators per provider. Measure deep under-target
+coverage, peak oldest-band undercoverage, re-replication time and recoverable
+slashes under a temporary provider outage, permanent operator exit, bad
+operator upgrade and rare small-operator hardware loss. For each snapshot
+report the §6.2 criteria and observed margins at the shipped floor, age
+weight, bond duration, failure window and release cooldown. Each L11–L19
+section will cite its replacement run and its predecessor's commit.
+
+**Cost grid (A-4, fixed 2026-12-07 before any coupled run).** Test total
+operating cost per held shard per epoch at 0, 1/256, 1/128, 1/64, 1/32,
+1/16, 1/8, 1/4, 1/2, 1 and 2 times the row’s SKL purse per closed shard.
+The grid spans free operation, the vicinity of six holders sharing a shard’s
+pay, and a cost above the entire shard’s pay. Include storage and challenge
+egress in that total once. Keep capital carry separate.
+
+**Before the fold, 2026-12-07.** The brief predicts exact five-seed pins,
+near-baseline year-10 coverage, slack year-1 capital, thin year-30 coverage,
+partial recovery at a held share, the oldest depth band losing coverage first,
+and a greater than 1,000-fold fall in yearly bond return (EC-1 through EC-7).
+Run both §6.1 pin tests at the reader head on the abstract purse. Two further
+predictions for matched A-honest, as-built cells: (1) at year 10 the inherited
+zone sustains a higher absolute break-even cost than N = 90 at the same
+nonbinding endowment, and (2) at year 1 in the inherited zone, the lowest
+endowment that can fund one shard will leave fewer bonded holders per shard
+than an endowment of ten floors, even at zero operating cost. Record both
+with the seed spread. For A-1, at matched cost, capital and seed, I predict
+a persistent fill/trim gap in at least one interior cost cell at years 10 and
+20 on A-honest as built. I expect the full start to sustain deep coverage
+where the empty start misses it. I predict no such split at years 1, 2, 5,
+30, 60, 100 or 135 on that arm. Compare the two settled `cDeepU` values
+against 0.05 and report differences in participation and replication even
+where coverage is on the same side. The distance from a candidate zone to a ratchet edge
+(§5.39.2) remains a proposed EUP-4 measure.
+
+**Shard wording found at `4d0ad3378c`.** In
+[`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md), gate 7's early inputs
+equate block and shard growth, the emission-size estimate uses
+`height / 10_000`, and the L12 narrative and summary describe frontier growth
+in blocks. Gate 7's 2026-12-03 result already identifies the old block rule.
+The L19 summary and L19–L19j record use 200 storage IDs or transactions,
+including L19h's 3.92 MB cost input. The L19 opening dates that retired axis
+to `40f98fc44`. These passages identify predecessor assumptions for the
+L11–L19 report.
 
 ## 7. What this round does not decide
 
