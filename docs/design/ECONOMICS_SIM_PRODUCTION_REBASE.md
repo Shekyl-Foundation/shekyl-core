@@ -6226,6 +6226,25 @@ including L19h's 3.92 MB cost input. The L19 opening dates that retired axis
 to `40f98fc44`. These passages identify predecessor assumptions for the
 L11–L19 report.
 
+### 6.4 EUP-3 purse table, 2026-12-07
+
+The [purse table](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.json)
+contains the 108 snapshots ruled in §6.3. The producer folded all twelve
+baseline series through year 135 on economy seed 1. The archive, shard bands
+and annual closures are integer counts. Each income field is the year's mean
+SKL per reward epoch. The circulating balance is in atomic units, net of the
+actual destruction through the last block of the year.
+
+From the Rust workspace, the command below regenerates the table and its
+[SHA-256](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.sha256).
+The committed digest begins `24f9550b193a`. Generation took 266 seconds
+inside the test. The fast `whole_economy::purse` tests check the complete
+matrix, digest and byte partition.
+
+```sh
+SHEKYL_PINNED_REGEN_DECISION='2026-12-07 EUP-3 Round 0 C-3 and A-3' cargo test --locked --release -p shekyl-economics-sim --bin shekyl-economics-sim whole_economy::purse::regenerate_eup3_purse -- --exact --ignored --nocapture
+```
+
 ## 7. What this round does not decide
 
 The measurements feed one design round that is not opened here. Four open

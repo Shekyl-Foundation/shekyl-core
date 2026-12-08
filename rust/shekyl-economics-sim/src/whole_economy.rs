@@ -1122,3 +1122,7 @@ pub(crate) use lifecycle::write_view as write_lifecycle_view;
 #[cfg(test)]
 #[path = "whole_economy_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "whole_economy_purse.rs"]
+mod purse;

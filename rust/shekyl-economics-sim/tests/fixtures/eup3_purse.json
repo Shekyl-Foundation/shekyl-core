@@ -1,0 +1,2379 @@
+{
+  "scenario": "baseline_steady_state",
+  "template_rule": "gross",
+  "economy_seed": 1,
+  "w_ref": 3000,
+  "shard_length_bytes": 3000000,
+  "age_band_edges_years": [
+    10,
+    40
+  ],
+  "epoch_blocks": 10000,
+  "blocks_per_year": 262800,
+  "series": [
+    {
+      "economy": "A-honest",
+      "zone": "inherited",
+      "zone_bytes": 300000,
+      "emission_share_arm": "as-built",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1139086.263934551,
+          "fee_pool_skl_per_epoch": 533.743695469863,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 209937087292508668,
+          "archival_bytes": 67047202881,
+          "bytes_by_age": [
+            67047202881,
+            0,
+            0
+          ],
+          "closed_shards": 22349,
+          "closed_shards_by_age": [
+            22349,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22349,
+          "closures_per_epoch": 850.4185692541856
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 975061.5376867625,
+          "fee_pool_skl_per_epoch": 1536.4777805016363,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 409529329751445249,
+          "archival_bytes": 135161797473,
+          "bytes_by_age": [
+            135161797473,
+            0,
+            0
+          ],
+          "closed_shards": 45053,
+          "closed_shards_by_age": [
+            45053,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22704,
+          "closures_per_epoch": 863.9269406392693
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 611579.6842410371,
+          "fee_pool_skl_per_epoch": 3920.7660533116054,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 951221951944614856,
+          "archival_bytes": 343073915073,
+          "bytes_by_age": [
+            343073915073,
+            0,
+            0
+          ],
+          "closed_shards": 114357,
+          "closed_shards_by_age": [
+            114357,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23101,
+          "closures_per_epoch": 879.0334855403348
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 281064.7507315209,
+          "fee_pool_skl_per_epoch": 6363.604248406203,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1690101635306601821,
+          "archival_bytes": 689594111073,
+          "bytes_by_age": [
+            689594111073,
+            0,
+            0
+          ],
+          "closed_shards": 229864,
+          "closed_shards_by_age": [
+            229864,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23101,
+          "closures_per_epoch": 879.0334855403348
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 73213.37936787073,
+          "fee_pool_skl_per_epoch": 4527.039151578615,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 2741368285582154406,
+          "archival_bytes": 1530582276497,
+          "bytes_by_age": [
+            840988165424,
+            689594111073,
+            0
+          ],
+          "closed_shards": 510194,
+          "closed_shards_by_age": [
+            280330,
+            229864,
+            0
+          ],
+          "closed_shards_in_year": 52525,
+          "closures_per_epoch": 1998.6681887366817
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 13637.361815524087,
+          "fee_pool_skl_per_epoch": 2812.94324720742,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3458163521298157197,
+          "archival_bytes": 3170133680196,
+          "bytes_by_age": [
+            1639551403699,
+            1530582276497,
+            0
+          ],
+          "closed_shards": 1056711,
+          "closed_shards_by_age": [
+            546517,
+            510194,
+            0
+          ],
+          "closed_shards_in_year": 55344,
+          "closures_per_epoch": 2105.9360730593608
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 86.93119540098935,
+          "fee_pool_skl_per_epoch": 606.9582463574201,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4154049170420905056,
+          "archival_bytes": 8149554436134,
+          "bytes_by_age": [
+            1660211837073,
+            4958760322564,
+            1530582276497
+          ],
+          "closed_shards": 2716518,
+          "closed_shards_by_age": [
+            553404,
+            1652920,
+            510194
+          ],
+          "closed_shards_in_year": 55435,
+          "closures_per_epoch": 2109.398782343988
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 50.47213832587519,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4268978475655518591,
+          "archival_bytes": 14783770033518,
+          "bytes_by_age": [
+            1659443130567,
+            4974772466817,
+            8149554436134
+          ],
+          "closed_shards": 4927923,
+          "closed_shards_by_age": [
+            553148,
+            1658257,
+            2716518
+          ],
+          "closed_shards_in_year": 55369,
+          "closures_per_epoch": 2106.8873668188735
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 11.27696177564688,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4278666160968036862,
+          "archival_bytes": 20590286424879,
+          "bytes_by_age": [
+            1658850103512,
+            4978139910939,
+            13953296410428
+          ],
+          "closed_shards": 6863428,
+          "closed_shards_by_age": [
+            552950,
+            1659380,
+            4651098
+          ],
+          "closed_shards_in_year": 55228,
+          "closures_per_epoch": 2101.522070015221
+        }
+      ]
+    },
+    {
+      "economy": "B",
+      "zone": "inherited",
+      "zone_bytes": 300000,
+      "emission_share_arm": "as-built",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1415203.108408125,
+          "fee_pool_skl_per_epoch": 1253.6228163638511,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 260751062866022996,
+          "archival_bytes": 67047794634,
+          "bytes_by_age": [
+            67047794634,
+            0,
+            0
+          ],
+          "closed_shards": 22349,
+          "closed_shards_by_age": [
+            22349,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22349,
+          "closures_per_epoch": 850.4185692541856
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1196332.5774819348,
+          "fee_pool_skl_per_epoch": 3593.994546341286,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 505475198397024313,
+          "archival_bytes": 135162414570,
+          "bytes_by_age": [
+            135162414570,
+            0,
+            0
+          ],
+          "closed_shards": 45054,
+          "closed_shards_by_age": [
+            45054,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22705,
+          "closures_per_epoch": 863.9649923896499
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 722680.196707696,
+          "fee_pool_skl_per_epoch": 9028.423695940448,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1153040738022479717,
+          "archival_bytes": 343074532170,
+          "bytes_by_age": [
+            343074532170,
+            0,
+            0
+          ],
+          "closed_shards": 114358,
+          "closed_shards_by_age": [
+            114358,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23102,
+          "closures_per_epoch": 879.0715372907154
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 311831.53032068675,
+          "fee_pool_skl_per_epoch": 16505.71099440407,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1992349674091870764,
+          "archival_bytes": 722342385067,
+          "bytes_by_age": [
+            722342385067,
+            0,
+            0
+          ],
+          "closed_shards": 240780,
+          "closed_shards_by_age": [
+            240780,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 34017,
+          "closures_per_epoch": 1294.406392694064
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 58121.49373058532,
+          "fee_pool_skl_per_epoch": 3378.0430116558596,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3057981773282497053,
+          "archival_bytes": 2315877923534,
+          "bytes_by_age": [
+            1593535538467,
+            722342385067,
+            0
+          ],
+          "closed_shards": 771959,
+          "closed_shards_by_age": [
+            531179,
+            240780,
+            0
+          ],
+          "closed_shards_in_year": 55337,
+          "closures_per_epoch": 2105.669710806697
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 10827.318247619369,
+          "fee_pool_skl_per_epoch": 2423.314468662291,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3626840508638125682,
+          "archival_bytes": 3975936746621,
+          "bytes_by_age": [
+            1660058823087,
+            2315877923534,
+            0
+          ],
+          "closed_shards": 1325312,
+          "closed_shards_by_age": [
+            553353,
+            771959,
+            0
+          ],
+          "closed_shards_in_year": 55345,
+          "closures_per_epoch": 2105.974124809741
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 68.94182215730594,
+          "fee_pool_skl_per_epoch": 484.98439900079904,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4179505554128567815,
+          "archival_bytes": 8955382541900,
+          "bytes_by_age": [
+            1660221319950,
+            4979283298416,
+            2315877923534
+          ],
+          "closed_shards": 2985127,
+          "closed_shards_by_age": [
+            553407,
+            1659761,
+            771959
+          ],
+          "closed_shards_in_year": 55436,
+          "closures_per_epoch": 2109.4368340943684
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 39.717443411605785,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4270882650851862116,
+          "archival_bytes": 15589613266430,
+          "bytes_by_age": [
+            1659443446242,
+            4974787278288,
+            8955382541900
+          ],
+          "closed_shards": 5196537,
+          "closed_shards_by_age": [
+            553148,
+            1658262,
+            2985127
+          ],
+          "closed_shards_in_year": 55368,
+          "closures_per_epoch": 2106.849315068493
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 11.440910610578388,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4279042184079564286,
+          "archival_bytes": 21396137372888,
+          "bytes_by_age": [
+            1658850103512,
+            4978147626036,
+            14759139643340
+          ],
+          "closed_shards": 7132045,
+          "closed_shards_by_age": [
+            552950,
+            1659382,
+            4919713
+          ],
+          "closed_shards_in_year": 55228,
+          "closures_per_epoch": 2101.522070015221
+        }
+      ]
+    },
+    {
+      "economy": "A-stuffed",
+      "zone": "inherited",
+      "zone_bytes": 300000,
+      "emission_share_arm": "as-built",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1139086.263934551,
+          "fee_pool_skl_per_epoch": 533.743695469863,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 209937087292508668,
+          "archival_bytes": 67047202881,
+          "bytes_by_age": [
+            67047202881,
+            0,
+            0
+          ],
+          "closed_shards": 22349,
+          "closed_shards_by_age": [
+            22349,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22349,
+          "closures_per_epoch": 850.4185692541856
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 975061.5376867625,
+          "fee_pool_skl_per_epoch": 1536.4777805016363,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 409529329751445249,
+          "archival_bytes": 135161797473,
+          "bytes_by_age": [
+            135161797473,
+            0,
+            0
+          ],
+          "closed_shards": 45053,
+          "closed_shards_by_age": [
+            45053,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22704,
+          "closures_per_epoch": 863.9269406392693
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 611579.6842410371,
+          "fee_pool_skl_per_epoch": 3920.7660533116054,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 951221951944614856,
+          "archival_bytes": 343073915073,
+          "bytes_by_age": [
+            343073915073,
+            0,
+            0
+          ],
+          "closed_shards": 114357,
+          "closed_shards_by_age": [
+            114357,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23101,
+          "closures_per_epoch": 879.0334855403348
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 281064.7507315209,
+          "fee_pool_skl_per_epoch": 6363.604248406203,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1690101635306601821,
+          "archival_bytes": 689594111073,
+          "bytes_by_age": [
+            689594111073,
+            0,
+            0
+          ],
+          "closed_shards": 229864,
+          "closed_shards_by_age": [
+            229864,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23101,
+          "closures_per_epoch": 879.0334855403348
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 93322.945124692,
+          "fee_pool_skl_per_epoch": 5192.441987074391,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 2785249945375096731,
+          "archival_bytes": 1735486244460,
+          "bytes_by_age": [
+            1045892133387,
+            689594111073,
+            0
+          ],
+          "closed_shards": 578495,
+          "closed_shards_by_age": [
+            348631,
+            229864,
+            0
+          ],
+          "closed_shards_in_year": 101445,
+          "closures_per_epoch": 3860.159817351598
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 14405.222177271384,
+          "fee_pool_skl_per_epoch": 3759.729112690107,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3617818913876021062,
+          "archival_bytes": 5085210012393,
+          "bytes_by_age": [
+            3349723767933,
+            1735486244460,
+            0
+          ],
+          "closed_shards": 1695070,
+          "closed_shards_by_age": [
+            1116575,
+            578495,
+            0
+          ],
+          "closed_shards_in_year": 113597,
+          "closures_per_epoch": 4322.564687975647
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 52.18070307161339,
+          "fee_pool_skl_per_epoch": 517.2800343003805,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4220548710488108793,
+          "archival_bytes": 15368030645565,
+          "bytes_by_age": [
+            3308884654347,
+            10323659746758,
+            1735486244460
+          ],
+          "closed_shards": 5122676,
+          "closed_shards_by_age": [
+            1102961,
+            3441220,
+            578495
+          ],
+          "closed_shards_in_year": 101596,
+          "closures_per_epoch": 3865.9056316590563
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 21.382412951902584,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4275570966302665925,
+          "archival_bytes": 28327565140203,
+          "bytes_by_age": [
+            3523239419409,
+            9436295075229,
+            15368030645565
+          ],
+          "closed_shards": 9442521,
+          "closed_shards_by_age": [
+            1174413,
+            3145432,
+            5122676
+          ],
+          "closed_shards_in_year": 117448,
+          "closures_per_epoch": 4469.101978691019
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 21.956566304414004,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4281048465505601376,
+          "archival_bytes": 40886655038121,
+          "bytes_by_age": [
+            3627440327619,
+            10693290954249,
+            26565923756253
+          ],
+          "closed_shards": 13628885,
+          "closed_shards_by_age": [
+            1209147,
+            3564431,
+            8855307
+          ],
+          "closed_shards_in_year": 120914,
+          "closures_per_epoch": 4600.989345509894
+        }
+      ]
+    },
+    {
+      "economy": "A-honest",
+      "zone": "N = 90",
+      "zone_bytes": 1911096,
+      "emission_share_arm": "as-built",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1417697.9394960084,
+          "fee_pool_skl_per_epoch": 79.0212634108828,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 261297487657492817,
+          "archival_bytes": 154227918425,
+          "bytes_by_age": [
+            154227918425,
+            0,
+            0
+          ],
+          "closed_shards": 51409,
+          "closed_shards_by_age": [
+            51409,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 51409,
+          "closures_per_epoch": 1956.2024353120244
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1194586.376568947,
+          "fee_pool_skl_per_epoch": 228.31762364216132,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 505944225519038383,
+          "archival_bytes": 311507343596,
+          "bytes_by_age": [
+            311507343596,
+            0,
+            0
+          ],
+          "closed_shards": 103835,
+          "closed_shards_by_age": [
+            103835,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52426,
+          "closures_per_epoch": 1994.9010654490105
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 721601.3438404383,
+          "fee_pool_skl_per_epoch": 586.4182108200152,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1154681276022635848,
+          "archival_bytes": 783702699852,
+          "bytes_by_age": [
+            783702699852,
+            0,
+            0
+          ],
+          "closed_shards": 261234,
+          "closed_shards_by_age": [
+            261234,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52410,
+          "closures_per_epoch": 1994.2922374429222
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 311928.5528938417,
+          "fee_pool_skl_per_epoch": 927.5089092938736,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1999658342961326067,
+          "archival_bytes": 1572070788182,
+          "bytes_by_age": [
+            1572070788182,
+            0,
+            0
+          ],
+          "closed_shards": 524023,
+          "closed_shards_by_age": [
+            524023,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52516,
+          "closures_per_epoch": 1998.325722983257
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 58189.661054996264,
+          "fee_pool_skl_per_epoch": 1013.0940623495434,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3066340274362568654,
+          "archival_bytes": 3210975277341,
+          "bytes_by_age": [
+            1638904489159,
+            1572070788182,
+            0
+          ],
+          "closed_shards": 1070325,
+          "closed_shards_by_age": [
+            546302,
+            524023,
+            0
+          ],
+          "closed_shards_in_year": 55337,
+          "closures_per_epoch": 2105.669710806697
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 10836.240351610275,
+          "fee_pool_skl_per_epoch": 732.3004906882802,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3637299588013235254,
+          "archival_bytes": 4871033140776,
+          "bytes_by_age": [
+            1660057863435,
+            3210975277341,
+            0
+          ],
+          "closed_shards": 1623677,
+          "closed_shards_by_age": [
+            553352,
+            1070325,
+            0
+          ],
+          "closed_shards_in_year": 55344,
+          "closures_per_epoch": 2105.9360730593608
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 69.06252527343987,
+          "fee_pool_skl_per_epoch": 146.4367884696347,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4192122842747903432,
+          "archival_bytes": 9850478936055,
+          "bytes_by_age": [
+            1660221319950,
+            4979282338764,
+            3210975277341
+          ],
+          "closed_shards": 3283492,
+          "closed_shards_by_age": [
+            553407,
+            1659760,
+            1070325
+          ],
+          "closed_shards_in_year": 55435,
+          "closures_per_epoch": 2109.398782343988
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 11.320023680745814,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4283810140934757519,
+          "archival_bytes": 16484709660585,
+          "bytes_by_age": [
+            1659443446242,
+            4974787278288,
+            9850478936055
+          ],
+          "closed_shards": 5494903,
+          "closed_shards_by_age": [
+            553148,
+            1658263,
+            3283492
+          ],
+          "closed_shards_in_year": 55368,
+          "closures_per_epoch": 2106.849315068493
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 3.8638063572298327,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4292004925846475273,
+          "archival_bytes": 22291233767043,
+          "bytes_by_age": [
+            1658850103512,
+            4978147626036,
+            15654236037495
+          ],
+          "closed_shards": 7430411,
+          "closed_shards_by_age": [
+            552950,
+            1659383,
+            5218078
+          ],
+          "closed_shards_in_year": 55227,
+          "closures_per_epoch": 2101.48401826484
+        }
+      ]
+    },
+    {
+      "economy": "B",
+      "zone": "N = 90",
+      "zone_bytes": 1911096,
+      "emission_share_arm": "as-built",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1415202.480704137,
+          "fee_pool_skl_per_epoch": 78.64321203824201,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 260843575895956368,
+          "archival_bytes": 154227918425,
+          "bytes_by_age": [
+            154227918425,
+            0,
+            0
+          ],
+          "closed_shards": 51409,
+          "closed_shards_by_age": [
+            51409,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 51409,
+          "closures_per_epoch": 1956.2024353120244
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1196330.650482982,
+          "fee_pool_skl_per_epoch": 228.42826495376713,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 505832658202154725,
+          "archival_bytes": 311507343596,
+          "bytes_by_age": [
+            311507343596,
+            0,
+            0
+          ],
+          "closed_shards": 103835,
+          "closed_shards_by_age": [
+            103835,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52426,
+          "closures_per_epoch": 1994.9010654490105
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 722679.1761710898,
+          "fee_pool_skl_per_epoch": 587.5508247304034,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1155019705610934882,
+          "archival_bytes": 783702699852,
+          "bytes_by_age": [
+            783702699852,
+            0,
+            0
+          ],
+          "closed_shards": 261234,
+          "closed_shards_by_age": [
+            261234,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52410,
+          "closures_per_epoch": 1994.2922374429222
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 311952.0098222785,
+          "fee_pool_skl_per_epoch": 926.3508680865677,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1999168583421932516,
+          "archival_bytes": 1572070788182,
+          "bytes_by_age": [
+            1572070788182,
+            0,
+            0
+          ],
+          "closed_shards": 524023,
+          "closed_shards_by_age": [
+            524023,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52516,
+          "closures_per_epoch": 1998.325722983257
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 58121.960976375456,
+          "fee_pool_skl_per_epoch": 1010.436784130898,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3067005779504244111,
+          "archival_bytes": 3210975277341,
+          "bytes_by_age": [
+            1638904489159,
+            1572070788182,
+            0
+          ],
+          "closed_shards": 1070325,
+          "closed_shards_by_age": [
+            546302,
+            524023,
+            0
+          ],
+          "closed_shards_in_year": 55337,
+          "closures_per_epoch": 2105.669710806697
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 10826.752628085731,
+          "fee_pool_skl_per_epoch": 730.0862601847792,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3637438092548434230,
+          "archival_bytes": 4871033140776,
+          "bytes_by_age": [
+            1660057863435,
+            3210975277341,
+            0
+          ],
+          "closed_shards": 1623677,
+          "closed_shards_by_age": [
+            553352,
+            1070325,
+            0
+          ],
+          "closed_shards_in_year": 55344,
+          "closures_per_epoch": 2105.9360730593608
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 68.92597511579147,
+          "fee_pool_skl_per_epoch": 145.54453008192542,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4192076512150830841,
+          "archival_bytes": 9850478936055,
+          "bytes_by_age": [
+            1660221319950,
+            4979282338764,
+            3210975277341
+          ],
+          "closed_shards": 3283492,
+          "closed_shards_by_age": [
+            553407,
+            1659760,
+            1070325
+          ],
+          "closed_shards_in_year": 55435,
+          "closures_per_epoch": 2109.398782343988
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 11.48217714718417,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4283817762837713534,
+          "archival_bytes": 16484709660585,
+          "bytes_by_age": [
+            1659443446242,
+            4974787278288,
+            9850478936055
+          ],
+          "closed_shards": 5494903,
+          "closed_shards_by_age": [
+            553148,
+            1658263,
+            3283492
+          ],
+          "closed_shards_in_year": 55368,
+          "closures_per_epoch": 2106.849315068493
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 3.8667078141171993,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4292008380026040705,
+          "archival_bytes": 22291233767043,
+          "bytes_by_age": [
+            1658850103512,
+            4978147626036,
+            15654236037495
+          ],
+          "closed_shards": 7430411,
+          "closed_shards_by_age": [
+            552950,
+            1659383,
+            5218078
+          ],
+          "closed_shards_in_year": 55227,
+          "closures_per_epoch": 2101.48401826484
+        }
+      ]
+    },
+    {
+      "economy": "A-stuffed",
+      "zone": "N = 90",
+      "zone_bytes": 1911096,
+      "emission_share_arm": "as-built",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1823058.1849354487,
+          "fee_pool_skl_per_epoch": 304.9541312116058,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 335945747422068611,
+          "archival_bytes": 408794416967,
+          "bytes_by_age": [
+            408794416967,
+            0,
+            0
+          ],
+          "closed_shards": 136264,
+          "closed_shards_by_age": [
+            136264,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 136264,
+          "closures_per_epoch": 5185.083713850837
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1512412.1043381828,
+          "fee_pool_skl_per_epoch": 881.2130924621385,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 645565447751723701,
+          "archival_bytes": 818617240747,
+          "bytes_by_age": [
+            818617240747,
+            0,
+            0
+          ],
+          "closed_shards": 272872,
+          "closed_shards_by_age": [
+            272872,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 136608,
+          "closures_per_epoch": 5198.173515981735
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 863524.2432008877,
+          "fee_pool_skl_per_epoch": 2301.9631756097792,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1436272546973580826,
+          "archival_bytes": 2048748536182,
+          "bytes_by_age": [
+            2048748536182,
+            0,
+            0
+          ],
+          "closed_shards": 682916,
+          "closed_shards_by_age": [
+            682916,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 136828,
+          "closures_per_epoch": 5206.544901065448
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 339310.80486209685,
+          "fee_pool_skl_per_epoch": 3675.810179543455,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 2391151195672967505,
+          "archival_bytes": 4109242927684,
+          "bytes_by_age": [
+            4109242927684,
+            0,
+            0
+          ],
+          "closed_shards": 1369747,
+          "closed_shards_by_age": [
+            1369747,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 137400,
+          "closures_per_epoch": 5228.310502283105
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 52386.564910704496,
+          "fee_pool_skl_per_epoch": 3842.6607647380515,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3447725900691464144,
+          "archival_bytes": 8231196678655,
+          "bytes_by_age": [
+            4121953750971,
+            4109242927684,
+            0
+          ],
+          "closed_shards": 2743732,
+          "closed_shards_by_age": [
+            1373985,
+            1369747,
+            0
+          ],
+          "closed_shards_in_year": 137401,
+          "closures_per_epoch": 5228.348554033485
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 8086.1997208358825,
+          "fee_pool_skl_per_epoch": 2585.4092674087897,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3914505079164776737,
+          "archival_bytes": 12353187679276,
+          "bytes_by_age": [
+            4121991000621,
+            8231196678655,
+            0
+          ],
+          "closed_shards": 4117729,
+          "closed_shards_by_age": [
+            1373997,
+            2743732,
+            0
+          ],
+          "closed_shards_in_year": 137401,
+          "closures_per_epoch": 5228.348554033485
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 29.29116776152968,
+          "fee_pool_skl_per_epoch": 316.2884194462709,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4252488067275978544,
+          "archival_bytes": 24727362915172,
+          "bytes_by_age": [
+            4125454990785,
+            12370711245732,
+            8231196678655
+          ],
+          "closed_shards": 8242454,
+          "closed_shards_by_age": [
+            1375152,
+            4123570,
+            2743732
+          ],
+          "closed_shards_in_year": 137517,
+          "closures_per_epoch": 5232.762557077625
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 17.940875745700154,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4283521328814117234,
+          "archival_bytes": 41227571458453,
+          "bytes_by_age": [
+            4124527348230,
+            12375681195051,
+            24727362915172
+          ],
+          "closed_shards": 13742523,
+          "closed_shards_by_age": [
+            1374842,
+            4125227,
+            8242454
+          ],
+          "closed_shards_in_year": 137515,
+          "closures_per_epoch": 5232.686453576865
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 0.0,
+          "fee_pool_skl_per_epoch": 24.817326480783866,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4288974579754449520,
+          "archival_bytes": 55666571326096,
+          "bytes_by_age": [
+            4125421567116,
+            12376311269724,
+            39164838489256
+          ],
+          "closed_shards": 18555523,
+          "closed_shards_by_age": [
+            1375140,
+            4125437,
+            13054946
+          ],
+          "closed_shards_in_year": 137513,
+          "closures_per_epoch": 5232.610350076104
+        }
+      ]
+    },
+    {
+      "economy": "A-honest",
+      "zone": "inherited",
+      "zone_bytes": 300000,
+      "emission_share_arm": "held-15pct",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1198506.5536755521,
+          "fee_pool_skl_per_epoch": 527.5724097812405,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 209937573290332412,
+          "archival_bytes": 67048200739,
+          "bytes_by_age": [
+            67048200739,
+            0,
+            0
+          ],
+          "closed_shards": 22349,
+          "closed_shards_by_age": [
+            22349,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22349,
+          "closures_per_epoch": 850.4185692541856
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1139916.5402973148,
+          "fee_pool_skl_per_epoch": 1497.050510544863,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 409532923688580574,
+          "archival_bytes": 135162829123,
+          "bytes_by_age": [
+            135162829123,
+            0,
+            0
+          ],
+          "closed_shards": 45054,
+          "closed_shards_by_age": [
+            45054,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22705,
+          "closures_per_epoch": 863.9649923896499
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 980767.1665738934,
+          "fee_pool_skl_per_epoch": 3675.9911732400305,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 951265324335858224,
+          "archival_bytes": 343074946723,
+          "bytes_by_age": [
+            343074946723,
+            0,
+            0
+          ],
+          "closed_shards": 114358,
+          "closed_shards_by_age": [
+            114358,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23102,
+          "closures_per_epoch": 879.0715372907154
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 763344.5134382918,
+          "fee_pool_skl_per_epoch": 5725.833967786949,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1690337078423857056,
+          "archival_bytes": 689595142723,
+          "bytes_by_age": [
+            689595142723,
+            0,
+            0
+          ],
+          "closed_shards": 229865,
+          "closed_shards_by_age": [
+            229865,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23102,
+          "closures_per_epoch": 879.0715372907154
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 462412.88649553264,
+          "fee_pool_skl_per_epoch": 6286.0728130455855,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 2711061461995298620,
+          "archival_bytes": 1382635534723,
+          "bytes_by_age": [
+            693040392000,
+            689595142723,
+            0
+          ],
+          "closed_shards": 460878,
+          "closed_shards_by_age": [
+            231013,
+            229865,
+            0
+          ],
+          "closed_shards_in_year": 23101,
+          "closures_per_epoch": 879.0334855403348
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 280116.8773568361,
+          "fee_pool_skl_per_epoch": 4810.48197881328,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3327974431272099757,
+          "archival_bytes": 2084284889283,
+          "bytes_by_age": [
+            701649354560,
+            1382635534723,
+            0
+          ],
+          "closed_shards": 694761,
+          "closed_shards_by_age": [
+            233883,
+            460878,
+            0
+          ],
+          "closed_shards_in_year": 24335,
+          "closures_per_epoch": 925.9893455098934
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 62268.34119570975,
+          "fee_pool_skl_per_epoch": 1424.8487580504566,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4063782134981969632,
+          "archival_bytes": 4274412785283,
+          "bytes_by_age": [
+            730042632000,
+            2161734618560,
+            1382635534723
+          ],
+          "closed_shards": 1424804,
+          "closed_shards_by_age": [
+            243348,
+            720578,
+            460878
+          ],
+          "closed_shards_in_year": 24335,
+          "closures_per_epoch": 925.9893455098934
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 8385.030687938357,
+          "fee_pool_skl_per_epoch": 204.50636750019027,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4245480796903849813,
+          "archival_bytes": 7194583313283,
+          "bytes_by_age": [
+            730042632000,
+            2190127896000,
+            4274412785283
+          ],
+          "closed_shards": 2398194,
+          "closed_shards_by_age": [
+            243348,
+            730042,
+            1424804
+          ],
+          "closed_shards_in_year": 24335,
+          "closures_per_epoch": 925.9893455098934
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 1450.732516611111,
+          "fee_pool_skl_per_epoch": 35.171724805555556,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4268855833749470524,
+          "archival_bytes": 9749732525283,
+          "bytes_by_age": [
+            730042632000,
+            2190127896000,
+            6829561997283
+          ],
+          "closed_shards": 3249910,
+          "closed_shards_by_age": [
+            243347,
+            730043,
+            2276520
+          ],
+          "closed_shards_in_year": 24334,
+          "closures_per_epoch": 925.9512937595129
+        }
+      ]
+    },
+    {
+      "economy": "B",
+      "zone": "inherited",
+      "zone_bytes": 300000,
+      "emission_share_arm": "held-15pct",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1488863.4414867733,
+          "fee_pool_skl_per_epoch": 1239.1331828585614,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 260752205307223033,
+          "archival_bytes": 67048200739,
+          "bytes_by_age": [
+            67048200739,
+            0,
+            0
+          ],
+          "closed_shards": 22349,
+          "closed_shards_by_age": [
+            22349,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22349,
+          "closures_per_epoch": 850.4185692541856
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1398444.555109822,
+          "fee_pool_skl_per_epoch": 3501.8112357776254,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 505483608565077398,
+          "archival_bytes": 135162829123,
+          "bytes_by_age": [
+            135162829123,
+            0,
+            0
+          ],
+          "closed_shards": 45054,
+          "closed_shards_by_age": [
+            45054,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22705,
+          "closures_per_epoch": 863.9649923896499
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 1158807.5452677147,
+          "fee_pool_skl_per_epoch": 8465.180025619025,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1153141043743585741,
+          "archival_bytes": 343074946723,
+          "bytes_by_age": [
+            343074946723,
+            0,
+            0
+          ],
+          "closed_shards": 114358,
+          "closed_shards_by_age": [
+            114358,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23102,
+          "closures_per_epoch": 879.0715372907154
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 847138.9466789358,
+          "fee_pool_skl_per_epoch": 12755.751607925418,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1993125030477397411,
+          "archival_bytes": 689595142723,
+          "bytes_by_age": [
+            689595142723,
+            0,
+            0
+          ],
+          "closed_shards": 229865,
+          "closed_shards_by_age": [
+            229865,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23102,
+          "closures_per_epoch": 879.0715372907154
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 452711.17973117443,
+          "fee_pool_skl_per_epoch": 3049.5022685492013,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3054505103861324909,
+          "archival_bytes": 1819293092014,
+          "bytes_by_age": [
+            1129697949291,
+            689595142723,
+            0
+          ],
+          "closed_shards": 606431,
+          "closed_shards_by_age": [
+            376566,
+            229865,
+            0
+          ],
+          "closed_shards_in_year": 52533,
+          "closures_per_epoch": 1998.972602739726
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 241955.8702152935,
+          "fee_pool_skl_per_epoch": 2070.281113019368,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3623651276571436354,
+          "archival_bytes": 3474272262621,
+          "bytes_by_age": [
+            1654979170607,
+            1819293092014,
+            0
+          ],
+          "closed_shards": 1158090,
+          "closed_shards_by_age": [
+            551659,
+            606431,
+            0
+          ],
+          "closed_shards_in_year": 55345,
+          "closures_per_epoch": 2105.974124809741
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 36938.506840156275,
+          "fee_pool_skl_per_epoch": 411.4443913274353,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4176731323275769517,
+          "archival_bytes": 8453718057900,
+          "bytes_by_age": [
+            1660221319950,
+            4974203645936,
+            1819293092014
+          ],
+          "closed_shards": 2817906,
+          "closed_shards_by_age": [
+            553408,
+            1658067,
+            606431
+          ],
+          "closed_shards_in_year": 55436,
+          "closures_per_epoch": 2109.4368340943684
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 3013.9546335141176,
+          "fee_pool_skl_per_epoch": 33.49163280669711,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4268189809377463947,
+          "archival_bytes": 15087948782430,
+          "bytes_by_age": [
+            1659443446242,
+            4974787278288,
+            8453718057900
+          ],
+          "closed_shards": 5029316,
+          "closed_shards_by_age": [
+            553148,
+            1658262,
+            2817906
+          ],
+          "closed_shards_in_year": 55369,
+          "closures_per_epoch": 2106.8873668188735
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 900.0,
+          "fee_pool_skl_per_epoch": 7.6432110695586,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4276359425842808763,
+          "archival_bytes": 20894472888888,
+          "bytes_by_age": [
+            1658850103512,
+            4978147626036,
+            14257475159340
+          ],
+          "closed_shards": 6964824,
+          "closed_shards_by_age": [
+            552950,
+            1659383,
+            4752491
+          ],
+          "closed_shards_in_year": 55228,
+          "closures_per_epoch": 2101.522070015221
+        }
+      ]
+    },
+    {
+      "economy": "A-stuffed",
+      "zone": "inherited",
+      "zone_bytes": 300000,
+      "emission_share_arm": "held-15pct",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1198506.5536755521,
+          "fee_pool_skl_per_epoch": 527.5724097812405,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 209937573290332412,
+          "archival_bytes": 67048200739,
+          "bytes_by_age": [
+            67048200739,
+            0,
+            0
+          ],
+          "closed_shards": 22349,
+          "closed_shards_by_age": [
+            22349,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22349,
+          "closures_per_epoch": 850.4185692541856
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1139916.5402973148,
+          "fee_pool_skl_per_epoch": 1497.050510544863,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 409532923688580574,
+          "archival_bytes": 135162829123,
+          "bytes_by_age": [
+            135162829123,
+            0,
+            0
+          ],
+          "closed_shards": 45054,
+          "closed_shards_by_age": [
+            45054,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 22705,
+          "closures_per_epoch": 863.9649923896499
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 980767.1665738934,
+          "fee_pool_skl_per_epoch": 3675.9911732400305,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 951265324335858224,
+          "archival_bytes": 343074946723,
+          "bytes_by_age": [
+            343074946723,
+            0,
+            0
+          ],
+          "closed_shards": 114358,
+          "closed_shards_by_age": [
+            114358,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23102,
+          "closures_per_epoch": 879.0715372907154
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 763344.5134382918,
+          "fee_pool_skl_per_epoch": 5725.833967786949,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1690337078423857056,
+          "archival_bytes": 689595142723,
+          "bytes_by_age": [
+            689595142723,
+            0,
+            0
+          ],
+          "closed_shards": 229865,
+          "closed_shards_by_age": [
+            229865,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 23102,
+          "closures_per_epoch": 879.0715372907154
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 462412.88649553264,
+          "fee_pool_skl_per_epoch": 6286.0728130455855,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 2711061461995298620,
+          "archival_bytes": 1382635534723,
+          "bytes_by_age": [
+            693040392000,
+            689595142723,
+            0
+          ],
+          "closed_shards": 460878,
+          "closed_shards_by_age": [
+            231013,
+            229865,
+            0
+          ],
+          "closed_shards_in_year": 23101,
+          "closures_per_epoch": 879.0334855403348
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 280116.8773568361,
+          "fee_pool_skl_per_epoch": 4810.48197881328,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3327974431272099757,
+          "archival_bytes": 2084284889283,
+          "bytes_by_age": [
+            701649354560,
+            1382635534723,
+            0
+          ],
+          "closed_shards": 694761,
+          "closed_shards_by_age": [
+            233883,
+            460878,
+            0
+          ],
+          "closed_shards_in_year": 24335,
+          "closures_per_epoch": 925.9893455098934
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 62268.34119570975,
+          "fee_pool_skl_per_epoch": 1424.8487580504566,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4063782134981969632,
+          "archival_bytes": 4274412785283,
+          "bytes_by_age": [
+            730042632000,
+            2161734618560,
+            1382635534723
+          ],
+          "closed_shards": 1424804,
+          "closed_shards_by_age": [
+            243348,
+            720578,
+            460878
+          ],
+          "closed_shards_in_year": 24335,
+          "closures_per_epoch": 925.9893455098934
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 8385.030687938357,
+          "fee_pool_skl_per_epoch": 204.50636750019027,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4245480796903849813,
+          "archival_bytes": 7194583313283,
+          "bytes_by_age": [
+            730042632000,
+            2190127896000,
+            4274412785283
+          ],
+          "closed_shards": 2398194,
+          "closed_shards_by_age": [
+            243348,
+            730042,
+            1424804
+          ],
+          "closed_shards_in_year": 24335,
+          "closures_per_epoch": 925.9893455098934
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 1450.732516611111,
+          "fee_pool_skl_per_epoch": 35.171724805555556,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4268855833749470524,
+          "archival_bytes": 9749732525283,
+          "bytes_by_age": [
+            730042632000,
+            2190127896000,
+            6829561997283
+          ],
+          "closed_shards": 3249910,
+          "closed_shards_by_age": [
+            243347,
+            730043,
+            2276520
+          ],
+          "closed_shards_in_year": 24334,
+          "closures_per_epoch": 925.9512937595129
+        }
+      ]
+    },
+    {
+      "economy": "A-honest",
+      "zone": "N = 90",
+      "zone_bytes": 1911096,
+      "emission_share_arm": "held-15pct",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1491454.900076795,
+          "fee_pool_skl_per_epoch": 78.10422374444445,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 261297559956899260,
+          "archival_bytes": 154227918425,
+          "bytes_by_age": [
+            154227918425,
+            0,
+            0
+          ],
+          "closed_shards": 51409,
+          "closed_shards_by_age": [
+            51409,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 51409,
+          "closures_per_epoch": 1956.2024353120244
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1396488.2330054084,
+          "fee_pool_skl_per_epoch": 222.4385998361111,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 505944761320682620,
+          "archival_bytes": 311507343596,
+          "bytes_by_age": [
+            311507343596,
+            0,
+            0
+          ],
+          "closed_shards": 103835,
+          "closed_shards_by_age": [
+            103835,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52426,
+          "closures_per_epoch": 1994.9010654490105
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 1157021.402110884,
+          "fee_pool_skl_per_epoch": 549.7683698521689,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1154687808654361642,
+          "archival_bytes": 783702699852,
+          "bytes_by_age": [
+            783702699852,
+            0,
+            0
+          ],
+          "closed_shards": 261234,
+          "closed_shards_by_age": [
+            261234,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52410,
+          "closures_per_epoch": 1994.2922374429222
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 847072.4558852332,
+          "fee_pool_skl_per_epoch": 834.3670525579909,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1999693312259451754,
+          "archival_bytes": 1572070788182,
+          "bytes_by_age": [
+            1572070788182,
+            0,
+            0
+          ],
+          "closed_shards": 524023,
+          "closed_shards_by_age": [
+            524023,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52516,
+          "closures_per_epoch": 1998.325722983257
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 453208.5352449534,
+          "fee_pool_skl_per_epoch": 877.9182345659817,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3066477350658851905,
+          "archival_bytes": 3210975277341,
+          "bytes_by_age": [
+            1638904489159,
+            1572070788182,
+            0
+          ],
+          "closed_shards": 1070325,
+          "closed_shards_by_age": [
+            546302,
+            524023,
+            0
+          ],
+          "closed_shards_in_year": 55337,
+          "closures_per_epoch": 2105.669710806697
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 242165.6228953146,
+          "fee_pool_skl_per_epoch": 626.4999701857306,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3637531626417513510,
+          "archival_bytes": 4871033140776,
+          "bytes_by_age": [
+            1660057863435,
+            3210975277341,
+            0
+          ],
+          "closed_shards": 1623677,
+          "closed_shards_by_age": [
+            553352,
+            1070325,
+            0
+          ],
+          "closed_shards_in_year": 55344,
+          "closures_per_epoch": 2105.9360730593608
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 37005.53035587614,
+          "fee_pool_skl_per_epoch": 124.24815788710046,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4192482302602239898,
+          "archival_bytes": 9850478936055,
+          "bytes_by_age": [
+            1660221319950,
+            4979282338764,
+            3210975277341
+          ],
+          "closed_shards": 3283492,
+          "closed_shards_by_age": [
+            553407,
+            1659760,
+            1070325
+          ],
+          "closed_shards_in_year": 55435,
+          "closures_per_epoch": 2109.398782343988
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 3017.5027111149166,
+          "fee_pool_skl_per_epoch": 8.098861560768645,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4284194551710737567,
+          "archival_bytes": 16484709660585,
+          "bytes_by_age": [
+            1659443446242,
+            4974787278288,
+            9850478936055
+          ],
+          "closed_shards": 5494903,
+          "closed_shards_by_age": [
+            553148,
+            1658263,
+            3283492
+          ],
+          "closed_shards_in_year": 55368,
+          "closures_per_epoch": 2106.849315068493
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 899.9934913687595,
+          "fee_pool_skl_per_epoch": 3.8641534039193304,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4292390424939590375,
+          "archival_bytes": 22291233767043,
+          "bytes_by_age": [
+            1658850103512,
+            4978147626036,
+            15654236037495
+          ],
+          "closed_shards": 7430411,
+          "closed_shards_by_age": [
+            552950,
+            1659383,
+            5218078
+          ],
+          "closed_shards_in_year": 55227,
+          "closures_per_epoch": 2101.48401826484
+        }
+      ]
+    },
+    {
+      "economy": "B",
+      "zone": "N = 90",
+      "zone_bytes": 1911096,
+      "emission_share_arm": "held-15pct",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1488862.7404471799,
+          "fee_pool_skl_per_epoch": 77.72944302671233,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 260843647937503137,
+          "archival_bytes": 154227918425,
+          "bytes_by_age": [
+            154227918425,
+            0,
+            0
+          ],
+          "closed_shards": 51409,
+          "closed_shards_by_age": [
+            51409,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 51409,
+          "closures_per_epoch": 1956.2024353120244
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1398442.3035968132,
+          "fee_pool_skl_per_epoch": 222.5507185075723,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 505833193629464303,
+          "archival_bytes": 311507343596,
+          "bytes_by_age": [
+            311507343596,
+            0,
+            0
+          ],
+          "closed_shards": 103835,
+          "closed_shards_by_age": [
+            103835,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52426,
+          "closures_per_epoch": 1994.9010654490105
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 1158805.910456128,
+          "fee_pool_skl_per_epoch": 550.8290148627092,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1155026238466561772,
+          "archival_bytes": 783702699852,
+          "bytes_by_age": [
+            783702699852,
+            0,
+            0
+          ],
+          "closed_shards": 261234,
+          "closed_shards_by_age": [
+            261234,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52410,
+          "closures_per_epoch": 1994.2922374429222
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 847138.2400866152,
+          "fee_pool_skl_per_epoch": 833.3317945996955,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1999203468599044646,
+          "archival_bytes": 1572070788182,
+          "bytes_by_age": [
+            1572070788182,
+            0,
+            0
+          ],
+          "closed_shards": 524023,
+          "closed_shards_by_age": [
+            524023,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 52516,
+          "closures_per_epoch": 1998.325722983257
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 452732.7216921688,
+          "fee_pool_skl_per_epoch": 875.6049086303274,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3067142903654584545,
+          "archival_bytes": 3210975277341,
+          "bytes_by_age": [
+            1638904489159,
+            1572070788182,
+            0
+          ],
+          "closed_shards": 1070325,
+          "closed_shards_by_age": [
+            546302,
+            524023,
+            0
+          ],
+          "closed_shards_in_year": 55337,
+          "closures_per_epoch": 2105.669710806697
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 241950.62161275122,
+          "fee_pool_skl_per_epoch": 624.593621315449,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3637669892638676884,
+          "archival_bytes": 4871033140776,
+          "bytes_by_age": [
+            1660057863435,
+            3210975277341,
+            0
+          ],
+          "closed_shards": 1623677,
+          "closed_shards_by_age": [
+            553352,
+            1070325,
+            0
+          ],
+          "closed_shards_in_year": 55344,
+          "closures_per_epoch": 2105.9360730593608
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 36931.14910744966,
+          "fee_pool_skl_per_epoch": 123.48131808443684,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4192435463214276544,
+          "archival_bytes": 9850478936055,
+          "bytes_by_age": [
+            1660221319950,
+            4979282338764,
+            3210975277341
+          ],
+          "closed_shards": 3283492,
+          "closed_shards_by_age": [
+            553407,
+            1659760,
+            1070325
+          ],
+          "closed_shards_in_year": 55435,
+          "closures_per_epoch": 2109.398782343988
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 3012.660383731278,
+          "fee_pool_skl_per_epoch": 7.676271774923897,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4284201637146326865,
+          "archival_bytes": 16484709660585,
+          "bytes_by_age": [
+            1659443446242,
+            4974787278288,
+            9850478936055
+          ],
+          "closed_shards": 5494903,
+          "closed_shards_by_age": [
+            553148,
+            1658263,
+            3283492
+          ],
+          "closed_shards_in_year": 55368,
+          "closures_per_epoch": 2106.849315068493
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 899.9934913687595,
+          "fee_pool_skl_per_epoch": 3.8670547581811268,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4292393300920395017,
+          "archival_bytes": 22291233767043,
+          "bytes_by_age": [
+            1658850103512,
+            4978147626036,
+            15654236037495
+          ],
+          "closed_shards": 7430411,
+          "closed_shards_by_age": [
+            552950,
+            1659383,
+            5218078
+          ],
+          "closed_shards_in_year": 55227,
+          "closures_per_epoch": 2101.48401826484
+        }
+      ]
+    },
+    {
+      "economy": "A-stuffed",
+      "zone": "N = 90",
+      "zone_bytes": 1911096,
+      "emission_share_arm": "held-15pct",
+      "snapshots": [
+        {
+          "year": 1,
+          "emission_skl_per_epoch": 1917631.111902596,
+          "fee_pool_skl_per_epoch": 301.3958589730593,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 335946027956257885,
+          "archival_bytes": 408794416967,
+          "bytes_by_age": [
+            408794416967,
+            0,
+            0
+          ],
+          "closed_shards": 136264,
+          "closed_shards_by_age": [
+            136264,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 136264,
+          "closures_per_epoch": 5185.083713850837
+        },
+        {
+          "year": 2,
+          "emission_skl_per_epoch": 1767632.2783643096,
+          "fee_pool_skl_per_epoch": 858.5095401041095,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 645567518233981255,
+          "archival_bytes": 818617240747,
+          "bytes_by_age": [
+            818617240747,
+            0,
+            0
+          ],
+          "closed_shards": 272872,
+          "closed_shards_by_age": [
+            272872,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 136608,
+          "closures_per_epoch": 5198.173515981735
+        },
+        {
+          "year": 5,
+          "emission_skl_per_epoch": 1384420.9418087215,
+          "fee_pool_skl_per_epoch": 2158.1606102910196,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 1436298029452171811,
+          "archival_bytes": 2048748536182,
+          "bytes_by_age": [
+            2048748536182,
+            0,
+            0
+          ],
+          "closed_shards": 682916,
+          "closed_shards_by_age": [
+            682916,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 136828,
+          "closures_per_epoch": 5206.544901065448
+        },
+        {
+          "year": 10,
+          "emission_skl_per_epoch": 921281.2662400664,
+          "fee_pool_skl_per_epoch": 3306.957150015259,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 2391290522321593382,
+          "archival_bytes": 4108691898031,
+          "bytes_by_age": [
+            4108691898031,
+            0,
+            0
+          ],
+          "closed_shards": 1369563,
+          "closed_shards_by_age": [
+            1369563,
+            0,
+            0
+          ],
+          "closed_shards_in_year": 137399,
+          "closures_per_epoch": 5228.272450532724
+        },
+        {
+          "year": 20,
+          "emission_skl_per_epoch": 407988.08063266485,
+          "fee_pool_skl_per_epoch": 3331.137122917656,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3448244816213184434,
+          "archival_bytes": 8230645649002,
+          "bytes_by_age": [
+            4121953750971,
+            4108691898031,
+            0
+          ],
+          "closed_shards": 2743548,
+          "closed_shards_by_age": [
+            1373985,
+            1369563,
+            0
+          ],
+          "closed_shards_in_year": 137401,
+          "closures_per_epoch": 5228.348554033485
+        },
+        {
+          "year": 30,
+          "emission_skl_per_epoch": 180676.94611772502,
+          "fee_pool_skl_per_epoch": 2213.791714193569,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 3915374210481254380,
+          "archival_bytes": 12352636649623,
+          "bytes_by_age": [
+            4121991000621,
+            8230645649002,
+            0
+          ],
+          "closed_shards": 4117545,
+          "closed_shards_by_age": [
+            1373997,
+            2743548,
+            0
+          ],
+          "closed_shards_in_year": 137401,
+          "closures_per_epoch": 5228.348554033485
+        },
+        {
+          "year": 60,
+          "emission_skl_per_epoch": 15691.64923820548,
+          "fee_pool_skl_per_epoch": 268.4464582862633,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4253748662242012427,
+          "archival_bytes": 24718633428127,
+          "bytes_by_age": [
+            4122006910641,
+            12365980868484,
+            8230645649002
+          ],
+          "closed_shards": 8239544,
+          "closed_shards_by_age": [
+            1374002,
+            4121994,
+            2743548
+          ],
+          "closed_shards_in_year": 137401,
+          "closures_per_epoch": 5228.348554033485
+        },
+        {
+          "year": 100,
+          "emission_skl_per_epoch": 899.9750147870243,
+          "fee_pool_skl_per_epoch": 16.633586095776256,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4284823283952365000,
+          "archival_bytes": 41209913950042,
+          "bytes_by_age": [
+            4124070894807,
+            12367209627108,
+            24718633428127
+          ],
+          "closed_shards": 13736637,
+          "closed_shards_by_age": [
+            1374690,
+            4122403,
+            8239544
+          ],
+          "closed_shards_in_year": 137515,
+          "closures_per_epoch": 5232.686453576865
+        },
+        {
+          "year": 135,
+          "emission_skl_per_epoch": 899.9751375429224,
+          "fee_pool_skl_per_epoch": 16.631568210007607,
+          "penalty_skl_per_epoch": 0.0,
+          "circulating_atomic": 4290296032853372743,
+          "archival_bytes": 55648913817685,
+          "bytes_by_age": [
+            4125421567116,
+            12376311269724,
+            39147180980845
+          ],
+          "closed_shards": 18549637,
+          "closed_shards_by_age": [
+            1375140,
+            4125437,
+            13049060
+          ],
+          "closed_shards_in_year": 137513,
+          "closures_per_epoch": 5232.610350076104
+        }
+      ]
+    }
+  ]
+}
