@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use shekyl_economics::params::{BLOCK_WEIGHT_LONG_TERM_WINDOW, SCALE, TX_VOLUME_WINDOW};
 use shekyl_economics::{
     effective_emission, split_block_emission, staker_pool_share_at, tail_subsidy_per_block,
-    ClosedShardCount, PrePenaltyEmission, TxVolume,
+    ClosedShardCount, EmissionError, PrePenaltyEmission, TxVolume,
 };
 use shekyl_types::SHARD_LENGTH;
 
@@ -519,16 +519,17 @@ impl YearFig {
 pub(crate) struct Adversaries {
     pub(crate) year: u64,
     /// The ratchet's cost as a ratio to production's, per stake share of
-    /// [`MINER_STAKE_PCT`].
-    #[serde(deserialize_with = "crate::exact_f64::de_f64_4")]
-    pub(crate) ratchet_ratio: [f64; 4],
-    /// The ratchet's cost on production, SKL.
-    #[serde(deserialize_with = "crate::exact_f64::de_f64")]
-    pub(crate) ratchet_cost: f64,
+    /// [`MINER_STAKE_PCT`]. Absent when 1.25 times the median is not a
+    /// block under [`shekyl_economics::block_weight_limit`].
+    #[serde(deserialize_with = "crate::exact_f64::de_opt_f64_4")]
+    pub(crate) ratchet_ratio: Option<[f64; 4]>,
+    /// The ratchet's cost on production, SKL. Absent with [`Self::ratchet_ratio`].
+    #[serde(deserialize_with = "crate::exact_f64::de_opt_f64")]
+    pub(crate) ratchet_cost: Option<f64>,
     /// The staker-inducer's net, as a fraction of the penalty it pays, per
-    /// share of [`STAKER_STAKE_PERMILLE`].
-    #[serde(deserialize_with = "crate::exact_f64::de_f64_3")]
-    pub(crate) inducer_net: [f64; 3],
+    /// share of [`STAKER_STAKE_PERMILLE`]. Absent with [`Self::ratchet_ratio`].
+    #[serde(deserialize_with = "crate::exact_f64::de_opt_f64_3")]
+    pub(crate) inducer_net: Option<[f64; 3]>,
     /// The shard-advance stuffer's cost and gain, SKL.
     #[serde(deserialize_with = "crate::exact_f64::de_f64")]
     pub(crate) shard_advance_cost: f64,
@@ -931,39 +932,58 @@ fn adversaries(snapshots: &[Snapshot], aggs: &[A1YearAgg], params: &SimParams) -
             let free = emission
                 .penalised(s.median, s.median, economic)
                 .expect("a block at the median is priced");
-            let ratcheted = emission
-                .penalised(s.median, ratchet_weight, economic)
-                .expect("a block under twice the median is priced");
-            let penalty = free - ratcheted;
-            // The ratchet's own bodies fill the excess at the relay floor;
-            // the miner keeps their fees but the burn.
-            let bodies = (ratchet_weight - s.median).div_ceil(s.economy_tx.weight.max(1));
-            let own_fees = u128::from(bodies) * u128::from(s.economy_tx.fee_atomic);
-            let burn_on_own = own_fees * u128::from(s.burn_pct) / u128::from(SCALE);
-            let returned = destination.stakers_part(penalty, ratchet_weight, s.median);
-            let per_block_production = u128::from(penalty) + burn_on_own;
-            let ratchet_ratio = MINER_STAKE_PCT.map(|f| {
-                let back = u128::from(returned) * u128::from(f) / u128::from(PERCENT);
-                (per_block_production - back) as f64 / per_block_production.max(1) as f64
-            });
-            // The inducer pays the penalty as a fee; it recovers its stake's
-            // share of the stakers' part and of the pool's share of the
-            // fee's burn.
+            // 1.25 times the median passes the maximum once the median
+            // itself passes four fifths of it. That weight is not a block,
+            // so the ratchet has no price. The shard advance below prices a
+            // year's bytes, not that block.
             let n_at = s
                 .year
                 .checked_sub(1)
                 .and_then(|y| y.checked_sub(1))
                 .and_then(|i| aggs.get(i as usize));
             let n = n_at.map_or(0, |a| a.n);
-            let pool_share = staker_pool_share_at(ClosedShardCount::new(n), &economic.escalation());
-            let pool_of_fee = u128::from(penalty) * u128::from(s.burn_pct) / u128::from(SCALE)
-                * u128::from(pool_share.to_raw())
-                / u128::from(SCALE);
-            let inducer_net = STAKER_STAKE_PERMILLE.map(|share| {
-                let back = (u128::from(returned) + pool_of_fee) * u128::from(share)
-                    / u128::from(PER_MILLE);
-                (back as f64 - penalty as f64) / penalty.max(1) as f64
-            });
+            let (ratchet_ratio, ratchet_cost, inducer_net) =
+                match emission.penalised(s.median, ratchet_weight, economic) {
+                    Ok(ratcheted) => {
+                        let penalty = free - ratcheted;
+                        // The ratchet's own bodies fill the excess at the relay floor;
+                        // the miner keeps their fees but the burn.
+                        let bodies =
+                            (ratchet_weight - s.median).div_ceil(s.economy_tx.weight.max(1));
+                        let own_fees = u128::from(bodies) * u128::from(s.economy_tx.fee_atomic);
+                        let burn_on_own = own_fees * u128::from(s.burn_pct) / u128::from(SCALE);
+                        let returned = destination.stakers_part(penalty, ratchet_weight, s.median);
+                        let per_block_production = u128::from(penalty) + burn_on_own;
+                        let ratchet_ratio = MINER_STAKE_PCT.map(|f| {
+                            let back = u128::from(returned) * u128::from(f) / u128::from(PERCENT);
+                            (per_block_production - back) as f64
+                                / per_block_production.max(1) as f64
+                        });
+                        // The inducer pays the penalty as a fee; it recovers its stake's
+                        // share of the stakers' part and of the pool's share of the
+                        // fee's burn.
+                        let pool_share =
+                            staker_pool_share_at(ClosedShardCount::new(n), &economic.escalation());
+                        let pool_of_fee = u128::from(penalty) * u128::from(s.burn_pct)
+                            / u128::from(SCALE)
+                            * u128::from(pool_share.to_raw())
+                            / u128::from(SCALE);
+                        let inducer_net = STAKER_STAKE_PERMILLE.map(|share| {
+                            let back = (u128::from(returned) + pool_of_fee) * u128::from(share)
+                                / u128::from(PER_MILLE);
+                            (back as f64 - penalty as f64) / penalty.max(1) as f64
+                        });
+                        (
+                            Some(ratchet_ratio),
+                            Some(skl(per_block_production * u128::from(blocks))),
+                            Some(inducer_net),
+                        )
+                    }
+                    Err(EmissionError::BlockTooBig) => (None, None, None),
+                    Err(EmissionError::Overflow) => {
+                        panic!("the penalty product overflowed under the block-weight maximum")
+                    }
+                };
             // The shard advance: a year's archival bytes written early at the
             // relay floor, against the escalation's extra pool share for a
             // year at the count a year on.
@@ -991,7 +1011,7 @@ fn adversaries(snapshots: &[Snapshot], aggs: &[A1YearAgg], params: &SimParams) -
             Adversaries {
                 year: s.year,
                 ratchet_ratio,
-                ratchet_cost: skl(per_block_production * u128::from(blocks)),
+                ratchet_cost,
                 inducer_net,
                 shard_advance_cost: skl(cost),
                 shard_advance_gain: skl(gain),

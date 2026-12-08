@@ -118,8 +118,9 @@ impl PaidEmission {
 /// already match. None of them is a view fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RewardArithmetic {
-    /// The block is heavier than twice the effective median.
-    #[error("block weight exceeds twice the effective median")]
+    /// The block is heavier than the block-weight limit: twice the effective
+    /// median, and no heavier than the maximum.
+    #[error("block weight exceeds the block-weight limit")]
     BlockTooBig,
     /// [`paid_block_reward`] overflowed.
     #[error("the paid reward's arithmetic overflowed")]

@@ -12,14 +12,15 @@ use crate::volume::TxVolume;
 pub enum EmissionError {
     #[error("arithmetic overflow projecting emission")]
     Overflow,
-    /// The block exceeds twice the effective median and earns no reward.
+    /// The block is heavier than [`block_weight_limit`]: twice the effective
+    /// median, and no heavier than the maximum.
     ///
     /// A CONSENSUS REJECTION, not an internal fault: the caller is expected to
     /// reject the block. It is an `Err` rather than `Ok(0)` because a zero
-    /// reward is a legitimate result at exactly `2 * median`, and collapsing
-    /// the two would make an invalid block indistinguishable from a valid one
+    /// reward is a legitimate result at the penalty's end, and collapsing the
+    /// two would make an invalid block indistinguishable from a valid one
     /// that happens to pay nothing.
-    #[error("block weight exceeds twice the effective median")]
+    #[error("block weight exceeds the block-weight limit")]
     BlockTooBig,
 }
 

@@ -1137,15 +1137,33 @@ fn flat_medians(median: u64) -> EffectiveMedian {
 /// is the first median at which production's fill refuses a body as
 /// unpriced. One byte of median below it, the same offer is priced all the
 /// way to the block's limit: at a median of terabytes one atomic unit
-/// covers each byte's share of the penalty. At genesis on the shipped set the edge lies between
+/// covers each byte's share of the penalty. At genesis the edge lies between
 /// one and twenty terabytes, inside the bound `apply_weight_penalty` states
 /// (`e = 1` is safe below about 1.2·10¹³ bytes).
+///
+/// The shipped maximum refuses a block long before that product overflows,
+/// so this test lifts `block_weight_max_bytes` and checks the shipped cap
+/// as its own refusal.
 #[test]
 fn the_reward_domain_edge_is_where_the_fill_first_refuses_unpriced() {
     let run = SimParams::default();
-    let params = run.economic();
+    let shipped = run.economic();
+    let huge = flat_medians(1_u64 << 62);
+    let shipped_fill = super::empty_fill(
+        huge,
+        0,
+        TxVolume::per_block(shipped.tx_volume_baseline),
+        shipped,
+    );
+    assert_eq!(
+        shipped_fill.reward_at(shipped_fill.penalty_free_bodies().saturating_add(1)),
+        Err(EmissionError::BlockTooBig),
+        "the shipped maximum refuses the byte the arithmetic edge is about"
+    );
+    let mut params = shipped.clone();
+    params.block_weight_max_bytes = u64::MAX;
     let volume = TxVolume::per_block(params.tx_volume_baseline);
-    let prices = |median: u64| penalty_zone_prices(flat_medians(median), 0, volume, params);
+    let prices = |median: u64| penalty_zone_prices(flat_medians(median), 0, volume, &params);
     let (mut priced, mut unpriced) = (params.full_reward_zone, 1u64 << 62);
     assert!(prices(priced));
     assert!(!prices(unpriced));
@@ -1164,7 +1182,7 @@ fn the_reward_domain_edge_is_where_the_fill_first_refuses_unpriced() {
     // Bodies of one byte paying one atomic unit each: every one is listed
     // up to the penalty-free weight, and the next crosses it by one byte.
     let refusal = |median: u64| {
-        let mut fill = super::empty_fill(flat_medians(median), 0, volume, params);
+        let mut fill = super::empty_fill(flat_medians(median), 0, volume, &params);
         fill.admit_up_to(1, 1, u64::MAX).refusal
     };
     assert_eq!(refusal(unpriced), Some(Refusal::Unpriced));

@@ -324,6 +324,11 @@ macro_rules! stage2_common {
             read("economic.staker_emission_decay", 850_000),
             read("economic.block_weight_surge_factor", 6),
             read("economic.block_weight_limit_multiple", 3_000_000),
+            // The smallest maximum the zone's own limit allows. The baseline's
+            // median passes it, so a report that fills blocks moves. A lift
+            // above the shipped maximum does not, on a cell that never
+            // reaches that maximum.
+            read("economic.block_weight_max_bytes", 600_000),
             read("archival.bond_floor_atomic", 800_000_000),
             read("archival.settlement_epoch_blocks", 8_000),
             read("archival.max_claim_age_w", 30),
@@ -346,7 +351,7 @@ pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
         read("relay.ref_tx_weight", 4_000),
         read("relay.standard_over_economy", 5),
     ];
-    let mut all = [read("", 0); 26];
+    let mut all = [read("", 0); 27];
     let mut i = 0;
     while i < common.len() {
         all[i] = common[i];
@@ -369,7 +374,7 @@ pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
 /// reach no `--esr10` figure, on every scenario, and are not listed.
 pub const ESR10_READS: &[Reader] = &{
     let stage2 = STAGE2_PRODUCTION_READS;
-    let mut all = [read("", 0); 23];
+    let mut all = [read("", 0); 24];
     let mut i = 0;
     let mut j = 0;
     while i < stage2.len() {
@@ -414,7 +419,7 @@ pub fn esr10_reach() -> (&'static str, &'static [Reader]) {
 /// the High factor, which prices no rung they send demand to.
 pub const INSTRUMENT_READS: &[Reader] = &{
     let esr10 = ESR10_READS;
-    let mut all = [read("", 0); 22];
+    let mut all = [read("", 0); 23];
     let mut i = 0;
     let mut j = 0;
     while i < esr10.len() {
@@ -904,6 +909,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The block-weight maximum is a field the fill reads, on both stage-2
+    /// arms. An override of it is a cell, not an unknown path.
+    #[test]
+    fn the_block_weight_maximum_is_a_stage2_reader() {
+        let shipped = Baseline::shipped();
+        let set = [set("economic.block_weight_max_bytes=8000000")];
+        for (mode, reads) in [stage2_reach(false), stage2_reach(true)] {
+            assert_eq!(check_reach(&set, &shipped, mode, reads), Ok(()), "{mode}");
+        }
+        let run = shipped.with(&set).expect("in band");
+        assert_eq!(run.economic.block_weight_max_bytes, 8_000_000);
     }
 
     /// The modes the reader test narrates.

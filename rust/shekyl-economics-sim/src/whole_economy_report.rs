@@ -319,28 +319,41 @@ fn write_row(out: &mut impl Write, row: &Row, scope: Scope) -> fmt::Result {
     }
     writeln!(out, "{predictability}")?;
     for (i, year) in ADVERSARY_YEARS.iter().enumerate() {
+        let priced: Vec<&Adversaries> = row
+            .folds
+            .iter()
+            .filter_map(|fo| fo.adversaries.get(i))
+            .collect();
         let pick = |f: &dyn Fn(&Adversaries) -> f64| -> String {
-            let v: Vec<f64> = row
-                .folds
-                .iter()
-                .filter_map(|fo| fo.adversaries.get(i))
-                .map(f)
-                .collect();
-            mr(&v, 3)
+            mr(&priced.iter().map(|a| f(a)).collect::<Vec<_>>(), 3)
         };
-        writeln!(
-            out,
-            "   adversaries y{year}: ratchet cost/production at f 0/5/20/33% {} / {} / {} / {} (production {} SKL) | inducer net/penalty at 0.5/5/20% {} / {} / {} | shard advance cost {} gain {} SKL",
-            pick(&|a| a.ratchet_ratio[0]),
-            pick(&|a| a.ratchet_ratio[1]),
-            pick(&|a| a.ratchet_ratio[2]),
-            pick(&|a| a.ratchet_ratio[3]),
-            pick(&|a| a.ratchet_cost),
-            pick(&|a| a.inducer_net[0]),
-            pick(&|a| a.inducer_net[1]),
-            pick(&|a| a.inducer_net[2]),
+        let advance = format!(
+            "shard advance cost {} gain {} SKL",
             pick(&|a| a.shard_advance_cost),
             pick(&|a| a.shard_advance_gain)
+        );
+        // One seed whose quarter-over weight is not a block leaves the
+        // ratchet unpriced. A median of the seeds that still have one
+        // would read as the row's price.
+        let not_a_block = priced.iter().any(|a| a.ratchet_ratio.is_none());
+        if not_a_block {
+            writeln!(
+                out,
+                "   adversaries y{year}: ratchet is not a block | {advance}"
+            )?;
+            continue;
+        }
+        writeln!(
+            out,
+            "   adversaries y{year}: ratchet cost/production at f 0/5/20/33% {} / {} / {} / {} (production {} SKL) | inducer net/penalty at 0.5/5/20% {} / {} / {} | {advance}",
+            pick(&|a| a.ratchet_ratio.expect("the row priced every ratchet")[0]),
+            pick(&|a| a.ratchet_ratio.expect("the row priced every ratchet")[1]),
+            pick(&|a| a.ratchet_ratio.expect("the row priced every ratchet")[2]),
+            pick(&|a| a.ratchet_ratio.expect("the row priced every ratchet")[3]),
+            pick(&|a| a.ratchet_cost.expect("the row priced every ratchet")),
+            pick(&|a| a.inducer_net.expect("the row priced every ratchet")[0]),
+            pick(&|a| a.inducer_net.expect("the row priced every ratchet")[1]),
+            pick(&|a| a.inducer_net.expect("the row priced every ratchet")[2]),
         )?;
     }
     Ok(())
