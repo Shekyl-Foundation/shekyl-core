@@ -40,10 +40,18 @@ with the same event. This gate holds each pair to that shape:
     body job asking for more fails at startup, with no job and so no
     report;
   - `cadence` is a value the caller can pass for each cron it declares
-    (every cron named in the expression when there are several), and every
-    value the body compares `inputs.cadence` with is one some call of it
-    passes (a job keyed on a value no call passes never runs on a schedule
-    and reports nothing: the #1518 shape, one hop later);
+    (every cron named in the expression when there are several). Every
+    value a body compares `inputs.cadence` with is one the call that runs
+    that body passes. The check is per call, against the body that call's
+    ref selects: a value one call passes does not cover a call that does
+    not. A call may pass a value the body does not yet compare (the caller
+    learns a run before a job keys on it). A job keyed on a value its call
+    never passes never runs and reports nothing (the #1518 shape, one hop
+    later);
+  - each named body (`CALLED_AT`) is called at exactly those refs. A
+    missing ref never runs; an extra ref runs a branch the schedule did
+    not name; a body a caller calls that is not named is a missing
+    subject (rule 47);
   - the body declares no `schedule` (a cron there runs `main`'s copy over
     both branches again), and each body has one caller;
   - every checkout of this repository in a body that can run in a call
@@ -57,11 +65,22 @@ with the same event. This gate holds each pair to that shape:
 
 The pairs are held in this tree and in `origin/main`'s, which is where the
 schedule runs: a caller on `main` that calls `@dev` is held to this tree's
-body, and one that calls `@main` to `main`'s. `main` with no caller yet is
-said and passes; `main` that cannot be read fails (CI fetches it first).
+body, and one that calls `@main` to `main`'s, cadence included. `main`
+with no caller yet is said and passes; `main` that cannot be read fails
+(CI fetches it first). `main` is not required to already call a ref this
+tree has added: that call starts at the promotion that carries the caller.
+A call `main` does make is held in full, so a dev body that keys on a
+cadence `main`'s live `@dev` call does not pass fails here rather than
+skipping until that promotion. Adding a cadence is the other direction
+and stays green: the caller learns the new value first (a call may pass
+what the body does not yet compare), the promotion carries that caller,
+and a later change keys a job on the value the live caller can already
+pass.
 
-Rule 47: the bodies are named (`BODIES`); a tree in which one has no
-caller, or with no pair at all, fails.
+Rule 47: the bodies and the refs they are called at are named
+(`CALLED_AT`). A tree in which one is called at none of its refs, a tree
+whose caller calls a body that is not named, or a tree with no pair at
+all, fails.
 
     check_scheduled_callers.py              the check
     check_scheduled_callers.py --selftest
@@ -86,17 +105,20 @@ REPOSITORY = "Shekyl-Foundation/shekyl-core"
 USES = re.compile(r"^" + re.escape(REPOSITORY) + r"/\.github/workflows/([A-Za-z0-9._-]+\.ya?ml)@([A-Za-z0-9._/-]+)$")
 # What a body takes from its caller, and no more.
 INPUTS = ("branch", "cadence")
-# The workflows a schedule runs, each a body its caller calls.
-BODIES = (
-    "nightly.yml",
-    "nightly-live-daemon-slow.yml",
-    "gui-drift.yml",
-    "randomx-v2-differential.yml",
-    "randomx-v2-adversarial-ratio.yml",
-    "fuzz-nightly.yml",
-    "chain-forge.yml",
-    "freebsd-nightly.yml",
-)
+# Each body the schedule runs, and the refs that run calls it at. The set
+# is exact: a missing ref never runs, an extra ref runs a branch this
+# schedule did not name. Five run on main and dev; fuzz, chain-forge and
+# FreeBSD run on dev, which is the tree they test.
+CALLED_AT = {
+    "nightly.yml": frozenset({"main", "dev"}),
+    "nightly-live-daemon-slow.yml": frozenset({"main", "dev"}),
+    "gui-drift.yml": frozenset({"main", "dev"}),
+    "randomx-v2-differential.yml": frozenset({"main", "dev"}),
+    "randomx-v2-adversarial-ratio.yml": frozenset({"main", "dev"}),
+    "fuzz-nightly.yml": frozenset({"dev"}),
+    "chain-forge.yml": frozenset({"dev"}),
+    "freebsd-nightly.yml": frozenset({"dev"}),
+}
 LEVELS = {"none": 0, "read": 1, "write": 2}
 _CADENCE_COMPARISON = re.compile(
     r"inputs\.cadence\s*[=!]=\s*'([^']*)'|'([^']*)'\s*[=!]=\s*inputs\.cadence"
@@ -340,8 +362,61 @@ def caller_problems(caller: str, doc: object) -> list[str]:
     return problems
 
 
-def check_trees(here: dict[str, str], main: dict[str, str] | None) -> tuple[list[str], list[str]]:
-    """Problems, and the lines naming what was held."""
+def cadence_gaps(where: str, body: str, doc: object, passed: set[str]) -> list[str]:
+    """Cadences `doc` compares that this call does not pass.
+
+    One call, one body: the body is the one that call's ref selects, and
+    `passed` is only what that call can send. A value some other call
+    passes does not count.
+    """
+    if not isinstance(doc, dict):
+        return []
+    missing = cadence_comparisons(doc) - passed
+    have = sorted(passed)
+    return [
+        f"{where}: {body} compares `inputs.cadence` with `{value}`, which this call does not pass "
+        f"({have}): a job keyed on it never runs on this call's schedule"
+        for value in sorted(missing)
+    ]
+
+
+def ref_gaps(called: dict[str, set[str]], called_at: dict[str, frozenset[str]]) -> list[str]:
+    """Refs each named body was called at, against the refs the schedule names.
+
+    `called` is this tree. `origin/main` is not held to this set: a ref this
+    tree has added is not called from `main` until the promotion that
+    carries the caller, and requiring it already would fail that addition.
+    """
+    if not called_at:
+        return ["no scheduled body is named: nothing was held (rule 47)"]
+    problems = []
+    for body, refs in called_at.items():
+        got = called.get(body, set())
+        if got != set(refs):
+            shown = sorted(got) if got else "no ref"
+            problems.append(
+                f"{body}: called at {shown}, not {sorted(refs)}: the schedule runs each of these "
+                "branches under that branch's file, and no other"
+            )
+    for body in sorted(set(called) - set(called_at)):
+        problems.append(
+            f"{body}: a scheduled caller calls it at {sorted(called[body])}, and it is not a named "
+            "body: name the refs the schedule calls it at (rule 47)"
+        )
+    return problems
+
+
+def check_trees(
+    here: dict[str, str],
+    main: dict[str, str] | None,
+    called_at: dict[str, frozenset[str]] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Problems, and the lines naming what was held.
+
+    `called_at` defaults to `CALLED_AT`. A selftest passes the contract of
+    the tree it planted.
+    """
+    called_at = CALLED_AT if called_at is None else called_at
     problems: list[str] = []
     said: list[str] = []
     docs = {}
@@ -362,17 +437,24 @@ def check_trees(here: dict[str, str], main: dict[str, str] | None) -> tuple[list
             for job_id, job, body, ref in calls(doc):
                 yield caller, doc, job_id, job, body, ref
 
+    def hold(caller: str, job_id: str, job: dict, body: str, ref: str, doc: object) -> list[str]:
+        """One call against the body its ref selects: shape, then cadence."""
+        where = f"{caller}: `{job_id}`"
+        found = pair_problems(caller, job_id, job, body, ref, doc)
+        passed = passed_cadences((job.get("with") or {}).get("cadence"))
+        return found + cadence_gaps(where, body, doc, passed)
+
     # This tree: every pair, each body as this tree has it (at the
     # promotion that carries these callers to main, main's body is this one).
     callers_of: dict[str, set[str]] = {}
     calls_of: dict[str, int] = {}
-    passed: dict[str, set[str]] = {}
+    called: dict[str, set[str]] = {}
     held = 0
     for caller, doc, job_id, job, body, ref in pairs(docs):
         callers_of.setdefault(body, set()).add(caller)
         calls_of[body] = calls_of.get(body, 0) + 1
-        passed.setdefault(body, set()).update(passed_cadences((job.get("with") or {}).get("cadence")))
-        problems += pair_problems(caller, job_id, job, body, ref, docs.get(body))
+        called.setdefault(body, set()).add(ref)
+        problems += hold(caller, job_id, job, body, ref, docs.get(body))
         held += 1
     for caller in sorted({c for c, *_ in pairs(docs)}):
         problems += caller_problems(caller, docs[caller])
@@ -381,20 +463,14 @@ def check_trees(here: dict[str, str], main: dict[str, str] | None) -> tuple[list
             problems.append(f"{body}: called by {sorted(callers)}; one caller per body")
         if body in docs:
             problems += body_problems(body, docs[body], calls_of[body])
-            for value in sorted(cadence_comparisons(docs[body]) - passed.get(body, set())):
-                problems.append(f"{body}: compares `inputs.cadence` with `{value}`, which no call of it "
-                                f"passes ({sorted(passed.get(body, set()))}): a job keyed on it never runs "
-                                "on a schedule")
-    for body in BODIES:
-        if body not in callers_of:
-            problems.append(f"{body}: named as a scheduled body and no caller here calls it (rule 47)")
+    problems += ref_gaps(called, called_at)
     if not held:
         problems.append("no scheduled caller calls a body in this tree: nothing was held (rule 47)")
     said.append(f"this tree: {held} calls from {len({c for c, *_ in pairs(docs)})} callers into "
                 f"{len(callers_of)} bodies")
 
     # origin/main, where the schedule runs: `@main` is main's body, `@dev`
-    # this tree's.
+    # this tree's. Each call is held to that body, cadence included.
     if main is None:
         problems.append(f"{MAIN} cannot be read, so the callers the schedule runs were not held "
                         "(CI fetches it before this gate; a clone has it after `git fetch`)")
@@ -402,7 +478,7 @@ def check_trees(here: dict[str, str], main: dict[str, str] | None) -> tuple[list
         main_held = 0
         for caller, doc, job_id, job, body, ref in pairs(main_docs):
             source = main_docs if ref == "main" else docs
-            problems += [f"{MAIN}:{p}" for p in pair_problems(caller, job_id, job, body, ref, source.get(body))]
+            problems += [f"{MAIN}:{p}" for p in hold(caller, job_id, job, body, ref, source.get(body))]
             main_held += 1
         if main_held:
             said.append(f"{MAIN}: {main_held} calls held, `@main` to main's bodies and `@dev` to this tree's")
@@ -453,48 +529,62 @@ jobs:
           ref: ${{ inputs.branch && job.workflow_sha || '' }}
 """
 
-_CALLER = """\
-name: schedule body
-on:
-  schedule:
-    - cron: "1 2 * * *"
-    - cron: "3 4 * * 0"
-permissions: {}
-jobs:
-  main:
-    name: main
-    permissions:
-      contents: read
-      issues: write
-    uses: Shekyl-Foundation/shekyl-core/.github/workflows/body.yml@main
-    with:
-      branch: main
-      cadence: ${{ github.event.schedule == '1 2 * * *' && 'daily' || github.event.schedule == '3 4 * * 0' && 'weekly' || '' }}
-    secrets: inherit
-  dev:
-    name: dev
-    permissions:
-      contents: read
-      issues: write
-    uses: Shekyl-Foundation/shekyl-core/.github/workflows/body.yml@dev
-    with:
-      branch: dev
-      cadence: ${{ github.event.schedule == '1 2 * * *' && 'daily' || github.event.schedule == '3 4 * * 0' && 'weekly' || '' }}
-    secrets: inherit
-"""
+# The cadence a planted caller passes: daily for the first cron, weekly for the second.
+_PLANTED_CADENCE = (
+    "${{ github.event.schedule == '1 2 * * *' && 'daily' "
+    "|| github.event.schedule == '3 4 * * 0' && 'weekly' || '' }}"
+)
+
+
+def _caller(*refs: str, cadence: str = _PLANTED_CADENCE) -> str:
+    """A schedule-only caller. One job per ref, each calling `body.yml` at that ref."""
+    jobs = []
+    for ref in refs:
+        jobs.append(
+            f"  {ref}:\n"
+            f"    name: {ref}\n"
+            f"    permissions:\n"
+            f"      contents: read\n"
+            f"      issues: write\n"
+            f"    uses: Shekyl-Foundation/shekyl-core/.github/workflows/body.yml@{ref}\n"
+            f"    with:\n"
+            f"      branch: {ref}\n"
+            f"      cadence: {cadence}\n"
+            f"    secrets: inherit"
+        )
+    return (
+        "name: schedule body\n"
+        "on:\n"
+        "  schedule:\n"
+        '    - cron: "1 2 * * *"\n'
+        '    - cron: "3 4 * * 0"\n'
+        "permissions: {}\n"
+        "jobs:\n"
+        + "\n".join(jobs)
+        + "\n"
+    )
+
+
+_CALLER = _caller("main", "dev")
+
+
+# The planted body's contract: called at main and dev, unless a case says otherwise.
+_BOTH = {"body.yml": frozenset({"main", "dev"})}
+_DEV_ONLY = {"body.yml": frozenset({"dev"})}
 
 
 def selftest() -> int:
     bad = []
 
-    def run(label: str, here: dict[str, str], main: dict[str, str] | None, want: bool, says: str = ""):
-        global BODIES
-        saved = BODIES
-        BODIES = ("body.yml",)
-        try:
-            got, _ = check_trees(here, main)
-        finally:
-            BODIES = saved
+    def run(
+        label: str,
+        here: dict[str, str],
+        main: dict[str, str] | None,
+        want: bool,
+        says: str = "",
+        called_at: dict[str, frozenset[str]] | None = None,
+    ):
+        got, _ = check_trees(here, main, _BOTH if called_at is None else called_at)
         if bool(got) != want or (says and not any(says in p for p in got)):
             bad.append(f"{label}: want problem={want}{f' naming {says!r}' if says else ''}, got {got}")
         else:
@@ -504,7 +594,7 @@ def selftest() -> int:
     run("a caller calling each branch's own file holds, main read with no caller", good, {}, False)
     run("the same caller on main holds", good, {"schedule-body.yml": _CALLER, "body.yml": _BODY}, False)
     run("main that cannot be read fails", good, None, True, "cannot be read")
-    run("no caller at all fails (rule 47)", {"body.yml": _BODY}, {}, True, "no caller here calls it")
+    run("no caller at all fails (rule 47)", {"body.yml": _BODY}, {}, True, "called at no ref")
 
     def edit(old: str, new: str, file: str = "schedule-body.yml", count: int = 1) -> dict[str, str]:
         tree = dict(good)
@@ -529,7 +619,8 @@ def selftest() -> int:
     run("a caller with another trigger fails", edit("on:\n  schedule:\n", "on:\n  workflow_dispatch:\n  schedule:\n"),
         {}, True, "not `schedule` alone")
     run("a body keyed on a cadence no call passes fails",
-        edit("inputs.cadence == 'daily'", "inputs.cadence == 'nightly'", "body.yml"), {}, True, "no call of it")
+        edit("inputs.cadence == 'daily'", "inputs.cadence == 'nightly'", "body.yml"), {}, True,
+        "this call does not pass")
     run("a body that still declares a cron fails",
         edit("  workflow_dispatch:\n", "  workflow_dispatch:\n  schedule:\n    - cron: \"1 2 * * *\"\n", "body.yml"),
         {}, True, "declares the cron")
@@ -556,15 +647,34 @@ def selftest() -> int:
     run("main's @dev call is held to this tree's body (a permission dev's body added)",
         {**dev_short, "schedule-body.yml": _CALLER.replace("      issues: write\n", "      issues: write\n      actions: write\n")},
         main_dev_body, True, f"{MAIN}:schedule-body.yml")
+
+    only_main = {"body.yml": _BODY, "schedule-body.yml": _caller("main")}
+    run("a caller that omits a ref the body is called at fails", only_main, {}, True, "called at ['main']")
+    run("a caller that adds a ref the body is not called at fails", good, {}, True,
+        "called at ['dev', 'main']", _DEV_ONLY)
+    only_dev = {"body.yml": _BODY, "schedule-body.yml": _caller("dev")}
+    run("a body called only at dev holds when that is its set", only_dev, {}, False, called_at=_DEV_ONLY)
+    run("a caller of a body that is not named fails", edit("body.yml@dev", "other.yml@dev"), {}, True,
+        "not a named body")
+    run("one call passing a cadence does not cover the call that does not",
+        edit("&& 'daily'", "&& 'weekly'", count=1), {}, True,
+        "schedule-body.yml: `main`: body.yml compares `inputs.cadence` with `daily`")
+    renamed = edit("inputs.cadence == 'daily'", "inputs.cadence == 'nightly'", "body.yml")
+    renamed["schedule-body.yml"] = renamed["schedule-body.yml"].replace("&& 'daily'", "&& 'nightly'")
+    run("main's live @dev call passing a cadence the dev body does not compare fails",
+        renamed, {"schedule-body.yml": _CALLER, "body.yml": _BODY}, True,
+        f"{MAIN}:schedule-body.yml: `dev`: body.yml compares `inputs.cadence` with `nightly`")
     if bad:
         for b in bad:
             print(f"SELFTEST FAIL: {b}")
         return 1
-    print("SELFTEST PASS: a caller calling each branch's own file holds, here and on main; main unread, no "
-          "caller, the crossover, a job named or passing another branch, no secrets, short permissions, no "
-          "cadence, an unnamed cron, another trigger, a cadence no call passes, a cron left in a body, a "
-          "checkout of the caller's commit, a shared concurrency group, an extra input, two callers, and "
-          "main's @dev call against this tree's body each fail")
+    print("SELFTEST PASS: a caller calling each branch's own file holds, here and on main, and a "
+          "dev-only body called only at dev holds; main unread, no caller, the crossover, a job named or "
+          "passing another branch, no secrets, short permissions, no cadence, an unnamed cron, another "
+          "trigger, a cadence one call does not pass, a cron left in a body, a checkout of the caller's "
+          "commit, a shared concurrency group, an extra input, two callers, a missing ref, an extra ref, "
+          "an unnamed body, and main's live @dev call against a dev body keyed on a cadence that call "
+          "does not pass each fail")
     return 0
 
 
@@ -579,7 +689,7 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: {p}")
     if problems:
         return 1
-    print("scheduled callers: each body runs each branch under that branch's own file; " + "; ".join(said))
+    print("scheduled callers: each named body is called at its refs, under that ref's file; " + "; ".join(said))
     return 0
 
 

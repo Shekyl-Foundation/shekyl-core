@@ -4,5 +4,5 @@
   - The nightly planner keeps one keys artifact per call and reads each with that call's jobs.
   - The reporters (`nightly_red.py`, `failed_tests.py`, `report-dev-red.yml` and fuzz's `report-red`) read one call's jobs, so each issue keeps its title.
   - A dispatch of a workflow runs as before.
-  - `check_scheduled_callers.py` is a new gate in the per-PR grep gates. It holds every caller, in the tree and on `main`, to its workflow's inputs, permissions and cadences, and every checkout in a called workflow to a ref the call names.
+  - `check_scheduled_callers.py` is a new gate in the per-PR grep gates. It holds every caller, in the tree and on `main`, to its workflow's inputs, permissions and cadences, and every checkout in a called workflow to a ref the call names. Each named workflow is called at exactly the branches its schedule runs, and a cadence the workflow compares is one that call passes, including `main`'s live call of the body that ref selects.
   - The callers take effect at the promotion that carries them to `main`. Until then, `main`'s copies keep their own schedules, and the scripts they call from `dev`'s tree keep their call shapes.

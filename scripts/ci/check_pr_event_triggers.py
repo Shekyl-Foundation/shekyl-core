@@ -85,8 +85,9 @@ the comparisons this rule reads are a caller's: its `cadence` maps the
 cron that fired to the run it names (`github.event.schedule == '11 5 * * *'
 && 'daily'`). A body compares `inputs.cadence`, never the cron; a body that
 still compared `github.event.schedule` would declare no cron of its own and
-fail here. That each value a body compares `inputs.cadence` with is one a
-caller passes is check_scheduled_callers.py's.
+fail here. That each value a body compares `inputs.cadence` with is one the
+call that runs it passes — in this tree, and on main against the body that
+ref selects — is check_scheduled_callers.py's.
 
 The eleven workflows that had the branches filter are named below. A tree
 with none of them, or with no `pull_request` workflow at all, is a missing
