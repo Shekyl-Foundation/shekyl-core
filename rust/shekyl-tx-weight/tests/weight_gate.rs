@@ -278,3 +278,134 @@ fn predict_weight_equals_built_weight_across_every_fee_varint_boundary() {
         "the fee sweep must reach every u64 varint length"
     );
 }
+
+/// `MIN_TX_WEIGHT` against built bytes of each non-coinbase class. The lightest
+/// spend (one solo input, two outputs, a one-byte fee) is the floor itself, at
+/// its lightest depth. A bond post (a `Release` beside one funding spend) and an
+/// emission claim with no fee spend weigh more. The emission input is the
+/// shortest `shekyl-archival-retention`'s writer accepts: one epoch, empty
+/// holdings, a one-byte backing proof, and its two hybrid keys and two hybrid
+/// signatures at canonical length, so every legal claim weighs at least this.
+/// Bites if the floor drifts from the codec either way: above a shape that
+/// builds, or below the lightest one.
+#[test]
+fn every_class_weighs_at_least_the_floor_and_the_lightest_spend_is_it() {
+    use shekyl_archival_retention::bond_wire::{HoldingsDescriptor, HoldingsKind, ShardSet};
+    use shekyl_archival_retention::emission_wire::{
+        ArchivalRewardEmissionVin, MembershipOnlyBacking, WorkEpochClaim,
+    };
+    use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
+    use shekyl_wire::transaction::weight::MIN_TX_WEIGHT;
+    use shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS;
+    use shekyl_wire::{BondPost, BondPostKind, Holdings, Input};
+
+    let n_out = MIN_NON_COINBASE_OUTPUTS;
+    let bp = bulletproof_for(n_out);
+    let solo = || PqcAuth {
+        auth_version: shekyl_tx_builder::PQC_AUTH_VERSION,
+        scheme: shekyl_tx_builder::PqcScheme::Single,
+        signature: vec![0xDD; PQC_HYBRID_SINGLE_SIG_LEN],
+        public_key: vec![0xEE; PQC_HYBRID_SINGLE_KEY_LEN],
+    };
+    // A transaction of `n_out` outputs beside `extra_inputs`, with `spends`
+    // funding spends at `layers`.
+    let beside = |spends: usize, extra_inputs: Vec<Input>, amounts: u64, layers: u8| {
+        let slots = spends + extra_inputs.len();
+        let input = WireEncodeInput {
+            key_images: (0..spends).map(|i| [filler(i, 0x00); 32]).collect(),
+            extra_inputs,
+            output_keys: (0..n_out).map(|i| [filler(i, 0x5A); 32]).collect(),
+            output_amounts: vec![amounts; n_out],
+            view_tags: vec![Some(3); n_out],
+            tx_extra: transfer_extra(n_out),
+            fee: 0,
+            enc_amounts: vec![enc_field(); n_out],
+            enc_labels: vec![enc_field(); n_out],
+            out_commitments: (0..n_out).map(|i| [filler(i, 0xA5); 32]).collect(),
+            pseudo_outs: (0..spends).map(|i| [filler(i, 0x3C); 32]).collect(),
+            bulletproof: bp.clone(),
+            reference_block: shekyl_types::BlockHash::from_bytes([0xAB; 32]),
+            fcmp_proof: if spends == 0 {
+                Vec::new()
+            } else {
+                vec![0xCC; fcmp_proof_size(InputCount::clamped(spends), ProofLayers::known(layers))]
+            },
+            pqc_auths: (0..slots).map(|_| solo()).collect(),
+            fcmp_layers: layers,
+        };
+        let bytes = encode_final_tx(&input).expect("every class's lightest shape encodes");
+        Transaction::from_bytes(&bytes)
+            .expect("the builder's own bytes re-parse")
+            .weight()
+    };
+
+    let mut checked = 0usize;
+    let mut lightest_spend = usize::MAX;
+    for layers in 2..=MAX_TREE_DEPTH {
+        let spend = built(1, n_out, layers, 0, &bp).weight;
+        assert!(
+            spend >= MIN_TX_WEIGHT,
+            "spend at L={layers}: {spend} < {MIN_TX_WEIGHT}"
+        );
+        lightest_spend = lightest_spend.min(spend);
+
+        let release = Input::BondPost(Box::new(BondPost {
+            hybrid_public_key: vec![0; PQC_HYBRID_SINGLE_KEY_LEN],
+            p_canonical_id: shekyl_types::PCanonicalId::from_bytes([0; 32]),
+            kind: BondPostKind::Other(2),
+            holdings: Holdings::ShardSetCompact(Vec::new()),
+            bonded_total_atomic: 0,
+            bond_credit: 0,
+            bond_debit: 1,
+        }));
+        let post = beside(1, vec![release], 0, layers);
+        assert!(
+            post > MIN_TX_WEIGHT,
+            "bond post at L={layers}: {post} <= {MIN_TX_WEIGHT}"
+        );
+        checked += 2;
+    }
+    assert_eq!(
+        MIN_TX_WEIGHT, lightest_spend,
+        "the floor is the lightest spend"
+    );
+
+    let vin = ArchivalRewardEmissionVin {
+        p_pubkey: vec![0xA1; SINGLE_KEY_CANONICAL_LEN],
+        holdings: HoldingsDescriptor {
+            kind: HoldingsKind::ShardSetCompact,
+            shard_ids: ShardSet::new(Vec::new()).expect("an empty compact set is a set"),
+        },
+        settlement_epochs: vec![1],
+        work_claim: vec![WorkEpochClaim {
+            epoch: 1,
+            shard_entries: Vec::new(),
+        }],
+        backing: MembershipOnlyBacking {
+            proof: vec![0xEE; 1],
+            pseudo_out: [0x22; 32],
+            backing_pubkey: vec![0xB2; SINGLE_KEY_CANONICAL_LEN],
+            tree_depth: 2,
+        },
+        reward_amount_plain: vec![1],
+        auth_backing: vec![0xC3; SINGLE_SIG_CANONICAL_LEN],
+        auth_claim: vec![0xD4; SINGLE_SIG_CANONICAL_LEN],
+    };
+    let mut canonical_bytes = Vec::new();
+    vin.write(&mut canonical_bytes)
+        .expect("the shortest emission input the writer accepts");
+    let emission = beside(
+        0,
+        vec![Input::ArchivalRewardEmission { canonical_bytes }],
+        1,
+        2,
+    );
+    assert!(
+        emission > MIN_TX_WEIGHT,
+        "emission: {emission} <= {MIN_TX_WEIGHT}"
+    );
+    checked += 1;
+
+    // Rule 47: every case ran.
+    assert_eq!(checked, 2 * usize::from(MAX_TREE_DEPTH - 1) + 1);
+}

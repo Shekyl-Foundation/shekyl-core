@@ -403,6 +403,79 @@ pub(super) const fn derive_input_cap() -> usize {
     cap
 }
 
+/// The lightest spend: one solo input, CEN-I1's two outputs and a one-byte
+/// fee, at the depth whose proof is shortest.
+const fn lightest_spend_weight() -> usize {
+    let mut lightest = usize::MAX;
+    let mut depth = MIN_SPEND_LAYERS;
+    while depth <= MAX_TREE_DEPTH {
+        let weight = spend_weight(
+            1,
+            MIN_NON_COINBASE_OUTPUTS,
+            SpendLayers::known(depth).as_proof(),
+            0,
+            pqc_auth_weight(),
+            0,
+        );
+        if weight < lightest {
+            lightest = weight;
+        }
+        depth += 1;
+    }
+    lightest
+}
+
+/// The weight no non-coinbase transaction falls below: the lightest spend, a
+/// single solo input with CEN-I1's two outputs and a one-byte fee at its
+/// lightest depth.
+///
+/// The most non-coinbase transactions a block of weight `W` holds is
+/// `W / MIN_TX_WEIGHT`; the coinbase is apart from that count (CEN-F1: one per
+/// block). The other classes are heavier, and each is held so where its shape
+/// is known:
+///
+/// - A spend's auth is lightest solo: the shortest multisig key blob and
+///   signature container are longer (CEN-I16; the assertion below).
+/// - A bond post carries a funding spend and the post beside it (CEN-H21), so it
+///   outweighs the lightest spend even with a one-byte post (below).
+/// - An emission claim's input carries two hybrid keys, two hybrid signatures
+///   and a backing proof, which outweigh a spend's key image, its proof and
+///   its pseudo-out. `shekyl-tx-weight`'s `weight_gate` builds the shortest
+///   input `shekyl-archival-retention`'s writer accepts and holds the claim
+///   above this; this crate does not see that codec.
+pub const MIN_TX_WEIGHT: usize = lightest_spend_weight();
+
+const _: () = {
+    let Some(lightest_post) = BesideSpend::new(1, pqc_auth_weight()) else {
+        panic!("a one-byte vin is a vin")
+    };
+    let mut depth = MIN_SPEND_LAYERS;
+    while depth <= MAX_TREE_DEPTH {
+        assert!(
+            spend_weight_beside(
+                1,
+                MIN_NON_COINBASE_OUTPUTS,
+                SpendLayers::known(depth).as_proof(),
+                0,
+                lightest_post,
+            ) > MIN_TX_WEIGHT,
+            "a bond post would weigh less than MIN_TX_WEIGHT"
+        );
+        depth += 1;
+    }
+    // The solo auth is the lightest a slot holds (CEN-I16): the shortest
+    // multisig key blob and signature container are longer than the solo ones.
+    assert!(
+        pqc_auth_weight_of(
+            shekyl_crypto_pq::multisig::MULTISIG_KEY_BLOB_MIN,
+            shekyl_crypto_pq::multisig::MultisigSigContainer::expected_sig_len(
+                shekyl_crypto_pq::multisig::MIN_MULTISIG_THRESHOLD
+            ),
+        ) > pqc_auth_weight(),
+        "a multisig auth would weigh less than the solo one"
+    );
+};
+
 /// The most generator rows, per curve, any legal transaction's proof needs
 /// on a tree no deeper than `max_depth` (`ICD-R2`): the largest
 /// `ipa_rows(N(d), d)` over those depths, not `ipa_rows(cap, max_depth)`, which

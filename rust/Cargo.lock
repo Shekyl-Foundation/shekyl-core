@@ -4999,6 +4999,7 @@ dependencies = [
  "curve25519-dalek",
  "rand_core 0.6.4",
  "serde_json",
+ "shekyl-archival-retention",
  "shekyl-bulletproofs",
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
