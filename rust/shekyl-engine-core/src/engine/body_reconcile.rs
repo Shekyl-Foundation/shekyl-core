@@ -50,7 +50,6 @@ use std::sync::Arc;
 
 use shekyl_archival_retention::HoldingsKind;
 use shekyl_engine_file::WalletFile;
-use shekyl_rpc_transport::DaemonTarget;
 use shekyl_types::{PSlot, ShardId};
 use shekyl_wire::shard_frame::frame_rows_digest;
 use tokio::sync::RwLock;
@@ -270,7 +269,6 @@ where
     /// run.
     pub(crate) async fn reconcile_bodies(
         self_arc: Arc<RwLock<Self>>,
-        daemon: &DaemonTarget,
         tip: u64,
         suspects: &BTreeSet<ShardId>,
         state: &mut ReconcileState,
@@ -293,7 +291,7 @@ where
             }
         };
 
-        let ctx = Self::fill_context(self_arc, daemon).await?;
+        let ctx = Self::fill_context(self_arc).await?;
         // What every bonded persona's connected record owes, whether or not
         // the persona is active this session: an open is idle until a
         // request activates one, and the obligation is the record's.

@@ -162,16 +162,9 @@ async fn reconcile_suspects(
     alarms: &ShardAlarms,
 ) -> u64 {
     let tip = daemon.height().await;
-    super::super::Engine::reconcile_bodies(
-        arc.clone(),
-        &daemon.target(),
-        tip,
-        suspects,
-        state,
-        alarms,
-    )
-    .await
-    .unwrap_or_else(|e| daemon.panic_with_log("reconcile the persona body store", e));
+    super::super::Engine::reconcile_bodies(arc.clone(), tip, suspects, state, alarms)
+        .await
+        .unwrap_or_else(|e| daemon.panic_with_log("reconcile the persona body store", e));
     tip
 }
 
@@ -607,10 +600,9 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
         kind: HoldingsKind::CompleteTree,
         shard_ids: ShardSet::empty(),
     };
-    let err =
-        super::super::Engine::fill_complete_tree(arc.clone(), &daemon.target(), complete_tree)
-            .await
-            .expect_err("a discarded shard cannot be filled");
+    let err = super::super::Engine::fill_complete_tree(arc.clone(), complete_tree)
+        .await
+        .expect_err("a discarded shard cannot be filled");
     assert!(
         matches!(
             err,
@@ -676,7 +668,7 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(vec![0, 2]).expect("two shards"),
     };
-    let err = super::super::Engine::fill_market(wallet.0.clone(), &daemon.target(), with_open)
+    let err = super::super::Engine::fill_market(wallet.0.clone(), with_open)
         .await
         .expect_err("an open shard is refused");
     assert!(

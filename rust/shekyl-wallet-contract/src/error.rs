@@ -2124,7 +2124,6 @@ impl From<ServingStartError> for WalletRpcError {
                 tracing::warn!(error = %source, "serving start: persona identity unavailable");
                 Self::ServingIdentityUnavailable
             }
-            ServingStartError::Daemon(fault) => from_daemon_fault(fault, "serving start"),
         }
     }
 }

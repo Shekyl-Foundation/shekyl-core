@@ -485,14 +485,9 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("plain open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(plain));
-    let err = Engine::first_stake(
-        arc.clone(),
-        &crate::engine::test_support::dummy_node(),
-        0,
-        StakePosture::SupportCompleteTree,
-    )
-    .await
-    .expect_err("no stake engine must refuse");
+    let err = Engine::first_stake(arc.clone(), 0, StakePosture::SupportCompleteTree)
+        .await
+        .expect_err("no stake engine must refuse");
     assert!(matches!(err, FirstStakeError::NoStakeEngine), "got {err:?}");
     {
         let g = arc.read().await;
@@ -521,14 +516,9 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("intent open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(intent));
-    let err = Engine::first_stake(
-        arc.clone(),
-        &crate::engine::test_support::dummy_node(),
-        0,
-        StakePosture::SupportCompleteTree,
-    )
-    .await
-    .expect_err("unreachable daemon must refuse pre-persist");
+    let err = Engine::first_stake(arc.clone(), 0, StakePosture::SupportCompleteTree)
+        .await
+        .expect_err("unreachable daemon must refuse pre-persist");
     assert!(
         matches!(err, FirstStakeError::FeeEstimate(_)),
         "got {err:?}"
@@ -730,12 +720,7 @@ async fn a_stale_pscan_seal_refuses_the_staker_start_naming_the_file_and_version
     let expected_path = shekyl_engine_file::paths::pscan_state_path_from(&fix.base_path);
 
     let arc = std::sync::Arc::new(tokio::sync::RwLock::new(opened));
-    match Engine::<SoloSigner>::start_pscan(
-        arc.clone(),
-        &crate::engine::test_support::node_never_reached(),
-    )
-    .await
-    {
+    match Engine::<SoloSigner>::start_pscan(arc.clone()).await {
         Err(PScanStartError::StateFileVersionUnsupported {
             path,
             found,
@@ -752,11 +737,7 @@ async fn a_stale_pscan_seal_refuses_the_staker_start_naming_the_file_and_version
     // The single-flight slot was released on the refusal (RAII guard), so a
     // second start refuses the same way rather than with `AlreadyRunning`.
     assert!(matches!(
-        Engine::<SoloSigner>::start_pscan(
-            arc.clone(),
-            &crate::engine::test_support::node_never_reached()
-        )
-        .await,
+        Engine::<SoloSigner>::start_pscan(arc.clone()).await,
         Err(PScanStartError::StateFileVersionUnsupported {
             found: PSCAN_STATE_VERSION_KEYLESS_JOIN,
             ..

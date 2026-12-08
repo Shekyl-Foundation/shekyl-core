@@ -362,12 +362,12 @@ where
 /// other non-assembling legs.
 ///
 /// `WalletFile`-specialized because legs 2 and 3's construction sites
-/// (`start_serving_if_staker`, `submit_emission_claim`) are;
-/// `daemon_address` is legs 2 and 3's, the shared `serving` slot is
-/// leg 2's, and `alarms` is leg 3's (the driver-shared board).
+/// (`start_serving_if_staker`, `submit_emission_claim`) are; the shared
+/// `serving` slot is leg 2's, and `alarms` is leg 3's (the driver-shared
+/// board). Every leg reads the chain through the engine's own daemon
+/// (RT-W12).
 pub(crate) fn production_legs<S, D, L, E, R, P>(
     engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-    daemon: &shekyl_rpc_transport::DaemonTarget,
     tor_file: &crate::TorFile,
     serving: &ServingSlot,
     alarms: &Arc<OperatorAlarms>,
@@ -388,7 +388,6 @@ where
         }),
         Box::new(ServingLivenessLeg {
             engine: Weak::clone(&engine),
-            daemon: daemon.clone(),
             tor_file: tor_file.clone(),
             slot: Arc::clone(serving),
         }),
@@ -400,17 +399,12 @@ where
         }),
         Box::new(EpochClaimLeg {
             engine: Weak::clone(&engine),
-            daemon: daemon.clone(),
             alarms: Arc::clone(alarms),
             state: Arc::default(),
         }),
         // Last: its passes run on its own runner task, so its place in the
         // order costs the legs before it nothing.
-        Box::new(BodyStoreLeg::new(
-            engine,
-            daemon.clone(),
-            shard_alarms.clone(),
-        )),
+        Box::new(BodyStoreLeg::new(engine, shard_alarms.clone())),
     ]
 }
 
@@ -447,11 +441,9 @@ where
     /// `Arc::try_unwrap` so the exit is deterministic rather than
     /// next-poll.
     ///
-    /// `daemon_address` is the serving-liveness leg's (§3 leg 2): serving
-    /// derives its shard set over the caller's daemon endpoint, and the
-    /// address lives with the embedder rather than on the `Engine` — the
-    /// same shape `start_serving_if_staker` itself documents. `tor_file`, the
-    /// host's `tor-file` option, reaches that leg the same way.
+    /// `tor_file`, the host's `tor-file` option, is the serving-liveness
+    /// leg's (§3 leg 2). Every leg reads the chain through the engine's own
+    /// daemon (RT-W12).
     ///
     /// # Panics
     ///
@@ -460,18 +452,14 @@ where
     /// spawns the key-engine actor — but it is asserted here **by name** so
     /// a non-runtime embedder fails with the named requirement instead of a
     /// bare `tokio::spawn` panic (§1 "Runtime context").
-    pub fn into_shared(
-        self,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
-        tor_file: &crate::TorFile,
-    ) -> (Arc<RwLock<Self>>, CadenceHandle) {
+    pub fn into_shared(self, tor_file: &crate::TorFile) -> (Arc<RwLock<Self>>, CadenceHandle) {
         drop(tokio::runtime::Handle::try_current().expect(
             "Engine::into_shared spawns the cadence driver task and must be \
              called from within a tokio runtime (ENGINE_CADENCE_DRIVER.md §1)",
         ));
         let alarms = self.operator_alarms();
         let shared = Arc::new(RwLock::new(self));
-        let handle = Self::spawn_cadence(&shared, alarms, daemon, tor_file);
+        let handle = Self::spawn_cadence(&shared, alarms, tor_file);
         (shared, handle)
     }
 
@@ -493,11 +481,10 @@ where
     /// Same runtime requirement as [`into_shared`](Self::into_shared).
     pub async fn start_cadence(
         self_arc: &Arc<RwLock<Self>>,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
         tor_file: &crate::TorFile,
     ) -> CadenceHandle {
         let alarms = self_arc.read().await.operator_alarms();
-        Self::spawn_cadence(self_arc, alarms, daemon, tor_file)
+        Self::spawn_cadence(self_arc, alarms, tor_file)
     }
 
     /// The one spawn behind [`into_shared`](Self::into_shared) and
@@ -506,14 +493,12 @@ where
     fn spawn_cadence(
         self_arc: &Arc<RwLock<Self>>,
         alarms: Arc<OperatorAlarms>,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
         tor_file: &crate::TorFile,
     ) -> CadenceHandle {
         let serving = ServingSlot::default();
         let shard_alarms = ShardAlarms::default();
         let legs = production_legs(
             Arc::downgrade(self_arc),
-            daemon,
             tor_file,
             &serving,
             &alarms,

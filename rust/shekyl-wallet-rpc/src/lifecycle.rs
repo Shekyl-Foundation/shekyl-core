@@ -123,7 +123,7 @@ pub(crate) async fn create_wallet(
     // A freshly created wallet is a non-staker (no bond record), so
     // `start_pscan_if_staker` parks `None` here; the call is unconditional so
     // the embedder never branches on staking state (`81-no-protocol-knowledge`).
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &daemon, &tor_file).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -254,7 +254,7 @@ pub(crate) async fn restore_wallet(
 
     let restore_hint = (restore_height > 0).then_some(i64::from(restore_height));
     let handle = wallet_handle(&p.name, &engine, restore_hint);
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &daemon, &tor_file).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -349,7 +349,7 @@ pub(crate) async fn open_wallet(
     // Auto-start the P-scan task for a staker (WI-1); a non-staker parks `None`.
     // A corrupt sealed P-scan state fails the open closed (see
     // `wrap_and_start_pscan`).
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &daemon, &tor_file).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -408,9 +408,8 @@ async fn take_and_close_tenant(
     tenants: &tokio::sync::Mutex<TenantState>,
     expected_name: Option<&str>,
 ) -> Result<String, WalletRpcError> {
-    let (name, shared, tasks, daemon, tor_file) = {
+    let (name, shared, tasks, tor_file) = {
         let mut state = tenants.lock().await;
-        let daemon = state.daemon.clone();
         let tor_file = state.tor_file.clone();
         if let Some(expected) = expected_name {
             // Same mutex hold as `take_open`: check-then-take is atomic.
@@ -426,13 +425,13 @@ async fn take_and_close_tenant(
             .tenant
             .take_open()
             .ok_or(WalletRpcError::WalletNotOpen)?;
-        (name, shared, tasks, daemon, tor_file)
+        (name, shared, tasks, tor_file)
     };
     tasks.shutdown().await;
     let lock = match Arc::try_unwrap(shared) {
         Ok(lock) => lock,
         Err(shared) => {
-            let tasks = restart_tasks(&shared, &daemon, &tor_file).await;
+            let tasks = restart_tasks(&shared, &tor_file).await;
             tenants
                 .lock()
                 .await
@@ -451,7 +450,7 @@ async fn take_and_close_tenant(
         // spawn a second driver. The open-wallet ⇒ driver-running property
         // still holds — `restart_tasks` is unconditional on this path.
         let shared: SharedEngine = Arc::new(RwLock::new(engine));
-        let tasks = restart_tasks(&shared, &daemon, &tor_file).await;
+        let tasks = restart_tasks(&shared, &tor_file).await;
         tenants.lock().await.tenant.set_open(name, shared, tasks);
         return Err(WalletRpcError::from(e));
     }
@@ -637,11 +636,10 @@ pub(crate) fn make_daemon(
 /// legitimately win the start race, and one live host is the goal either way.
 async fn wrap_and_start_tasks(
     engine: Engine<SoloSigner>,
-    daemon: &DaemonTarget,
     tor_file: &TorFile,
 ) -> Result<(SharedEngine, OpenTasks), WalletRpcError> {
-    let (shared, cadence) = engine.into_shared(daemon, tor_file);
-    let pscan = match StakeFacade::start_pscan_if_staker(shared.clone(), daemon).await {
+    let (shared, cadence) = engine.into_shared(tor_file);
+    let pscan = match StakeFacade::start_pscan_if_staker(shared.clone()).await {
         Ok(handle) => handle,
         Err(e) => {
             // Log the engine error. A stale outer version names the seal path
@@ -670,7 +668,7 @@ async fn wrap_and_start_tasks(
     // open. The task itself does not publish immediately; it waits the gate-6
     // §10.9 launch standoff first, precisely so the onion does not reanimate
     // in lockstep with this open.
-    match StakeFacade::start_serving_if_staker(shared.clone(), daemon, tor_file).await {
+    match StakeFacade::start_serving_if_staker(shared.clone(), tor_file).await {
         Ok(Some(handle)) => cadence.adopt_serving(handle),
         // `Ok(None)`: not a serving persona. `AlreadyRunning`: the driver's
         // first tick fired before this call and won the start race; the
@@ -825,7 +823,7 @@ pub(crate) async fn stake(
     // elect tag is applied at spawn from the intent, so that is a change to
     // the intent's shape (`open_full_with_first_stake_intent`) and the spawn
     // gate — a different validation surface, tracked in `FOLLOWUPS.md`.
-    let (shared, name, has_scan, daemon) = {
+    let (shared, name, has_scan) = {
         let state = tenants.lock().await;
         let shared = state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
         let name = state
@@ -833,7 +831,7 @@ pub(crate) async fn stake(
             .open_name()
             .ok_or(WalletRpcError::WalletNotOpen)?
             .to_owned();
-        (shared, name, state.tenant.has_pscan(), state.daemon.clone())
+        (shared, name, state.tenant.has_pscan())
     };
     let (needs_intent_open, slot) = {
         let g = shared.read().await;
@@ -874,7 +872,7 @@ pub(crate) async fn stake(
     // the assignment round builds the arm it needs.
     // The fill reads the bond's shards from the wallet's own node, the
     // tenant's daemon target (`WSS-Q4`).
-    let outcome = StakeFacade::first_stake(shared, &daemon, slot, posture)
+    let outcome = StakeFacade::first_stake(shared, slot, posture)
         .await
         .map_err(first_stake_rpc_error)?;
 
@@ -1126,7 +1124,7 @@ async fn reopen_with_first_stake_intent(
                 let daemon = make_daemon(&tokio::runtime::Handle::current(), &endpoint, network)?;
                 let (engine, _hint) =
                     open_wallet_engine(&base, network, daemon, password.as_slice())?;
-                wrap_and_start_tasks(engine, &endpoint, &tor_file).await
+                wrap_and_start_tasks(engine, &tor_file).await
             }
             .await;
             let mut state = tenants.lock().await;
@@ -1165,15 +1163,15 @@ async fn reopen_with_first_stake_intent(
     // wallet stays open with the actor resident and NO parked scan — the
     // exact state the `stake` entry's `has_pscan` check routes back through
     // this reopen, so a retry re-attempts the scan instead of spinning dark.
-    let (shared, cadence) = engine.into_shared(&endpoint, &tor_file);
-    match Engine::start_pscan(shared.clone(), &endpoint).await {
+    let (shared, cadence) = engine.into_shared(&tor_file);
+    match Engine::start_pscan(shared.clone()).await {
         Ok(handle) => {
             // The scan is the fail-closed one on this path (above); serving is
             // best-effort here because a serving failure must not block the
             // stake the operator is in the middle of. The driver's
             // serving-liveness leg re-attempts it on the next chain advance
             // (`ENGINE_CADENCE_DRIVER.md` §3 leg 2).
-            match StakeFacade::start_serving_if_staker(shared.clone(), &endpoint, &tor_file).await {
+            match StakeFacade::start_serving_if_staker(shared.clone(), &tor_file).await {
                 Ok(Some(h)) => cadence.adopt_serving(h),
                 // `None`: not a serving persona. `AlreadyRunning`: the
                 // driver's leg won the start race and parked the handle.
@@ -1233,13 +1231,9 @@ async fn reopen_with_first_stake_intent(
 /// already-shared form of the wrap (`ENGINE_CADENCE_DRIVER.md` §1) — and
 /// that one is infallible: the driver polls its way to health rather than
 /// failing to start.
-async fn restart_tasks(
-    shared: &SharedEngine,
-    daemon: &DaemonTarget,
-    tor_file: &TorFile,
-) -> OpenTasks {
-    let cadence = Engine::start_cadence(shared, daemon, tor_file).await;
-    let pscan = match StakeFacade::start_pscan_if_staker(shared.clone(), daemon).await {
+async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
+    let cadence = Engine::start_cadence(shared, tor_file).await;
+    let pscan = match StakeFacade::start_pscan_if_staker(shared.clone()).await {
         Ok(handle) => handle,
         Err(e) => {
             tracing::warn!(
@@ -1258,7 +1252,7 @@ async fn restart_tasks(
     // re-attempts on the next chain advance. A fresh standoff is drawn either
     // way, so the re-armed host does not republish in lockstep with the
     // failed close.
-    match StakeFacade::start_serving_if_staker(shared.clone(), daemon, tor_file).await {
+    match StakeFacade::start_serving_if_staker(shared.clone(), tor_file).await {
         Ok(Some(handle)) => cadence.adopt_serving(handle),
         // `None`: not a serving persona. `AlreadyRunning`: the freshly
         // re-armed driver's first tick won the start race and parked the

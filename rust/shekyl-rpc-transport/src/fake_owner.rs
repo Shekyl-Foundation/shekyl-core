@@ -265,7 +265,7 @@ where
 /// One connection: read one request, write the handler's bytes, close.
 /// An empty reply closes unanswered. One write, so a client that hangs up
 /// after the head never turns a second write into a reset.
-async fn exchange<S>(mut stream: S, handler: &Handler)
+async fn exchange<S>(mut stream: S, handler: Arc<Handler>)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -274,7 +274,12 @@ where
     let Some(request) = read_request(&mut stream).await else {
         return;
     };
-    let bytes = handler(&request);
+    // A handler may block (a test holding one reply): it runs off the
+    // serving runtime, so the node answers its other connections meanwhile.
+    // A handler that panics closes the connection unanswered.
+    let Ok(bytes) = tokio::task::spawn_blocking(move || handler(&request)).await else {
+        return;
+    };
     if !bytes.is_empty() {
         drop(stream.write_all(&bytes).await);
     }
@@ -323,7 +328,7 @@ fn serve_at(socket: &Path, handler: Arc<Handler>) {
             };
             let handler = Arc::clone(&handler);
             tokio::spawn(async move {
-                exchange(stream, handler.as_ref()).await;
+                exchange(stream, handler).await;
             });
         }
     });
@@ -364,7 +369,7 @@ fn serve_at(record: &Path, handler: Arc<Handler>) {
             };
             let handler = Arc::clone(&handler);
             tokio::spawn(async move {
-                exchange(pipe, handler.as_ref()).await;
+                exchange(pipe, handler).await;
             });
         }
     });

@@ -71,7 +71,6 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_rpc_transport::DaemonTarget;
 
 use super::block_source::DaemonBlockSource;
 use super::cadence::FixedRateSchedule;
@@ -595,14 +594,13 @@ where
     /// wiring failure.
     pub async fn start_pscan_if_staker(
         self_arc: Arc<RwLock<Self>>,
-        node: &DaemonTarget,
     ) -> Result<Option<PScanHandle>, PScanStartError> {
         if self_arc.read().await.stake_handle().is_none() {
             return Ok(None);
         }
         // Benign TOCTOU: the stake engine is set at open and never unset during a
         // session, so a re-check inside `start_pscan` can only agree.
-        Self::start_pscan(self_arc, node).await.map(Some)
+        Self::start_pscan(self_arc).await.map(Some)
     }
 
     /// Spawn the driving P-scan task at production settings and return a
@@ -625,17 +623,8 @@ where
     /// - [`PScanStartError::LoadFailed`] if a sealed state cannot be loaded.
     /// - [`PScanStartError::StateFileVersionUnsupported`] if the `.wallet.pscan`
     ///   seal's own schema word is not this build's.
-    pub async fn start_pscan(
-        self_arc: Arc<RwLock<Self>>,
-        node: &DaemonTarget,
-    ) -> Result<PScanHandle, PScanStartError> {
-        Self::start_pscan_with(
-            self_arc,
-            node,
-            PScanConfig::production(),
-            DEFAULT_PSCAN_CADENCE,
-        )
-        .await
+    pub async fn start_pscan(self_arc: Arc<RwLock<Self>>) -> Result<PScanHandle, PScanStartError> {
+        Self::start_pscan_with(self_arc, PScanConfig::production(), DEFAULT_PSCAN_CADENCE).await
     }
 
     /// Spawn the driving P-scan task with explicit `config` + `cadence` — the
@@ -676,13 +665,11 @@ where
     /// All per-sweep failures are recoverable and logged by the loop, not here.
     pub(crate) async fn start_pscan_with(
         self_arc: Arc<RwLock<Self>>,
-        node: &DaemonTarget,
         config: PScanConfig,
         cadence: Duration,
     ) -> Result<PScanHandle, PScanStartError> {
         Self::spawn_pscan(
             self_arc,
-            node,
             config,
             cadence,
             #[cfg(all(test, feature = "gf7-hooks"))]
@@ -707,12 +694,10 @@ where
     #[cfg(all(test, feature = "gf7-hooks"))]
     pub(crate) async fn start_pscan_sealing_run(
         self_arc: Arc<RwLock<Self>>,
-        node: &DaemonTarget,
         overrides: SealingRunOverrides,
     ) -> Result<PScanHandle, PScanStartError> {
         Self::spawn_pscan(
             self_arc,
-            node,
             PScanConfig::production(),
             DEFAULT_PSCAN_CADENCE,
             Some(overrides),
@@ -726,7 +711,6 @@ where
     /// requirement) rather than a parallel copy that could drift.
     async fn spawn_pscan(
         self_arc: Arc<RwLock<Self>>,
-        node: &DaemonTarget,
         config: PScanConfig,
         cadence: Duration,
         #[cfg(all(test, feature = "gf7-hooks"))] sealing: Option<SealingRunOverrides>,
@@ -851,7 +835,7 @@ where
             None => (dispatch_config, None),
         };
 
-        let signer = crate::engine::bond_due::LocalBondSigner::new(self_arc.clone(), node.clone());
+        let signer = crate::engine::bond_due::LocalBondSigner::new(self_arc.clone());
         let dispatch = DispatchDriver::new(
             pending_seal,
             broadcast,

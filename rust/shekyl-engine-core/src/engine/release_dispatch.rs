@@ -28,16 +28,19 @@
 //! stay inside the stake actor (rule 36); this seam touches public material
 //! only.
 //!
-//! ## The record facts ride the persona-isolated transport
+//! ## The record facts ride the wallet's daemon
 //!
 //! The exit's readiness operands (`bonded_total`, the interval log, the
 //! cooldown anchor, the slash watermark) are the daemon's bond-record row,
 //! fetched as ONE read view through [`fetch_claim_source_for`] — the binding
 //! form, which pairs the response with the `P` it was requested for so a
 //! caller cannot answer readiness from one persona's record and build
-//! another's post. The transport is [`WalletChainReader`]-bound for
-//! the same §7.4 reason as the claim fetch: a `P`-keyed query on the
-//! principal's daemon session would draw the P↔principal edge off-chain.
+//! another's post. The transport is [`WalletChainReader`]-bound for the
+//! same §7.4 reason as the claim fetch: the wallet's daemon, re-bounded
+//! for the read, with the plaintext view reader kept out by the marker.
+//! A second connection is refuted (RT-W12): the node already sees the
+//! persona's reads and the principal's as one client key, so it separated
+//! sessions only, and it dialed a key the wallet's pool had stopped on.
 //!
 //! ## Persist-before-dispatch
 //!
@@ -216,7 +219,8 @@ pub(crate) enum ReleaseRequestError {
     /// service at this computer. Not the retry-as-unreachable arm.
     #[error("{0}")]
     Target(shekyl_rpc_client::DaemonFault),
-    /// The record-facts fetch failed on the persona-isolated transport. Its
+    /// The record-facts fetch failed on the wallet's daemon, re-bounded
+    /// for the read. Its
     /// [`EmissionSourceError`] inner class decides the disposition at the
     /// façade: `Rpc`/`Status` are a reachable daemon outage (retryable),
     /// `Malformed` is an untrusted-response rejection (internal).
@@ -383,9 +387,12 @@ where
     /// but the selection does not rely on that; the actor's
     /// `verify_debit_funding` is the authoritative sufficiency check.
     ///
-    /// `release_rpc` is the persona-isolated transport the record fetch rides
-    /// (§7.4 pin: the principal's daemon session cannot be passed here — it
-    /// does not implement the marker). `pruning_landed` is the shared SP-R0
+    /// `release_rpc` is the wallet's daemon, re-bounded for this read
+    /// (`EMISSION_CLAIM_BUILDER.md` §7.4). [`WalletChainReader`] keeps the
+    /// plaintext view reader out. The earlier pin — a second connection,
+    /// because the principal's session did not implement the marker — is
+    /// refuted: the node already sees both reads as one client key (RT-W12).
+    /// `pruning_landed` is the shared SP-R0
     /// witness every funding-output spender takes; tests pass
     /// `SpentRecordsDurablyPruned::for_test`.
     ///

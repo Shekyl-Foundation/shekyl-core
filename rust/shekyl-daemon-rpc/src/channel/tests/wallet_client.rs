@@ -261,9 +261,12 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
 /// Connecting again before the operator acts is refused as a revocation
 /// still, not as a key never enrolled. Once the operator enrolls the key
 /// again with a raised ceiling, a reopen on one clone moves the others: a
-/// clone made before it is admitted again and holds the raised grant. Red
-/// edits: make `reopen` keep the old pool; in `Pool::renew`, forget that a
-/// session was held (the second refusal is `NotEnrolled`).
+/// clone made before it is admitted again and holds the raised grant. A
+/// persona read's channel ([`client::WalletChannel::bounded`]) meets the
+/// revocation, dials nothing, and after the reopen reads under the raised
+/// grant (RT-W12). Red edits: make `reopen` keep the old pool; in
+/// `Pool::renew`, forget that a session was held (the second refusal is
+/// `NotEnrolled`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
     use shekyl_rpc_grants::Preset;
@@ -287,6 +290,8 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
         Duration::from_secs(5),
     );
     let engine = wallet.clone();
+    // A persona read's channel, re-bounded from the wallet's (RT-W12).
+    let reader = wallet.bounded(Duration::from_secs(10));
     let reply = engine.post(route, version.to_vec()).await.unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
@@ -308,6 +313,16 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
         wallet.post(route, version.to_vec()).await.unwrap_err(),
         revoked,
         "one pool: the revocation stopped it for every clone"
+    );
+    assert_eq!(
+        reader.post(route, version.to_vec()).await.unwrap_err(),
+        revoked,
+        "a persona read meets the wallet's revocation"
+    );
+    assert_eq!(
+        served.channel.sessions.open(&fingerprint),
+        0,
+        "and dials nothing"
     );
     wallet.reopen();
     assert_eq!(
@@ -342,7 +357,80 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
         engine.granted().map(|(_, g)| g),
         Some(Preset::Admin.grants())
     );
+    let reply = reader.post(route, mine_stop.to_vec()).await.unwrap();
+    assert_eq!(
+        code(&serde_json::from_slice(&reply).unwrap()),
+        Some("daemon.unready"),
+        "a persona read after the reopen reads under the raised grant"
+    );
 
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}
+
+/// **A persona read waits on the wallet's pool** (RT-W12). Every session
+/// the key may hold is lent from the wallet's channel. A read on a channel
+/// re-bounded from it ([`client::WalletChannel::bounded`]) waits for a place
+/// rather than dial past the node's cap, and is served once one comes back;
+/// the node never counts more than the cap for the key. Red edit: in
+/// `WalletChannel::bounded`, build a new pool to the same target, and the
+/// read dials a fifth session, which the node refuses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_persona_read_waits_on_the_wallets_pool() {
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network_id(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let route = shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
+    let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
+    let reader = wallet.bounded(Duration::from_secs(10));
+
+    let mut held = Vec::new();
+    for _ in 0..shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+        held.push(super::pool::admitted_lend(std::sync::Arc::clone(wallet.pool())).await);
+    }
+    let cap = shekyl_rpc_channel::SESSIONS_PER_CLIENT;
+    assert_eq!(
+        served.channel.sessions.open(&fingerprint),
+        cap,
+        "the subject"
+    );
+
+    let mut read = Box::pin(reader.post(route, version.to_vec()));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut read)
+            .await
+            .is_err(),
+        "the read waits for a place"
+    );
+    assert_eq!(served.channel.sessions.open(&fingerprint), cap);
+    // A wallet call ends and gives its session back.
+    wallet.pool().give_back(held.pop().expect("a held session"));
+    let reply = read
+        .await
+        .expect("served from the wallet's pool, not refused");
+    assert_eq!(
+        code(&serde_json::from_slice(&reply).unwrap()),
+        Some("daemon.unready")
+    );
+    assert_eq!(
+        served.channel.sessions.open(&fingerprint),
+        cap,
+        "the read took the session given back, and dialed none"
+    );
+
+    drop(held);
     served.stop.send_replace(true);
     served.serving.await.unwrap().unwrap();
 }

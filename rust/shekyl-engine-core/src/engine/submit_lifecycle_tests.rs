@@ -385,8 +385,14 @@ impl Rpc for StubDaemon {
     }
 }
 
+impl crate::engine::prpc::WalletChainReader for StubDaemon {}
+
 impl DaemonEngine for StubDaemon {
     type Error = RpcError;
+
+    fn bounded(&self, _within: std::time::Duration) -> Self {
+        self.clone()
+    }
 
     fn get_fee_estimates(&self) -> impl Send + Future<Output = Result<FeeEstimates, Self::Error>> {
         async move { unimplemented!("StubDaemon: the driver never fetches fee estimates") }

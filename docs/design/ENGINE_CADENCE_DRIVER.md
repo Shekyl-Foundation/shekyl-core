@@ -186,12 +186,13 @@ in-chain transaction while nothing advances, and the stall itself is
 surfaced by the `ChainProgress` alarm rather than by legs firing
 against a stale view.
 
-**Tip source.** The driver reads the same daemon the engine holds
-(`self.daemon`), not a persona-isolated transport: the tick base is
-principal-side liveness, and every query it makes (tip height) is one
-the principal wallet already makes on refresh. Persona-isolated
-transports remain confined to the legs that need them (claim-source
-fetch inside the claim leg).
+**Tip source.** The driver reads the daemon the engine holds
+(`self.daemon`). The tick base is principal-side liveness, and every
+query it makes (tip height) is one the principal wallet already makes
+on refresh. A leg that reads for a persona (the claim-source fetch
+inside the claim leg) uses that same daemon, re-bounded for the read
+(`DaemonEngine::bounded`, `EMISSION_CLAIM_BUILDER.md` §7.4). The
+persona-isolated transport that leg used to take is refuted (RT-W12).
 
 **Merge write-lock constraint (kept).** The tick issues daemon
 round-trips; it must not run under a merge write-lock

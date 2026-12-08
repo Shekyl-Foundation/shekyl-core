@@ -211,7 +211,7 @@ async fn a_session_no_lend_takes_is_closed_and_its_place_comes_back() {
 
 /// A lend from `pool` whose session the node admits: each confirms, and a
 /// session past the node's cap is refused there.
-async fn admitted_lend(pool: Arc<client::Pool>) -> client::Lent {
+pub(super) async fn admitted_lend(pool: Arc<client::Pool>) -> client::Lent {
     let mut lent = pool.lend().await.expect("a session");
     lent.session()
         .confirm()
