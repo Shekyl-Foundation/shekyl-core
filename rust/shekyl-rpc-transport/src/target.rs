@@ -7,14 +7,13 @@
 //!
 //! [`DaemonTarget`] is the configuration. [`DaemonTarget::resolve`] reads the
 //! bundle, the account key, and a local service record, and produces a
-//! [`ResolvedDaemon`] that no longer carries a clock. Two jobs open it, and
-//! each has its own call. [`ResolvedDaemon::open`] is a wallet session's
-//! transport and dials nothing, so a wallet is created and opened while its
-//! node is down, on every transport. [`ResolvedDaemon::admit`] is a chain
-//! read's transport: an enrolled channel is admitted before it returns, so a
-//! key the node does not admit fails as that read. Both apply the caller's
-//! [`std::time::Duration`] to the owner socket and the enrolled channel
-//! alike. A caller that names no bound uses [`local::CALL_WITHIN`]. There is
+//! [`ResolvedDaemon`] that no longer carries a clock.
+//! [`ResolvedDaemon::open`] is a wallet session's transport, the one
+//! connection every read the wallet makes goes through (RT-W12), and dials
+//! nothing, so a wallet is created and opened while its node is down, on
+//! every transport. It applies the caller's [`std::time::Duration`] to the
+//! owner socket and the enrolled channel alike; a read that needs another
+//! bound takes [`DaemonTransport::bounded`]. A caller that names no bound uses [`local::CALL_WITHIN`]. There is
 //! no plaintext target: no wallet sends plaintext HTTP to a daemon (RT-W12
 //! D1); a test's stand-in node is on the owner's leg
 //! (`crate::fake_owner`, under `test-override`).
@@ -267,30 +266,6 @@ impl ResolvedDaemon {
     fn owner(target: local::LocalTarget, within: Duration) -> DaemonTransport {
         DaemonTransport::ThisComputer(LocalRpc::within(target, within))
     }
-
-    /// A chain read's transport. As [`Self::open`], except that an enrolled
-    /// channel is admitted before this returns ([`WalletChannel::admit`]),
-    /// under `within`: the read is the call, so a key that is not enrolled, a
-    /// bundle that is not this node, and a leg that does not answer fail as
-    /// this read, with the channel fault's own remedy. The owner socket has
-    /// no admission and opens as [`Self::open`] does. The channel's
-    /// connections live on `runtime`, as [`Self::open`]'s do.
-    ///
-    /// # Errors
-    ///
-    /// The [`channel::ChannelFault`] from the admission.
-    pub async fn admit(
-        self,
-        runtime: &tokio::runtime::Handle,
-        within: Duration,
-    ) -> Result<DaemonTransport, channel::ChannelFault> {
-        match self {
-            Self::Channel(target) => Ok(DaemonTransport::Channel(
-                WalletChannel::admit(runtime.clone(), *target, within).await?,
-            )),
-            Self::Owner(target) => Ok(Self::owner(target, within)),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -335,12 +310,12 @@ mod tests {
     }
 
     /// A wallet session opens while its node is down, on the channel as on
-    /// the owner socket; a chain read admits the channel first,
-    /// so the leg that does not answer is that read's fault. Red edit: admit
-    /// in [`ResolvedDaemon::open`], and a wallet with a channel endpoint can
-    /// no longer be created or opened while its node is down.
+    /// the owner socket; the leg that does not answer is the first call's
+    /// fault. Red edit: admit in [`ResolvedDaemon::open`], and a wallet with
+    /// a channel endpoint can no longer be created or opened while its node
+    /// is down.
     #[tokio::test]
-    async fn a_session_opens_without_its_node_and_a_chain_read_admits() {
+    async fn a_session_opens_without_its_node() {
         use shekyl_rpc_channel::handshake::StaticKeypair;
         // A loopback port nothing listens on once the listener is dropped.
         let silent = std::net::TcpListener::bind("127.0.0.1:0")
@@ -358,18 +333,14 @@ mod tests {
         let within = Duration::from_secs(5);
 
         let runtime = tokio::runtime::Handle::current();
-        let session = ResolvedDaemon::Channel(Box::new(target.clone())).open(&runtime, within);
+        let session = ResolvedDaemon::Channel(Box::new(target)).open(&runtime, within);
+        let DaemonTransport::Channel(channel) = session else {
+            panic!("an enrolled channel opens the channel");
+        };
+        let call = channel.post(shekyl_rpc_client::json_rpc_route(), b"{}".to_vec());
         assert!(
-            matches!(session, DaemonTransport::Channel(_)),
-            "a session does not dial"
-        );
-
-        let read = ResolvedDaemon::Channel(Box::new(target))
-            .admit(&runtime, within)
-            .await;
-        assert!(
-            read.is_err(),
-            "a chain read admits, and the silent leg is its fault"
+            call.await.is_err(),
+            "the silent leg is the first call's fault"
         );
     }
 

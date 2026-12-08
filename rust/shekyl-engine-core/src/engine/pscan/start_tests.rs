@@ -165,9 +165,7 @@ async fn start_pscan_without_a_stake_engine_returns_no_stake_engine() {
     );
     let arc = Arc::new(RwLock::new(engine));
 
-    let result =
-        Engine::<SoloSigner>::start_pscan(arc, &crate::engine::test_support::node_never_reached())
-            .await;
+    let result = Engine::<SoloSigner>::start_pscan(arc).await;
 
     match result {
         Err(PScanStartError::NoStakeEngine) => {}
@@ -184,12 +182,9 @@ async fn start_pscan_if_staker_is_none_for_a_non_staker() {
     let (_tmp, engine) = create_test_engine();
     let arc = Arc::new(RwLock::new(engine));
 
-    let started = Engine::<SoloSigner>::start_pscan_if_staker(
-        arc.clone(),
-        &crate::engine::test_support::node_never_reached(),
-    )
-    .await
-    .expect("non-staker auto-start must not error");
+    let started = Engine::<SoloSigner>::start_pscan_if_staker(arc.clone())
+        .await
+        .expect("non-staker auto-start must not error");
     assert!(started.is_none(), "a non-staker gets no P-scan task");
 
     // Nothing claimed the single-flight slot: the quiet path really did nothing.
@@ -249,36 +244,23 @@ async fn staker_auto_start_single_flight_and_shutdown_releases_the_engine() {
     let arc = Arc::new(RwLock::new(engine));
 
     // Auto-start: a staker gets a running P-scan task.
-    let handle = Engine::<SoloSigner>::start_pscan_if_staker(
-        arc.clone(),
-        &crate::engine::test_support::node_never_reached(),
-    )
-    .await
-    .expect("staker auto-start succeeds")
-    .expect("a staker gets a P-scan handle");
+    let handle = Engine::<SoloSigner>::start_pscan_if_staker(arc.clone())
+        .await
+        .expect("staker auto-start succeeds")
+        .expect("a staker gets a P-scan handle");
     assert!(
         arc.read().await.open_slots.pscan.is_claimed(),
         "the running task holds the single-flight slot"
     );
 
     // Double-start is refused while the first task runs.
-    match Engine::<SoloSigner>::start_pscan(
-        arc.clone(),
-        &crate::engine::test_support::node_never_reached(),
-    )
-    .await
-    {
+    match Engine::<SoloSigner>::start_pscan(arc.clone()).await {
         Err(PScanStartError::AlreadyRunning) => {}
         Ok(_) => panic!("expected AlreadyRunning, got a second handle"),
         Err(other) => panic!("expected AlreadyRunning, got {other:?}"),
     }
     // ... and through the auto-start entry too.
-    match Engine::<SoloSigner>::start_pscan_if_staker(
-        arc.clone(),
-        &crate::engine::test_support::node_never_reached(),
-    )
-    .await
-    {
+    match Engine::<SoloSigner>::start_pscan_if_staker(arc.clone()).await {
         Err(PScanStartError::AlreadyRunning) => {}
         Ok(_) => panic!("expected AlreadyRunning, got a second handle"),
         Err(other) => panic!("expected AlreadyRunning, got {other:?}"),
@@ -331,20 +313,14 @@ async fn pscan_can_be_restarted_after_shutdown() {
     .into_wallet();
     let arc = Arc::new(RwLock::new(engine));
 
-    let first = Engine::<SoloSigner>::start_pscan(
-        arc.clone(),
-        &crate::engine::test_support::node_never_reached(),
-    )
-    .await
-    .expect("first start");
+    let first = Engine::<SoloSigner>::start_pscan(arc.clone())
+        .await
+        .expect("first start");
     first.shutdown().await;
 
-    let second = Engine::<SoloSigner>::start_pscan(
-        arc.clone(),
-        &crate::engine::test_support::node_never_reached(),
-    )
-    .await
-    .expect("restart after shutdown succeeds");
+    let second = Engine::<SoloSigner>::start_pscan(arc.clone())
+        .await
+        .expect("restart after shutdown succeeds");
     second.shutdown().await;
 }
 

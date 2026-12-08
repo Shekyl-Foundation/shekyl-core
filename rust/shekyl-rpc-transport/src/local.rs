@@ -770,6 +770,19 @@ impl LocalRpc {
         }
     }
 
+    /// This client with each later call bounded by `within`: the same
+    /// target and the same latched refusal, so a read that needs another
+    /// bound than the wallet's calls still meets a peer check this client
+    /// has failed.
+    #[must_use]
+    pub fn bounded(&self, within: Duration) -> Self {
+        Self {
+            target: Arc::clone(&self.target),
+            within,
+            refused: Arc::clone(&self.refused),
+        }
+    }
+
     /// The bound [`Self::within`] stored. Tests pin that a caller's duration
     /// survives resolution.
     #[cfg(any(test, feature = "test-override"))]
@@ -1032,7 +1045,8 @@ mod tests {
     }
 
     /// The failed peer check reaches the async client as its own error,
-    /// whose fault is never retried. Red edit: fold `LocalFault::PeerCheck`
+    /// whose fault is never retried, and a client re-bounded from it for a
+    /// persona read keeps it. Red edit: fold `LocalFault::PeerCheck`
     /// into a connection error in `rpc_error`, and this fails.
     #[cfg(unix)]
     #[test]
@@ -1047,6 +1061,9 @@ mod tests {
         let path = target.path().expect("a named directory").to_path_buf();
         std::fs::write(&path, b"not a socket").unwrap();
         let client = LocalRpc::new(target);
+        // A persona read's client, taken before the refusal (RT-W12).
+        let reader = client.bounded(Duration::from_secs(60));
+        assert_eq!(reader.bound(), Duration::from_secs(60));
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -1076,6 +1093,15 @@ mod tests {
         assert!(
             matches!(again, RpcError::PeerCheck(_)),
             "a kept refusal must not dial again: {again:?}"
+        );
+        // The reader keeps the same refusal. Red edit: give `bounded` a
+        // fresh latch, and the reader dials the socket now listening.
+        let read = rt
+            .block_on(reader.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, b"{}".to_vec()))
+            .unwrap_err();
+        assert!(
+            matches!(read, RpcError::PeerCheck(_)),
+            "a persona read keeps the wallet's refusal: {read:?}"
         );
     }
 

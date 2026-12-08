@@ -118,8 +118,7 @@ impl WalletChannel {
     /// channel. Its connections live on `runtime` ([`Pool::new`]), so the
     /// channel is good for as long as that runtime runs: the program's
     /// own, never one made for a single call. The first [`Self::post`]
-    /// admits the key. [`Self::admit`] admits before it returns, which is
-    /// what a chain read uses so an unenrolled key fails as that read.
+    /// admits the key.
     pub fn new(runtime: tokio::runtime::Handle, target: ChannelTarget, within: Duration) -> Self {
         Self {
             pool: Pool::new(runtime, target, GrantSet::ALL),
@@ -143,26 +142,14 @@ impl WalletChannel {
         self.pool.renew();
     }
 
-    /// Admit the key, then hold the pool, on `runtime`, where its
-    /// connections live. `within` bounds the admission and every later
-    /// post. A deadline is [`ChannelFault::Budget`]. The kept
-    /// session is parked for the next post, and the body of that post is
-    /// not the admission.
-    ///
-    /// # Errors
-    ///
-    /// [`ChannelFault`], from the admission: not enrolled, not this node,
-    /// not recognised, or the leg did not answer.
-    pub async fn admit(
-        runtime: tokio::runtime::Handle,
-        target: ChannelTarget,
-        within: Duration,
-    ) -> Result<Self, ChannelFault> {
-        let channel = Self::new(runtime, target, within);
-        match tokio::time::timeout(within, channel.pool.open_kept()).await {
-            Ok(Ok(_)) => Ok(channel),
-            Ok(Err(fault)) => Err(fault),
-            Err(_) => Err(ChannelFault::Budget),
+    /// This channel with each later post bounded by `within`: the same
+    /// pool, so a read that needs another bound than the wallet's calls
+    /// still shares the key's sessions, its renewals and its stop.
+    #[must_use]
+    pub fn bounded(&self, within: Duration) -> Self {
+        Self {
+            pool: Arc::clone(&self.pool),
+            within,
         }
     }
 
@@ -182,6 +169,13 @@ impl WalletChannel {
     #[must_use]
     pub fn granted(&self) -> Option<(GrantSet, GrantSet)> {
         self.pool.granted()
+    }
+
+    /// The pool every clone shares, for a test that holds its sessions.
+    #[cfg(any(test, feature = "test-override"))]
+    #[must_use]
+    pub fn pool(&self) -> &Arc<Pool> {
+        &self.pool
     }
 
     /// The bound this channel was opened under.

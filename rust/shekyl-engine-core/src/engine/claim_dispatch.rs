@@ -258,9 +258,12 @@ where
     /// Assemble and dispatch one emission claim for the persona at `p_slot`
     /// — the CB-3 request path (module docs).
     ///
-    /// `claim_rpc` is the persona-isolated transport the claim-source fetch
-    /// rides (§7.4 pin: the principal's daemon session cannot be passed
-    /// here — it does not implement the marker). `estimates` is the live fee
+    /// `claim_rpc` is the wallet's daemon, re-bounded for this read
+    /// (`EMISSION_CLAIM_BUILDER.md` §7.4). [`WalletChainReader`] keeps the
+    /// plaintext view reader out. The earlier pin — a second connection,
+    /// because the principal's session did not implement the marker — is
+    /// refuted: the node already sees both reads as one client key (RT-W12).
+    /// `estimates` is the live fee
     /// snapshot the claim is priced from, on its own weight
     /// ([`orchestrate_emission_claim`]); the fee is funded from swept `ToKey`
     /// inputs (structurally mandatory: the reward is fully consumed by the
