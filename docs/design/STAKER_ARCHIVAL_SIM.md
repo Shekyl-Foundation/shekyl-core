@@ -1042,7 +1042,7 @@ substrate and update this section; design round only on a direct-gauge fail.
 
 ## L17 — black-swan / acute-shock layer (2026-06-11)
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `03e14b428c`. The four events report deep and oldest physical-copy shortfalls. The permanent-exit fork measures time to restore the affected shards, with censoring. At inherited year 10 as built and the reference cost and capital, 14 of 24 operator exits recovered within 1–40 epochs. Ten were censored. A 12-epoch bad upgrade placed 10–76 pairs inside the slash window.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `03e14b428c`. The four events report deep and oldest physical-copy shortfalls. The permanent-exit fork measures time to restore the affected shards, with censoring. At inherited year 10 as built and the reference cost and capital, 12 of 24 operator exits recovered in one epoch. Twelve were censored. A 12-epoch bad upgrade placed 10–76 pairs inside the slash window.
 
 **Why.** The L13/P2 sustainability layers stress *gradual* declines — geometric
 subsidy taper, geometric price decay. Historical crises are step events. This
@@ -2553,7 +2553,7 @@ and why getting its sizing/decay right (L5/L6) is the highest-leverage open item
 
 ### L11 — endogenous participation: the lean equilibrium *derived*, not asserted
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `59f16037ce`. Both starting populations face the same purse and closure rate. The run reports the settled coverage and bonded population separately for each seed. At inherited year 1 as built and free operation, one versus ten floors per actor produced 0.333 versus 3.333 holders per shard on every seed and both starts.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `59f16037ce`. Both starting populations face the same purse and closure rate. The run reports the settled coverage and bonded population separately for each seed. At inherited year 1 as built and free operation, one versus ten floors per actor produced 0.333 versus 3.333 holders per shard on every seed and both starts.
 
 **Current reading (2026-11-08).** The default reward arm is production's:
 linear credited work on its integer operands (§*EUP-3 check half*). Its
@@ -2723,7 +2723,7 @@ yield rises). The honest residue: ρ and `budget` are still genesis/economic inp
 
 ### L12 — bootstrapping / cold-start: the transient approach to the attractor
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `3b3d384b8a`. The empty start measures entry under each snapshot’s conditions. The initial and final deep-undercoverage fields show its approach to coverage. A full start supplies the incumbent comparison. At years 10 and 20 on A-honest as built, neither zone had a settled full-start advantage that crossed the coverage bar. Of 324 interior-cost pairs, 295 settled in both starts.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `3b3d384b8a`. The empty start measures entry under each snapshot’s conditions. The initial and final deep-undercoverage fields show its approach to coverage. A full start supplies the incumbent comparison. At years 10 and 20 on A-honest as built, neither zone had a settled full-start advantage that crossed the coverage bar. Of 324 interior-cost pairs, 280 settled in both starts.
 
 > **The decaying foundation floor is deleted (2026-11-08, D3).** Production
 > keeps a permanent complete-tree support role outside the market and prices
@@ -2838,7 +2838,7 @@ thick-state hand-off and re-tunable as the foundation observes the real entry ra
 
 ### L13 — fee-era end-state: the attractor under a shrinking purse
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `6c85e8322a`. The three realized income legs determine the purse. Both emission-share arms report per-seat returns and the operating-cost bracket. A-honest as built at 32 floors and 1/16 cost went from zero deep undercoverage at year 10 to 1.000 at year 30 in both zones.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `6c85e8322a`. The three realized income legs determine the purse. Both emission-share arms report per-seat returns and the operating-cost bracket. A-honest as built at 32 floors and 1/16 cost went from zero deep undercoverage at year 10 to 1.000 at year 30 in both zones.
 
 > **The decaying foundation floor is deleted (2026-11-08, D3).** Production
 > keeps a permanent complete-tree support role outside the market and prices
@@ -3537,7 +3537,7 @@ non-productive traffic — lands only on the cold tail.
 
 ### L14 — proof-of-archival: oversight traffic collapses onto the cold tail
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `ef00de90bd`. The reference-cost cells report the fraction of oversight traffic going to deep shards at the observed replication. At inherited year 10, A-honest as built, 32 floors and 1/16 cost, deep shards received 98.25–98.46% of oversight.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `ef00de90bd`. The reference-cost cells report the fraction of oversight traffic going to deep shards at the observed replication. At inherited year 10, A-honest as built, 32 floors and 1/16 cost, deep shards received 98.25–98.46% of oversight.
 
 **Plan ahead** (EUP-3 check half, Appendix B D4). The read-credited audit
 cadence is this sim's design for EUP-5 H. Production draws a fixed
@@ -3648,7 +3648,7 @@ scarcity at E-close; Round-2 must confirm no slot-weighted path. Fat-tail may fo
 
 ### L15 — retrieval availability: coverage ≠ retrieval, and `R_target` is derivable
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `ea2d861cc4`. Reference cells report deep retrieval below the SLA and count independent operator copies through each correlated event. At that inherited year-10 reference point deep retrieval was above the SLA throughout the measured windows with immediate serving. A provider outage left up to 54.2% of deep shards below their independent-copy target.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `ea2d861cc4`. Reference cells report deep retrieval below the SLA and count independent operator copies through each correlated event. At that inherited year-10 reference point deep retrieval was above the SLA throughout the measured windows with immediate serving. A provider outage left up to 62.5% of deep shards below their independent-copy target.
 
 L15 is the first layer that scores the property users actually need — *retrieval* (≥1 holder
 reachable at a target availability `A*`) — rather than *coverage* (`R ≥ R_target`, replicas
@@ -3720,7 +3720,7 @@ serving/diversity substrate L14's challenge cadence rides on.
 
 ### L16 — transport-regime coupling depresses retrieval uptime
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `3de59b3fea`. The two-epoch fetch sensitivity reports effective uptime and deep retrieval below the SLA beside immediate serving. At inherited year 10 as built and the reference cost and capital, fetch reduced effective uptime from 0.900 to 0.789. The share of deep shards below the SLA rose from zero to 0.00035–0.00521.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `3de59b3fea`. The two-epoch fetch sensitivity reports effective uptime and deep retrieval below the SLA beside immediate serving. At inherited year 10 as built and the reference cost and capital, fetch reduced effective uptime from 0.900 to 0.789. The share of deep shards below the SLA rose from zero to 0.00035–0.00347.
 
 L16 closes the iteration-3 arc by wiring the L10 latency axis to L15 through a transport
 model (`src/transport.rs`, gated by `transport_model`, legacy byte-identical). The
@@ -4322,7 +4322,7 @@ but four things bound the result; the first two change the meaning, not just the
 
 ## L18 — `HoldingsUpdate` release-cooldown freeze (R-3 reconciliation, 2026-06-16) — SUBJECT REJECTED 2026-09-20; records-was
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `2b6e1d0339`. The two-epoch whole-record release is paired with immediate release. Both report the oldest committed floor margin. The historical partial-update experiment below has a different subject. At inherited year 10 as built and the reference cost and capital, both release arms had zero mean deep undercoverage. The shipped arm’s oldest committed floor margin was +1 to +2 replicas.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `2b6e1d0339`. The two-epoch whole-record release is paired with immediate release. Both report the oldest committed floor margin. The historical partial-update experiment below has a different subject. At inherited year 10 as built and the reference cost and capital, both release arms had zero mean deep undercoverage. The shipped arm’s oldest committed floor margin was +1 to +2 replicas.
 
 *(UPDATE 2026-10-04 — this layer's subject no longer exists. `HoldingsUpdate` was
 REJECTED 2026-09-20 under the immutable-bond ruling
@@ -4816,7 +4816,7 @@ the protocol parameters — and that, not more sweeps, is where the next work be
 
 ## L19 — composition variance: the aggregate bar certifies a failing heavy band (2026-09-26)
 
-**EUP-3, 2026-12-07.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `ac7aa8d358` revisits `40f98fc44`. The population pays for storing a production shard and serving three reads per held pair per epoch. The paid-egress predecessor ran at `c391b6862` (§L19i). At inherited year 10 as built and 32 floors, every seed and start sustained 0.1563 SKL/shard/epoch, including paid egress. The next cost tested was 0.3126.
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `8850f9526b` revisits `40f98fc44`. The population pays for storing a production shard and serving three reads per held pair per epoch. The paid-egress predecessor ran at `c391b6862` (§L19i). At inherited year 10 as built and 32 floors, every seed and start sustained 0.1563 SKL/shard/epoch, including paid egress. The next cost tested was 0.3126.
 
 > **The composition axis is deleted (2026-11-08, D6).** `SHT-Q2` cuts a shard
 > by archival length, so a shard is `SHARD_LENGTH` bytes to within one

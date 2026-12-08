@@ -6253,132 +6253,6 @@ SHEKYL_PINNED_REGEN_DECISION='2026-12-07 EUP-3 Round 0 C-3 and A-3' cargo test -
 
 ### 6.5 EUP-3 staking population on the economy’s purse
 
-**Run of 2026-12-07.** The staking reader at `ac7aa8d358` consumed the
-§6.4 digest. The [per-seed results](../benchmarks/eup3_coupled_20261207.jsonl.gz)
-contain every seed and both starting states for all 2,376 cells. Each JSON
-line identifies the economy, zone, emission-share schedule, year and capital.
-`capital.costs` holds the eleven cost points. `break_even` gives all covered
-points, the highest and the next cost, first as fractions of the shard purse,
-then in SKL per shard per reward epoch. An absent upper or lower bound is
-one-sided. A cell enters the bracket only if settled with `c_deep_u < 0.05`.
-The 36 A-stuffed writer records are available for a later population run.
-
-The archive is sampled systematically with a seed-dependent offset. A sampled
-position retains its relative depth while it ages at the real closure rate.
-The calendar bands are the last 10 years, the preceding 30 and older. Each
-seed pairs an empty start with 80 incumbents holding shuffled portfolios
-within their individual budgets. Each actor has 1, 10 or 32 bond floors in
-the sample. At inherited year 1 as built, those endowments represent 69.84,
-698.41 and 2,234.90 SKL per actor, or 0.0000333%, 0.000333% and
-0.001065% of circulating supply. At 32
-floors, both storage classes reach their slot limit before they spend their
-endowment. The test charges one stored 3 MB shard and three challenge reads
-per held pair and epoch. Paid egress accounts for 80/81 of the test price.
-That mix, the reservation yield of 0.02 per epoch, the 0.015 capital carry,
-the storage limits and the operator concentrations are model inputs.
-
-Each snapshot runs 96 epochs. Across the last two 24-epoch windows the
-mean deep-undercoverage drift must be at most 0.02 and the mean bonded
-population drift at most two actors. Any shard at 80 holders censors the
-read. The empty pool quotes the best first shard at the available purse. An exploratory run used a fixed
-one-unit price for empty portfolios. The reported runs scale the first-seat
-quote to each purse. The output gives both starts, per-start seed ranges and paired
-differences. A settled difference in participation or replication can occur
-even when both starts fall on the same side of the coverage bar. Gross
-return is annualized paid SKL per SKL of posted bond over seat-epochs. Net
-return deducts storage, egress and capital carry. When no bond was posted,
-the return is undefined. The lock weights each band's mean holders by its
-real number of closed shards.
-
-At 32 floors and 1/16 cost each snapshot also measures age weight 2 against
-0, duration base/scale 4/4 against 4/0, the two-epoch release against
-immediate refund, and immediate serving against a two-epoch remote fetch.
-The shipped floor is read through capital deployed, paid seats, oldest
-replication margin and the cost bracket. The age measures use 0.05 minus
-undercoverage and 0.05 minus peak oldest undercoverage. For duration,
-compare oldest churn and deep coverage at matched inputs. For the cooldown,
-read oldest committed replicas minus their target and 0.10 minus mean deep
-undercoverage. Positive margins clear the corresponding bound.
-
-At the same reference point every snapshot crosses one or four personas per
-operator with one or four operators per provider. Seats sharing an operator
-count once toward retrieval. The stress reads one three-day provider outage,
-one permanent operator exit, one 12-epoch bad upgrade and two epochs of
-hardware loss at a 1% annual probability per single-persona operator.
-Recoverable events use a fixed portfolio and production settlement on three
-draws per pair and epoch. Eleven misses within thirteen epochs trigger a slash. The output counts exposed
-and slashable pairs. Permanent exit advances the population with the exited
-personas excluded until the damaged shards recover their prior independent
-replication up to target. A null recovery time with a positive shortfall
-means recovery was censored at 48 epochs or on an affected shard's retirement.
-
-**Predictions written in §6.3 before the fold.** Unless a row names another
-cell, the comparison uses A-honest, 32 floors, cost 1/16 of the shard purse,
-three seeds and both starts. Ranges span all six reads. A matched abstract
-comparison changes only the sample purse to 100, keeping the snapshot’s
-absolute operating cost, closure rate and population assumptions.
-
-| Prediction | Measured | Grade |
-| --- | --- | --- |
-| EC-1 · Five-seed controls reproduce | Both the registered plateau and production abstract-purse tests reproduced all five pin vectors bit for bit at the reader head. | Held |
-| EC-2 · Year 10 as built resembles the abstract purse | N = 90 had zero deep undercoverage on both purses across all six settled reads. Inherited had zero on the real purse and 0.442–0.601 on the abstract purse. All six inherited abstract reads were unsettled. | Held at N = 90. The inherited window readings differ and the equilibrium comparison is unresolved. |
-| EC-3 · Year-1 capital is slack | At zero cost, both zones had 0.333, 3.333 and 5.183–5.683 holders per shard at 1, 10 and 32 bond floors. All six reads settled at each endowment. | Missed at low endowments |
-| EC-4 · Year 30 as built loses deep coverage at modest cost with single-digit holders | From 1/256 through twice the purse, mean deep undercoverage was 1.000 in all 360 reads across both zones and all endowments. Mean holders were at most 1.381 in any populated calendar band. 341 reads settled. | Held |
-| EC-5 · Holding the share improves year 30 but leaves it worse than year 10 | At N = 90 the held arm moved from 0.000 deep undercoverage at year 10 to 0.353–0.529 at year 30, against 1.000 as built. All six held year-30 readings there were unsettled. Inherited had 0.000 on the held arm at both years and 1.000 as built at year 30. | Improvement in both measured windows. The predicted remaining deficit is absent in inherited and unresolved at N = 90. |
-| EC-6 · Oldest depth loses coverage first | At the first settled cost with any depth quintile at least 5% under target, younger quintiles went first in 168 of 1,296 seed/start sweeps. The oldest tied in 1,125. Three never crossed. At inherited year 1, 32 floors and zero cost, one empty-start seed had 29.1% of the youngest quintile under target and 0% in each other quintile. | Missed |
-| EC-7 · A seat’s yearly return falls over 1,000-fold from year 1 to 30 | Matched gross falls were 350–437× at N = 90 and 530–581× in inherited. Net returns were positive at both dates, falling 1,405–9,990× and 1,226–1,410× respectively. | Missed for gross, held for net |
-| Year 10 · Inherited sustains more absolute cost | All six seeds/starts in each zone gave the same grid bracket, 1/8 to 1/4 of purse. Inherited sustained 0.1563 SKL/shard/epoch with 0.3126 next. N = 90 sustained 0.07463 with 0.14926 next. | Held |
-| Year 1 · An actor with one floor funds fewer holders than at ten | Inherited, zero cost, 0.333 versus 3.333 holders per shard with no seed or starting-state spread. | Held |
-| A-1 · A persistent full-start coverage advantage at years 10 and 20 only | Zero coverage-bar splits among 154 settled pairs of 162 at year 10, and among 141 of 162 at year 20. There were zero splits among the settled pairs at every other tested year. 47 and 72 settled pairs respectively differed in participation, undercoverage or replication at years 10 and 20. | The predicted threshold crossings missed. The cell-level gaps identify cases for trajectory work. |
-
-Across the entire production grid, 685 of 14,256 primary reads failed the
-settling test. Zero reached 80 holders on any shard. At the reference cost,
-B as built also moved from zero deep undercoverage at year 10 to 1.000 at
-year 30 in both zones. Its inherited year-20 readings were 0.982–0.996.
-R18’s inherited as-built emission fraction was 0.999532 at year 1 and
-zero at year 135. The corresponding sample purses were 12,238.08 and
-0.00039433 SKL per epoch.
-
-**Reading the L11–L19 measures.** At inherited year 10 as built, the
-32-floor runs deployed 48.6–53.3% of actor capital and locked
-0.0529–0.0580% of circulating supply. The oldest shard's committed margin
-was +1 to +2 replicas. Setting the age weight to zero moved deep
-undercoverage from zero to 0.019–0.333. At the shipped weight, the
-age-coverage margin was −0.0167 to +0.05 and the peak-oldest margin was
-+0.05. Oldest churn was 0.0100–0.0190 with shipped duration and
-0.0093–0.0190 with flat duration. Immediate release and the shipped
-two-epoch release both had zero deep undercoverage. Deep shards drew
-98.25–98.46% of oversight. A two-epoch fetch moved effective uptime from
-0.900 to 0.789 and the deep fraction below the retrieval SLA from zero
-to 0.00035–0.00521.
-
-At that same snapshot, a provider outage placed up to 54.2% of deep shards
-and 58.3% of the oldest quintile below their independent-copy target.
-Provider outages and small-operator hardware losses produced zero
-slashable pairs. A bad upgrade produced 10–76. After permanent operator
-exit, 14 of 24 concentration/seed/start cases recovered in 1–40 epochs.
-The other ten were censored. Across all 72 snapshots, 908 operator exits
-needed at least one replacement copy. The population restored 446 within
-the observation window and 462 were censored. The per-seed archive records
-the demand and achieved replacement rate for each case.
-
-**Reproduction.** From the Rust workspace, build the reader and run it as
-below. The clean-checkout executable took 619.644 seconds for the complete
-grid after compilation. The uncompressed 216-line output has SHA-256
-`271e161b07cba0c97ed5d86c7b1c6f11a47c6e84aaaa92824bb24be488239707`. A second run agreed
-on every primary read, calibration, event and cost bracket. Run the
-five-seed control command from the repository root.
-
-```sh
-cargo build --release --locked -p shekyl-staking-sim
-target/release/shekyl-staking-sim --coupled > eup3-coupled.jsonl
-sha256sum eup3-coupled.jsonl
-```
-
-```sh
-bash scripts/ci/ignored_set_staking_sim.sh
-```
-
 #### Review predictions recorded 2026-12-08 before the corrected coupled run
 
 Appendix B R6 identifies the 4/4 retention term as a proposed constraint.
@@ -6393,6 +6267,58 @@ it. I expect removing the term to change at least one year-10 oldest-churn
 reading. The writer's three income legs, supply and byte counts should
 reproduce. The abstract controls should retain both five-seed vectors.
 The original §6.3 predictions and cost grid also apply to the rerun.
+
+#### Results of 2026-12-08
+
+The reader at `8850f9526b` consumed the §6.4 purse. The December 7 grades at `8dbbd191b0` used the proposed retention term in every run. The following grades use the corrected primary arm.
+
+The writer's [108-row table](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.json) covers three economies under gross template selection. A-honest uses the production release signal and baseline demand. A-stuffed adds ordinary miner transactions up to the remaining free room. B tests a fixed release signal. The as-built schedule decays the stakers' share. The comparison holds it at 15%. The default population sweep covers A-honest and B.
+
+Each of the 216 [JSON lines](../benchmarks/eup3_coupled_20261208.jsonl.gz) identifies one economy, zone, share schedule, year and endowment. The line records the writer digest, all three inflows, real and sampled purses, emission fraction, closed shards and the scale of one sampled shard. Each cost includes one storage charge and three whole-shard reads per held pair per epoch. Paid egress accounts for 80/81 of that operating cost. Capital carry of 0.015 per epoch and a reservation yield of 0.02 per epoch are separate model inputs.
+
+At every snapshot, three seeds pair an empty pool with a fully participating pool holding feasible portfolios. Each actor gets 1, 10 or 32 floors. The represented holding is floors × 0.75 SKL × real shards / 240. For inherited A-honest as built at year 1, those endowments represent 69.84, 698.41 and 2,234.90 SKL per actor, or 0.0000333%, 0.000333% and 0.001065% of circulating supply. The archive lock uses each real calendar band's shard count and measured mean holders. Empty bands and returns on zero posted bond have null readings.
+
+The 96-epoch run compares consecutive 24-epoch windows. Holders, income and deep coverage are sampled at payment. Population size is counted after voluntary exits. Mean deep undercoverage may drift by at most 0.02 and mean bonded population after exits by at most two actors. A shard at the 80-holder ceiling censors the measurement window. The cost bracket lists every settled covered grid point, including disconnected intervals. Its highest point meets `c_deep_u < 0.05`. The next tested point reports its own status. An unsettled or ceiling reading supplies no upper bound on sustainable cost.
+
+**Age and duration.** Section 6.3 samples 240 slots uniformly in closed-shard ordinal, with a random offset, and assigns calendar bands by the writer's actual closed-shard counts. The slots advance by the snapshot's closure rate, including fractional arrivals. Relative byte depth drives the model's deep-coverage target and enters the integer reward weight. Production's `shard_age_milli` derives its operand from elapsed whole settlement epochs since the shard closed. At inherited A-honest year 30, the last ten years account for 51.7% of closed shards and about 33.3% of elapsed chain time. Reward allocations in this run are conditional on the ruled depth proxy.
+
+The primary arm applies the two-epoch whole-record release cooldown. Production has no caller enforcing an age-dependent minimum holding term (Appendix B R6). At 32 floors and 1/16 cost, the reader also measures the proposed 4/4 age-scaled duration, a four-epoch flat duration, zero age weight, immediate release and a two-epoch fetch. The year-10 abstract comparison changes only the purse. Portfolio updates retain Appendix B D2's in-place approximation. The read-credited oversight policy and transport uptime are scenario models.
+
+The four failure events start after the final population exits. One or four personas share an operator's physical copy, with one or four operators per provider. The provider outage lasts three days, a bad upgrade lasts twelve epochs, and a small single-persona operator has a 1% annual chance of two epochs of hardware loss. Recoverable events hold portfolios fixed and settle three draws per pair per epoch. Eleven missed observations within thirteen can trigger a slash. Incident selection is paired across starting states. A permanent exit removes the operator and continues entry, portfolio response and release with the same sample turnover. Recovery requires simultaneous restoration of the prior independent copies up to target for each affected shard. A null recovery time with a positive shortfall marks censoring at 48 epochs or retirement of an affected shard.
+
+**Grading the predictions.** The reference is A-honest as built at 32 floors per actor and operating cost 1/16 of the snapshot purse per shard. Each range covers all three seeds and both starts unless a row says otherwise.
+
+| Prediction from §6.3 | Result |
+| --- | --- |
+| EC-1 · Abstract controls | Both five-seed vectors reproduced bit for bit. |
+| EC-2 · Year 10 resembles the abstract baseline | At N = 90 all six reads settled with zero deep undercoverage on both purses. Inherited also had zero on the real purse. The abstract inherited readings were 0.419–0.535 (one of six settled). The resemblance holds at N = 90 and fails in the observed inherited windows. |
+| EC-3 · Year-1 capital is slack | Missed at low endowments. At zero operating cost the 1-, 10- and 32-floor cases supported 0.333, 3.333 and 5.183–5.683 holders per shard. |
+| EC-4 · Year 30 loses deep coverage as built | Held. Deep undercoverage was 1.000 in all 360 positive-cost reads across both zones and all endowments. Of these, 342 settled. No populated calendar band averaged more than 1.414 holders per shard. |
+| EC-5 · A held share improves year 30 with a residual deficit | Inherited reached zero deep undercoverage, level with year 10. At N = 90 year 10 was covered and the six year-30 windows read 0.351–0.561, and none settled. The residual deficit is absent in inherited and unresolved at N = 90. |
+| EC-6 · Oldest depth loses coverage first | At the first settled cost with any depth quintile at least 5% under target, younger quintiles crossed without the oldest in 165 of 1,296 sweeps. The oldest tied in 1,131. Every sweep crossed. The prediction missed. |
+| EC-7 · Yearly return drops more than 1,000-fold from year 1 to 30 | Matched gross declines were 529–580× in inherited and 814–1,008× at N = 90. The gross decline exceeds 1,000× on only some N = 90 reads. Inherited net return fell 1,220–1,402×. At N = 90 net return changed sign, from 109.2–125.6 to −0.231 to −0.183 SKL per SKL of posted bond per year. A positive fold decline is undefined there. |
+| Year-10 operating-cost bracket | Both zones sustained 1/8 of the purse per shard, with 1/4 next on all six reads. Inherited sustained 0.1563 SKL/shard/epoch (0.3126 next), versus 0.07463 at N = 90 (0.14926 next). The higher absolute covered cost in inherited held. At 1/4 in each zone four reads settled undercovered and two were unsettled. |
+| Year-1 one-floor versus ten-floor prediction | Held in inherited at zero cost. Every seed and start gave 0.333 versus 3.333 holders per shard. |
+| A-1 · Full start crosses the bar where empty start misses at years 10 and 20 | At years 10 and 20, 141 and 139 of 162 matched interior-cost pairs settled at both starts. Neither year had a coverage-bar split. Participation, coverage or replication differed in 16 and 69 settled pairs. There were no splits at the other seven tested years. The predicted coverage crossings missed. The underlying cell differences remain visible for trajectory work. |
+
+**December 8 checks.** The year-10 inherited window retained deep coverage, and at year 30 both zones missed. Oldest churn at inherited year 10 was 0.0103–0.0195 under the as-built release policy, 0.0100–0.0190 with the 4/4 proposal and 0.0093–0.0190 with the four-epoch flat proposal. The absence of the term changed the measured churn as predicted. All 108 writer rows reproduced and both abstract controls held.
+
+At the same reference capital and cost, B as built also went from zero deep undercoverage at year 10 to 1.000 at year 30 in both zones. The inherited A-honest as-built R18 emission fractions were 0.999532 at year 1 and zero at year 135. The corresponding sample purses were 12,238.08 and 0.00039433 SKL per epoch. The R18 transfer run applies its hypothetical release throttle to those inputs.
+
+**Population and incidents.** 622 of 14,256 primary reads missed the settling criterion and none hit the 80-holder ceiling. At inherited year 10 the reference cases deployed 48.6–53.3% of the actors' capital and locked 0.0529–0.0580% of circulating supply. The oldest committed margin was +1 to +2 replicas and deep undercoverage with flat age weight was 0.019–0.333. A two-epoch fetch moved effective uptime from 0.900 to 0.789 and deep retrieval below the SLA from zero to 0.00035–0.00347. Read the remaining per-snapshot margins in the linked JSON, including age weight, release cooldown and deep coverage.
+
+At the same reference point a provider outage put up to 62.5% of deep shards and 60.4% of the oldest quintile below their independent-copy targets. Temporary provider outages and small-operator hardware losses produced zero slashable pairs. Bad upgrades produced 10–76. Of the 24 permanent-exit cases across the concentration settings, seeds and starts, 12 recovered in one epoch and 12 were censored. Across all snapshots, 994 exit cases needed replacement copies and 542 restored them within the observation window.
+
+**Reproduction and experiments.** From the Rust workspace, the no-argument reader and `--coupled` run the fixed production matrix. Selecting a row runs the same sampler, settlement and paired seeds. Supply a custom floor count and optionally a single cost fraction. Omitting the cost fraction keeps all eleven costs. The full 216-line JSONL SHA-256 is `2bd9bfc090c9b112f746989505411ddb8f3f39bb0f57f5d7e6b77ce0afb683f7`.
+
+```sh
+cargo build --locked --release -p shekyl-staking-sim
+target/release/shekyl-staking-sim --coupled > eup3-coupled.jsonl
+sha256sum eup3-coupled.jsonl
+target/release/shekyl-staking-sim --coupled A-honest inherited as-built 10 32
+target/release/shekyl-staking-sim --coupled B 'N = 90' held-15pct 30 12 0.0625
+bash ../scripts/ci/ignored_set_staking_sim.sh
+```
 
 ## 7. What this round does not decide
 
