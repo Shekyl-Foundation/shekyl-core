@@ -41,8 +41,8 @@ bump's commit is its record.
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **CLOSED with the removal's merge (#1632)**: `Field25519` on fiat-crypto, `HelioseleneField` on its own limbs, crypto-bigint 0.5 in no shipped, fuzz or harness lock but the equivalence test's oracle, and the `cargo audit` ignore dropped (§1, §1.1) |
 | `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
-| `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`), the rest of fips204 and multiexp (`shekyl-multiexp`) under the shipped-binary branch gate | **REVIEWED 2026-11-30**: 1,066 lines, one finding (CA-7); enforcing, and CLOSED, when the allowlists merge after #1609, CA-7's prover fix; it does not wait for CA-7 to close (Rick, 2026-12-04) (§5) |
-| `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29** — the backend is nightly-only on 4.x and nothing shipped is built on nightly; the 5.x move is queued for the end of the crypto audit (§6) |
+| `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`), the rest of fips204 and multiexp (`shekyl-multiexp`) under the shipped-binary branch gate | **CLOSED with #1610's merge (2026-12-04)**: reviewed 2026-11-30 (1,066 lines, one finding, CA-7); the three subjects enforce on every release target, after #1609, CA-7's prover fix (§5) |
+| `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29; owner the structural lane since 2026-12-08** — no shipped build compiles the backend in; 5.x cannot be taken yet, because its `Scalar` gives no bit access, which the stack's multiexp needs (§6). Reopens on a 4.x fix, a 5.x bit accessor, upstream's direction, or a build that compiles the backend in (§6) |
 | `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — the first fix is #1609: the prover reads flat on x86 and on the floor device; the wallet's assembly reads flat on x86 and, at #1609's final head, crosses on the floor device through the store's reads (2026-12-04, §7). The next fix holds every row a spend's assembly reads in memory and reads them all by one fixed pattern (Rick, 2026-12-04, §7). Closes when the gate shows no position-dependent branch on the reviewed lines, and registered sessions on the x86 host and the floor device read flat at that fix (§7) |
 | `CA-8` | Syncing and scanning: does the wallet do CPU work that depends on which outputs are its own, timed by T8's attacker? | **OPEN 2026-12-03** — registered by Rick's ruling, not yet reviewed (§8) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
@@ -1300,9 +1300,9 @@ Memcheck step has not yet reached valgrind in CI; its FOLLOWUPS row is the CI la
 next release cut. The branch gate passes on all six release targets in that dispatch at `f8cd61923d`
 (run 47561505077).
 
-**Status.** All three subjects enforce, with #1609 (CA-7's fix in the prover) merged in: the
-allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`, `allowlist-fips204.tsv` and
-`allowlist-multiexp.tsv`. CA-5 closes with that merge, after #1609's. It does not wait for CA-7 to
+**Status: CLOSED with #1610's merge (2026-12-04), after #1609's (CA-7's fix in the prover).** All
+three subjects enforce: the allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`,
+`allowlist-fips204.tsv` and `allowlist-multiexp.tsv`. It did not wait for CA-7 to
 close: CA-7's remainder is the wallet's store reads (§7), outside the gate's subjects (Rick,
 2026-12-04). The per-line review tables are kept with the
 lane's records, outside this repository.
@@ -1321,16 +1321,33 @@ used only on a CPU with `avx512ifma` and `avx512vl`.
   AVX-512 runner could exercise the backend, so a fuzz finding in curve25519-dalek arithmetic there
   is checked against the serial backend before it is believed.
 
-**Why it is not bumped.** 5.1.0 is a major version. `shekyl-ed25519` (serai's `dalek-ff-group` 0.5.0),
-`ed25519-dalek` 2.2 and `x25519-dalek` take 4.x only, so no lockfile bump reaches it.
+**Why it is not bumped (2026-12-08, the audit's end).** 5.1.0 is a major version: its `Scalar` takes
+`ff` and `group` 0.14 and `rand_core` 0.10, and 5.0.0 removed the `group-bits` feature, so its
+`Scalar` does not implement `PrimeFieldBits`. Shekyl's elliptic-curve stack needs that trait on the
+Ed25519 scalar: `Ciphersuite::F` requires it (`shekyl-ciphersuite`), multiexp's windowing reads a
+scalar's bits through it (`shekyl-multiexp`), and `shekyl-ed25519` re-exports dalek's own `Scalar`.
+Taking 5.x now means a design change on the consensus path (a scalar of our own, or a bit accessor
+of our own in place of the trait), its own design round (rule 126), and that while the ecosystem's
+answer is being settled upstream: upstream monero-oxide issue 219 is stuck on the same trait, and
+curve25519-dalek issue 937 asks for a 4.x backport and discusses a bit accessor for `Scalar`.
+
+**Exposure on 5.x, for the move.** With stable rustc 1.89 or later, 5.x compiles the AVX-512 backend
+in when the build's target features include `avx512ifma` and `avx512vl` (`-C target-cpu=native` on
+such a CPU, for one). No release recipe sets a target CPU or those features.
 
 **Ruling (Rick, 2026-11-29).** Ignored in `cargo audit` (`rust/.cargo/audit.toml`) and in the
-monero-oxide fork's `deny.toml`. **The move to 5.x is queued for the end of the crypto audit.**
+monero-oxide fork's `deny.toml`. The 5.x move was queued for the end of the crypto audit; at the
+audit's close (Rick, 2026-12-07) it was not takeable, so the row passed to the structural lane.
 
-**Reopen when any of:**
-- (a) the 5.x move: bump, then drop the ignore;
-- (b) a shipped binary is built on a nightly toolchain, or with `--cfg curve25519_dalek_backend`;
-- (c) a 4.x release fixes it: bump, then drop the ignore.
+**Owner: the structural lane (2026-12-08).** **Reopen when any of:**
+- (a) a 4.x release fixes the advisory: bump, then drop both ignores;
+- (b) a 5.x release gives `Scalar` a bit accessor the stack can bound on: the 5.x move as its own
+  pull request (`ff`/`group` 0.14 and `rand_core` 0.10 across the stack; the pinned seeded proof and
+  the known-answer tests byte-identical; the branch gate re-run on every target; ledger entries),
+  then drop both ignores;
+- (c) upstream monero-oxide issue 219 settles a direction: read it and port it by review;
+- (d) a shipped binary is built on a nightly toolchain, with `--cfg curve25519_dalek_backend`, or
+  with target features that enable `avx512ifma`: the ignore no longer holds.
 
 ## 7. `CA-7` — the spend path's position, while the wallet builds a spend
 
