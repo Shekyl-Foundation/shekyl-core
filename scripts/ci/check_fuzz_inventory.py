@@ -25,9 +25,12 @@
 #   - every target of the weekly long run (`WEEKLY`) exists, and the
 #     fuzz workflow reads the run it owes from this script (`--plan`),
 #     so a target cannot exist without being run;
-#   - that workflow declares exactly the two crons this script plans
-#     (`NIGHTLY_CRON`, `WEEKLY_CRON`). The planner is the one place a
-#     cron becomes the nightly run or the weekly run.
+#   - its scheduled caller (`FUZZ_CALLER`, which calls it on `dev` at
+#     `dev`'s own ref) declares exactly the two crons this script plans
+#     (`NIGHTLY_CRON`, `WEEKLY_CRON`) and hands each to the workflow as the
+#     run it names (`cadence`: `nightly`, `weekly`); the workflow itself
+#     declares no cron. The caller is the one place a cron becomes the
+#     nightly run or the weekly run.
 #
 # Modes:
 #   (none)        the check; exit 0, 1 on a finding, 2 when the question
@@ -41,9 +44,10 @@
 #                 2, when it is not in the list).
 #   --plan [nightly|weekly [<crate>/<target>]] [--emit]
 #                 the run this event owes: the target lists, the crates to
-#                 build, and the seconds. With no run named, `FUZZ_SCHEDULE`
-#                 (a cron) wins and otherwise `FUZZ_PLAN` (a dispatch) is
-#                 `nightly` or `weekly`; `FUZZ_TARGET` narrows it. `--emit`
+#                 build, and the seconds. With no run named, `FUZZ_PLAN`
+#                 (the caller's cadence, or a dispatch's plan) is
+#                 `nightly` or `weekly`; `FUZZ_TARGET` narrows it. A cron
+#                 in `FUZZ_SCHEDULE` still names its run (`resolve_plan`). `--emit`
 #                 appends that plan, plus `FUZZ_BRANCH` and `FUZZ_COMMIT`,
 #                 to `GITHUB_OUTPUT` for the fuzz workflow.
 #   --floors      the coverage floors (`FLOORS`, below): every target has
@@ -96,6 +100,9 @@ WORKFLOW = ".github/workflows/fuzz-harness.yml"
 CHANGED_FILE = "CHANGED_FILE"
 # The fuzz lanes. Their own workflow, so nightly.yml keeps one cron.
 FUZZ_WORKFLOW = ".github/workflows/fuzz-nightly.yml"
+# Its schedule: a caller that runs the workflow on `dev` under `dev`'s own
+# copy of it (a schedule in the workflow ran `main`'s copy over `dev`).
+FUZZ_CALLER = ".github/workflows/schedule-fuzz-nightly.yml"
 # Twelve hours from nightly.yml's 03:00 cron, and off the hour, where
 # GitHub's start delay is worst. Sunday's weekly run is after the nightly
 # fuzz and before 03:00. The workflow declares these and no others.
@@ -130,6 +137,7 @@ MERGE_PATHS = (
     "/rust/*/fuzz/Cargo.lock",
     f"/{WORKFLOW}",
     f"/{FUZZ_WORKFLOW}",
+    f"/{FUZZ_CALLER}",
 )
 # Each git step of the trial. The whole of it took 5.9 s on #1489 and #1497.
 MERGE_STEP_SECONDS = 90
@@ -218,23 +226,41 @@ def targets(root: Path, files: list[str] | None = None) -> list[str]:
 
 
 def fuzz_workflow_findings(text: str) -> list[str]:
-    """The fuzz workflow declares exactly the crons the planner runs, and
-    reads the run from this script."""
+    """The fuzz workflow reads the run from this script, and declares no
+    cron: its schedule is its caller's."""
     fails = []
     if "check_fuzz_inventory.py --plan" not in text:
         fails.append(
             f"{FUZZ_WORKFLOW} does not read its run from `check_fuzz_inventory.py --plan`, "
             "so a target can exist that it does not run"
         )
-    declared = set(CRON_RE.findall(text))
-    wanted = {NIGHTLY_CRON, WEEKLY_CRON}
     fails.extend(
-        f"{FUZZ_WORKFLOW} declares the cron {cron!r}, which the planner does not run"
-        for cron in sorted(declared - wanted)
+        f"{FUZZ_WORKFLOW} declares the cron {cron!r}: a schedule there runs main's copy of it "
+        f"over dev; the crons are {FUZZ_CALLER}'s"
+        for cron in sorted(set(CRON_RE.findall(text)))
+    )
+    return fails
+
+
+def fuzz_caller_findings(text: str) -> list[str]:
+    """The fuzz workflow's caller declares exactly the crons the planner
+    runs, and hands each to the workflow as the run it names."""
+    fails = []
+    declared = set(CRON_RE.findall(text))
+    wanted = {NIGHTLY_CRON: "nightly", WEEKLY_CRON: "weekly"}
+    fails.extend(
+        f"{FUZZ_CALLER} declares the cron {cron!r}, which the planner does not run"
+        for cron in sorted(declared - set(wanted))
     )
     fails.extend(
-        f"{FUZZ_WORKFLOW} does not declare the cron {cron!r} the planner runs"
-        for cron in sorted(wanted - declared)
+        f"{FUZZ_CALLER} does not declare the cron {cron!r} the planner runs"
+        for cron in sorted(set(wanted) - declared)
+    )
+    fails.extend(
+        f"{FUZZ_CALLER} does not hand the cron {cron!r} to the workflow as the {run} run "
+        f"(`github.event.schedule == '{cron}' && '{run}'`)"
+        for cron, run in wanted.items()
+        if f"github.event.schedule == '{cron}' && '{run}'" not in text
     )
     return fails
 
@@ -309,6 +335,11 @@ def check(root: Path, weekly: tuple[str, ...] = WEEKLY) -> tuple[list[str], list
         fails.append(f"{FUZZ_WORKFLOW} is missing: nothing runs the fuzz targets")
     else:
         fails.extend(fuzz_workflow_findings(fuzz_workflow.read_text()))
+    fuzz_caller = root / FUZZ_CALLER
+    if not fuzz_caller.is_file():
+        fails.append(f"{FUZZ_CALLER} is missing: nothing schedules the fuzz targets")
+    else:
+        fails.extend(fuzz_caller_findings(fuzz_caller.read_text()))
     workflow = root / WORKFLOW
     if not workflow.is_file():
         fails.append(f"{WORKFLOW} is missing: nothing compiles the fuzz crates")
@@ -509,7 +540,14 @@ def regenerate(root: Path) -> int:
 
 
 def resolve_plan(schedule: str, requested: str) -> str:
-    """Which run this event owes. A schedule is the run. A dispatch names one."""
+    """Which run this event owes. A schedule is the run. A call or a
+    dispatch names one.
+
+    The cron branch serves `main`'s copy of the fuzz workflow, which still
+    declares the crons and hands this script (from `dev`'s tree) the cron
+    that fired. It goes at the first release whose `main` carries
+    `FUZZ_CALLER`: from then on nothing hands this script a cron.
+    """
     if schedule == NIGHTLY_CRON:
         return "nightly"
     if schedule == WEEKLY_CRON:
@@ -723,13 +761,19 @@ def _merge_workflows() -> tuple[tuple[str, str], ...]:
         "      - run: python3 scripts/ci/check_fuzz_inventory.py --floors\n"
     )
     nightly = (
-        "on:\n  schedule:\n"
-        f'    - cron: "{NIGHTLY_CRON}"\n'
-        f'    - cron: "{WEEKLY_CRON}"\n'
+        "on:\n  workflow_call:\n"
         "jobs:\n  fuzz-targets:\n    steps:\n"
         "      - run: python3 scripts/ci/check_fuzz_inventory.py --plan\n"
     )
-    return ((WORKFLOW, harness), (FUZZ_WORKFLOW, nightly))
+    caller = (
+        "on:\n  schedule:\n"
+        f'    - cron: "{NIGHTLY_CRON}"\n'
+        f'    - cron: "{WEEKLY_CRON}"\n'
+        "jobs:\n  dev:\n    with:\n"
+        f"      cadence: ${{{{ github.event.schedule == '{NIGHTLY_CRON}' && 'nightly' "
+        f"|| github.event.schedule == '{WEEKLY_CRON}' && 'weekly' || '' }}}}\n"
+    )
+    return ((WORKFLOW, harness), (FUZZ_WORKFLOW, nightly), (FUZZ_CALLER, caller))
 
 
 def _weekly_by_crate() -> dict[str, tuple[str, ...]]:
@@ -756,7 +800,7 @@ def merge_selftest() -> list[str]:
     workspace lock under it, and each is green alone. The trial runs this
     script."""
     problems: list[str] = []
-    for path in (WORKSPACE_LOCK, WORKFLOW, FUZZ_WORKFLOW):
+    for path in (WORKSPACE_LOCK, WORKFLOW, FUZZ_WORKFLOW, FUZZ_CALLER):
         if f"/{path}" not in MERGE_PATHS:
             problems.append(f"MERGE_PATHS lacks {path}, which the inventory reads")
     with tempfile.TemporaryDirectory(prefix="fuzz-inventory-merge-selftest-") as held:
