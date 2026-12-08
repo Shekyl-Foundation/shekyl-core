@@ -1,0 +1,8 @@
+- **Each scheduled workflow runs each branch under that branch's own workflow file.** A schedule runs from the default branch only. So far, `nightly.yml`, `nightly-live-daemon-slow.yml`, `gui-drift.yml`, `randomx-v2-differential.yml`, `randomx-v2-adversarial-ratio.yml`, `fuzz-nightly.yml`, `chain-forge.yml` and `freebsd-nightly.yml` each ran `main`'s copy over `dev`'s tree, and a lane changed on `dev` ran under `main`'s steps until the next release (#1523). The crons now live in new schedule-only callers, `schedule-<workflow>.yml`. Each caller calls its workflow once per branch it tests, at that branch's own ref (`@main`, `@dev`), passing only `branch` and `cadence` (the run the cron names).
+  - Each workflow keeps the branches it tested.
+  - Every checkout inside a call names the call's own commit.
+  - The nightly planner keeps one keys artifact per call and reads each with that call's jobs.
+  - The reporters (`nightly_red.py`, `failed_tests.py`, `report-dev-red.yml` and fuzz's `report-red`) read one call's jobs, so each issue keeps its title.
+  - A dispatch of a workflow runs as before.
+  - `check_scheduled_callers.py` is a new gate in the per-PR grep gates. It holds every caller, in the tree and on `main`, to its workflow's inputs, permissions and cadences, and every checkout in a called workflow to a ref the call names.
+  - The callers take effect at the promotion that carries them to `main`. Until then, `main`'s copies keep their own schedules, and the scripts they call from `dev`'s tree keep their call shapes.

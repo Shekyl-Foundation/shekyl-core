@@ -536,8 +536,9 @@ def check() -> int:
         return 1
     print(f"nightly skip: {', '.join(SUBJECTS)} plan every job but the never-skipped "
           f"({sum(len(n) for n in SUBJECTS.values())}, each with why), each follower where its "
-          f"leader runs; a failed planner runs every leg; each planned leg checks out the "
-          f"commit its key names")
+          f"leader runs; a failed planner runs every leg (a call's, its own branch's); each "
+          f"planned leg checks out the commit its key names; a called planner plans its own "
+          f"branch and uploads its own keys")
     return 0
 
 

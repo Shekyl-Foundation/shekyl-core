@@ -14,8 +14,8 @@
 #                      (chain-forge.yml's steps).
 #
 # A subject is `<test target>::<test name>`. The set lives here, in the tree
-# under test, for the reason ignored_set_chain_store.sh gives: a scheduled
-# workflow runs the default branch's copy of its file.
+# under test, for the reason ignored_set_chain_store.sh gives: the copy of
+# the workflow that runs a leg need not be the tested tree's own.
 #
 # Rule 47, both ways: the set is exact. Every subject below must be in the
 # crate's `--list --ignored`, so a renamed, deleted or un-ignored member

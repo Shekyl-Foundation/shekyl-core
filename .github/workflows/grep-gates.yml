@@ -75,6 +75,17 @@ jobs:
           # than inherited from whatever the runner image happens to ship.
           python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
 
+      # main's workflow files: the schedule runs main's callers, and the
+      # scheduled-caller gate holds each to the body it calls (`@main` to
+      # main's, `@dev` to this tree's). One commit, no history.
+      - name: Fetch main's tip for the scheduled-caller gate
+        run: |
+          if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
+            echo "fetch main: not under GitHub Actions; the gate reads the clone's origin/main (git fetch origin main)"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+
       # Collect every failure rather than stopping at the first, so a
       # PR that trips two invariants shows both in one log.
       - name: Run bundled gates
@@ -185,6 +196,17 @@ jobs:
             python3 scripts/ci/nightly_skip.py --selftest
           run_one "Every nightly job is planned or never skipped, with why" \
             python3 scripts/ci/nightly_skip.py --check
+          # A schedule runs from the default branch only, so a workflow
+          # that scheduled itself would run main's copy over dev's tree
+          # (#1523). Each
+          # schedule is now a caller that calls its body once per branch at
+          # that branch's own ref; this holds every caller, here and on
+          # main, to its body's inputs, permissions and cadences, and every
+          # body checkout to the call's own commit.
+          run_one "Each schedule runs each branch under its own file (selftest)" \
+            python3 scripts/ci/check_scheduled_callers.py --selftest
+          run_one "Each schedule runs each branch under its own file" \
+            python3 scripts/ci/check_scheduled_callers.py
           # The label check keeps the `merge-ready` status: its judgment
           # and the names it reads from merge-ready.yml (rule 47).
           run_one "merge-ready: an early label refused, a push clears it, a replaced run leaves no red (selftest)" \

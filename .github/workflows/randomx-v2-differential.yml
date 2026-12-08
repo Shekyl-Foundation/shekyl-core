@@ -59,7 +59,7 @@
 # * Weekly cron (`13 6 * * 1`): the FULL 1024-pin `full-parity` sweep.
 #   The daily 05:11 cron runs that job's 19-dataset subset; the Monday
 #   cron is what selects the full scope (see `PARITY_SEED_COUNT`,
-#   which keys on `schedule != '11 5 * * *'`). This cron previously also
+#   which keys on `cadence == 'weekly'`). This cron previously also
 #   drove the weekly `cargo-mutants` sweep; that job is DELETED (see
 #   below), but the cron is deliberately KEPT because full-parity's
 #   full sweep is its other consumer — removing it alongside the job
@@ -139,13 +139,31 @@ on:
       - '.github/actions/build-randomx-v2-ref/**'
       - '.github/workflows/randomx-v2-differential.yml'
       - '.github/workflows/randomx-v2-adversarial-ratio.yml'
-  schedule:
-    # Daily structural-validate at 05:11 UTC. Staggered from existing
-    # `nightly.yml` (03:17 UTC) + `upstream-watch.yml`
-    # (Mon 04:41 UTC) + `codeql.yml` (Mon 04:29 UTC).
-    - cron: "11 5 * * *"
-    # Weekly full-parity sweep on Monday at 06:13 UTC.
-    - cron: "13 6 * * 1"
+  # The crons are in schedule-randomx-v2-differential.yml: daily at 05:11
+  # UTC (staggered from `nightly.yml` 03:17, `upstream-watch.yml` Mon
+  # 04:41 and `codeql.yml` Mon 04:29) and the weekly full-parity sweep on
+  # Monday at 06:13 UTC. It calls this file once per branch, each at that
+  # branch's own ref, and hands it the cron that fired as `cadence`
+  # (`daily`, `weekly`): each branch's lanes run under its own copy of this
+  # file (a schedule here would run main's copy over both branches). Inside a
+  # call the `github` context is the caller's: `github.event_name` is
+  # `schedule`, `github.sha` main's head, so every checkout names its ref.
+  #
+  # The jobs that test one tree on the schedule (structural-validate,
+  # verdict-ratchet, full-parity, native-arm) run in the call for main
+  # only, on main's tree; dev's tree reaches all but full-parity on its push
+  # runs. The matrix lanes (runtime-modes,
+  # rotating) run in each call, on its own branch.
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: daily or weekly."
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       parity_scope:
@@ -213,11 +231,13 @@ on:
 # `workflow_dispatch` would likewise cancel a running one. A canceled
 # run never fires the alarm a failed run would; that is the
 # armed-gate-with-no-trigger failure mode reborn as a race.
+# The two calls of a scheduled run share its id, so a call's branch is in
+# its group.
 # A push run on `dev` is never cancelled once it runs (ruled 2026-11-19):
 # one runs and one waits, and a newer push replaces the waiting one, so the
 # run that finishes covers every merge since the last (06-branching.mdc).
 concurrency:
-  group: randomx-v2-differential-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || format('{0}-{1}', github.event_name, github.ref) }}
+  group: randomx-v2-differential-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}-{1}', github.run_id, inputs.branch) || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -248,11 +268,12 @@ jobs:
     # step is skipped on the cron, so this fits with margin — measure
     # the first crons before tightening.
     timeout-minutes: 120
-    # The daily cron, a push, a dispatch, or a pull request that is not a
-    # draft (ruled 2026-11-16: a draft skips this lane, and marking it ready
-    # runs it). The verdict ratchet and native-arm carry the same condition,
+    # The daily cron (in its call for main: on the schedule this job tests
+    # main's tree, and dev's push runs test dev's), a push, a dispatch, or a
+    # pull request that is not a draft (ruled 2026-11-16: a draft skips this
+    # lane, and marking it ready runs it). The verdict ratchet and native-arm carry the same condition,
     # written out: actionlint cannot check an expression behind a YAML alias.
-    if: (github.event_name != 'schedule' || github.event.schedule == '11 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: (github.event_name != 'schedule' || inputs.cadence == 'daily' && inputs.branch == 'main') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     env:
       # Runtime-mode sizing: per-PR/push/dispatch events run the R1-D4
       # §F2 per-PR subset (16×8 = 128 pairs); the daily 05:11 cron (the
@@ -264,6 +285,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           submodules: recursive
       - name: Install Rust toolchain
         # Composite action (.github/actions/install-rust): reproducible,
@@ -457,10 +479,9 @@ jobs:
     #   `runtime_modes` input is set — a parity-recovery dispatch
     #   (parity_scope=full) must be able to produce a green run while
     #   the T5 budget question is open.
-    # * Branch coverage: schedule events fire on the default branch
-    #   (main) only, so without a matrix this cron would never measure
-    #   dev, where verifier work lands first. Both active branches are
-    #   checked out per the nightly.yml house pattern.
+    # * Branch coverage: each call measures its own branch, at its own
+    #   commit; a dispatch measures both active branches, the nightly.yml
+    #   house pattern. Dev is where verifier work lands first.
     #
     # Step-order pin: concurrent runs BEFORE latency — latency is the
     # likeliest-to-red step (it is the calibrated tripwire), and any
@@ -472,11 +493,11 @@ jobs:
     # ≈ 10–20 min; 90 leaves shared-runner margin — measure the first
     # crons before tightening.
     timeout-minutes: 90
-    if: (github.event_name == 'schedule' && github.event.schedule == '11 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.runtime_modes)
+    if: (github.event_name == 'schedule' && inputs.cadence == 'daily') || (github.event_name == 'workflow_dispatch' && inputs.runtime_modes)
     strategy:
       fail-fast: false
       matrix:
-        branch: [main, dev]
+        branch: ${{ fromJSON(inputs.branch && format('[{0}]', toJSON(inputs.branch)) || '["main","dev"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -485,7 +506,7 @@ jobs:
           # change to it on the branch carrying that change, because
           # the ref is pinned to the matrix branch. Default unchanged,
           # so scheduled runs behave exactly as before.
-          ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || matrix.branch }}
+          ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || inputs.branch && (job.workflow_sha || inputs.branch) || matrix.branch }}
           submodules: recursive
       - name: Install Rust toolchain
         # Composite action (.github/actions/install-rust); see the
@@ -569,10 +590,11 @@ jobs:
     # Dominated by the C-reference build and the cargo build, not by
     # the 36 s ratchet itself.
     timeout-minutes: 30
-    if: (github.event_name != 'schedule' || github.event.schedule == '11 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: (github.event_name != 'schedule' || inputs.cadence == 'daily' && inputs.branch == 'main') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           submodules: recursive
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust
@@ -701,6 +723,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           submodules: recursive
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust
@@ -777,13 +800,12 @@ jobs:
     # against the fixed build. Never at discovery: at discovery
     # rust != c and neither leg is authoritative.
     #
-    # Branch matrix per the house pattern (runtime-modes) and MR-F3:
-    # schedule events fire on the default branch only, so without a
-    # matrix this cron would never exercise dev, where verifier work
-    # lands first.
+    # Branch coverage per the house pattern (runtime-modes) and MR-F3:
+    # each call exercises its own branch (dev is where verifier work
+    # lands first); a dispatch, both.
     #
-    # BOTH LEGS GET THE SAME INDEX, deliberately. The index is resolved
-    # once per run and shared, so main and dev explore identical
+    # BOTH LEGS GET THE SAME INDEX, deliberately. The index is the UTC
+    # day (days since the epoch), so main and dev explore identical
     # inputs — which is what makes "diverged on dev, clean on main"
     # immediately informative about the delta between them. Giving each
     # branch its own index to "double throughput" is the plausible-
@@ -793,8 +815,8 @@ jobs:
     # because nothing in the code prevents it.
     #
     # NO SCHEDULED EXECUTION UNTIL THIS REACHES main. Schedule events
-    # use the DEFAULT branch's workflow file, so while this job exists
-    # only on dev it has no cron. Every pre-main run is therefore a
+    # use the DEFAULT branch's workflow file (here, its caller's), so
+    # while this job exists only on dev it has no cron. Every pre-main run is therefore a
     # dispatch, and every dispatch is `operator-supplied` by
     # construction — so the EXPLORED BOUNDARY DOES NOT ADVANCE AT ALL
     # before the main merge, and no pre-main green may be credited as
@@ -820,11 +842,11 @@ jobs:
     # not transfer uniformly to this workload either, which is the same
     # lesson as the extrapolation it replaced. 40 stays.
     timeout-minutes: 40
-    if: (github.event_name == 'schedule' && github.event.schedule == '11 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.rotation_index != '')
+    if: (github.event_name == 'schedule' && inputs.cadence == 'daily') || (github.event_name == 'workflow_dispatch' && inputs.rotation_index != '')
     strategy:
       fail-fast: false
       matrix:
-        branch: [main, dev]
+        branch: ${{ fromJSON(inputs.branch && format('[{0}]', toJSON(inputs.branch)) || '["main","dev"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -836,7 +858,7 @@ jobs:
           # escalate — so a wiring defect would arrive dressed as a
           # plausible consensus finding, which is the response you
           # least want to train on a false alarm.
-          ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || matrix.branch }}
+          ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || inputs.branch && (job.workflow_sha || inputs.branch) || matrix.branch }}
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust
       - name: Configure + build randomx-v2 C reference
@@ -972,13 +994,14 @@ jobs:
     name: 'cron: full-dataset parity gate + symbol isolation'
     runs-on: ubuntu-latest
     timeout-minutes: 300
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # On the schedule, in the call for main only (main's tree, as before).
+    if: (github.event_name == 'schedule' && inputs.branch == 'main') || github.event_name == 'workflow_dispatch'
     container:
       image: ubuntu:24.04
       env:
         DEBIAN_FRONTEND: noninteractive
     env:
-      PARITY_SEED_COUNT: ${{ ((github.event_name == 'workflow_dispatch' && inputs.parity_scope == 'full') || (github.event_name == 'schedule' && github.event.schedule != '11 5 * * *')) && '32' || '16' }}
+      PARITY_SEED_COUNT: ${{ ((github.event_name == 'workflow_dispatch' && inputs.parity_scope == 'full') || (github.event_name == 'schedule' && inputs.cadence == 'weekly')) && '32' || '16' }}
     steps:
       - name: set apt conf
         run: |
@@ -995,6 +1018,7 @@ jobs:
         run: git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           submodules: recursive
       - name: install Rust toolchain
         uses: ./.github/actions/install-rust
@@ -1089,10 +1113,11 @@ jobs:
     # T2 + pins + the SERIAL three-leg correctness mode sum to ~75+ min
     # on a 4-vCPU runner; measure the first runs before tightening.
     timeout-minutes: 120
-    if: (github.event_name != 'schedule' || github.event.schedule == '11 5 * * *') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: (github.event_name != 'schedule' || inputs.cadence == 'daily' && inputs.branch == 'main') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           submodules: recursive
       - name: verify aarch64 architecture
         run: |

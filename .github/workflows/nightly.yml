@@ -3,9 +3,9 @@ name: nightly/proptest-exhaustive
 # The schedule is in schedule-nightly.yml, which calls this file once per
 # branch, each at that branch's own ref (`@main`, `@dev`): a branch's legs
 # run under its own copy of this file. A scheduled workflow runs from the
-# default branch only, so a schedule here ran main's copy over dev's tree,
-# and a lane that changed on dev ran under main's steps until the next
-# release (#1523: the bench runner pin). Inside a call the `github` context
+# default branch only, so a schedule here would run main's copy over dev's
+# tree, and a lane changed on dev would run under main's steps until the
+# next release (#1523: the bench runner pin). Inside a call the `github` context
 # is the caller's: `github.sha` is main's head and `github.event_name` is
 # `schedule`, so every checkout here names its ref, and this file's own
 # commit is `job.workflow_sha`. scripts/ci/check_scheduled_callers.py holds
