@@ -8445,11 +8445,15 @@ wrong, and is corrected at the site.**
 An **in-flight** observation whose successor disconnects is **released, not
 charged** — the peer was not given its deadline, so charging it a silence
 charges it for our own disconnect. Released is not dropped: the observation
-leaves `pending` untallied and its transaction is due at once, so the next
-`fire_embargoes` re-stems it to a live alternate or fluffs it. Dropping it
-would orphan the embargo hold — the row stays in `embargoes.held`, nothing
-walks it, and the sender's transaction is never shown, never fluffed and
-never mined.
+stays in `pending`, uncharged, at its drawn deadline, and `fire_embargoes`
+re-stems it to a live alternate or fluffs it then. Dropping it would orphan
+the embargo hold — the row stays in `embargoes.held`, nothing walks it, and
+the sender's transaction is never shown, never fluffed and never mined. The
+deadline is kept, not brought forward: firing at the close would let the
+successor pick the moment the origin re-stems or fluffs, and at the drawn
+deadline a successor that closes is indistinguishable from one that stays
+silent (W3, §102). A third peer's arrival before the deadline still
+disarms it, and counts for nobody.
 
 Dropping the **tally** (`stem_watch.rs`, `self.tallies.remove(peer)`) **is
 §33.6's persistence question, answered "no."** The earlier comment said the

@@ -838,9 +838,9 @@ impl Relay {
         // across reconnect needs a durable peer key from p2p, not a quiet
         // keep of connection-scoped state here. In-flight observations
         // charged to this peer are released, untallied (it was not given its
-        // deadline): the next poll fires their embargoes, so a transaction
-        // this peer was the stem successor for is re-stemmed or fluffed, not
-        // left held.
+        // deadline): each fires its embargo at its own drawn deadline, so a
+        // transaction this peer was the stem successor for is re-stemmed or
+        // fluffed, not left held, and the close does not choose the moment.
         self.stem_watch.forget(id);
         // The scheduler holds its own pending-deadline map; leaving the peer
         // there would keep waking the driver for a connection that is gone.

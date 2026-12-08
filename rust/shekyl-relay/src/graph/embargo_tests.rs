@@ -1023,17 +1023,20 @@ fn a_first_send_that_misses_stays_unsent_and_is_planned_again_on_the_grid() {
 }
 
 /// A stem successor that disconnects before its deadline does not strand
-/// the transaction it was given. Its observation is released, untallied:
-/// due at once, the next fire re-stems this node's own transaction to its
-/// alternate. When that alternate closes too, the fire after it fluffs to
-/// the sessions left and publishes. A closed peer is charged no silence.
+/// the transaction it was given. Its observation is released, untallied,
+/// and keeps its drawn deadline: the close does not bring the fire
+/// forward, so the successor cannot choose its moment. At the deadline the
+/// fire re-stems this node's own transaction to its alternate. When that
+/// alternate closes too, the fire at its deadline fluffs to the sessions
+/// left and publishes. A closed peer is charged no silence.
 ///
-/// Red edit: drop the successor's observations in `StemWatch::forget`
-/// (`pending.retain`, as before). No deadline is left, no fire ever comes,
+/// Red edits: drop the successor's observations in `StemWatch::forget`
+/// (`pending.retain`, as before): no deadline is left, no fire ever comes,
 /// and the held transaction is never published — the stressnet lost sends
-/// of 2026-12-07.
+/// of 2026-12-07. Or set the released deadline to now: the early fire
+/// assertion fails.
 #[test]
-fn a_successor_that_closes_fires_its_embargo_at_once() {
+fn a_successor_that_closes_fires_its_embargo_at_its_deadline() {
     let mut rng = SplitMix64::new(0xE7);
     let mut z = stem_zone(&[1, 2, 3], &mut rng);
     let sent = tx(7);
@@ -1045,10 +1048,15 @@ fn a_successor_that_closes_fires_its_embargo_at_once() {
     z.on_connection_close(&successor);
     assert_eq!(
         z.stem_observation_deadline(),
-        Some(Millis::MIN),
-        "released: due at once"
+        Some(deadline),
+        "released: the drawn deadline stands"
     );
-    let first = z.fire_embargoes(0, &mut rng);
+    let early = z.fire_embargoes(deadline - 1, &mut rng);
+    assert!(
+        early.stems.is_empty() && early.published.is_empty(),
+        "the close does not bring the fire forward"
+    );
+    let first = z.fire_embargoes(deadline, &mut rng);
     assert_eq!(
         first.stems,
         vec![StemWork {
@@ -1057,17 +1065,18 @@ fn a_successor_that_closes_fires_its_embargo_at_once() {
             blob: TxBlob::clone(&sent.1),
             source: None,
         }],
-        "the successor's close re-stems to the alternate before the deadline"
+        "at the deadline the transaction re-stems to the alternate"
     );
     assert!(first.published.is_empty());
     assert!(
         z.stem_snapshot().iter().all(|(peer, _)| *peer != successor),
         "a closed successor is charged nothing"
     );
-    z.commit_stem(&first.stems[0], 0, &mut rng);
+    z.commit_stem(&first.stems[0], deadline, &mut rng);
+    let restem_deadline = z.stem_observation_deadline().expect("re-armed");
 
     z.on_connection_close(&alternate);
-    let second = z.fire_embargoes(0, &mut rng);
+    let second = z.fire_embargoes(restem_deadline, &mut rng);
     assert!(second.stems.is_empty(), "the cap is one re-stem");
     assert_eq!(second.published, vec![sent.0], "then it is broadcast");
     let left = [id(1), id(2), id(3)]
@@ -1085,9 +1094,9 @@ fn a_successor_that_closes_fires_its_embargo_at_once() {
 
 /// The same for a relay position: a relayed stem whose successor closes,
 /// with no live alternate, is fluffed to every session but its source at
-/// the next fire and published. Red edit: as above.
+/// its drawn deadline and published. Red edits: as above.
 #[test]
-fn a_relayed_stem_whose_successor_closes_is_fluffed_at_once() {
+fn a_relayed_stem_whose_successor_closes_is_fluffed_at_its_deadline() {
     let mut rng = SplitMix64::new(0xE8);
     let mut relay = stem_zone(&[1], &mut rng);
     for inbound in [9, 10] {
@@ -1112,8 +1121,14 @@ fn a_relayed_stem_whose_successor_closes_is_fluffed_at_once() {
         &mut rng,
     );
 
+    let deadline = relay.stem_observation_deadline().expect("armed");
     relay.on_connection_close(&successor);
-    let fired = relay.fire_embargoes(0, &mut rng);
+    let early = relay.fire_embargoes(deadline - 1, &mut rng);
+    assert!(
+        early.stems.is_empty() && early.published.is_empty(),
+        "the close does not bring the fire forward"
+    );
+    let fired = relay.fire_embargoes(deadline, &mut rng);
     assert!(fired.stems.is_empty(), "no live alternate");
     assert_eq!(fired.published, vec![forwarded.0], "published");
     assert_eq!(
