@@ -558,7 +558,7 @@ where
             if refused > 0 {
                 tracing::info!(
                     refused,
-                    "the pool dropped transactions the chain no longer admits"
+                    "the pool dropped transactions refused on reconcile"
                 );
             }
         }
