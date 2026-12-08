@@ -653,12 +653,20 @@ service per pseudonym; bond membership post-close costs 0.75 coins. Any future
 proposal to re-weight `R_market` onto bond membership must treat this gate-7 close as
 a blocking input, not background.
 
-**Reversion clause (per `21-reversion-clause-discipline.mdc`):** reopen gate 7 iff (a)
-`ARCHIVAL_BOND_FLOOR` or the shard geometry is re-pinned upward by ≥ 3 orders of magnitude
-combined (the level at which `lock/circ` enters the ≥ 10⁻³ band where the gauges begin to
-move), or (b) a V3.x consensus change introduces a new archival-side lock class this model
-does not carry. Re-evaluation shape: re-run the `--gate7` set against the new pins and
-re-apply the same named close criteria; no new design round needed unless a gauge moves.
+**Gate 7 reversion clause (`21-reversion-clause-discipline.mdc`).**
+
+- **Trigger (a) — RETIRED (Rick, 2026-12-07).** An upward re-pin of
+  `ARCHIVAL_BOND_FLOOR` or shard geometry by at least three orders of magnitude
+  combined used to reopen gate 7. The resulting `lock/circ` of at least 10⁻³
+  was the band where the burn began to respond. The burn no longer reads the
+  stake ratio. EUP-3’s coupling half reports the bonds’ share of circulating
+  supply at the holders per shard it finds in each snapshot.
+  [§6.3 population measures](https://github.com/Shekyl-Foundation/shekyl-core/blob/ceca4c26e7f3e8bf43a19cd7b6132a0d47dc7a52/docs/design/ECONOMICS_SIM_PRODUCTION_REBASE.md#L6180-L6184)
+- **Trigger (b) — ACTIVE.** Reopen gate 7 if a V3.x consensus change introduces
+  a new archival-side lock class the model does not carry. Re-run the `--gate7`
+  set with the new lock class and apply the same close criteria. Reopen the
+  design discussion only if a gauge moves.
+
 (A re-weighting of `R_market` away from serve-credit is *not* a gate-7 reopen — it is a
 consensus §3.3 change that must cite the coupling paragraph above.)
 
@@ -691,7 +699,7 @@ at `507aff764b`.
 | G7B-5 | Burn, `M_r`, net inflation, circulating and total burned bit-identical | Bit-identical in every scenario and year | Held |
 | G7B-6 | Admission arms exactly additive; at 10 000 × the bonds pass the admission term from about y6 | Exactly additive; the bonds pass it in y6 | Held |
 | G7B-7 | Growth arm 1.0–2.5 × the lean lock at y30 (low confidence) | 21.6 × | **Missed.** The growth schedule's volume, 1.2 a year to y20, is carried: the median grows with it, and the bytes follow |
-| G7B-8 | The dense-shards arm has no meaning on bytes | Deleted with `blocks_per_shard` | Held |
+| G7B-8 | The dense-shards arm has no meaning on bytes | Deleted with `blocks_per_shard` | Held. Rick confirmed the deletion on 2026-12-07. The shard-size question moves to the [parked bond-sizing note](ARCHIVAL_BOND_SIZING.md#9-proposed-investigation-when-unparked). |
 | G7B-9 | The bonds-only close holds | Holds | Held; see below |
 
 **What the close rests on now.** The macro gauges cannot move at any lock level:
@@ -699,7 +707,7 @@ the burn's `(1 + stake_ratio)` factor is deleted from `shekyl-economics`
 (`burn.rs`), and `calc_stake_ratio` is observability only. The iteration-5 read
 ("insensitive to both arms at every `N_P`") therefore holds by construction,
 not by the lock's size. The lock is now inside the 10⁻³ band the reversion
-clause's trigger (a) names, from year 23 on the baseline and year 20 under
+clause's retired trigger (a) named, from year 23 on the baseline and year 20 under
 growth, and no gauge moved, because the mechanism that band protected is
 gone.
 
