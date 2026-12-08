@@ -248,7 +248,9 @@ fn resend_answer(
     // confirmed free.
     let ended = matches!(recorded, ReportedVerdict::Released(_));
     let verdict_saved = match recorded {
-        ReportedVerdict::Continued | ReportedVerdict::ReferenceStale => true,
+        ReportedVerdict::Continued
+        | ReportedVerdict::ReferenceStale
+        | ReportedVerdict::ReferenceNotYetServed => true,
         ReportedVerdict::Released(persistence) => persistence.inputs_confirmed_free(),
     };
     match outcome_to_result(outcome) {

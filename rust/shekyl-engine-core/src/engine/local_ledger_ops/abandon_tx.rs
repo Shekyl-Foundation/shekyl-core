@@ -22,7 +22,11 @@
 //! evidence releases them — that is the SJ-DQ-4 self-link defence, and
 //! it is evidence-owned, not intent-owned (C3). A late confirmation
 //! flips the row `Abandoned → Confirmed` loudly through the merge
-//! reconciler rather than staying wrong.
+//! reconciler rather than staying wrong. A send abandoned while its submit
+//! is still in its round trip has no locks yet (its reservation holds the
+//! inputs), so the edge places them at its dispatch height
+//! (`SendJournalBlock::mark_abandoned`): the bytes may be out, and the
+//! round trip's end lets the reservation go.
 //!
 //! # Crash ordering
 //!
@@ -124,12 +128,15 @@ impl<
             }
             (AbandonEdge::NotFound, _) => Err(AbandonTxError::NotFound),
             (AbandonEdge::Forbidden { state }, _) => Err(AbandonTxError::StateForbids { state }),
-            (AbandonEdge::Applied { previous }, was_pending) => {
+            (AbandonEdge::Applied { previous, locked }, was_pending) => {
                 // Fail closed under the same exclusive guard: restore the
-                // pre-abandon shape. Abandon never touched baseline/locks,
-                // so state + pending is a full undo.
+                // pre-abandon shape. State, the baseline the edge stamped
+                // on a send still in its round trip, and pending are the
+                // full undo.
                 let durability = self.save_or_rollback(&mut guard, |state| {
-                    state.ledger.unabandon_send(&key, previous, was_pending);
+                    state
+                        .ledger
+                        .unabandon_send(&key, previous, locked, was_pending);
                 })?;
                 // Abandon does not broadcast. An applied write stands.
                 super::super::dispatch_durability::accept_applied(&durability);

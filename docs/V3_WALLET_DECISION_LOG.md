@@ -7714,7 +7714,10 @@ left, which the send's journal row now carries (`SendRecord::reference_height`;
 merge applies it after the scan's confirm edge, so a send whose key image
 landed is spent, not ended, and the wallet applies it again when it opens.
 A daemon's stale verdict only stops the watchdog's resubmits and raises the
-alarm; it is neither a precondition for ending nor evidence for it. A send
+alarm; it is neither a precondition for ending nor evidence for it. Stale
+is a `StaleRoot` refusal: a reference too recent or unknown to the daemon
+is a daemon behind the bytes, which raises the same alarm while the
+watchdog keeps re-offering them (`RetryableRejectCause`'s dispositions). A send
 no daemon ever answered ends at the same height. `tx_resend`'s `ended` and
 the CLI's words read the same predicate.
 

@@ -533,24 +533,35 @@ impl WalletLedger {
     }
 
     /// Fail-closed rollback of [`Self::abandon_send`] for a caller whose
-    /// durable save failed: restore the previous row state and, when the
-    /// abandon removed the pending reference, re-add it.
+    /// durable save failed: restore the previous row state, clear the
+    /// baseline when the abandon `locked` a send still in its round trip
+    /// ([`AbandonEdge::Applied`]), and, when the abandon removed the
+    /// pending reference, re-add it.
     ///
     /// **Exclusive-guard contract:** must run under the same write guard
     /// that applied `abandon_send` and attempted the save. Under that
     /// contract no concurrent merge/watchdog can have advanced the row
-    /// (confirm) or cleared its baseline, so restoring `state` + pending
-    /// is a full pre-abandon restore — abandon itself never mutates
-    /// `lock_baseline` or F14 locks.
+    /// (confirm) or cleared its baseline, so restoring `state`, the
+    /// baseline the abandon stamped, and pending is a full pre-abandon
+    /// restore. The abandon writes a baseline only on a row that had none.
     ///
     /// Defense in depth: if the row is no longer `Abandoned` (a caller
     /// released the guard and a concurrent path advanced it), this is a
     /// no-op rather than clobbering a confirm or re-adding a stale
     /// pending reference.
-    pub fn unabandon_send(&mut self, txid: &[u8; 32], previous: SendState, was_pending: bool) {
+    pub fn unabandon_send(
+        &mut self,
+        txid: &[u8; 32],
+        previous: SendState,
+        locked: bool,
+        was_pending: bool,
+    ) {
         let restored = if let Some(row) = self.send_journal.rows.get_mut(txid) {
             if matches!(row.state, SendState::Abandoned) {
                 row.state = previous;
+                if locked {
+                    row.lock_baseline = None;
+                }
                 true
             } else {
                 false
@@ -1745,7 +1756,8 @@ mod tests {
         assert_eq!(
             edge,
             AbandonEdge::Applied {
-                previous: SendState::PresumedDead
+                previous: SendState::PresumedDead,
+                locked: false,
             }
         );
         assert!(was_pending, "the pending entry was migrated");
@@ -1773,7 +1785,9 @@ mod tests {
     }
 
     /// The fail-closed rollback restores exactly the pre-abandon shape:
-    /// previous state back on the row, pending reference re-added.
+    /// previous state back on the row, the baseline the abandon stamped on
+    /// a send still in its round trip cleared, pending reference re-added.
+    /// Red edit: drop the baseline clear, and the rolled-back row is held.
     #[test]
     fn unabandon_send_restores_the_pre_abandon_shape() {
         use crate::send_journal_block::{AbandonEdge, SendInputRef, SendRecord, SendState};
@@ -1801,12 +1815,21 @@ mod tests {
         );
 
         let (edge, was_pending) = w.abandon_send(&txid);
-        let AbandonEdge::Applied { previous } = edge else {
+        let AbandonEdge::Applied { previous, locked } = edge else {
             panic!("expected Applied, got {edge:?}");
         };
-        w.unabandon_send(&txid, previous, was_pending);
+        assert!(
+            locked,
+            "a dispatch with no verdict is locked by its abandon"
+        );
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(20));
+        w.unabandon_send(&txid, previous, locked, was_pending);
 
         assert_eq!(w.send_journal.rows[&txid].state, SendState::Dispatched);
+        assert_eq!(
+            w.send_journal.rows[&txid].lock_baseline, None,
+            "the rollback clears the baseline the abandon stamped"
+        );
         assert_eq!(w.sync_state.pending_tx_hashes, vec![txid]);
         w.check_invariants().expect("rollback restores I-2");
     }
@@ -1841,7 +1864,7 @@ mod tests {
             },
         );
 
-        w.unabandon_send(&txid, SendState::Dispatched, true);
+        w.unabandon_send(&txid, SendState::Dispatched, true, true);
 
         assert_eq!(
             w.send_journal.rows[&txid].state,

@@ -72,12 +72,17 @@
 //! - **Retryable probe rejection.** The daemon can reject the resubmit
 //!   with a *retryable* cause (stale root / reference too recent /
 //!   reference not found). While the bytes may still be in their window
-//!   they are neither admitted nor terminally dead; recovery needs a fresh
-//!   reference, which is a human-authorized rebuild (§7.1). The kernel's
+//!   they are neither admitted nor terminally dead. The kernel's
 //!   [`ProbeOutcome`] has no retryable arm by construction, so the driver
-//!   alarms directly ([`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`])
-//!   and stops re-offering the bytes until the user resends them: the same
-//!   bytes would only be refused again. A stale refusal ends nothing (Rick,
+//!   alarms directly ([`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`]).
+//!   The causes differ in what follows (`RetryableRejectCause`'s
+//!   dispositions). A stale root needs a fresh reference, a
+//!   human-authorized rebuild (§7.1): the driver stops re-offering the
+//!   bytes until the user resends them, since the same bytes would only be
+//!   refused again. A reference too recent, or one the daemon does not
+//!   know yet, is a daemon behind the bytes: the same bytes can still be
+//!   admitted once it catches up, so the watchdog keeps re-offering them on
+//!   its later ticks. A stale refusal ends nothing (Rick,
 //!   2026-12-07). A send ends when its end date is final on the wallet's
 //!   own chain, read from its own records at every merge
 //!   (`WalletLedger::end_final_sends`); a daemon's stale word is neither a
@@ -624,6 +629,11 @@ impl SubmitLifecycleDriver {
 
         match settle_ended(host, held.tx_hash, verdict) {
             ProbeVerdict::ReferenceStale => stop_resubmits(host, held.tx_hash),
+            ProbeVerdict::ReferenceNotYetServed => raise_alarm(
+                host,
+                held.tx_hash,
+                WatchdogAlarmReason::ReferenceStaleNeedsRebuild,
+            ),
             ProbeVerdict::Kernel(kernel_outcome) => {
                 self.apply_kernel_outcome(host, commit, held, kernel_outcome, synced, health);
             }
@@ -701,6 +711,14 @@ impl SubmitLifecycleDriver {
                 stop_resubmits(host, held.tx_hash);
                 ReportedVerdict::ReferenceStale
             }
+            ProbeVerdict::ReferenceNotYetServed => {
+                raise_alarm(
+                    host,
+                    held.tx_hash,
+                    WatchdogAlarmReason::ReferenceStaleNeedsRebuild,
+                );
+                ReportedVerdict::ReferenceNotYetServed
+            }
             ProbeVerdict::Kernel(kernel_outcome) => {
                 match self.record_verdict(host, commit, held, kernel_outcome, synced) {
                     RecordedVerdict::Continued(_) => ReportedVerdict::Continued,
@@ -731,6 +749,10 @@ pub(crate) enum ReportedVerdict {
     /// The bytes need a fresh reference. The alarm is latched and the
     /// watchdog's resubmits are stopped; the send is still held.
     ReferenceStale,
+    /// The daemon is behind the bytes' reference. The alarm is latched;
+    /// the watchdog keeps re-offering the same bytes, and the send is
+    /// still held.
+    ReferenceNotYetServed,
 }
 
 /// Stop the watchdog's resubmits of `tx_hash` after a stale refusal and raise
@@ -759,11 +781,16 @@ fn raise_alarm(host: &dyn WatchdogHost, tx_hash: TxHash, reason: WatchdogAlarmRe
 }
 
 /// The daemon-verdict classification the driver acts on: either a fact
-/// the kernel can branch (`Kernel`), or the retryable-rejection
-/// condition the kernel cannot represent (`ReferenceStale`).
+/// the kernel can branch (`Kernel`), or one of the two retryable-rejection
+/// conditions the kernel cannot represent.
 enum ProbeVerdict {
     Kernel(ProbeOutcome),
+    /// A stale root: the bytes' reference left the daemon's chain. Only a
+    /// rebuild against a fresh reference can be admitted.
     ReferenceStale,
+    /// A reference too recent, or unknown, to this daemon: it has not
+    /// caught up to the bytes. The same bytes can be admitted once it does.
+    ReferenceNotYetServed,
 }
 
 /// Project the daemon [`TxSubmitOutcome`] onto the kernel's presence
@@ -788,10 +815,13 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
             | Rejection::DoubleSpendConflict
             | Rejection::ConsensusRule(_)
             | Rejection::Unrecognized => ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal),
-            // Retryable: needs a fresh reference — a human-authorized
-            // rebuild, not an automatic one.
-            Rejection::StaleRoot | Rejection::ReferenceTooRecent | Rejection::ReferenceUnknown => {
-                ProbeVerdict::ReferenceStale
+            // Retryable, stale: needs a fresh reference — a
+            // human-authorized rebuild, not an automatic one.
+            Rejection::StaleRoot => ProbeVerdict::ReferenceStale,
+            // Retryable, a daemon behind the bytes: the same bytes again,
+            // once it catches up (`RetryableRejectCause`'s dispositions).
+            Rejection::ReferenceTooRecent | Rejection::ReferenceUnknown => {
+                ProbeVerdict::ReferenceNotYetServed
             }
         },
     }
@@ -807,7 +837,9 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
 /// other verdict, and a stale refusal before the end, passes through.
 fn settle_ended(host: &dyn WatchdogHost, tx_hash: TxHash, verdict: ProbeVerdict) -> ProbeVerdict {
     match verdict {
-        ProbeVerdict::ReferenceStale if host.send_has_ended(&tx_hash) => {
+        ProbeVerdict::ReferenceStale | ProbeVerdict::ReferenceNotYetServed
+            if host.send_has_ended(&tx_hash) =>
+        {
             ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal)
         }
         other => other,
@@ -829,7 +861,9 @@ fn probe_trace(verdict: &ProbeVerdict) -> WatchdogProbeOutcome {
         ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal) => {
             WatchdogProbeOutcome::RejectedTerminal
         }
-        ProbeVerdict::ReferenceStale => WatchdogProbeOutcome::RejectedRetryable,
+        ProbeVerdict::ReferenceStale | ProbeVerdict::ReferenceNotYetServed => {
+            WatchdogProbeOutcome::RejectedRetryable
+        }
     }
 }
 

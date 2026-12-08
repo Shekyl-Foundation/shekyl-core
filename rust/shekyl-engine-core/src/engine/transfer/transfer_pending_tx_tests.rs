@@ -4770,6 +4770,98 @@ async fn a_submit_dropped_mid_round_trip_hands_the_send_to_the_watchdog() {
     assert!(WatchdogHost::dispatched_this_session(&pending, &txid));
 }
 
+/// A submitter that waits in the round trip until told, then loses the
+/// answer: the daemon was unreachable once the bytes were offered.
+struct LosesTheAnswerWhenTold(Arc<tokio::sync::Notify>);
+
+impl TransactionSubmitter for LosesTheAnswerWhenTold {
+    async fn submit(&self, _tx: DurableTxBytes) -> Result<SubmitSuccess, SubmitterError> {
+        self.0.notified().await;
+        Err(SubmitterError::Ambiguous {
+            kind: AmbiguousErrorKind::DaemonUnavailable,
+        })
+    }
+}
+
+/// A send the user abandons while its submit is in the round trip keeps its
+/// inputs locked whatever the round trip ends in, a lost answer or a dropped
+/// submit: the bytes may be out (abandon's C3: locks are released on
+/// evidence, never on intent). The abandon locks it at its dispatch height;
+/// both endings let the reservation go and stamp only a `Dispatched` row.
+/// Red edit: drop the stamp from the abandon edge, and the inputs are free
+/// with the bytes possibly on the network.
+#[tokio::test]
+async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
+    for lost_answer in [false, true] {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (ledger, _tree_dir, tree) =
+            funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+        let pending = LocalPendingTx::new(
+            Arc::new(LocalSigner::new(test_signer_handle())),
+            WalletGreedyOutputSelector,
+            DaemonFeeEstimator,
+            test_fee_snapshot_source(),
+            Arc::new(LosesTheAnswerWhenTold(Arc::clone(&gate))),
+            Arc::clone(&ledger),
+            Some(tree),
+            Arc::new(TracingDiagnosticSink),
+            ReservationTTLConfig::default(),
+            Network::Mainnet,
+        );
+        let built = pending
+            .build(standard_request(7_000))
+            .await
+            .expect("build ok");
+        let txid = canonical_tx_id(&built.tx_bytes);
+
+        let mut submit = Box::pin(pending.submit(built.id, built.content_gen, &NoSaveCommit));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut submit)
+                .await
+                .is_err(),
+            "the submit waits in the round trip"
+        );
+        let (edge, _) = ledger.write().ledger.abandon_send(&txid.to_bytes());
+        assert!(
+            matches!(edge, shekyl_engine_state::AbandonEdge::Applied { .. }),
+            "the user abandons the send mid round trip: {edge:?}"
+        );
+
+        if lost_answer {
+            gate.notify_one();
+            assert!(
+                matches!(submit.await, Err(SubmitError::DaemonAmbiguous { .. })),
+                "the answer was lost"
+            );
+        } else {
+            drop(submit);
+        }
+
+        assert_eq!(pending.outstanding(), 0, "the reservation let go");
+        let guard = ledger.read();
+        let row = guard
+            .ledger
+            .send_journal
+            .rows
+            .get(&txid.to_bytes())
+            .expect("the dispatch row");
+        assert_eq!(row.state, shekyl_engine_state::SendState::Abandoned);
+        let locks = guard.ledger.send_journal.spend_locks();
+        for input in &row.inputs {
+            assert!(
+                locks.contains(shekyl_types::GlobalOutputIndex::from_raw(input.gindex)),
+                "lost answer {lost_answer}: input {} is locked",
+                input.gindex
+            );
+        }
+        assert_eq!(
+            row.lock_baseline,
+            Some(row.dispatched_at_height.to_raw()),
+            "lost answer {lost_answer}: locked at its own dispatch height"
+        );
+    }
+}
+
 /// A19, the crash between the dispatch save and the send. The submitter
 /// never answers and the submit is dropped (the process died with the
 /// bytes in hand); the wallet reopens from what the dispatch save wrote.

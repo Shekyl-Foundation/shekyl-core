@@ -269,7 +269,8 @@ fn mark_abandoned_edges_and_idempotency() {
     assert_eq!(
         block.mark_abandoned(&dispatched),
         AbandonEdge::Applied {
-            previous: SendState::Dispatched
+            previous: SendState::Dispatched,
+            locked: false,
         }
     );
     assert_eq!(block.rows[&dispatched].state, SendState::Abandoned);
@@ -292,10 +293,38 @@ fn mark_abandoned_edges_and_idempotency() {
     assert_eq!(
         block.mark_abandoned(&dead),
         AbandonEdge::Applied {
-            previous: SendState::PresumedDead
+            previous: SendState::PresumedDead,
+            locked: false,
         }
     );
     assert_eq!(block.rows[&dead].state, SendState::Abandoned);
+    assert_eq!(
+        block.rows[&dead].lock_baseline, None,
+        "a released send is not locked again by its abandon"
+    );
+
+    // From Dispatched with no baseline: a send still in its round trip. The
+    // abandon locks it at its dispatch height, so the journal holds its
+    // inputs whatever the round trip ends in. Red edit: drop the stamp from
+    // the abandon edge, and the row is abandoned unlocked.
+    let unverdicted = [5u8; 32];
+    block
+        .rows
+        .insert(unverdicted, sample_record(SendState::Dispatched, None));
+    assert_eq!(
+        block.mark_abandoned(&unverdicted),
+        AbandonEdge::Applied {
+            previous: SendState::Dispatched,
+            locked: true,
+        }
+    );
+    let row = &block.rows[&unverdicted];
+    assert_eq!(row.state, SendState::Abandoned);
+    assert_eq!(
+        row.lock_baseline,
+        Some(row.dispatched_at_height.to_raw()),
+        "locked at its own dispatch height"
+    );
 
     // Terminal states refuse.
     let confirmed = [3u8; 32];

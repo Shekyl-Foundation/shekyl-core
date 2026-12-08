@@ -345,11 +345,15 @@ impl SendState {
 /// user-facing answer (rule 82).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbandonEdge {
-    /// The edge applied. `previous` is what a fail-closed rollback
-    /// restores when the durable save of the abandon fails.
+    /// The edge applied. `previous` and `locked` are what a fail-closed
+    /// rollback restores when the durable save of the abandon fails.
     Applied {
         /// State the row held before the edge.
         previous: SendState,
+        /// Whether the edge locked a send still in its round trip at its
+        /// dispatch height ([`SendJournalBlock::mark_abandoned`]); a
+        /// rollback clears that baseline.
+        locked: bool,
     },
     /// The row is already `Abandoned` — idempotent no-op (SJ-DQ-8).
     AlreadyAbandoned,
@@ -514,9 +518,10 @@ impl SendEndRule {
 /// The one rule for a dispatch with no verdict: a `Dispatched` row without
 /// a baseline is locked at its own dispatch height, as an accept would have
 /// locked it. Shared by the open-time sweep
-/// ([`SendJournalBlock::lock_unverdicted_dispatches`]) and the in-session
-/// stamp ([`SendJournalBlock::lock_unverdicted_dispatch`]). Returns whether
-/// it stamped.
+/// ([`SendJournalBlock::lock_unverdicted_dispatches`]), the in-session
+/// stamp ([`SendJournalBlock::lock_unverdicted_dispatch`]) and the abandon
+/// of a send still in its round trip ([`SendJournalBlock::mark_abandoned`]).
+/// Returns whether it stamped.
 fn lock_unverdicted(row: &mut SendRecord) -> bool {
     if matches!(row.state, SendState::Dispatched) && row.lock_baseline.is_none() {
         row.lock_baseline = Some(row.dispatched_at_height.to_raw());
@@ -850,14 +855,26 @@ impl SendJournalBlock {
     /// watchdog's confirmed-absent evidence releases them
     /// ([`Self::mark_presumed_dead`]'s `Abandoned` arm) or a late
     /// confirmation supersedes them.
+    ///
+    /// A `Dispatched` row with no baseline is a send whose verdict has not
+    /// come back: once the wallet is open
+    /// ([`Self::lock_unverdicted_dispatches`]), only a submit still in its
+    /// round trip leaves one. Its reservation holds its inputs, and the
+    /// bytes may be out. The abandon locks it at its dispatch height, the
+    /// rule for any dispatch without a verdict (`lock_unverdicted`), so the
+    /// journal holds the inputs whatever the round trip ends in: a lost
+    /// answer or a dropped submit lets the reservation go and stamps only
+    /// a `Dispatched` row, and the open's sweep could not tell this row
+    /// from one whose locks were released before it was abandoned.
     pub fn mark_abandoned(&mut self, txid: &[u8; 32]) -> AbandonEdge {
         let Some(row) = self.rows.get_mut(txid) else {
             return AbandonEdge::NotFound;
         };
         if row.state.is_abandonable() {
             let previous = row.state;
+            let locked = lock_unverdicted(row);
             row.state = SendState::Abandoned;
-            AbandonEdge::Applied { previous }
+            AbandonEdge::Applied { previous, locked }
         } else if matches!(row.state, SendState::Abandoned) {
             AbandonEdge::AlreadyAbandoned
         } else {

@@ -689,8 +689,10 @@ info:
   # wallet's own chain, the session's reorg depth past it, and its inputs
   # are freed then, whether or not a daemon answered it; a stale refusal
   # ends nothing, and only stops the wallet's resubmits and raises
-  # reference-stale. tx_resend's -29106 data gains ended, which says
-  # whether the send has ended (alpha.12 stressnet issues 03, 3a and 04).
+  # reference-stale (a reference too recent or unknown to the daemon raises
+  # it too, and the wallet keeps resubmitting). tx_resend's -29106 data
+  # gains ended, which says whether the send has ended (alpha.12 stressnet
+  # issues 03, 3a and 04).
   # api_version stays 1.
   version: 0.35.0
   description: >
@@ -2729,12 +2731,14 @@ components:
             it. published-past-lookback: published and unmined past the fee
             ladder's lookback. peerless: the daemon has no peers. offline:
             the daemon was started offline. reference-stale: the daemon
-            refused the bytes for a stale reference; the wallet stops
-            offering them, and resending them again is the user's decision.
-            The refusal does not end the send: the send ends, its inputs are
-            freed and it leaves this list when its end date (its reference
-            height plus the maximum reference age) is final on the wallet's
-            own chain, the wallet's reorg depth past it.
+            refused the bytes' reference. For a stale reference the wallet
+            stops offering them, and resending them again is the user's
+            decision; for a reference too recent or unknown to the daemon,
+            which has not caught up to it, the wallet keeps offering the
+            same bytes. The refusal does not end the send: the send ends,
+            its inputs are freed and it leaves this list when its end date
+            (its reference height plus the maximum reference age) is final
+            on the wallet's own chain, the wallet's reorg depth past it.
             bytes-missing: the record holds no bytes to resend.
         sent_height:
           type: integer

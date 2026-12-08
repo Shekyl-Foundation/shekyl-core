@@ -572,6 +572,54 @@ async fn retryable_rejection_alarms_needs_rebuild_and_stops_resubmits() {
     assert!(host.is_held(&tx), "the send is still held");
 }
 
+/// A refusal of a reference too recent, or one the daemon does not know, is
+/// a daemon behind the bytes, not stale bytes (`RetryableRejectCause`'s
+/// dispositions): the same bytes can be admitted once it catches up. The
+/// driver alarms once and keeps re-offering them on its later ticks; only a
+/// stale root stops the resubmits. Red edit: classify both as stale, and the
+/// next tick offers nothing.
+#[tokio::test]
+async fn a_daemon_behind_the_reference_keeps_the_resubmits() {
+    for cause in [Rejection::ReferenceTooRecent, Rejection::ReferenceUnknown] {
+        let tx = txid(1);
+        let host = StubHost::new(1_000 + CEILING)
+            .with_held(held(1, 1_000))
+            .with_bytes(tx, vec![0xAB; 8]);
+        let daemon = StubDaemon::new();
+        daemon.push_submit(Ok(TxSubmitOutcome::Rejected {
+            cause: cause.clone(),
+        }));
+        daemon.push_submit(Ok(TxSubmitOutcome::Rejected {
+            cause: cause.clone(),
+        }));
+        let mut d = driver();
+
+        d.tick(&host, &daemon, &NoSaveCommit).await;
+        assert_eq!(
+            alarm_reasons(&host.events()),
+            vec![WatchdogAlarmReason::ReferenceStaleNeedsRebuild],
+            "{cause:?}"
+        );
+        assert!(!host.resubmits_are_stopped(&tx), "{cause:?}");
+        assert!(host.is_held(&tx), "{cause:?}: the send is still held");
+
+        host.set_synced(1_000 + CEILING + 1);
+        d.tick(&host, &daemon, &NoSaveCommit).await;
+        assert_eq!(
+            daemon.submit_calls(),
+            2,
+            "{cause:?}: the same bytes are offered again"
+        );
+        assert_eq!(
+            alarm_reasons(&host.events()).len(),
+            1,
+            "{cause:?}: the alarm is latched, not repeated"
+        );
+        assert!(host.is_held(&tx), "{cause:?}: the send is still held");
+        assert!(host.released().is_empty(), "{cause:?}");
+    }
+}
+
 /// A stale refusal reports itself even when another alarm was latched first
 /// (the latch is first-write-wins): the stop carries the edge, and the
 /// user-facing attention reads the stop. Red edit: emit through the latch
