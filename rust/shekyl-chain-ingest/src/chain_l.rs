@@ -16,38 +16,16 @@
 // in the file, where the debug-macro lint (`build.yml`) reads it.
 #![cfg(test)]
 
-use std::fs::File;
-use std::io::BufReader;
 use std::num::NonZeroU64;
-use std::path::Path;
 
-use shekyl_harness_spender::Linked;
 use shekyl_types::Timestamp;
-use shekyl_wire::block::Block;
-use shekyl_wire::Transaction;
 
-use crate::corpus::CorpusSource;
 use crate::forged_snapshot::{event as forged_event, CHAIN_L};
 use crate::scenario::{FreeHash, Scenario};
 use crate::scenario_shard::ClosedShard;
 use crate::schedule::ChainRules;
-use crate::source::{IngestEvent, SequenceNo, Source};
 
-/// One block of a resumed chain's prefix.
-pub struct PrefixBlock {
-    /// The block.
-    pub block: Block,
-    /// Its listed bodies.
-    pub listed: Vec<Transaction>,
-}
-
-impl PrefixBlock {
-    /// This block as a spender scans it.
-    #[must_use]
-    pub fn linked(&self) -> Linked<'_> {
-        Linked::new(&self.block, &self.listed)
-    }
-}
+pub use crate::forged_snapshot::PrefixBlock;
 
 /// A scenario on Chain L at one event.
 pub struct Resumed {
@@ -59,59 +37,6 @@ pub struct Resumed {
     pub rules: ChainRules,
     /// The shards closed at the event, as the manifest names them.
     pub closed: Vec<ClosedShard>,
-}
-
-/// The main chain through corpus record `last`: extends and rewinds as
-/// written, and an offered branch taking over once it is the longer, which
-/// at a fixed difficulty is the fork choice's switch.
-fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
-    let mut source = CorpusSource::open(BufReader::new(
-        File::open(corpus).expect("the fetched corpus opens"),
-    ))
-    .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"));
-    let mut main: Vec<PrefixBlock> = Vec::new();
-    let mut branch: Vec<PrefixBlock> = Vec::new();
-    let mut fork = 0usize;
-    while let Some(next) = source
-        .next()
-        .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
-    {
-        match next.event {
-            IngestEvent::Extend(candidate) => {
-                let candidate = *candidate;
-                main.push(PrefixBlock {
-                    block: candidate.block,
-                    listed: candidate.transactions,
-                });
-            }
-            IngestEvent::Rewind { to } => {
-                main.truncate(usize::try_from(to.to_raw()).expect("a height fits") + 1);
-            }
-            IngestEvent::Offer(candidate) => {
-                let candidate = *candidate;
-                let parent = candidate.block.header.previous;
-                if branch.last().is_none_or(|tip| tip.block.hash() != parent) {
-                    fork = main
-                        .iter()
-                        .position(|held| held.block.hash() == parent)
-                        .expect("an offer's parent is on the chain");
-                    branch.clear();
-                }
-                branch.push(PrefixBlock {
-                    block: candidate.block,
-                    listed: candidate.transactions,
-                });
-                if fork + 1 + branch.len() > main.len() {
-                    main.truncate(fork + 1);
-                    main.append(&mut branch);
-                }
-            }
-        }
-        if next.seq >= last {
-            break;
-        }
-    }
-    main
 }
 
 /// A scenario named `name` on Chain L at `event`.
@@ -133,7 +58,7 @@ pub async fn resume_at(name: &str, event: &str) -> Resumed {
         })
         .collect();
     let epoch = rules.schedule();
-    let prefix = main_chain_through(&at.corpus(), at.record());
+    let prefix = at.prefix();
     let tip = prefix.last().expect("the chain has a genesis");
     let tip_hash = tip.block.hash();
     let tip_timestamp = Timestamp::from_raw(tip.block.header.timestamp);

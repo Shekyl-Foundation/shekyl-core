@@ -28,6 +28,7 @@
 //! that produces the trace derives the switch through the fork choice,
 //! and the manifest records where it did (`CHAIN_FORGE.md` §7.1, §7.2).
 
+pub mod admission;
 mod built;
 mod checks;
 pub mod claim;

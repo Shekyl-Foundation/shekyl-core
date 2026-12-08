@@ -21,6 +21,8 @@
 //! fetched files, or the cache key, so a workspace build that links a second
 //! chain-forge copy never puts those types on this crate's public surface.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -28,12 +30,15 @@ use std::time::Duration;
 use shekyl_chain_forge::hosted::{self, Fetched};
 use shekyl_chain_forge::{close_shard, EventRecord, Manifest, MAIN_BRANCH};
 use shekyl_types::{BlockHeight, ShardId};
+use shekyl_wire::block::Block;
+use shekyl_wire::Transaction;
 
+use crate::corpus::CorpusSource;
 use crate::schedule::ChainRules;
 use crate::snapshot::{
     cache_root, ensure, forged_rules, open_copy, sealed, ChainFiles, SnapshotKey,
 };
-use crate::source::SequenceNo;
+use crate::source::{IngestEvent, SequenceNo, Source};
 use crate::trace::Digest;
 
 /// Chain L, the lifecycle chain (`CHAIN_FORGE.md` `CF-4b`), as it is hosted.
@@ -43,6 +48,72 @@ pub const CHAIN_M: &str = "chain-m";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A block of a forged chain below a snapshot, as its corpus carries it.
+pub struct PrefixBlock {
+    /// The block.
+    pub block: Block,
+    /// Its listed bodies.
+    pub listed: Vec<Transaction>,
+}
+
+/// The main chain the corpus at `corpus` holds once record `last` is
+/// applied, from block 0: an offer joins it when its branch outgrows the
+/// main chain, as the fork choice switches.
+///
+/// # Panics
+///
+/// The corpus does not open or read, or an offer's parent is not on the
+/// chain.
+fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
+    let mut source = CorpusSource::open(BufReader::new(
+        File::open(corpus).expect("the fetched corpus opens"),
+    ))
+    .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"));
+    let mut main: Vec<PrefixBlock> = Vec::new();
+    let mut branch: Vec<PrefixBlock> = Vec::new();
+    let mut fork = 0usize;
+    while let Some(next) = source
+        .next()
+        .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
+    {
+        match next.event {
+            IngestEvent::Extend(candidate) => {
+                let candidate = *candidate;
+                main.push(PrefixBlock {
+                    block: candidate.block,
+                    listed: candidate.transactions,
+                });
+            }
+            IngestEvent::Rewind { to } => {
+                main.truncate(usize::try_from(to.to_raw()).expect("a height fits") + 1);
+            }
+            IngestEvent::Offer(candidate) => {
+                let candidate = *candidate;
+                let parent = candidate.block.header.previous;
+                if branch.last().is_none_or(|tip| tip.block.hash() != parent) {
+                    fork = main
+                        .iter()
+                        .position(|held| held.block.hash() == parent)
+                        .expect("an offer's parent is on the chain");
+                    branch.clear();
+                }
+                branch.push(PrefixBlock {
+                    block: candidate.block,
+                    listed: candidate.transactions,
+                });
+                if fork + 1 + branch.len() > main.len() {
+                    main.truncate(fork + 1);
+                    main.append(&mut branch);
+                }
+            }
+        }
+        if next.seq >= last {
+            break;
+        }
+    }
+    main
 }
 
 /// One main-branch event: the corpus record that completed it, and the
@@ -229,6 +300,13 @@ impl ForgedEvent {
     #[must_use]
     pub fn corpus(&self) -> PathBuf {
         self.fetched.corpus()
+    }
+
+    /// The main chain through the event, from block 0, read off the
+    /// fetched corpus: what a reader resuming at the snapshot scans.
+    #[must_use]
+    pub fn prefix(&self) -> Vec<PrefixBlock> {
+        main_chain_through(&self.fetched.corpus(), self.record)
     }
 
     /// The plan's fixed difficulty. `None` is live LWMA. The harness daemon
