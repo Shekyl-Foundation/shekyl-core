@@ -956,7 +956,8 @@ async fn spawn_in_process_with_lifecycle() {
 }
 
 /// Regression: a `close_wallet` that races an in-flight Engine clone (e.g. a
-/// running `refresh`) must fail loud WITHOUT evicting the still-live wallet.
+/// running `refresh`) refuses with `-29020 WALLET_IN_USE` WITHOUT evicting
+/// the still-live wallet.
 /// Before the fix, `close_wallet` cleared the tenant slot before the
 /// `Arc::try_unwrap` liveness check, so a failed close permanently orphaned
 /// the wallet (subsequent queries returned `-29001 WalletNotOpen`).
@@ -987,13 +988,14 @@ async fn close_wallet_racing_inflight_clone_does_not_evict() {
         ts.tenant.engine().expect("wallet open")
     };
 
-    // close_wallet cannot reclaim sole ownership → fail loud (-32603).
+    // close_wallet cannot reclaim sole ownership: a request is in progress
+    // (-29020 WALLET_IN_USE), not a server failure.
     let closed = rpc(
         state.clone(),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "close_wallet", "params": {} }),
     )
     .await;
-    assert_eq!(closed["error"]["code"], -32603, "{closed}");
+    assert_eq!(closed["error"]["code"], -29020, "{closed}");
 
     // ...but the wallet must remain open and operable (not evicted).
     let bal = rpc(

@@ -185,6 +185,13 @@ wallet_rpc_error_codes! {
     /// Create, restore, open: the spend key this binary derived from the
     /// seed is not a valid key, so the wallet was not created or opened.
     SpendKeyDerivationFailed = -29019 => "SPEND_KEY_DERIVATION_FAILED",
+    /// Close, stake: a request in progress is using the open wallet, so
+    /// this request did nothing and the wallet stays open; wait for that
+    /// request to finish, then send this one again.
+    WalletInUse = -29020 => "WALLET_IN_USE",
+    /// Stake: the open wallet changed while the request was in flight, so
+    /// it did nothing; open the wallet meant, then stake again.
+    WalletChanged = -29021 => "WALLET_CHANGED",
     /// Build: address parse / network check failed.
     InvalidRecipient = -29100 => "INVALID_RECIPIENT",
     /// Build: spendable balance too low.
@@ -721,6 +728,26 @@ pub enum WalletRpcError {
          the release again, and if this happens again, report it"
     )]
     SpendKeyDerivationFailed,
+    /// `-29020`: a request that closes the open wallet (`close_wallet`, and
+    /// `stake`, which closes and reopens it) found another request still
+    /// using it (its engine still has another holder), so the wallet stays
+    /// open and nothing was saved or released. An expected refusal, not a
+    /// fault: the remedy is to wait for that request and send this one
+    /// again, never to restart. The sentence names no close, since a
+    /// `stake` caller did not ask for one.
+    #[error(
+        "a request in progress is using the wallet, so this one did nothing and the wallet \
+         stays open — wait for that request to finish, then send this one again"
+    )]
+    WalletInUse,
+    /// `-29021`: a close bound to one wallet (the `stake` reopen) found
+    /// another open, because the open wallet changed while the request was
+    /// in flight. Nothing was closed, and the sentence names no close.
+    #[error(
+        "the open wallet changed while this request was in flight, so it did nothing — open \
+         the wallet you meant, then send it again"
+    )]
+    WalletChanged,
     /// `-29201`: the daemon did not answer.
     #[error(
         "the daemon did not answer — check that it is running and its address is right, then retry"
@@ -1632,6 +1659,8 @@ impl WalletRpcError {
             Self::RandomSourceCheckFailed => WalletRpcErrorCode::RandomSourceCheckFailed,
             Self::DerivationSelfCheckFailed { .. } => WalletRpcErrorCode::DerivationSelfCheckFailed,
             Self::SpendKeyDerivationFailed => WalletRpcErrorCode::SpendKeyDerivationFailed,
+            Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
+            Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::RefreshInProgress => WalletRpcErrorCode::RefreshInProgress,
             Self::RescanBlocked { .. } => WalletRpcErrorCode::RescanBlocked,
