@@ -956,7 +956,8 @@ async fn spawn_in_process_with_lifecycle() {
 }
 
 /// Regression: a `close_wallet` that races an in-flight Engine clone (e.g. a
-/// running `refresh`) must fail loud WITHOUT evicting the still-live wallet.
+/// running `refresh`) refuses with `-29020 WALLET_IN_USE` WITHOUT evicting
+/// the still-live wallet.
 /// Before the fix, `close_wallet` cleared the tenant slot before the
 /// `Arc::try_unwrap` liveness check, so a failed close permanently orphaned
 /// the wallet (subsequent queries returned `-29001 WalletNotOpen`).
@@ -987,13 +988,14 @@ async fn close_wallet_racing_inflight_clone_does_not_evict() {
         ts.tenant.engine().expect("wallet open")
     };
 
-    // close_wallet cannot reclaim sole ownership → fail loud (-32603).
+    // close_wallet cannot reclaim sole ownership: a request is in progress
+    // (-29020 WALLET_IN_USE), not a server failure.
     let closed = rpc(
         state.clone(),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "close_wallet", "params": {} }),
     )
     .await;
-    assert_eq!(closed["error"]["code"], -32603, "{closed}");
+    assert_eq!(closed["error"]["code"], -29020, "{closed}");
 
     // ...but the wallet must remain open and operable (not evicted).
     let bal = rpc(
@@ -1206,6 +1208,24 @@ async fn rebindable_host_is_refused_where_auth_is_disabled() {
             "{ok:?} with auth disabled"
         );
     }
+    // The refusal's body is the shared one, with its own code.
+    let refused = build_router(test_state(AuthConfig::Disabled))
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/json_rpc")
+                .header("content-type", "application/json")
+                .header("host", "evil.example:29500")
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let refused = refused.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&refused).expect("a JSON body"),
+        shekyl_rpc_types::endpoint::BrowserRefusal::Host.body()
+    );
     let basic = AuthConfig::Basic(
         shekyl_wallet_rpc::auth::BasicCredential::new("alice", "secret").expect("valid credential"),
     );
@@ -1320,6 +1340,10 @@ async fn an_unrouted_path_is_answered_behind_the_gates() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, shekyl_rpc_types::endpoint::unrouted_path("/"));
 
-    let (status, _) = send(AuthConfig::Disabled, "POST", "/", "text/plain", None).await;
+    let (status, body) = send(AuthConfig::Disabled, "POST", "/", "text/plain", None).await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(
+        body,
+        shekyl_rpc_types::endpoint::BrowserRefusal::MediaType.body()
+    );
 }

@@ -92,7 +92,7 @@ const KEEPER_TICK: Duration = Duration::from_secs(1);
 
 /// Which renewal of a pool ([`Pool::renew`]) a session was born in. Two
 /// are only ever compared for equality.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct Generation(u64);
 
 impl Generation {
@@ -105,7 +105,7 @@ impl Generation {
 
 /// What a lend's look found ([`Pool::look`]).
 enum Look {
-    /// The pool is stopped.
+    /// The pool will not lend: its stop, as [`allow_lend`] says it.
     Stopped(ChannelFault),
     /// A parked session of this generation.
     Lent(Lent),
@@ -208,7 +208,7 @@ pub struct Pool {
     /// the node may count for this key, and its connection's task owns it.
     slots: Arc<Semaphore>,
     /// `true` until the upkeep task is dropped. The runtime drops that
-    /// task when it shuts down. [`Self::unless_gone`] reads it.
+    /// task when it shuts down. [`Self::live`] reads it.
     live: Arc<AtomicBool>,
     state: Mutex<PoolState>,
     /// This pool, for its tasks, which must not keep it alive.
@@ -274,26 +274,84 @@ fn drop_closed(state: &mut PoolState) {
     state.extras.retain(|idle| !idle.session.is_closed());
 }
 
-/// A parked session for a lend: the newest extra, then the kept one. Only
-/// one of the pool's generation is lent. One the daemon has closed, or of
-/// an earlier generation, is dropped here: its task closes it, and frees
-/// its permit once the node has closed its end.
-fn take_idle(state: &mut PoolState) -> Option<Lent> {
-    drop_closed(state);
-    let current = state.generation;
-    state.extras.retain(|idle| idle.generation == current);
-    if state
-        .kept
-        .as_ref()
-        .is_some_and(|idle| idle.generation != current)
-    {
+/// A lend the pool has allowed, at one generation. [`allow_lend`] is the
+/// only constructor: the stop is read first, and `generation` is the one
+/// read beside it. A session is judged with [`Self::fits`]. An open stamps
+/// `generation` on the session it starts.
+#[derive(Clone, Copy, Debug)]
+struct AllowedLend {
+    generation: Generation,
+}
+
+impl AllowedLend {
+    /// A session born in `born` that the node has not `closed`.
+    fn fits(self, born: Generation, closed: bool) -> bool {
+        born == self.generation && !closed
+    }
+}
+
+/// Allow a lend, or say the pool's stop. The stop is a fact about the
+/// pool, read once ([`unless_gone`]), beside the generation a session of
+/// this lend must have been born in. Nothing about a session is read here,
+/// so a stopped pool drops no parked session: the caller returns before it
+/// walks them.
+///
+/// A runtime that has gone refuses only through a stop. With no stop it
+/// has ended every session's connection, so [`AllowedLend::fits`] drops
+/// those already seen closed, and a session not yet seen closed is lent.
+/// Its exchange says [`ChannelFault::RuntimeGone`].
+///
+/// # Errors
+///
+/// The pool's stop, through [`unless_gone`].
+fn allow_lend(state: &PoolState, live: bool) -> Result<AllowedLend, ChannelFault> {
+    if let Some(fault) = unless_gone(state.stopped.as_ref(), live) {
+        return Err(fault);
+    }
+    Ok(AllowedLend {
+        generation: state.generation,
+    })
+}
+
+/// The pool's stop as a lend says it: the stop itself, unless the pool's
+/// runtime has gone. A stop is a refusal of the key, whose remedy is to
+/// connect again once someone has acted; with the runtime gone nothing
+/// can open, and the remedy is a restart ([`ChannelFault::RuntimeGone`]).
+fn unless_gone(stopped: Option<&ChannelFault>, live: bool) -> Option<ChannelFault> {
+    stopped.map(|stop| {
+        if live {
+            stop.clone()
+        } else {
+            ChannelFault::RuntimeGone
+        }
+    })
+}
+
+/// A parked session for a lend: the newest extra, then the kept one, of
+/// those the pool has allowed ([`allow_lend`]) and that fit
+/// ([`AllowedLend::fits`]). Each that does not fit is dropped here. A
+/// stopped pool lends none and drops none: [`allow_lend`] fails before
+/// this walk, and the parked sessions stay until a renewal overtakes them.
+///
+/// # Errors
+///
+/// The pool's stop, through [`allow_lend`], whether or not a session is
+/// parked.
+fn take_idle(state: &mut PoolState, live: bool) -> Result<Option<Lent>, ChannelFault> {
+    let allowed = allow_lend(state, live)?;
+    let fits = |idle: &Idle| allowed.fits(idle.generation, idle.session.is_closed());
+    state.extras.retain(&fits);
+    if state.kept.as_ref().is_some_and(|idle| !fits(idle)) {
         state.kept = None;
     }
-    let idle = state.extras.pop().or_else(|| state.kept.take())?;
-    Some(Lent {
-        session: idle.session,
-        generation: idle.generation,
-    })
+    Ok(state
+        .extras
+        .pop()
+        .or_else(|| state.kept.take())
+        .map(|idle| Lent {
+            session: idle.session,
+            generation: idle.generation,
+        }))
 }
 
 /// Park a session. The first parked session is the kept one; every later
@@ -625,7 +683,7 @@ impl Pool {
         let mut acquiring = std::pin::pin!(acquiring);
         loop {
             let mut waiting = match self.look() {
-                Look::Stopped(stopped) => return Err(self.unless_gone(stopped)),
+                Look::Stopped(fault) => return Err(fault),
                 Look::Lent(lent) => return Ok(lent),
                 Look::Wait(handed) => Waiting { pool: self, handed },
             };
@@ -653,26 +711,24 @@ impl Pool {
         }
     }
 
-    /// A session handed to this lend ([`Self::park`]), checked as a look
-    /// checks a parked one, now that the lend runs: a stop, a renewal, the
-    /// node's close or the end of the pool's runtime may have come since
-    /// the session was given back, or since it was handed. A stop is the
-    /// stop, said as a look and an open say it: [`ChannelFault::RuntimeGone`]
-    /// once the runtime has gone ([`Self::unless_gone`]). A session of an
-    /// earlier generation, or one whose connection has ended, is dropped
-    /// (`None`), and the lend looks again; it joins the waiters anew, at the
-    /// back, but keeps its place for a permit. A runtime that has gone has
-    /// ended every session's connection, so its session is dropped here,
-    /// and the lend's look or open says [`ChannelFault::RuntimeGone`].
+    /// A session handed to this lend ([`Self::park`]), allowed as a look
+    /// allows a parked one ([`allow_lend`], [`AllowedLend::fits`]), now
+    /// that the lend runs. A stop, a renewal, the node's close or the end
+    /// of the pool's runtime may have come since the session was given
+    /// back, or since it was handed. A session that does not fit (`None`)
+    /// sends the lend to look again; it joins the waiters anew, at the
+    /// back, but keeps its place for a permit.
+    ///
+    /// # Errors
+    ///
+    /// The pool's stop, through [`allow_lend`]. The handed session is
+    /// dropped: the lend owned it, and the lend has failed.
     fn take_handed(&self, lent: Lent) -> Result<Option<Lent>, ChannelFault> {
-        let current = {
-            let state = self.state();
-            if let Some(stopped) = state.stopped.clone() {
-                return Err(self.unless_gone(stopped));
-            }
-            state.generation
-        };
-        Ok((lent.generation == current && !lent.session.is_closed()).then_some(lent))
+        let state = self.state();
+        let allowed = allow_lend(&state, self.live())?;
+        Ok(allowed
+            .fits(lent.generation, lent.session.is_closed())
+            .then_some(lent))
     }
 
     /// One look for a session by a lend. The stop, the parked sessions and
@@ -680,33 +736,24 @@ impl Pool {
     /// two locks would otherwise lend a session the pool has already
     /// stopped, and a lend that finds nothing joins the waiters in the
     /// same lock, so no session can be parked between its look and its
-    /// wait. A dial reads the stop itself (`open_session`).
+    /// wait. A dial allows the lend itself ([`Self::open_session`]).
     fn look(&self) -> Look {
         let mut state = self.state();
-        if let Some(stopped) = state.stopped.clone() {
-            return Look::Stopped(stopped);
-        }
-        match take_idle(&mut state) {
-            Some(lent) => Look::Lent(lent),
-            None => Look::Wait(state.waiting.join()),
+        match take_idle(&mut state, self.live()) {
+            Err(fault) => Look::Stopped(fault),
+            Ok(Some(lent)) => Look::Lent(lent),
+            Ok(None) => Look::Wait(state.waiting.join()),
         }
     }
 
-    /// `stop`, unless the pool's runtime has gone. A stop is a refusal of
-    /// the key, whose remedy is to connect again once someone has acted;
-    /// with the runtime gone nothing can open, and the remedy is a restart
-    /// ([`ChannelFault::RuntimeGone`]).
+    /// Whether the pool's runtime still runs ([`unless_gone`]).
     ///
     /// The upkeep task holds the liveness flag. The runtime drops that task
     /// when it shuts down, and the flag falls. The read does not spawn and
     /// does not wait, so a runtime that is alive but not being run does not
     /// hold the caller and does not queue a task per refusal.
-    fn unless_gone(&self, stop: ChannelFault) -> ChannelFault {
-        if self.live.load(Ordering::Acquire) {
-            stop
-        } else {
-            ChannelFault::RuntimeGone
-        }
+    fn live(&self) -> bool {
+        self.live.load(Ordering::Acquire)
     }
 
     /// One POST on a lent session, bounded by `within`.
@@ -774,12 +821,13 @@ impl Pool {
     }
 
     /// Hand `lent` to the longest-waiting lend, or park it when none
-    /// waits. One the node has closed is dropped, and closes. A session
-    /// that may no longer be lent (one of an earlier generation,
-    /// [`Self::renew`], or any of a stopped pool) is dropped by whoever
-    /// takes it, under the pool's state as it is then: the waiting lend
-    /// ([`Self::take_handed`]) or a look ([`take_idle`]). Its permit is
-    /// its task's either way, so nothing here counts.
+    /// waits. One the node has closed is dropped, and closes. Whoever
+    /// takes a session allows the pool, then fits the session, under the
+    /// pool's state as it is then ([`allow_lend`]): the waiting lend
+    /// ([`Self::take_handed`]) or a look ([`take_idle`]). One of an earlier
+    /// generation ([`Self::renew`]) does not fit and is dropped; one of a
+    /// stopped pool fails the lend, and stays parked if a look found it.
+    /// Its permit is its task's either way, so nothing here counts.
     fn park(&self, lent: Lent) {
         if lent.session.is_closed() {
             return;
@@ -826,14 +874,7 @@ impl Pool {
     async fn open_session(&self, permit: OwnedSemaphorePermit) -> Result<Lent, ChannelFault> {
         let generation = {
             let state = self.state();
-            match &state.stopped {
-                Some(stopped) => Err(stopped.clone()),
-                None => Ok(state.generation),
-            }
-        };
-        let generation = match generation {
-            Ok(generation) => generation,
-            Err(stopped) => return Err(self.unless_gone(stopped)),
+            allow_lend(&state, self.live())?.generation
         };
         let (reply, opening) = oneshot::channel();
         drop(self.runtime.spawn(connection(

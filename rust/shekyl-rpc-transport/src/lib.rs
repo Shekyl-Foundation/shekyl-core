@@ -109,6 +109,21 @@ impl From<local::LocalRpc> for DaemonTransport {
     }
 }
 
+impl DaemonTransport {
+    /// This connection with each later call bounded by `within`. A clone
+    /// shares what the connection holds: the channel's pool, or the owner
+    /// socket's latched refusal. A read that needs a longer or shorter bound
+    /// than the wallet's calls uses it, and reads through the wallet's one
+    /// connection (RT-W12).
+    #[must_use]
+    pub fn bounded(&self, within: Duration) -> Self {
+        match self {
+            Self::ThisComputer(rpc) => Self::ThisComputer(rpc.bounded(within)),
+            Self::Channel(rpc) => Self::Channel(rpc.bounded(within)),
+        }
+    }
+}
+
 impl Rpc for DaemonTransport {
     fn post(
         &self,

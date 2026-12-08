@@ -370,6 +370,10 @@ members = [
     # Per-P archival-firewall network transport (2d-2 SP-T1)
     "shekyl-p-transport",
     "shekyl-p2p-transport",
+    # The link layer below messages, shared by every connector (WSZ-0,
+    # docs/design/WIRE_SIZE_SYSTEM.md). Slice 1: the cell codec; nothing
+    # calls it yet (docs/design/LINK_LAYER_SLICE_1_BRIEF.md).
+    "shekyl-link",
     # What the P2P handshake and the RPC channel share: the Noise symmetric
     # primitives, the symmetric state and the record layer (RPC_CHANNEL.md
     # section 4.4, RT-O17). No handshake, no socket.
@@ -568,8 +572,8 @@ members = [
     # the table, precedence, the file, the lock, the marker, the sections.
     "shekyl-daemon-config",
 
-    # The daemon's process: hardening (DC-Q21), the panic hook, the account's
-    # roots from the operating system (IG-13).
+    # A Shekyl program's process: hardening and the panic hook (DC-Q21), the
+    # account's roots from the operating system (IG-13).
     "shekyl-process",
 
     # The daemon's Rust main() and its one signal owner (DAEMON_CONFIG_CUTOVER.md
@@ -627,6 +631,7 @@ exclude = [
     "shekyl-engine-state/fuzz",
     "shekyl-p2p-transport/fuzz",
     "shekyl-noise/fuzz",
+    "shekyl-link/fuzz",
 ]
 resolver = "2"
 

@@ -40,10 +40,6 @@ pub enum ServingStartError {
     /// `StakeEngineError` (same shape as `PScanStartError::LoadFailed`).
     #[error("the persona's serving identity is unavailable")]
     Identity(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// The daemon target failed before a serve-set could be read. A channel
-    /// refusal keeps its own remedy.
-    #[error("{0}")]
-    Daemon(shekyl_rpc_client::DaemonFault),
     /// A serving host is already running for this wallet — the single-flight
     /// slot is held. Two hosts would publish the same onion and fight over
     /// one Tor data directory.
@@ -100,11 +96,13 @@ where
     /// corpus is, and a host that refused to start would have to be started
     /// by something later noticing — the polling nobody writes.
     ///
-    /// # The daemon endpoint is the caller's
+    /// # The daemon is the wallet's own
     ///
-    /// The serve-set is read from the wallet's configured daemon: this
-    /// computer, or an enrolled channel. A plaintext address on another
-    /// computer is refused before anything is derived.
+    /// The serve-set is read from the wallet's daemon, re-bounded for the
+    /// claim source ([`DaemonEngine::bounded`](crate::engine::traits::DaemonEngine::bounded)):
+    /// this computer, or an enrolled channel, through the wallet's one
+    /// connection (RT-W12). A refusal on it reaches the serving host's reads,
+    /// whose tip refresher retries.
     ///
     /// # No filesystem I/O under the engine lock
     ///
@@ -128,14 +126,13 @@ where
     /// host read its options ([`TorFile`]).
     pub async fn start_serving_if_staker(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
         tor_file: &TorFile,
     ) -> Result<Option<ServingHandle>, ServingStartError> {
         // Brief read borrow: clone the spawn inputs. Filesystem work stays
         // outside this lock — `tor_service_config` creates and chmods a
         // directory, and holding the engine `RwLock` across that would stall
         // every other reader on disk.
-        let (stake, curve_tree, base_path, synced_height, alarms) = {
+        let (stake, curve_tree, base_path, synced_height, alarms, claim_rpc) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -153,6 +150,7 @@ where
                 g.persistence().base_path().to_path_buf(),
                 synced_height,
                 g.operator_alarms(),
+                g.daemon().bounded(CLAIM_SOURCE_TIMEOUT),
             )
         };
 
@@ -195,13 +193,6 @@ where
                 .to_canonical_bytes()
                 .map_err(|e| ServingStartError::Identity(Box::new(e)))?,
         );
-
-        let claim_rpc = crate::engine::prpc::open_chain_reader(daemon, CLAIM_SOURCE_TIMEOUT)
-            .await
-            .map_err(|crate::engine::prpc::ChainOpen { fault, detail }| {
-                tracing::warn!(%detail, "serving could not open the claim source");
-                ServingStartError::Daemon(fault)
-            })?;
 
         // The `SF-D5` gate's height (`WSS-24`), on this same reader.
         //
@@ -308,14 +299,10 @@ mod tests {
     async fn start_serving_if_staker_is_none_for_a_non_staker() {
         let (_tmp, engine) = non_staker_engine();
         let arc = Arc::new(RwLock::new(engine));
-        let started = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
-                .daemon(),
-            &TorFile::discover(),
-        )
-        .await
-        .expect("non-staker auto-start must not error");
+        let started =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
+                .await
+                .expect("non-staker auto-start must not error");
         assert!(started.is_none(), "a non-staker gets no serving host");
         assert!(
             !arc.read().await.open_slots.serving.is_claimed(),
@@ -327,14 +314,10 @@ mod tests {
     async fn an_idle_staker_gets_no_host_and_does_not_claim_the_slot() {
         let (_tmp, engine) = staker_engine(3).await;
         let arc = Arc::new(RwLock::new(engine));
-        let started = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
-                .daemon(),
-            &TorFile::discover(),
-        )
-        .await
-        .expect("idle staker is Ok(None), not an error");
+        let started =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
+                .await
+                .expect("idle staker is Ok(None), not an error");
         assert!(
             started.is_none(),
             "nothing to serve until a persona is active"
@@ -342,48 +325,6 @@ mod tests {
         assert!(
             !arc.read().await.open_slots.serving.is_claimed(),
             "an idle staker must not occupy the slot an activation will need"
-        );
-    }
-
-    /// A channel that does not open refuses the start as the channel's
-    /// fault, releases the slot, and does not carry the node's address onto
-    /// the client surface (it crosses JSON-RPC through the wallet-rpc
-    /// `From` impl). Red edit: claim the slot before the claim source opens
-    /// and drop the release, and the slot stays claimed.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_channel_that_does_not_open_refuses_and_releases_the_slot() {
-        let (tmp, engine) = staker_engine(3).await;
-        activate(&engine, 3).await;
-        let arc = Arc::new(RwLock::new(engine));
-        let target = shekyl_rpc_transport::DaemonTarget::Channel {
-            network: shekyl_network::Network::Regtest,
-            node: shekyl_rpc_transport::channel::RemoteNode {
-                leg: shekyl_rpc_transport::channel::Leg::ip(
-                    "192.0.2.7:18081".parse().expect("an address"),
-                    None,
-                ),
-                bundle_file: tmp.path().join("absent.bundle"),
-            },
-            key_file: Some(tmp.path().join("rpc-client-regtest.key")),
-        };
-        let Err(err) = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &target,
-            &TorFile::discover(),
-        )
-        .await
-        else {
-            panic!("a channel that does not open must fail closed");
-        };
-        assert!(matches!(err, ServingStartError::Daemon(_)), "got {err:?}");
-        assert!(
-            !arc.read().await.open_slots.serving.is_claimed(),
-            "a refused start must release the slot"
-        );
-        let shown = err.to_string();
-        assert!(
-            !shown.contains("192.0.2.7"),
-            "the node's address must not leak onto a client surface: {shown}"
         );
     }
 
@@ -400,15 +341,11 @@ mod tests {
         activate(&engine, 3).await;
         let board = engine.operator_alarms();
         let arc = Arc::new(RwLock::new(engine));
-        let handle = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
-                .daemon(),
-            &TorFile::discover(),
-        )
-        .await
-        .expect("start")
-        .expect("active persona starts a host");
+        let handle =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
+                .await
+                .expect("start")
+                .expect("active persona starts a host");
 
         let serving_row = |condition: AlarmCondition| condition.covered_when_host_down();
         let reported = |b: &shekyl_operator_alarm::AlarmBoard| {
@@ -449,24 +386,14 @@ mod tests {
         let (_tmp, engine) = staker_engine(3).await;
         activate(&engine, 3).await;
         let arc = Arc::new(RwLock::new(engine));
-        let first = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
-                .daemon(),
-            &TorFile::discover(),
-        )
-        .await
-        .expect("first start")
-        .expect("active persona starts a host");
+        let first =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
+                .await
+                .expect("first start")
+                .expect("active persona starts a host");
         assert!(arc.read().await.open_slots.serving.is_claimed());
 
-        match Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
-                .daemon(),
-            &TorFile::discover(),
-        )
-        .await
+        match Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover()).await
         {
             Err(ServingStartError::AlreadyRunning) => {}
             Ok(_) => panic!("expected AlreadyRunning, got a second handle"),

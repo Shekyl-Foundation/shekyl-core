@@ -41,11 +41,13 @@
 //! [`docs/V3_ENGINE_TRAIT_BOUNDARIES.md`]: ../../../../../docs/V3_ENGINE_TRAIT_BOUNDARIES.md
 //! [`docs/CI_BASELINE.md`]: ../../../../../docs/CI_BASELINE.md
 
-use shekyl_rpc_client::{FeeRate, Rpc, RpcError};
+use shekyl_rpc_client::{FeeRate, RpcError};
 use shekyl_scanner::ScannableBlock;
+use std::time::Duration;
 
 use crate::engine::error::IoError;
 use crate::engine::pending::TxHash;
+use crate::engine::prpc::WalletChainReader;
 
 /// The daemon's fee snapshot returned by
 /// [`DaemonEngine::get_fee_estimates`]: its rate at each of the three
@@ -268,8 +270,10 @@ pub(crate) struct DaemonHealth {
 /// Engine-side view of the daemon RPC surface (§2.5).
 ///
 /// Implementors carry the RPC client (today: [`DaemonClient`] wrapping
-/// `shekyl_rpc_transport::HttpRpc`; at Stage 4: an
-/// `ActorRef<DaemonActor>` per §1.4). Callers
+/// `shekyl_rpc_transport::DaemonTransport`, the owner's socket or an
+/// enrolled channel; at Stage 4: an `ActorRef<DaemonActor>` per §1.4).
+/// The plaintext view reader (`shekyl_rpc_transport::HttpRpc`) does not
+/// implement [`WalletChainReader`], so it is not an implementor. Callers
 /// ([`Engine<S>`](super::super::Engine) orchestration,
 /// `RefreshEngine::produce_scan_result`, `PendingTxEngine::submit`)
 /// bind against the trait, not the concrete type, so the Stage 4
@@ -277,17 +281,26 @@ pub(crate) struct DaemonHealth {
 ///
 /// # Supertrait bounds
 ///
-/// - `Rpc` — inherits the upstream block / height / output / mempool
-///   methods. Consumers reach them through this bound rather than
-///   re-importing.
+/// - `WalletChainReader` (an `Rpc`) — inherits the upstream block /
+///   height / output / mempool methods; consumers reach them through this
+///   bound rather than re-importing. The wallet's daemon is also what its
+///   persona reads go through ([`Self::bounded`], RT-W12).
 /// - `Clone + Send + Sync + 'static` — the daemon handle is shared by
 ///   clone with the producer task in `run_refresh_task`'s
-///   `tokio::spawn`'d future. `DaemonClient` /
-///   `HttpRpc` already satisfy these bounds, and
+///   `tokio::spawn`'d future. [`DaemonClient`] satisfies these bounds, and
 ///   `ActorRef<DaemonActor>` will at Stage 4.
 ///
 /// [`DaemonClient`]: super::super::DaemonClient
-pub(crate) trait DaemonEngine: Rpc + Clone + Send + Sync + 'static {
+pub(crate) trait DaemonEngine: WalletChainReader + Clone + Send + Sync + 'static {
+    /// This daemon with each later call bounded by `within`. A clone that
+    /// shares the connection: the channel's pool, the owner socket's
+    /// latched refusal and the identity verdict. A persona read that needs
+    /// another bound than the wallet's calls takes it, so it reads through
+    /// the wallet's one pool and stops when the wallet's channel does
+    /// (RT-W12).
+    #[must_use]
+    fn bounded(&self, within: Duration) -> Self;
+
     /// Implementor-specific error. Convertible into
     /// [`IoError`] so [`Engine<S>`](super::super::Engine)
     /// orchestration code can propagate uniform errors regardless of
@@ -300,7 +313,7 @@ pub(crate) trait DaemonEngine: Rpc + Clone + Send + Sync + 'static {
     ///
     /// This is the engine-native replacement for the legacy
     /// `shekyl_rpc_client::Rpc::get_scannable_block_by_number`. The transport is the
-    /// inherited [`Rpc`] surface (`block_show` / `tx_list` /
+    /// inherited [`Rpc`](shekyl_rpc_client::Rpc) surface (`block_show` / `tx_list` /
     /// `get_o_indexes`), but parsing is `shekyl_wire`, which reads the coinbase
     /// `Null` committed base correctly (`GENESIS_TX_WIRE_FORMAT.md` §9.6/§9.9)
     /// where the legacy parse dropped it and rejected live coinbase blocks as

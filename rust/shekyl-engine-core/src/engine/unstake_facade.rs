@@ -105,7 +105,6 @@ use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
-use super::prpc::{open_chain_reader, ChainOpen};
 use super::release_dispatch::ReleaseRequestError;
 use super::signer::EngineSignerKind;
 use super::stake_engine::StakeEngineError;
@@ -116,8 +115,8 @@ use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngin
 use super::transaction_submitter::{BroadcastSubmitError, SubmitSuccess};
 use super::{Engine, LocalLedger, StakingReadError};
 
-/// The record fetch (and only the fetch) rides the loopback exit transport;
-/// one bounded round trip, the serving host's claim-source shape.
+/// The bound on the exit's record fetch, on the wallet's daemon re-bounded
+/// for it: one round trip, the serving host's claim-source shape.
 const EXIT_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What one `unstake` did: the network verdict on the dispatched exit.
@@ -684,13 +683,11 @@ where
     /// one persona per invocation), the fee is the canonical P-lane floor,
     /// and the exit pays `P`'s own base address (never the principal — the
     /// P↔principal edge is drawn only by the later, separate
-    /// [`Self::collect_unstaked`] sweep). `daemon_address` is the
-    /// embedder-held endpoint (the [`Self::start_serving_if_staker`] shape).
-    /// The record fetch uses that daemon: this computer, or an enrolled
-    /// channel. A plaintext address on another computer is refused.
+    /// [`Self::collect_unstaked`] sweep). The record fetch reads the
+    /// wallet's own daemon, through its one connection (RT-W12): this
+    /// computer, or an enrolled channel.
     pub async fn unstake(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
     ) -> Result<UnstakeOutcome, UnstakeError> {
         // A wallet with no stake engine owns no exit. Answer the seam's
         // `NotStaker` (-29513) here: a non-staker's empty snapshot resolves
@@ -732,12 +729,7 @@ where
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
 
-        let release_rpc = open_chain_reader(daemon, EXIT_FETCH_TIMEOUT)
-            .await
-            .map_err(|ChainOpen { fault, detail }| {
-                tracing::warn!(%detail, "the exit could not open the channel");
-                UnstakeError::DaemonTarget(fault)
-            })?;
+        let release_rpc = engine.read().await.daemon().bounded(EXIT_FETCH_TIMEOUT);
 
         let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
         let receipt = Engine::submit_release(engine, &release_rpc, slot, &witness)

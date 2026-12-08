@@ -255,7 +255,9 @@ the single trust boundary, assembles membership paths against one
 reference snapshot, signs **inside the `StakeEngine` actor**, persists a
 sealed pending record (feeding `reserved_gindexes`) before any submitter
 sees bytes, and dispatches through the posture→submitter choke point on
-persona-isolated transport. The GUI calls one engine entry point; no
+the wallet's daemon (RT-W12). The persona-isolated second connection
+named here is refuted: the node already sees the persona's reads and the
+principal's as one client key. The GUI calls one engine entry point; no
 drain logic lives in Tauri commands.
 
 **Rejected alternative.** Assembling in the GUI process outside the

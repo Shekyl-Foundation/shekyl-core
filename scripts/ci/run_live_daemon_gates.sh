@@ -394,6 +394,16 @@ ARMED_SLOW=(
   #   at 1 200, priced by the pass at 899, joined at 900 where the forge's
   #   first compact join did, and served.
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
+  # RT-W12 acceptance 3: a wallet server holding another real node's
+  # bundle, two daemons and two wallet servers. Every PR already runs the
+  # wallet server's side against stand-in responders
+  # (shekyl-wallet-rpc tests/http_daemon_identity.rs), so the real node's
+  # walk is nightly. Observed red 2026-12-07 against binaries rebuilt with
+  # the pool not stopping at NotRecognised (fault.rs admission_stop):
+  # "the wallet dialled the node that did not recognise it again", 3
+  # connections for 1. Green 95 s on a build VM, debug test binary,
+  # release-profile daemons from cargo xtask build.
+  engine::regtest_e2e::channel_identity::another_nodes_bundle_is_not_recognised_and_is_not_retried
 )
 
 # The relay embargo's two live walks (RX-1, Rick 2026-10-29), in a lane of

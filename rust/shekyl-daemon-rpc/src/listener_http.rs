@@ -33,17 +33,16 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch;
 use tokio::time::{sleep, Sleep};
 
-use crate::conn_limit::LimitedListener;
+use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
 
-/// Header-read, and the plaintext idle, both the message-1 deadline.
-pub(crate) const HEADER_READ: Duration = Duration::from_secs(4);
+use crate::conn_limit::LimitedListener;
 
 /// A response write that makes no progress for this long is closed.
 pub(crate) const WRITE_STALL: Duration = Duration::from_secs(4);
 
 /// Serve `app` on `listener` until `signal` completes. Every connection
-/// reads headers within [`HEADER_READ`] and is closed after that long
-/// with nothing to read, which is the plaintext idle.
+/// carries one request: it reads its headers within [`MESSAGE1_DEADLINE`],
+/// and closes once it has answered ([`plaintext_builder`]).
 pub(crate) async fn serve_plaintext<L>(
     mut listener: LimitedListener<L>,
     make_service: Router,
@@ -97,9 +96,7 @@ fn handle_connection<S>(
     tokio::spawn(async move {
         // HTTP/1 is the connection type. There is no preface sniff and no
         // HTTP/2 arm: a plaintext RPC connection does not upgrade. The
-        // timer is what makes the header-read bound real, and on this
-        // listener it is also the idle bound: hyper arms it again while
-        // waiting for the next request line.
+        // timer is what makes the header-read bound real.
         let mut conn = pin!(plaintext_builder().serve_connection(io, hyper_service));
         let mut signal_closed = pin!(signal_tx.closed());
         let mut shutting_down = false;
@@ -121,14 +118,23 @@ fn handle_connection<S>(
     });
 }
 
-/// The HTTP/1 connection a plaintext listener serves. [`HEADER_READ`] is
-/// the header-read bound, and hyper arms that same timer again while it
-/// waits for the next request line, which is the idle bound.
+/// The HTTP/1 connection a plaintext listener serves: one request, its
+/// headers read within [`MESSAGE1_DEADLINE`], answered with `Connection:
+/// close`, and then closed.
+///
+/// A connection is never kept for a next request. A kept one would be
+/// closed after the header bound with nothing to read, while a client's
+/// pool may keep it longer and send on it as the node closes it: the
+/// request is lost unanswered, and a submit is then ambiguous (stressnet
+/// issue 02: the node closed at 4 s, the wallet's pool kept 60 s). Closing
+/// after each answer leaves no idle connection to race, whatever any
+/// client's pool keeps.
 fn plaintext_builder() -> http1::Builder {
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
-        .header_read_timeout(Some(HEADER_READ));
+        .header_read_timeout(Some(MESSAGE1_DEADLINE))
+        .keep_alive(false);
     builder
 }
 
@@ -398,7 +404,7 @@ mod tests {
     /// One second inside the header bound, so the "still open" check is
     /// taken before the timer fires.
     fn inside_header_bound() -> Duration {
-        HEADER_READ
+        MESSAGE1_DEADLINE
             .checked_sub(Duration::from_secs(1))
             .expect("the header bound is longer than a second")
     }
@@ -425,23 +431,33 @@ mod tests {
         assert!(result.is_err(), "an incomplete header fails the connection");
     }
 
+    /// **A plaintext connection closes once it has answered** (stressnet
+    /// issue 02). The answer says `Connection: close`, and the node ends
+    /// the connection at once, with no time passing: there is no idle
+    /// connection for a client's pool to send on as the node closes it.
+    /// Red edit: in `plaintext_builder`, `keep_alive(true)`.
     #[tokio::test(start_paused = true)]
-    async fn an_idle_keep_alive_closes_at_the_header_bound() {
+    async fn a_plaintext_connection_closes_once_it_has_answered() {
         let (mut client, server) = tokio::io::duplex(1024);
         let serve = tokio::spawn(serve_half(server));
         client
             .write_all(b"GET / HTTP/1.1\r\nHost: t\r\n\r\n")
             .await
             .expect("the request fits the duplex");
-        let mut buf = [0u8; 256];
-        let n = client.read(&mut buf).await.expect("the response");
-        assert!(n > 0, "the request was served");
-        tokio::task::yield_now().await;
-        tokio::time::advance(inside_header_bound()).await;
-        tokio::task::yield_now().await;
-        assert!(!serve.is_finished(), "a second remains on the idle bound");
-        tokio::time::advance(Duration::from_secs(2)).await;
-        tokio::task::yield_now().await;
-        assert!(serve.is_finished(), "idle closed the connection");
+        let mut answer = Vec::new();
+        client
+            .read_to_end(&mut answer)
+            .await
+            .expect("the answer, then the end of the connection");
+        let answer = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+        assert!(answer.starts_with("http/1.1 "), "answered: {answer}");
+        assert!(
+            answer.contains("connection: close"),
+            "the answer says the connection closes: {answer}"
+        );
+        serve
+            .await
+            .expect("the serve task")
+            .expect("the connection ends cleanly after its one answer");
     }
 }
