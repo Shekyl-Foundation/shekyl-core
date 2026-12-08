@@ -180,6 +180,7 @@ depends on which outputs belong to the wallet, so T8's attacker could time which
 - the curve tree's writes for the wallet's outputs land at heights those outputs decide;
 - the staking persona's scan does extra work for an output it discovers;
 - work that grows with the wallet's holdings changes in the block that paid.
+- on one Tiger Lake laptop (`CA-4`'s gap), ML-KEM decapsulation is slower for an output that is not the wallet's, so there the decapsulation every output gets follows ownership.
 
 The fix (Rick, 2026-12-08) is constant-rate ownership work. The scan only queues a recognised
 output, and every block runs the same fixed number of work slots, each doing the full owned-output

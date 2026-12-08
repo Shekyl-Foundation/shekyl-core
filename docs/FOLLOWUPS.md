@@ -1331,7 +1331,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the wallet lane, with the persona scan's design — [`ARCHIVAL_BOND_2D1_PSCAN_PLAN.md`](design/ARCHIVAL_BOND_2D1_PSCAN_PLAN.md) (SP-1a) and [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8c`)
   - Target: pre-genesis
 
-- **ML-KEM decapsulation of every output in sync has no registered dynamic run in the x86_64 release binary (`CA-8e`).** It follows the view key, not ownership. Falsify by: a registered dynamic run on x86, or a ruling that the branch gate's `fips203` subject and CA-4's band cover it.
+- **ML-KEM decapsulation in sync can follow ownership where CA-4's gap shows (`CA-8e`).** On the Tiger Lake laptop an invalid ciphertext decapsulates slower, and in sync every output not addressed to the wallet is one, so CA-4's acceptance on the RPC channel's bounds does not carry over to sync. Falsify by: a registered dynamic run on x86 of owned against not-owned outputs in the release profile, read against the owned-output work the constant-rate slots carry.
   - Owner: the RPC connection security lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8e`)
   - Target: pre-genesis
 
