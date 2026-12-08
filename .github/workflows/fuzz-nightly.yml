@@ -62,7 +62,7 @@ env:
   # value. cargo-fuzz is pinned beside it and installed with `--locked`,
   # from source: a prebuilt musl cargo-fuzz builds the harness for musl,
   # where the address sanitizer is refused.
-  FUZZ_TOOLCHAIN: nightly-2026-04-01
+  FUZZ_TOOLCHAIN: nightly-2026-06-13
   CARGO_FUZZ_VERSION: 0.13.1
 
 jobs:
@@ -129,11 +129,18 @@ jobs:
           ref: ${{ needs.fuzz-targets.outputs.commit }}
           persist-credentials: false
 
-      - name: Install the fuzzing toolchain
+      # The pinned stable toolchain is the default, and builds cargo-fuzz:
+      # its locked rustix takes a nightly for a compiler that allows the
+      # `rustc_*` layout attributes, and nightly-2026-06-13 refuses them.
+      # The harness builds on the fuzzing nightly beside it
+      # (`fuzz_run.py --build` runs `cargo +$FUZZ_TOOLCHAIN fuzz build`).
+      - name: Install the pinned toolchain
         uses: ./.github/actions/install-rust
         with:
-          toolchain: ${{ env.FUZZ_TOOLCHAIN }}
           components: ''
+
+      - name: Install the fuzzing toolchain
+        run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
 
       - name: Install cargo-fuzz
         working-directory: ${{ runner.temp }}
