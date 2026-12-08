@@ -6135,7 +6135,7 @@ Read the year-10 prediction separately for each zone.
 
 | Choice | Rick’s ruling, 2026-12-07 | Reason |
 | --- | --- | --- |
-| C-1 · Archive scale | **(a) Sample 240 closed shards.** Give the sample 240 times the economy's SKL per closed shard per epoch. Sample by calendar band in proportion to closed shards and retain each sampled shard's relative depth for the production reward weight. | A full-archive population would also need a defensible scaling rule for actors and their capital. Sampling preserves the purse per shard and makes the capital assumption explicit. |
+| C-1 · Archive scale | **(a) Sample 240 closed shards.** Give the sample 240 times the economy's SKL per closed shard per epoch. Sample by calendar band in proportion to closed shards and retain each shard's byte depth for coverage. Rick clarified on 2026-12-08 that reward weight uses production settlement-epoch age. | A full-archive population would also need a defensible scaling rule for actors and their capital. Sampling preserves the purse per shard and makes the capital assumption explicit. |
 | C-2 · Time | **(a) Independent snapshots** at years 1, 2, 5, 10, 20, 30, 60, 100 and 135. Hold each year's conditions fixed while the population settles. Report seed spread and flag cells that fail to settle. | Nine snapshots locate coverage transitions. An epoch-by-epoch trajectory would then answer a specific question about the timing of a transition. |
 | C-3 · Purse source | **(b) Commit a small table and its digest.** The economics sim writes it. The staking sim reads it. Use two implementation PRs. | The writer can be checked against its fold independently. The reader can test population behavior and reproduce the pin vectors without running the economy. |
 | C-4 · Cost and capital | **Sweep both.** At each endowment, expressed in multiples of the 0.75 SKL bond, report the highest tested operating cost at which deep coverage holds and the next tested cost. Give both in SKL/shard/epoch and as fractions of that year's purse per shard. | Price and endowment are unmeasured. Report a one-sided bound when the grid finds just one side and show any disconnected covered intervals. |
@@ -6156,8 +6156,10 @@ shard once and yields the year's mean closures per epoch.
 **Reader.** Print the digest, row key, three inflows, total purse, closed
 shards and scaled purse for each run. Compute R18's `emis_frac` as emission
 divided by total. Scale closures per epoch by 240/archive shards for sample
-turnover, carrying fractional arrivals across epochs. Use relative depth
-within the byte partition for reward and deep coverage. An empty calendar
+turnover, carrying fractional arrivals across epochs. Rick's 2026-12-08
+clarification keeps relative depth within the byte partition for deep coverage.
+For rewards, use production `shard_age_milli` from whole settlement epochs
+since the sampled shard closed, normalized by chain depth in settlement epochs. An empty calendar
 band has no holders-per-shard reading. Multiply per-byte storage and egress
 rates by `shekyl_types::SHARD_LENGTH` (3,000,000 bytes), charging L19i's
 three reads per challenged pair per epoch. Report the tested deep-coverage
@@ -6235,11 +6237,16 @@ and annual closures are integer counts. Each income field is the year's mean
 SKL per reward epoch. The circulating balance is in atomic units, net of the
 actual destruction through the last block of the year.
 
+**2026-12-08 C-1 production reward age.** At each snapshot's final block index
+H, the writer records cumulative closed shards through H − k × epoch blocks
+for every whole age k starting at zero. A closing block exactly on a boundary
+counts toward that age. These counts identify the consensus age for any
+sampled ordinal even when bytes per block change during the scenario.
+
 From the Rust workspace, the command below regenerates the table and its
 [SHA-256](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.sha256).
-The committed digest begins `24f9550b193a`. Generation took 266 seconds
-inside the test. The fast `whole_economy::purse` tests check the complete
-matrix, digest and byte partition.
+The committed digest begins `b175eec9ba94`. The fast `whole_economy::purse` tests check the complete
+matrix, digest, byte partition and whole-epoch closure counts.
 
 The year-one A-honest test independently accumulates each priced block's
 staker emission, fee-pool payment, penalty mint and actual destruction.
@@ -6248,7 +6255,7 @@ against the inherited-zone as-built row. The held-share experiment sets
 both its initial 15% share and its decay multiplier of one explicitly.
 
 ```sh
-SHEKYL_PINNED_REGEN_DECISION='2026-12-07 EUP-3 Round 0 C-3 and A-3' cargo test --locked --release -p shekyl-economics-sim --bin shekyl-economics-sim whole_economy::purse::regenerate_eup3_purse -- --exact --ignored --nocapture
+SHEKYL_PINNED_REGEN_DECISION='2026-12-08 C-1 production reward age' cargo test --locked --release -p shekyl-economics-sim --bin shekyl-economics-sim whole_economy::purse::regenerate_eup3_purse -- --exact --ignored --nocapture
 ```
 
 ### 6.5 EUP-3 staking population on the economy’s purse
