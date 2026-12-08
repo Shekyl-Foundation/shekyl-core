@@ -227,6 +227,11 @@ impl From<&StemTally> for StemTallySnapshot {
 pub struct StemWatch {
     /// `tx → (successor, source, deadline)` for observations not yet resolved.
     pending: HashMap<TxId, Pending>,
+    /// Observations whose successor disconnected before their deadline
+    /// ([`Self::forget`]). Each is due at once and untallied: the next
+    /// [`Self::expire`] hands it back, so its embargo fires as if the
+    /// deadline had passed.
+    released: Vec<TxId>,
     /// Resolved counts, per successor.
     tallies: HashMap<ConnectionId, StemTally>,
 }
@@ -274,6 +279,9 @@ impl StemWatch {
         connector: crate::ConnectorId,
         deadline: Millis,
     ) {
+        // A new stem of a released transaction owns it from here: the
+        // observation is this one, not the release.
+        self.released.retain(|released| *released != tx);
         self.pending.insert(
             tx,
             Pending {
@@ -363,18 +371,24 @@ impl StemWatch {
     /// that fired: the successor it was charged to did not propagate it in
     /// time, and the zone's reshape acts on it (`Relay::fire_embargoes`). The
     /// length is also what a witness asserts to see the drive ran.
+    ///
+    /// The observations [`Self::forget`] released come first, whatever
+    /// `now` is, and are not tallied: their successor disconnected and was
+    /// not given its deadline.
     pub fn expire(&mut self, now: Millis) -> Vec<TxId> {
-        let due: Vec<TxId> = self
+        let mut due = std::mem::take(&mut self.released);
+        let silent: Vec<TxId> = self
             .pending
             .iter()
             .filter(|(_, p)| p.deadline <= now)
             .map(|(tx, _)| *tx)
             .collect();
-        for tx in &due {
+        for tx in &silent {
             if let Some(p) = self.pending.remove(tx) {
                 self.resolve(p, StemOutcome::Silent);
             }
         }
+        due.extend(silent);
         due
     }
 
@@ -436,16 +450,22 @@ impl StemWatch {
     /// needs, and for bounding the pending map in review.
     #[must_use]
     pub fn in_flight(&self) -> usize {
-        self.pending.len()
+        self.pending.len() + self.released.len()
     }
 
     /// Drop all state for a peer that is gone.
     ///
     /// **Two different things happen here and only one of them is obvious.**
     ///
-    /// Dropping the **in-flight** observations is uncontroversial: a peer that
-    /// disconnected was not given its deadline, so charging it a silence would
-    /// be charging it for our own disconnect.
+    /// The **in-flight** observations charged to it are released, not
+    /// dropped. A peer that disconnected was not given its deadline, so
+    /// charging it a silence would be charging it for our own disconnect: a
+    /// released observation is never tallied. But the transaction it watched
+    /// is still held, and the only thing that moves a held transaction on is
+    /// its embargo firing. So the next [`Self::expire`] returns it at once,
+    /// whatever its deadline: the zone re-stems it to a live alternate or
+    /// fluffs it (`Relay::fire_embargoes`). Dropped, it would stay held, and
+    /// unpublished, until the pool lost it.
     ///
     /// Dropping the **tally** is a decision, not cleanup — **it answers
     /// §33.6's persistence question, and the answer is "no"** (F-8, §39). An
@@ -464,17 +484,32 @@ impl StemWatch {
     /// its own right, not a change of one line.
     pub fn forget(&mut self, peer: &ConnectionId) {
         self.tallies.remove(peer);
-        self.pending.retain(|_, p| p.successor != *peer);
+        let mut released: Vec<TxId> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.successor == *peer)
+            .map(|(tx, _)| *tx)
+            .collect();
+        // Deterministic order: `HashMap` iteration is randomised per process.
+        released.sort_unstable();
+        for tx in &released {
+            self.pending.remove(tx);
+        }
+        self.released.extend(released);
     }
 
     /// Earliest in-flight observation deadline, if any.
     ///
     /// Folded into [`crate::Driver::next_wake`] so silences resolve on the
     /// observation clock rather than waiting for an unrelated fluff/epoch
-    /// wake. `None` when the map is empty — the other schedules carry the
-    /// wake alone.
+    /// wake. A released observation ([`Self::forget`]) is due at once:
+    /// `Millis::MIN`. `None` when nothing is in flight — the other
+    /// schedules carry the wake alone.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Millis> {
+        if !self.released.is_empty() {
+            return Some(Millis::MIN);
+        }
         self.pending.values().map(|p| p.deadline).min()
     }
 }
@@ -789,7 +824,7 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_a_peer_drops_its_tally_and_its_in_flight_observations() {
+    fn forgetting_a_peer_drops_its_tally_and_releases_its_in_flight_observations() {
         let mut w = StemWatch::default();
         w.stemmed(
             tx(1),
@@ -813,9 +848,20 @@ mod tests {
         assert!(w.tally(&peer(9)).is_none(), "tally dropped, not retained");
         assert_eq!(
             w.in_flight(),
-            0,
+            1,
+            "the in-flight observation is released, not dropped"
+        );
+        assert_eq!(
+            w.next_deadline(),
+            Some(Millis::MIN),
+            "released is due at once"
+        );
+        assert_eq!(w.expire(0), vec![tx(2)], "the released transaction fires");
+        assert!(
+            w.tally(&peer(9)).is_none(),
             "a disconnected peer is not charged for a deadline it never had"
         );
+        assert_eq!(w.in_flight(), 0);
     }
 
     #[test]

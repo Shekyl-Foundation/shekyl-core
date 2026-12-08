@@ -1021,3 +1021,109 @@ fn a_first_send_that_misses_stays_unsent_and_is_planned_again_on_the_grid() {
     assert_eq!(again.stems.len(), 1, "planned again at the grid");
     assert!(again.published.is_empty(), "never shown by a failed write");
 }
+
+/// A stem successor that disconnects before its deadline does not strand
+/// the transaction it was given. Its observation is released, untallied:
+/// due at once, the next fire re-stems this node's own transaction to its
+/// alternate. When that alternate closes too, the fire after it fluffs to
+/// the sessions left and publishes. A closed peer is charged no silence.
+///
+/// Red edit: drop the successor's observations in `StemWatch::forget`
+/// (`pending.retain`, as before). No deadline is left, no fire ever comes,
+/// and the held transaction is never published — the stressnet lost sends
+/// of 2026-12-07.
+#[test]
+fn a_successor_that_closes_fires_its_embargo_at_once() {
+    let mut rng = SplitMix64::new(0xE7);
+    let mut z = stem_zone(&[1, 2, 3], &mut rng);
+    let sent = tx(7);
+    let successor = originate(&mut z, &sent, &mut rng);
+    let alternate = z.alternate_of(&sent.0).expect("two slots: an alternate");
+    let deadline = z.stem_observation_deadline().expect("armed");
+    assert!(deadline > 0, "the fire is due later");
+
+    z.on_connection_close(&successor);
+    assert_eq!(
+        z.stem_observation_deadline(),
+        Some(Millis::MIN),
+        "released: due at once"
+    );
+    let first = z.fire_embargoes(0, &mut rng);
+    assert_eq!(
+        first.stems,
+        vec![StemWork {
+            peer: alternate,
+            tx: sent.0,
+            blob: TxBlob::clone(&sent.1),
+            source: None,
+        }],
+        "the successor's close re-stems to the alternate before the deadline"
+    );
+    assert!(first.published.is_empty());
+    assert!(
+        z.stem_snapshot().iter().all(|(peer, _)| *peer != successor),
+        "a closed successor is charged nothing"
+    );
+    z.commit_stem(&first.stems[0], 0, &mut rng);
+
+    z.on_connection_close(&alternate);
+    let second = z.fire_embargoes(0, &mut rng);
+    assert!(second.stems.is_empty(), "the cap is one re-stem");
+    assert_eq!(second.published, vec![sent.0], "then it is broadcast");
+    let left = [id(1), id(2), id(3)]
+        .into_iter()
+        .find(|peer| *peer != successor && *peer != alternate)
+        .expect("three sessions, two closed");
+    assert_eq!(
+        z.peer(&left).expect("connected").queued,
+        [TxBlob::clone(&sent.1)],
+        "fluffed to the session left"
+    );
+    assert_eq!(z.relay_state_len(), 0, "and nothing is left held");
+    assert_eq!(z.stem_observation_deadline(), None);
+}
+
+/// The same for a relay position: a relayed stem whose successor closes,
+/// with no live alternate, is fluffed to every session but its source at
+/// the next fire and published. Red edit: as above.
+#[test]
+fn a_relayed_stem_whose_successor_closes_is_fluffed_at_once() {
+    let mut rng = SplitMix64::new(0xE8);
+    let mut relay = stem_zone(&[1], &mut rng);
+    for inbound in [9, 10] {
+        relay.on_session_established(
+            id(inbound),
+            PeerDirection::Inbound,
+            ConnectorId::Clearnet,
+            &mut rng,
+        );
+    }
+    let forwarded = tx(18);
+    let RelayPlan::Stem(successor) =
+        relay.plan_relay(Some(id(9)), false, NodeSync::Synchronised, &mut rng)
+    else {
+        panic!("a stem epoch stems");
+    };
+    relay.record_stem(
+        std::slice::from_ref(&forwarded),
+        successor,
+        Some(id(9)),
+        0,
+        &mut rng,
+    );
+
+    relay.on_connection_close(&successor);
+    let fired = relay.fire_embargoes(0, &mut rng);
+    assert!(fired.stems.is_empty(), "no live alternate");
+    assert_eq!(fired.published, vec![forwarded.0], "published");
+    assert_eq!(
+        relay.peer(&id(10)).expect("connected").queued,
+        [TxBlob::clone(&forwarded.1)],
+        "fluffed to the sessions other than its source"
+    );
+    assert!(
+        relay.peer(&id(9)).expect("connected").queued.is_empty(),
+        "not back to its source"
+    );
+    assert_eq!(relay.relay_state_len(), 0);
+}
