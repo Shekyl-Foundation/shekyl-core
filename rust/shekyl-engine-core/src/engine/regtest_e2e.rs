@@ -202,6 +202,25 @@ impl RegtestSchedule {
     }
 }
 
+/// A wallet binary's channel to a node: the endpoint it dials, the bundle
+/// it holds for the node, and its own key file.
+pub(super) struct ChannelClient {
+    pub(super) endpoint: std::net::SocketAddr,
+    pub(super) bundle_file: PathBuf,
+    pub(super) key_file: PathBuf,
+}
+
+impl ChannelClient {
+    /// The flags that point a wallet binary at this channel.
+    pub(super) fn configure(&self, cmd: &mut Command) {
+        cmd.args(["--daemon-endpoint", &self.endpoint.to_string()])
+            .arg("--daemon-bundle-file")
+            .arg(&self.bundle_file)
+            .arg("--rpc-key-file")
+            .arg(&self.key_file);
+    }
+}
+
 pub(super) struct RegtestDaemon {
     child: Child,
     /// The daemon's `data-dir`. The full-disk gate, Linux only, names
@@ -212,7 +231,9 @@ pub(super) struct RegtestDaemon {
     /// The private directory that holds this daemon's empty configuration
     /// file (`private_config_dir`). Removed with the daemon.
     config_dir: PathBuf,
-    rpc_port: u16,
+    /// Released after this daemon's `Drop` has emptied the directories the
+    /// number names: a field drops after its owner's `drop` body.
+    rpc_number: RpcNumber,
     channel_port: Option<u16>,
     rpc: ControlRpc,
     owner: LocalTarget,
@@ -276,6 +297,72 @@ pub(super) struct RegtestDaemon {
 /// How many times a port probe may draw `:0` before the reserved set is
 /// treated as exhausted. The kernel can hand back a number already reserved.
 const PORT_DRAW_LIMIT: u32 = 64;
+
+/// The RPC numbers of the daemons alive in this process, each held by its
+/// daemon's [`RpcNumber`].
+static LIVE_RPC_NUMBERS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+/// A daemon's RPC number, held for the daemon's life. The number names
+/// the daemon's data and configuration directories, and a spawn empties
+/// the directories its number names. Most daemons never bind the port, so
+/// the kernel would hand the number to a second spawn, which would empty a
+/// live daemon's directories. No draw returns a number a live daemon holds.
+struct RpcNumber(u16);
+
+impl RpcNumber {
+    /// A free port that is none of `reserved` and no live daemon's.
+    fn draw(reserved: &[u16]) -> Self {
+        Self::draw_from(reserved, RegtestDaemon::free_port)
+    }
+
+    /// The first of `probe`'s ports that is none of `reserved` and no live
+    /// daemon's.
+    fn draw_from(reserved: &[u16], probe: impl FnMut() -> u16) -> Self {
+        let mut live = LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut taken = reserved.to_vec();
+        taken.extend(live.iter().copied());
+        let port = RegtestDaemon::first_excluding(&taken, probe);
+        live.push(port);
+        Self(port)
+    }
+}
+
+impl Drop for RpcNumber {
+    fn drop(&mut self) {
+        LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|held| *held != self.0);
+    }
+}
+
+/// A held number is in the live list, and a draw offered it takes the next
+/// probe instead; once dropped it is gone from the list, and the other
+/// holder's stays.
+#[test]
+fn a_held_rpc_number_is_never_drawn_again_and_is_released_on_drop() {
+    let live = || {
+        LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    };
+    let first = RpcNumber::draw(&[]);
+    assert!(live().contains(&first.0), "a drawn number is held");
+    // Port 1 is privileged: no free-port probe ever returns it.
+    let mut offered = [first.0, first.0, 1].into_iter();
+    let second = RpcNumber::draw_from(&[], || offered.next().expect("a probe"));
+    assert_eq!(second.0, 1, "a draw returned a number a live daemon holds");
+    let released = first.0;
+    drop(first);
+    assert!(!live().contains(&released), "a dropped number is released");
+    assert!(
+        live().contains(&second.0),
+        "the other holder keeps its number"
+    );
+}
 
 /// A loopback TCP port this harness bound and never accepts.
 ///
@@ -890,8 +977,13 @@ impl RegtestDaemon {
     /// daemon binding is unchanged; this only removes the self-collision,
     /// which is the part we create.)
     fn free_port_excluding(taken: &[u16]) -> u16 {
+        Self::first_excluding(taken, Self::free_port)
+    }
+
+    /// The first of `probe`'s ports that is none of `taken`.
+    fn first_excluding(taken: &[u16], mut probe: impl FnMut() -> u16) -> u16 {
         for _ in 0..PORT_DRAW_LIMIT {
-            let port = Self::free_port();
+            let port = probe();
             if !taken.contains(&port) {
                 return port;
             }
@@ -1088,7 +1180,8 @@ impl RegtestDaemon {
             reserved.push(held.port());
         }
         let closed_peer = unanswered.as_ref().map(UnansweredPort::peer);
-        let rpc_port = Self::free_port_excluding(&reserved);
+        let rpc_number = RpcNumber::draw(&reserved);
+        let rpc_port = rpc_number.0;
         reserved.push(rpc_port);
         let channel_port = (!released).then(|| Self::free_port_excluding(&reserved));
         reserved.extend(channel_port);
@@ -1312,7 +1405,7 @@ impl RegtestDaemon {
             chain_dir,
             data_dir,
             config_dir,
-            rpc_port,
+            rpc_number,
             channel_port,
             rpc,
             owner,
@@ -1602,7 +1695,7 @@ impl RegtestDaemon {
     /// their own independent per-persona clients against it (each a distinct
     /// TCP connection), rather than sharing this instance's `rpc` client.
     pub(super) fn rpc_port(&self) -> u16 {
-        self.rpc_port
+        self.rpc_number.0
     }
 
     /// Last lines of the daemon's log, for inlining into a test's own
@@ -1619,22 +1712,31 @@ impl RegtestDaemon {
         panic!("{context}: {err}; daemon log tail:\n{}", self.log_tail());
     }
 
-    /// Create a private client identity and enroll it through this instance's owner leg.
-    fn enrolled_client(
-        &self,
-        dir: &Path,
-        ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
-    ) -> (std::net::SocketAddr, std::path::PathBuf, std::path::PathBuf) {
-        use shekyl_rpc_client::wire::{RpcBundleShow, RpcClientAdd};
-        use shekyl_rpc_transport::channel::{bundle_text, create_client_key};
-        use shekyl_rpc_types::{hash::HashHex, kinds::NoParams, wire::rpc::ClientCeiling};
-        let port = self.channel_port.expect("current daemon channel");
+    /// This node's public bundle, exported through its owner leg and written
+    /// to `daemon.bundle` in `dir`, as an operator hands it to a client.
+    pub(super) fn bundle_file(&self, dir: &Path) -> PathBuf {
+        use shekyl_rpc_client::wire::RpcBundleShow;
+        use shekyl_rpc_transport::channel::bundle_text;
         let bundle = self
             .owner
             .call::<RpcBundleShow>(&NoParams, shekyl_rpc_transport::local::CALL_WITHIN)
             .expect("owner exports the bundle");
         let bundle_file = dir.join("daemon.bundle");
         std::fs::write(&bundle_file, bundle_text(&bundle.bundle.0)).unwrap();
+        bundle_file
+    }
+
+    /// Create a private client identity and enroll it through this instance's owner leg.
+    fn enrolled_client(
+        &self,
+        dir: &Path,
+        ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
+    ) -> ChannelClient {
+        use shekyl_rpc_client::wire::RpcClientAdd;
+        use shekyl_rpc_transport::channel::create_client_key;
+        use shekyl_rpc_types::wire::rpc::ClientCeiling;
+        let port = self.channel_port.expect("current daemon channel");
+        let bundle_file = self.bundle_file(dir);
         let key_file = dir.join("client.key");
         let key = create_client_key(&key_file).unwrap();
         self.owner
@@ -1646,11 +1748,11 @@ impl RegtestDaemon {
                 shekyl_rpc_transport::local::CALL_WITHIN,
             )
             .expect("owner enrolls the subprocess");
-        (
-            std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        ChannelClient {
+            endpoint: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             bundle_file,
             key_file,
-        )
+        }
     }
 
     pub(super) fn configure_channel(
@@ -1659,12 +1761,7 @@ impl RegtestDaemon {
         dir: &Path,
         ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
     ) {
-        let (endpoint, bundle_file, key_file) = self.enrolled_client(dir, ceiling);
-        cmd.args(["--daemon-endpoint", &endpoint.to_string()])
-            .arg("--daemon-bundle-file")
-            .arg(bundle_file)
-            .arg("--rpc-key-file")
-            .arg(key_file);
+        self.enrolled_client(dir, ceiling).configure(cmd);
     }
 
     /// Run one §13 word through `shekyl-cli` against this daemon.
@@ -8130,8 +8227,11 @@ async fn handlers_apply_their_own_request_caps() {
     // The production wallet must handle a reserve larger than a single bounded
     // request. Exercise its real reader on an enrolled wallet channel.
     let dir = shekyl_os_account::test_fixture::tempdir().unwrap();
-    let (endpoint, bundle_file, key_file) =
-        daemon.enrolled_client(dir.path(), wire::rpc::CeilingWord::Wallet);
+    let ChannelClient {
+        endpoint,
+        bundle_file,
+        key_file,
+    } = daemon.enrolled_client(dir.path(), wire::rpc::CeilingWord::Wallet);
     let wallet = shekyl_rpc_transport::DaemonTarget::Channel {
         network: shekyl_network::Network::Regtest,
         node: shekyl_rpc_transport::channel::RemoteNode {
@@ -8266,6 +8366,9 @@ mod send_durable;
 
 #[path = "regtest_e2e_wallet_server.rs"]
 mod wallet_server;
+
+#[path = "regtest_e2e_channel_identity.rs"]
+mod channel_identity;
 
 #[path = "regtest_e2e_balance.rs"]
 mod balance;

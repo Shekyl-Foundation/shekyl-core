@@ -5111,6 +5111,7 @@ dependencies = [
  "shekyl-os-account",
  "shekyl-p-host",
  "shekyl-process",
+ "shekyl-rpc-channel",
  "shekyl-rpc-client",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
