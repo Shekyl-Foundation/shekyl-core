@@ -91,15 +91,16 @@ pub const CANONICAL_OUTPUTS: usize = 2;
 ///    `shekyl_economics::block_weight` records in its own words that for the
 ///    first ~100 000 blocks this clamp is *the only* protection against
 ///    early-chain weight growth.
-/// 3. A block's admissible weight is then
-///    [`block_weight_limit`]`(median, zone)` = `2 × max(median, zone)`.
+/// 3. A block's admissible weight is [`block_weight_limit`]. At the
+///    shipped multiple the early-chain surge is twice the zone, and that
+///    double sits under the maximum, so this function returns that double.
 ///
-/// `config/consensus_constants.json` carries step 2's `S` and, since E6
-/// slice 4, the zone (`block_weight_full_reward_zone_bytes`, read here through
-/// `EconomicParams::full_reward_zone`) — and nothing else of this chain: there
-/// is no maximum block weight in it, and `shekyl_wire::block::MAX_BLOCK_BLOB_SIZE`
-/// is a parse-DoS guard rather than a consensus bound. Deriving a ceiling
-/// from that file would have named a value that does not exist.
+/// Records-was: the opening brief read `config/consensus_constants.json`
+/// and found no block-weight ceiling, only `S` and, since E6 slice 4, the
+/// zone (`block_weight_full_reward_zone_bytes`, read here through
+/// `EconomicParams::full_reward_zone`). The file now also carries
+/// `block_weight_max_bytes`. `shekyl_wire::block::MAX_BLOCK_BLOB_SIZE` is
+/// a parse-DoS guard, not this ceiling.
 #[must_use]
 pub fn sustained_block_weight_ceiling() -> u64 {
     let params = EconomicParams::default();

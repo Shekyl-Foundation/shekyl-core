@@ -13,7 +13,7 @@ use crate::volume::TxVolume;
 pub enum EmissionError {
     #[error("arithmetic overflow projecting emission")]
     Overflow,
-    /// The block's weight is past [`block_weight_limit`] for its median, so
+    /// The block's weight is past [`block_weight_limit`](crate::block_weight_limit) for its median, so
     /// it is not a [`BlockWithinLimit`] and earns no reward.
     ///
     /// A CONSENSUS REJECTION, not an internal fault: the caller is expected to
