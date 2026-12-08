@@ -59,6 +59,7 @@ pub struct Actor {
 }
 
 /// The simulated world: shards, actors, and per-actor holdings (sets of shard ids).
+#[derive(Clone)]
 pub struct World {
     pub shards: Vec<Shard>,
     pub actors: Vec<Actor>,

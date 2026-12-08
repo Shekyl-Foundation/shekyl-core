@@ -860,6 +860,13 @@ fn retrieval_uptime(cfg: &SimConfig) -> f64 {
 }
 
 pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
+    run_observed(cfg, None)
+}
+
+pub(crate) fn run_observed(
+    cfg: &SimConfig,
+    mut observer: Option<&mut crate::coupled::Observer<'_>>,
+) -> ScenarioResult {
     // Shock exit knobs are fractions of the active set. A value > 1.0 would make
     // the stride sampler revisit indices and silently exit fewer unique actors
     // than the config implies; misconfiguration fails loudly instead (the configs
@@ -871,6 +878,9 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
     );
     let mut rng = SplitMix64::new(cfg.seed);
     let mut world = build_world(cfg, &mut rng);
+    if let Some(o) = observer.as_deref_mut() {
+        o.initialize(&mut world, cfg, &mut rng);
+    }
 
     let mut rp = RewardParams {
         budget: cfg.budget,
@@ -904,6 +914,9 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
     let mut series_changes = Vec::with_capacity(cfg.epochs);
 
     let mut last_eval = evaluate(&world, &rp, price);
+    if observer.is_some() {
+        price = crate::coupled::entry_price(&world, &rp, &last_eval);
+    }
     let mut last_metrics = coverage(&world, &last_eval, &tp);
 
     // Oldest-band churn (L9): flips and holdings in the deepest age band per epoch.
@@ -1021,6 +1034,9 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
         // best-response. The first epoch keeps the initial distribution.
         if cfg.dynamic && ep > 0 {
             world.advance_epoch(cfg.epoch_aging);
+            if let Some(o) = observer.as_deref_mut() {
+                o.restore_sample_depth(&mut world, cfg, ep);
+            }
         }
 
         // L12 chain growth: append fresh hot shards until the window reaches its
@@ -1205,12 +1221,17 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
 
         last_eval = evaluate(&world, &rp, price);
         reward_dust_atomic_max = reward_dust_atomic_max.max(last_eval.dust_atomic);
-        price = if last_eval.price > 0.0 {
+        price = if observer.is_some() && last_eval.price == 0.0 {
+            crate::coupled::entry_price(&world, &rp, &last_eval)
+        } else if last_eval.price > 0.0 {
             last_eval.price
         } else {
             price
         };
         last_metrics = coverage(&world, &last_eval, &tp);
+        if let Some(o) = observer.as_deref_mut() {
+            o.observe(ep, cfg, &world, &last_eval);
+        }
 
         series_frac_under.push(last_metrics.frac_under_target);
         series_deep_frac_under.push(last_metrics.deep_frac_under_target);

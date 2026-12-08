@@ -5,7 +5,9 @@
 //! canonical in `docs/design/V3_STAKER_ARCHIVAL.md`; the test plan (sub-claims,
 //! sweeps, success/failure/finding) is `docs/design/STAKER_ARCHIVAL_SIM.md`.
 //!
-//! This binary runs the curated iteration-1 sweep set and emits:
+//! With no arguments (or `--coupled`), run the EUP-3 production snapshots
+//! and write one JSON object per snapshot and capital level. The named
+//! historical scenario axes run the iteration-1 sweep set and emit:
 //! - machine-readable JSON (the full per-scenario results) to **stdout**, and
 //! - a human-readable summary table + an interpretation header to **stderr**,
 //!
@@ -29,6 +31,7 @@ mod agent;
 mod audit;
 mod budget_throttle;
 mod clustering;
+mod coupled;
 mod curve;
 mod failure_confirmation;
 mod fingerprint;
@@ -832,8 +835,8 @@ fn print_clustering_report() {
 /// model, the emis_frac weighting, and the reopen framing.
 fn print_budget_throttle_report() {
     use budget_throttle::{
-        evaluate_point, read_budget, transfer_template, BudgetThrottleReport, COVERED_BAR,
-        POINTS_SPEC, SEEDS, TRANSFER_BUDGETS,
+        evaluate_point, points_spec, read_budget, transfer_template, BudgetThrottleReport,
+        COVERED_BAR, SEEDS, TRANSFER_BUDGETS,
     };
 
     let release_min = budget_throttle::release_min_floor();
@@ -862,7 +865,7 @@ fn print_budget_throttle_report() {
 
     let mut points = Vec::new();
     let mut any_material = false;
-    for (regime, base, emis_frac, real) in POINTS_SPEC {
+    for (regime, base, emis_frac, real) in points_spec() {
         let point = evaluate_point(&template, regime, base, emis_frac, real);
         any_material |= point.material_starvation;
         let verdict = if !real {
@@ -911,13 +914,7 @@ fn print_budget_throttle_report() {
         );
     } else {
         eprintln!(
-            "VERDICT: no real operating point materially degrades under (a).\n\
-             - mining_saturated: 0.8x of a co-location-saturated purse stays covered.\n\
-             - fee_era_lean: the decayed emission leg makes the throttle ~0.24% — below\n\
-               the knee's ~20% and below the seed-noise floor.\n\
-             - mining_lean_stress (counterfactual): a full 0.8x on a LEAN purse WOULD\n\
-               cross the knee, but that regime does not occur (mining is saturated).\n\
-             Swing TOLERABLE => disposition (a) stands."
+            "No real operating point exceeded the registered material-degradation bar. See the reported coverage levels and deltas."
         );
     }
 
@@ -931,6 +928,21 @@ fn print_budget_throttle_report() {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--coupled") && std::env::args().len() != 2 {
+        eprintln!("--coupled takes no additional arguments");
+        std::process::exit(2);
+    }
+    if std::env::args().len() == 1
+        || (std::env::args().len() == 2
+            && matches!(
+                std::env::args().nth(1).as_deref(),
+                Some("--coupled" | "--reward-arm=production")
+            ))
+    {
+        coupled::report();
+        return;
+    }
+
     if std::env::args().any(|a| a == "--timing-cluster") {
         print_timing_cluster_report();
         return;

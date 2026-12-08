@@ -15,6 +15,7 @@ description = "Agent-based staker-archival coverage simulation (docs/design/STAK
 # the economics sim is.
 
 [dependencies]
+sha2.workspace = true
 serde = { workspace = true }
 serde_json = "1"
 # `--budget-throttle` (F-B1c-c2 reopen evidence, budget_throttle.rs): the

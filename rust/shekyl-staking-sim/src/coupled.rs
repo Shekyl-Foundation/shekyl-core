@@ -1,0 +1,640 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! EUP-3 snapshot reader. The population still best-responds and settles
+//! through the same epoch loop as the abstract-purse pin tests.
+use crate::agent::CarryShape;
+use crate::budget_throttle::COVERED_BAR;
+use crate::model::{bond_duration, World, BOND_FLOOR};
+use crate::reward::RewardEval;
+use crate::rng::SplitMix64;
+use crate::scenarios::{baseline, run_observed, SimConfig, BASELINE_CAPITAL_CARRY_RATE};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use shekyl_archival_retention::archival_params;
+use shekyl_types::{archival::COUNTED_DRAWS, SHARD_LENGTH};
+use std::sync::OnceLock;
+
+#[path = "coupled_domains.rs"]
+mod domains;
+
+const TABLE: &[u8] = include_bytes!("../../shekyl-economics-sim/tests/fixtures/eup3_purse.json");
+const DIGEST: &str = include_str!("../../shekyl-economics-sim/tests/fixtures/eup3_purse.sha256");
+const COSTS: [f64; 11] = [
+    0.,
+    1. / 256.,
+    1. / 128.,
+    1. / 64.,
+    1. / 32.,
+    1. / 16.,
+    1. / 8.,
+    0.25,
+    0.5,
+    1.,
+    2.,
+];
+const CAPITAL: [usize; 3] = [1, 10, 32];
+const SEEDS: [u64; 3] = [0x5EED_1234, 0x1111_1111, 0x2222_2222];
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Snapshot {
+    pub year: u64,
+    emission_skl_per_epoch: f64,
+    fee_pool_skl_per_epoch: f64,
+    penalty_skl_per_epoch: f64,
+    circulating_atomic: u64,
+    closed_shards: u64,
+    closed_shards_by_age: [u64; 3],
+    closures_per_epoch: f64,
+}
+
+impl Snapshot {
+    fn purse(&self) -> f64 {
+        self.emission_skl_per_epoch + self.fee_pool_skl_per_epoch + self.penalty_skl_per_epoch
+    }
+    fn per_shard(&self) -> f64 {
+        self.purse() / self.closed_shards as f64
+    }
+    fn supply(&self) -> f64 {
+        self.circulating_atomic as f64 / shekyl_units::ATOMIC_UNITS_PER_SKL as f64
+    }
+    fn emis_frac(&self) -> f64 {
+        self.emission_skl_per_epoch / self.purse()
+    }
+    fn band(&self, depth: f64) -> usize {
+        let offset = (depth * self.closed_shards as f64) as u64;
+        let [young, middle, _] = self.closed_shards_by_age;
+        if offset < young {
+            0
+        } else if offset < young + middle {
+            1
+        } else {
+            2
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Series {
+    economy: String,
+    zone: String,
+    emission_share_arm: String,
+    snapshots: Vec<Snapshot>,
+}
+#[derive(Deserialize)]
+struct Table {
+    epoch_blocks: u64,
+    blocks_per_year: u64,
+    shard_length_bytes: u64,
+    series: Vec<Series>,
+}
+
+fn table() -> &'static Table {
+    static LOADED: OnceLock<Table> = OnceLock::new();
+    LOADED.get_or_init(|| {
+        assert_eq!(
+            format!("{:x}  eup3_purse.json\n", Sha256::digest(TABLE)),
+            DIGEST
+        );
+        let t: Table = serde_json::from_slice(TABLE).expect("committed EUP-3 table parses");
+        assert_eq!(t.shard_length_bytes, SHARD_LENGTH.to_raw());
+        assert_eq!(t.epoch_blocks, archival_params().settlement_epoch_blocks);
+        assert_eq!(
+            t.series.iter().map(|s| s.snapshots.len()).sum::<usize>(),
+            108
+        );
+        t
+    })
+}
+
+pub(crate) fn throttle_point(year: u64) -> (f64, f64) {
+    let s = table()
+        .series
+        .iter()
+        .find(|s| {
+            s.zone == "inherited" && s.economy == "A-honest" && s.emission_share_arm == "as-built"
+        })
+        .unwrap();
+    let y = s.snapshots.iter().find(|y| y.year == year).unwrap();
+    (y.per_shard() * baseline().n_shard as f64, y.emis_frac())
+}
+
+/// Incumbents quote the price actually paid. With no credited work the first
+/// seat can earn the purse. Normalize the marginal-work price so the most
+/// valuable available first shard is worth that amount.
+pub(crate) fn entry_price(
+    world: &World,
+    rp: &crate::reward::RewardParams,
+    eval: &RewardEval,
+) -> f64 {
+    if eval.price > 0. {
+        return eval.price;
+    }
+    let best = world
+        .shards
+        .iter()
+        .map(|s| crate::reward::shard_value(rp.arm, 1., 1, s.age, rp.age_weight))
+        .fold(0.0_f64, f64::max);
+    assert!(best > 0.);
+    rp.budget / best
+}
+
+// A fixed stratum spacing and one random within-stratum offset preserve
+// proportional calendar-band sampling as fractional new shards arrive.
+pub(crate) struct Observer<'a> {
+    y: &'a Snapshot,
+    offset: f64,
+    copies: [usize; 3],
+    samples: [usize; 3],
+    posted: usize,
+    rewards: f64,
+    at_ceiling: bool,
+    diagnostic: bool,
+    domains: Vec<domains::Stress>,
+    prev_bonded: usize,
+    last_bonded: usize,
+    by_depth: [usize; 5],
+    depth_samples: [usize; 5],
+}
+impl<'a> Observer<'a> {
+    fn new(y: &'a Snapshot, diagnostic: bool) -> Self {
+        Self {
+            y,
+            offset: 0.,
+            copies: [0; 3],
+            samples: [0; 3],
+            posted: 0,
+            rewards: 0.,
+            at_ceiling: false,
+            diagnostic,
+            domains: Vec::new(),
+            prev_bonded: 0,
+            last_bonded: 0,
+            by_depth: [0; 5],
+            depth_samples: [0; 5],
+        }
+    }
+    pub(crate) fn initialize(&mut self, world: &mut World, cfg: &SimConfig, rng: &mut SplitMix64) {
+        self.offset = rng.unit();
+        self.restore_sample_depth(world, cfg, 0);
+        // Consume identical draws on both starts. Incumbents have feasible
+        // live portfolios and a residual lock before the first response.
+        let mut slots: Vec<_> = (0..cfg.n_shard).collect();
+        for a in 0..world.actors.len() {
+            rng.shuffle(&mut slots);
+            let actor = &world.actors[a];
+            let n = actor
+                .storage_capacity
+                .min((actor.capital / BOND_FLOOR).floor() as usize);
+            if world.active[a] {
+                for &s in slots.iter().take(n) {
+                    world.holdings[a][s] = true;
+                    if world.shards[s].is_deep(cfg.deep_threshold) {
+                        world.locks[a][s] = bond_duration(
+                            world.shards[s].age,
+                            cfg.bond_dur_base,
+                            cfg.bond_dur_age_scale,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    pub(crate) fn restore_sample_depth(&self, world: &mut World, cfg: &SimConfig, epoch: usize) {
+        for (i, s) in world.shards.iter_mut().enumerate() {
+            s.age = ((i as f64 + self.offset) / cfg.n_shard as f64
+                + epoch as f64 * cfg.epoch_aging)
+                .fract();
+        }
+    }
+    pub(crate) fn observe(&mut self, ep: usize, cfg: &SimConfig, world: &World, eval: &RewardEval) {
+        if ep + 1 == cfg.epochs && self.diagnostic {
+            let epoch_days = 365.0 * table().epoch_blocks as f64 / table().blocks_per_year as f64;
+            self.domains = domains::measure(world, cfg, eval, epoch_days);
+        }
+        if ep + 2 * cfg.churn_window >= cfg.epochs {
+            let count = world
+                .holdings
+                .iter()
+                .filter(|h| h.iter().any(|b| *b))
+                .count();
+            if ep + cfg.churn_window < cfg.epochs {
+                self.prev_bonded += count;
+            } else {
+                self.last_bonded += count;
+            }
+        }
+        if ep + cfg.churn_window < cfg.epochs {
+            return;
+        }
+
+        self.rewards += eval.rewards.iter().sum::<f64>();
+        for (s, &n) in world.shards.iter().zip(&eval.r) {
+            let depth = (s.age * self.by_depth.len() as f64) as usize;
+            self.depth_samples[depth] += 1;
+            self.by_depth[depth] +=
+                usize::from(n < crate::model::r_target(s.age, cfg.r_target_hot, cfg.r_target_deep));
+            let b = self.y.band(s.age);
+            self.samples[b] += 1;
+            self.copies[b] += n;
+            self.posted += n;
+            self.at_ceiling |= n == world.actors.len();
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Read {
+    seed: u64,
+    start_full: bool,
+    settled: bool,
+    ceiling: bool,
+    bonded_actors: f64,
+    c_deep_u: f64,
+    o_umx: f64,
+    holders: [Option<f64>; 3],
+    gross_yearly_return: Option<f64>,
+    net_yearly_return: Option<f64>,
+    bond_supply_fraction: Option<f64>,
+    initial_deep_under: f64,
+    oldest_min_committed: f64,
+    under_by_relative_depth: [f64; 5],
+    older_churn: f64,
+    sole_source_shard_epochs: f64,
+    oversight_deep_share: Option<f64>,
+    deep_retrieval_under_sla: Option<f64>,
+    transport_uptime: Option<f64>,
+    oldest_floor_margin: f64,
+    cooldown_under_margin: f64,
+    deep_coverage_margin: f64,
+    age_churn_margin: f64,
+    age_coverage_margin: f64,
+    bond_capital_deployed_fraction: f64,
+    domains: Vec<domains::Stress>,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Calibration {
+    Shipped,
+    AbstractPurse,
+    FlatAgeWeight,
+    FlatDuration,
+    ImmediateRelease,
+    TwoEpochFetch,
+}
+
+fn population(
+    y: &Snapshot,
+    capital: usize,
+    cost_fraction: f64,
+    seed: u64,
+    full: bool,
+    calibration: Calibration,
+) -> Read {
+    let mut c = baseline();
+    c.seed = seed;
+    c.dynamic = true;
+    c.endogenous = true;
+    c.entry_per_epoch = 6;
+    c.participation_patience = 3;
+    c.init_active_frac = if full { 1. } else { 0. };
+    c.reservation_lo = 0.02;
+    c.reservation_hi = 0.02;
+    c.epoch_aging = y.closures_per_epoch / y.closed_shards as f64;
+    c.budget = y.per_shard() * c.n_shard as f64;
+    c.bond_rate = BOND_FLOOR;
+    c.capital_rich_capital = capital as f64 * BOND_FLOOR;
+    c.storage_rich_capital = c.capital_rich_capital;
+    c.bond_dur_base = archival_params().bond_duration_base_epochs as f64;
+    c.bond_dur_age_scale = archival_params().bond_duration_age_scale as f64;
+    let total = y.per_shard() * cost_fraction;
+    // L19i's paid-egress face: one storage charge and three reads
+    // together cost the grid value. The observed 80:1 mix is conditional.
+    let bytes = SHARD_LENGTH.to_raw() as f64;
+    let store_per_byte = total / (81. * bytes);
+    let egress_per_byte = 80. * store_per_byte / COUNTED_DRAWS as f64;
+    c.storage_unit_cost = store_per_byte * bytes;
+    c.carry = Some(CarryShape::Split {
+        capital_rate: BASELINE_CAPITAL_CARRY_RATE,
+        operating_per_shard: egress_per_byte * bytes * COUNTED_DRAWS as f64,
+    });
+    c.epochs = 96;
+    c.churn_window = 24;
+    let diagnostic = capital == 32 && cost_fraction == 1. / 16.;
+    match calibration {
+        Calibration::Shipped => {}
+        Calibration::AbstractPurse => c.budget = baseline().budget,
+        Calibration::FlatAgeWeight => c.age_weight = 0.,
+        Calibration::FlatDuration => c.bond_dur_age_scale = 0.,
+        Calibration::ImmediateRelease => c.exit_cooldown_epochs = Some(0),
+        Calibration::TwoEpochFetch => c.fetch_latency_per_unit = 2.,
+    }
+    c.blocks_per_sim_epoch = c.settlement_epoch_blocks;
+    c.audit_model = diagnostic;
+    c.retrieval_model = diagnostic;
+    c.transport_model = diagnostic;
+    // The paid-egress production sweep uses immediate serving. The transport
+    // sensitivity below runs the same population with a two-epoch fetch.
+    let mut o = Observer::new(y, diagnostic && calibration == Calibration::Shipped);
+    let r = run_observed(&c, Some(&mut o));
+    let holders = std::array::from_fn(|i| {
+        (o.samples[i] > 0).then(|| o.copies[i] as f64 / o.samples[i] as f64)
+    });
+    let locked: Option<f64> = holders
+        .iter()
+        .zip(y.closed_shards_by_age)
+        .map(|(h, n)| {
+            if n == 0 {
+                Some(0.)
+            } else {
+                h.map(|m| m * n as f64 * BOND_FLOOR)
+            }
+        })
+        .sum();
+    let epochs_per_year = table().blocks_per_year as f64 / table().epoch_blocks as f64;
+    let gross =
+        (o.posted > 0).then(|| epochs_per_year * o.rewards / (o.posted as f64 * BOND_FLOOR));
+    let previous =
+        &r.series_deep_frac_under[c.epochs - 2 * c.churn_window..c.epochs - c.churn_window];
+    let drift =
+        (previous.iter().sum::<f64>() / previous.len() as f64 - r.committed_deep_under).abs();
+    Read {
+        seed,
+        start_full: full,
+        settled: !o.at_ceiling
+            && drift <= 0.02
+            && o.prev_bonded.abs_diff(o.last_bonded) <= 2 * c.churn_window,
+        ceiling: o.at_ceiling,
+        bonded_actors: r.bonded_active,
+        c_deep_u: r.committed_deep_under,
+        o_umx: r.oldest_under_max,
+        holders,
+        gross_yearly_return: gross,
+        net_yearly_return: gross
+            .map(|g| g - epochs_per_year * (total / BOND_FLOOR + BASELINE_CAPITAL_CARRY_RATE)),
+        bond_supply_fraction: locked.map(|v| v / y.supply()),
+        initial_deep_under: r.series_deep_frac_under[0],
+        oldest_min_committed: r.oldest_min_committed_r,
+        under_by_relative_depth: std::array::from_fn(|i| {
+            o.by_depth[i] as f64 / o.depth_samples[i] as f64
+        }),
+        older_churn: r.oldest_churn,
+        sole_source_shard_epochs: r.sole_source_shard_epochs,
+        oversight_deep_share: diagnostic.then_some(r.audit_deep_share),
+        deep_retrieval_under_sla: diagnostic.then_some(r.retr_under_deep),
+        transport_uptime: diagnostic.then_some(r.transport_u_eff),
+        oldest_floor_margin: r.oldest_margin,
+        cooldown_under_margin: 0.10 - r.committed_deep_under,
+        deep_coverage_margin: COVERED_BAR - r.committed_deep_under,
+        age_churn_margin: 0.05 - r.oldest_under_max.max(r.serving_oldest_under_max),
+        age_coverage_margin: 0.05 - r.final_metrics.frac_under_target,
+        bond_capital_deployed_fraction: o.posted as f64
+            / (c.churn_window * c.n_actors * capital) as f64,
+        domains: o.domains,
+    }
+}
+
+#[derive(Serialize)]
+struct CostPoint {
+    fraction: f64,
+    skl: f64,
+    reads: Vec<Read>,
+    paired_coverage_splits: usize,
+    paired_bonded_difference: Vec<f64>,
+    paired_deep_under_difference: Vec<f64>,
+    differing_settled_starts: Vec<Option<bool>>,
+    deep_under_range_by_start: [[f64; 2]; 2],
+}
+#[derive(Serialize)]
+struct CapitalRead {
+    floors: usize,
+    represented_skl: f64,
+    represented_supply_fraction: f64,
+    costs: Vec<CostPoint>,
+    break_even: Vec<Bracket>,
+    comparisons: Vec<(Calibration, Read)>,
+}
+#[derive(Serialize)]
+struct Bracket {
+    seed: u64,
+    start_full: bool,
+    covered_costs: Vec<[f64; 2]>,
+    highest: Option<[f64; 2]>,
+    next: Option<[f64; 2]>,
+}
+
+fn sweep(y: &Snapshot, k: usize) -> CapitalRead {
+    let costs: Vec<_> = COSTS
+        .iter()
+        .map(|&f| {
+            let reads: Vec<_> = SEEDS
+                .into_iter()
+                .flat_map(|s| {
+                    [false, true].map(|full| population(y, k, f, s, full, Calibration::Shipped))
+                })
+                .collect();
+            let paired_coverage_splits = reads
+                .chunks_exact(2)
+                .filter(|p| {
+                    p.iter().all(|r| r.settled)
+                        && (p[0].c_deep_u < COVERED_BAR) != (p[1].c_deep_u < COVERED_BAR)
+                })
+                .count();
+            let paired_bonded_difference = reads
+                .chunks_exact(2)
+                .map(|p| p[1].bonded_actors - p[0].bonded_actors)
+                .collect();
+            let paired_deep_under_difference = reads
+                .chunks_exact(2)
+                .map(|p| p[1].c_deep_u - p[0].c_deep_u)
+                .collect();
+            let differing_settled_starts = reads
+                .chunks_exact(2)
+                .map(|p| {
+                    (p[0].settled && p[1].settled).then_some(
+                        p[0].c_deep_u != p[1].c_deep_u
+                            || p[0].bonded_actors != p[1].bonded_actors
+                            || p[0].holders != p[1].holders,
+                    )
+                })
+                .collect();
+            let deep_under_range_by_start = std::array::from_fn(|start| {
+                let iter = reads.iter().skip(start).step_by(2).map(|r| r.c_deep_u);
+                [iter.clone().fold(1., f64::min), iter.fold(0., f64::max)]
+            });
+            CostPoint {
+                fraction: f,
+                skl: y.per_shard() * f,
+                reads,
+                paired_coverage_splits,
+                paired_bonded_difference,
+                paired_deep_under_difference,
+                differing_settled_starts,
+                deep_under_range_by_start,
+            }
+        })
+        .collect();
+    let break_even = (0..2 * SEEDS.len())
+        .map(|i| {
+            let covered_costs: Vec<_> = costs
+                .iter()
+                .filter(|p| p.reads[i].settled && p.reads[i].c_deep_u < COVERED_BAR)
+                .map(|p| [p.fraction, p.skl])
+                .collect();
+            let highest = covered_costs.last().copied();
+            let next = costs
+                .iter()
+                .find(|p| highest.is_none_or(|h| p.fraction > h[0]))
+                .map(|p| [p.fraction, p.skl]);
+            Bracket {
+                seed: SEEDS[i / 2],
+                start_full: i % 2 == 1,
+                covered_costs,
+                highest,
+                next,
+            }
+        })
+        .collect();
+    let represented_skl =
+        k as f64 * BOND_FLOOR * y.closed_shards as f64 / baseline().n_shard as f64;
+    CapitalRead {
+        floors: k,
+        represented_skl,
+        represented_supply_fraction: represented_skl / y.supply(),
+        comparisons: if k == 32 {
+            [
+                Calibration::AbstractPurse,
+                Calibration::FlatAgeWeight,
+                Calibration::FlatDuration,
+                Calibration::ImmediateRelease,
+                Calibration::TwoEpochFetch,
+            ]
+            .into_iter()
+            .filter(|cal| !matches!(cal, Calibration::AbstractPurse) || y.year == 10)
+            .flat_map(|cal| {
+                SEEDS.into_iter().flat_map(move |seed| {
+                    [false, true].map(|full| (cal, population(y, k, 1. / 16., seed, full, cal)))
+                })
+            })
+            .collect()
+        } else {
+            Vec::new()
+        },
+        costs,
+        break_even,
+    }
+}
+
+#[derive(Serialize)]
+struct Report<'a> {
+    digest: &'a str,
+    economy: &'a str,
+    zone: &'a str,
+    emission_share_arm: &'a str,
+    snapshot: &'a Snapshot,
+    real_purse: f64,
+    sample_purse: f64,
+    deep_under_coverage_bar: f64,
+    real_shards_per_sample_shard: f64,
+    emis_frac: f64,
+    capital: CapitalRead,
+}
+
+pub(crate) fn report() {
+    let t = table();
+    let jobs: Vec<_> = t
+        .series
+        .iter()
+        .filter(|s| s.economy != "A-stuffed")
+        .flat_map(|s| {
+            s.snapshots
+                .iter()
+                .flat_map(move |y| CAPITAL.map(|k| (s, y, k)))
+        })
+        .collect();
+    assert_eq!(jobs.len(), 72 * CAPITAL.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let rows: Vec<OnceLock<String>> = (0..jobs.len()).map(|_| OnceLock::new()).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().unwrap().get().min(8) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&(s, y, k)) = jobs.get(i) else { break };
+                let capital = sweep(y, k);
+                let row = Report {
+                    digest: DIGEST.split_whitespace().next().unwrap(),
+                    economy: &s.economy,
+                    zone: &s.zone,
+                    emission_share_arm: &s.emission_share_arm,
+                    snapshot: y,
+                    real_purse: y.purse(),
+                    sample_purse: y.per_shard() * baseline().n_shard as f64,
+                    deep_under_coverage_bar: COVERED_BAR,
+                    real_shards_per_sample_shard: y.closed_shards as f64
+                        / baseline().n_shard as f64,
+                    emis_frac: y.emis_frac(),
+                    capital,
+                };
+                rows[i]
+                    .set(serde_json::to_string(&row).unwrap())
+                    .expect("one output per work item");
+            });
+        }
+    });
+    for row in rows {
+        println!("{}", row.into_inner().expect("all snapshot jobs completed"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Shard;
+    use crate::reward::{evaluate, RewardParams};
+
+    #[test]
+    fn the_first_seat_can_claim_the_purse_at_both_scales() {
+        let w = World::new(vec![Shard { age: 0.125 }, Shard { age: 0.875 }], vec![]);
+        let c = baseline();
+        for budget in [0.01, 12000.] {
+            let rp = RewardParams {
+                budget,
+                cap: c.cap,
+                pseudonym_cost: c.pseudonym_cost,
+                age_weight: c.age_weight,
+                curve_impl: c.curve_impl,
+                arm: c.reward_arm,
+            };
+            let price = entry_price(&w, &rp, &evaluate(&w, &rp, 1.));
+            let best = crate::reward::shard_value(rp.arm, price, 1, 0.875, rp.age_weight);
+            assert!((best - budget).abs() <= budget * 1e-12);
+        }
+    }
+
+    #[test]
+    fn throttle_points_read_the_three_inflows_from_the_committed_table() {
+        for (year, index) in [(1, 1), (135, 0)] {
+            let y = &table()
+                .series
+                .iter()
+                .find(|s| {
+                    s.zone == "inherited"
+                        && s.emission_share_arm == "as-built"
+                        && s.economy == "A-honest"
+                })
+                .unwrap()
+                .snapshots
+                .iter()
+                .find(|s| s.year == year)
+                .unwrap();
+            let (_, scaled, fraction, _) = crate::budget_throttle::points_spec()[index];
+            let expected =
+                y.emission_skl_per_epoch + y.fee_pool_skl_per_epoch + y.penalty_skl_per_epoch;
+            assert_eq!(scaled, expected / y.closed_shards as f64 * 240.);
+            assert_eq!(fraction, y.emission_skl_per_epoch / expected);
+        }
+    }
+}
