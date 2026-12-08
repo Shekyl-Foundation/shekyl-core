@@ -55,10 +55,10 @@ The audit's rows close; these checks keep their results true. Each has one owner
 | --- | --- | --- |
 | The shipped-binary branch gate on every release target (§2.2): `depends.yml` with `ct_gate` on, and the GUI wallet's MSVC exe in the GUI's release job | every release commit | the release checklist (`docs/RELEASE_CHECKLIST.md`, "The constant-time gate passes") |
 | Memcheck: the field's batch loops on every pull request (`ct-gate.yml`), and the divisor path in the `ct_gate` dispatch (§2.2) | every pull request; every release and toolchain bump | required CI |
-| `shekyl-ct-barrier`'s assembly check (`ct-barrier.yml`, `check-asm`) | every toolchain bump, and every release commit | the structural lane |
+| `shekyl-ct-barrier`'s assembly check (`ct-barrier.yml`, `check-asm`): it runs by itself on a pull request or push that changes `rust/rust-toolchain.toml`; dispatched by hand when it did not run | every toolchain bump (its run present and green), and every release commit (dispatched) | the structural lane |
 | The laptop timing harness: RT-P4's ML-KEM decapsulation harness (`rust/shekyl-rpc-channel/examples/rt_p4_decaps_timing.rs`) read against CA-4's band (§4) | every release commit, and every toolchain bump | the release gate and the toolchain bump: whoever cuts the release or moves the pin runs it |
 | fips204: the fork rebased on upstream's release of its fix (`492ad87`), the exhaustive and branch-gate checks run, the core and GUI pins moved together | when upstream releases it | the structural lane |
-| CA-4's band and its four reopen criteria (§4) | each reading of the harness; a change to `RPC_CHANNEL.md` §4.3's bounds | the RPC connection security lane |
+| CA-4's band and its four reopen criteria (§4). The standing run is the laptop's; criterion 1 has no figure of its own (the other hosts were read by RT-P4's reading, above 10 a crossing, below 4.5 flat) | each reading of the harness; a change to `RPC_CHANNEL.md` §4.3's bounds | the RPC connection security lane |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
 
@@ -1063,7 +1063,7 @@ message.
 ## 4. `CA-4` — ML-KEM-768 decapsulation: valid versus invalid ciphertexts on one Tiger Lake laptop
 
 **Opened 2026-11-22 by Rick's ruling**, which moved this out of `CA-2`'s
-§2.1 into its own row. Owner: the crypto-audit lane.
+§2.1 into its own row. Owner: the RPC connection security lane (from the crypto-audit lane, 2026-12-08).
 
 **Status: ACCEPTED**, by Rick's rulings of 2026-10-25 and 2026-11-21,
 under [`RPC_CHANNEL.md`](RPC_CHANNEL.md) §4.3's bounds:
