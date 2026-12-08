@@ -301,9 +301,11 @@ fn cell(base: &SimParams, signal: Signal, traffic: Traffic, zone: u64, w_ref: u6
         .iter()
         .map(|t| Override::parse(t).expect("well-formed"))
         .collect();
-    let mut params = base
-        .with_more(overrides)
-        .expect("a grid cell passes the validators");
+    let mut params = base.with_more(overrides).expect(
+        "a grid cell passes the validators; a zone whose limit exceeds \
+             block_weight_max_bytes is the open question in \
+             ECONOMICS_SIM_PRODUCTION_REBASE.md §5.40",
+    );
     params.volume_signal = signal.volume_signal();
     params.traffic = traffic;
     params

@@ -52,8 +52,8 @@ use shekyl_economics::{
 /// total with a checked add.
 #[derive(Clone, Copy, Debug)]
 pub struct Fill<'a> {
-    /// Median and weight of the block so far. Within the limit by construction.
-    block: BlockWithinLimit,
+    /// Median and weight of the block so far, on this fill's parameter set.
+    block: BlockWithinLimit<'a>,
     /// The coinbase this block is priced at. Bodies sit on top of it.
     coinbase_weight: u64,
     emission: PrePenaltyEmission,
@@ -90,9 +90,9 @@ pub struct Admission {
 }
 
 /// [`Fill::admit`]'s decision for one body.
-enum Decision {
+enum Decision<'a> {
     Place {
-        block: BlockWithinLimit,
+        block: BlockWithinLimit<'a>,
         fees: u64,
         reward: u64,
     },
@@ -120,7 +120,7 @@ impl<'a> Fill<'a> {
         let emission = PrePenaltyEmission::of(already_generated, tx_volume, params)?;
         let block = BlockWithinLimit::new(median_weight, coinbase_weight, params)
             .ok_or(EmissionError::BlockTooBig)?;
-        let reward = emission.penalised(block, params)?;
+        let reward = emission.penalised(block)?;
         Ok(Self {
             block,
             coinbase_weight,
@@ -157,7 +157,7 @@ impl<'a> Fill<'a> {
         };
         let block = BlockWithinLimit::new(median_weight, block_weight, params)
             .ok_or(EmissionError::BlockTooBig)?;
-        let reward = emission.penalised(block, params)?;
+        let reward = emission.penalised(block)?;
         if reward.checked_add(fees).is_none() {
             return Err(EmissionError::Overflow);
         }
@@ -248,18 +248,18 @@ impl<'a> Fill<'a> {
     }
 
     /// [`Self::admit`]'s decision, without changing the fill.
-    fn decide(&self, weight: u64, fee: u64) -> Decision {
+    fn decide(&self, weight: u64, fee: u64) -> Decision<'a> {
         let Some(block_weight) = self.block.block_weight().checked_add(weight) else {
             return Decision::Refuse(Refusal::Limit);
         };
-        let Some(block) =
-            BlockWithinLimit::new(self.block.median_weight(), block_weight, self.params)
+        let params: &'a EconomicParams = self.params;
+        let Some(block) = BlockWithinLimit::new(self.block.median_weight(), block_weight, params)
         else {
             return Decision::Refuse(Refusal::Limit);
         };
         // The weight is a [`BlockWithinLimit`]. The remaining error is the
         // penalty product leaving `u128`.
-        let Ok(reward) = self.emission.penalised(block, self.params) else {
+        let Ok(reward) = self.emission.penalised(block) else {
             return Decision::Refuse(Refusal::Unpriced);
         };
         let Some(fees) = self.fees.checked_add(fee) else {
@@ -450,7 +450,7 @@ impl<'a> Fill<'a> {
         let fees_at = |j: u64| start_fees + j * fee;
         let reward_at = |j: u64| {
             let block = BlockWithinLimit::new(median, weight_at(j), params)?;
-            self.emission.penalised(block, params).ok()
+            self.emission.penalised(block).ok()
         };
         let Some(root_reward) = reward_at(root) else {
             return 0;
@@ -526,7 +526,7 @@ impl<'a> Fill<'a> {
             .ok_or(EmissionError::Overflow)?;
         let block = BlockWithinLimit::new(self.block.median_weight(), block_weight, self.params)
             .ok_or(EmissionError::BlockTooBig)?;
-        self.emission.penalised(block, self.params)
+        self.emission.penalised(block)
     }
 
     /// The penalised reward at the bodies' weight

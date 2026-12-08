@@ -142,7 +142,7 @@ pub fn forfeit_at_the_ceiling(
     )
     .expect("the ceiling is the block-weight limit");
     let at_ceiling = emission
-        .penalised(ceiling, params)
+        .penalised(ceiling)
         .expect("a block within the limit is priced");
     emission.to_raw() - at_ceiling
 }

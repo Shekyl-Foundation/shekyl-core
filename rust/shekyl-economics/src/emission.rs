@@ -144,12 +144,12 @@ pub fn penalty_free_weight(median_weight: u64, params: &EconomicParams) -> u64 {
 /// in the same way the shipped arithmetic refuses them.
 pub(crate) fn apply_weight_penalty(
     amount: u64,
-    block: BlockWithinLimit,
-    params: &EconomicParams,
+    block: BlockWithinLimit<'_>,
 ) -> Result<u64, EmissionError> {
-    // The weight is within the limit, including when the median itself is
-    // above the maximum: that pair is not a [`BlockWithinLimit`], so it
-    // cannot take the penalty-free arm.
+    // The weight was admitted against `block.params`, and the curve uses
+    // that same set. A median above the maximum is not a
+    // [`BlockWithinLimit`], so it cannot take the penalty-free arm.
+    let params = block.params;
     let median_weight = block.median_weight;
     let current_block_weight = block.block_weight;
     let median = penalty_free_weight(median_weight, params);
@@ -215,7 +215,7 @@ pub fn paid_block_reward(
     let emission = PrePenaltyEmission::of(already_generated_coins, tx_volume, params)?;
     let block = BlockWithinLimit::new(median_weight, current_block_weight, params)
         .ok_or(EmissionError::BlockTooBig)?;
-    emission.penalised(block, params)
+    emission.penalised(block)
 }
 
 /// The paid emission of one block before the weight penalty — the first
@@ -244,18 +244,15 @@ impl PrePenaltyEmission {
         effective_emission(already_generated_coins, tx_volume, params).map(Self)
     }
 
-    /// The paid reward at `block`. The weight is a [`BlockWithinLimit`], so
-    /// this does not refuse [`EmissionError::BlockTooBig`].
+    /// The paid reward at `block`, on the parameter set that admitted it.
+    /// The weight is a [`BlockWithinLimit`], so this does not refuse
+    /// [`EmissionError::BlockTooBig`].
     ///
     /// # Errors
     ///
     /// [`EmissionError::Overflow`] where the penalty's product leaves `u128`.
-    pub fn penalised(
-        self,
-        block: BlockWithinLimit,
-        params: &EconomicParams,
-    ) -> Result<u64, EmissionError> {
-        apply_weight_penalty(self.0, block, params)
+    pub fn penalised(self, block: BlockWithinLimit<'_>) -> Result<u64, EmissionError> {
+        apply_weight_penalty(self.0, block)
     }
 
     /// How many bodies of `weight`, laid one after another on a block of
@@ -491,31 +488,35 @@ pub fn block_weight_limit(median_weight: u64, params: &EconomicParams) -> u64 {
     u64::try_from(by_median).map_or(max, |by_median| by_median.min(max))
 }
 
-/// A block weight at or under [`block_weight_limit`] for its median.
+/// A block weight at or under [`block_weight_limit`] for its median, on the
+/// parameter set that admitted it.
 ///
-/// The median is the one the limit was taken from. [`Self::new`] is the
-/// refusal: a weight past the limit is not a value of this type, and neither
-/// is a block at a median that is itself past the maximum. [`paid_block_reward`]
-/// is the raw door; it maps `None` to [`EmissionError::BlockTooBig`].
-/// [`PrePenaltyEmission::penalised`] prices one and does not refuse the
-/// weight again.
+/// The set is part of the value. [`PrePenaltyEmission::penalised`] prices
+/// the weight on this set and cannot be given another: a weight a 3× set
+/// admits is not a weight the shipped set can price. [`Self::new`] is the
+/// refusal. A weight past the limit is not a value of this type, and neither
+/// is a block at a median that is itself past the maximum.
+/// [`paid_block_reward`] is the raw door; it maps `None` to
+/// [`EmissionError::BlockTooBig`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BlockWithinLimit {
+pub struct BlockWithinLimit<'a> {
     median_weight: u64,
     block_weight: u64,
+    params: &'a EconomicParams,
 }
 
-impl BlockWithinLimit {
+impl<'a> BlockWithinLimit<'a> {
     /// `block_weight` when it is at or under [`block_weight_limit`] at
-    /// `median_weight`. `None` when it is past that limit.
+    /// `median_weight` on `params`. `None` when it is past that limit.
     #[must_use]
-    pub fn new(median_weight: u64, block_weight: u64, params: &EconomicParams) -> Option<Self> {
+    pub fn new(median_weight: u64, block_weight: u64, params: &'a EconomicParams) -> Option<Self> {
         if block_weight > block_weight_limit(median_weight, params) {
             return None;
         }
         Some(Self {
             median_weight,
             block_weight,
+            params,
         })
     }
 
@@ -529,6 +530,12 @@ impl BlockWithinLimit {
     #[must_use]
     pub fn block_weight(self) -> u64 {
         self.block_weight
+    }
+
+    /// The parameter set [`Self::new`] checked the weight against.
+    #[must_use]
+    pub fn params(self) -> &'a EconomicParams {
+        self.params
     }
 }
 
@@ -561,7 +568,7 @@ mod tests {
     ) -> Result<u64, EmissionError> {
         let block = BlockWithinLimit::new(median_weight, block_weight, params)
             .ok_or(EmissionError::BlockTooBig)?;
-        apply_weight_penalty(amount, block, params)
+        apply_weight_penalty(amount, block)
     }
 
     /// [`PrePenaltyEmission::penalised`] at a raw weight, same door as
@@ -574,7 +581,24 @@ mod tests {
     ) -> Result<u64, EmissionError> {
         let block = BlockWithinLimit::new(median_weight, block_weight, params)
             .ok_or(EmissionError::BlockTooBig)?;
-        emission.penalised(block, params)
+        emission.penalised(block)
+    }
+
+    /// A weight a wider multiple admits is priced on that set. The shipped
+    /// set does not admit it, so it cannot be priced there.
+    #[test]
+    fn a_weight_is_priced_on_the_set_that_admitted_it() {
+        use crate::params::SCALE;
+        let shipped = EconomicParams::default();
+        let mut wide = shipped.clone();
+        wide.block_weight_limit_multiple = 3 * SCALE;
+        wide.validate().expect("3x is a valid multiple");
+        let zone = wide.full_reward_zone;
+        let weight = 5 * zone / 2;
+        assert!(BlockWithinLimit::new(zone, weight, &shipped).is_none());
+        let block = BlockWithinLimit::new(zone, weight, &wide).expect("3x admits 2.5 medians");
+        let emission = PrePenaltyEmission::of(0, TxVolume::ZERO, &wide).expect("priced");
+        assert!(emission.penalised(block).expect("priced") > 0);
     }
 
     /// Genesis block on the design curve: `2³² · 10⁹ >> 22` = 1 024 SKL.

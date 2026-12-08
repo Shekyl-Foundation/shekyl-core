@@ -292,9 +292,11 @@ fn at_place(base: &SimParams, place: &Place, seed: u64) -> SimParams {
     .iter()
     .map(|t| Override::parse(t).expect("well-formed"))
     .collect();
-    let mut params = base
-        .with_more(overrides)
-        .expect("a zone point passes the validators");
+    let mut params = base.with_more(overrides).expect(
+        "a zone point passes the validators; a zone whose limit exceeds \
+             block_weight_max_bytes is the open question in \
+             ECONOMICS_SIM_PRODUCTION_REBASE.md §5.40",
+    );
     params.traffic = Traffic::Variable(seed);
     params
 }
@@ -935,14 +937,14 @@ fn adversaries(snapshots: &[Snapshot], aggs: &[A1YearAgg], params: &SimParams) -
             let at_median = BlockWithinLimit::new(s.median, s.median, economic)
                 .expect("the fold's median is a block weight within the limit");
             let free = emission
-                .penalised(at_median, economic)
+                .penalised(at_median)
                 .expect("a block within the limit is priced");
             // The quarter-over is a different block from the heaviest legal
             // one. When it is not a [`BlockWithinLimit`], the ratchet and the
             // inducer have no penalty to price.
             let priced = BlockWithinLimit::new(s.median, quarter_over, economic).map(|quarter| {
                 let ratcheted = emission
-                    .penalised(quarter, economic)
+                    .penalised(quarter)
                     .expect("a block within the limit is priced");
                 let penalty = free - ratcheted;
                 let ratchet_weight = quarter.block_weight();
