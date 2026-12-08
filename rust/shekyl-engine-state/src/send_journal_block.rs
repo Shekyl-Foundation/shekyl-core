@@ -515,15 +515,22 @@ impl SendEndRule {
     }
 }
 
-/// The one rule for a dispatch with no verdict: a `Dispatched` row without
-/// a baseline is locked at its own dispatch height, as an accept would have
-/// locked it. Shared by the open-time sweep
+/// The one rule for a dispatch with no verdict: a `Dispatched` or
+/// `Confirmed` row without a baseline is locked at its own dispatch
+/// height, as an accept would have locked it. A refresh can confirm the
+/// send before the verdict returns; the baseline has to be there, because
+/// a reorg returns that row to `Dispatched` and keeps the baseline. Shared
+/// by the open-time sweep
 /// ([`SendJournalBlock::lock_unverdicted_dispatches`]), the in-session
 /// stamp ([`SendJournalBlock::lock_unverdicted_dispatch`]) and the abandon
 /// of a send still in its round trip ([`SendJournalBlock::mark_abandoned`]).
 /// Returns whether it stamped.
 fn lock_unverdicted(row: &mut SendRecord) -> bool {
-    if matches!(row.state, SendState::Dispatched) && row.lock_baseline.is_none() {
+    let awaiting_verdict = matches!(
+        row.state,
+        SendState::Dispatched | SendState::Confirmed { .. }
+    );
+    if awaiting_verdict && row.lock_baseline.is_none() {
         row.lock_baseline = Some(row.dispatched_at_height.to_raw());
         true
     } else {
@@ -702,11 +709,12 @@ impl SendJournalBlock {
         self.rows.get(txid)?.tx_bytes.as_deref()
     }
 
-    /// Place the F14 lock on every `Dispatched` row that has none: a
-    /// dispatch whose verdict was never recorded, because the process
-    /// ended between the dispatch save and the verdict (a crash or a
-    /// kill). In a running session a lost verdict is stamped when it is
-    /// lost ([`Self::lock_unverdicted_dispatch`]).
+    /// Place the F14 lock on every `Dispatched` or `Confirmed` row that has
+    /// none: a dispatch whose verdict was never recorded, because the
+    /// process ended between the dispatch save and the verdict (a crash or
+    /// a kill), including one a refresh confirmed first. In a running
+    /// session a lost verdict is stamped when it is lost
+    /// ([`Self::lock_unverdicted_dispatch`]).
     ///
     /// Called once when the wallet opens, before anything can submit, so
     /// no row stamped here is in flight in this session. The bytes may

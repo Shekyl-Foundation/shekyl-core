@@ -3152,13 +3152,16 @@ impl From<ResendError> for WalletRpcError {
                 words: standing.words(),
             },
             ResendError::BytesMissing => Self::TxBytesMissing,
-            ResendError::RejectedTerminal { kind, .. } => Self::resend_rejected(
+            ResendError::RejectedTerminal { kind, released } => Self::resend_rejected(
                 terminal_to_reject_cause(kind),
                 match kind {
                     TerminalErrorKind::ConsensusRule { row } => Some(row.as_str().to_owned()),
                     _ => None,
                 },
-                true,
+                // Durable release only. A save that failed restored the
+                // lock; one whose durability was not confirmed has not
+                // freed the inputs across a crash.
+                released,
             ),
             ResendError::RejectedRetryable { cause } => {
                 Self::resend_rejected(retryable_to_reject_cause(cause), None, false)
@@ -3767,6 +3770,14 @@ mod tests {
                 released: true,
             }),
             (json!("fee_too_low"), json!(true))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedTerminal {
+                kind: TerminalErrorKind::FeeTooLow,
+                released: false,
+            }),
+            (json!("fee_too_low"), json!(false)),
+            "a release the save did not confirm does not say the inputs are free"
         );
 
         let released: WalletRpcError = ResendError::NotHeld(UnheldSend::Released).into();

@@ -517,11 +517,12 @@ impl WalletLedger {
     /// caller can roll back via [`Self::unabandon_send`] when the
     /// durable save fails. Callers that pair this with a durable save
     /// **must** hold the same write guard across edge + save + optional
-    /// rollback — abandon does not touch baseline or F14 locks, but a
-    /// concurrent refresh/watchdog under a released guard could.
-    pub fn abandon_send(&mut self, txid: &[u8; 32]) -> (AbandonEdge, bool) {
+    /// rollback. `send_end` runs the end step in this write: an abandon
+    /// is what first locks a send still in its round trip, and that lock
+    /// is released here when the end date is already final.
+    pub fn abandon_send(&mut self, txid: &[u8; 32], send_end: SendEndRule) -> (AbandonEdge, bool) {
         let edge = self.send_journal.mark_abandoned(txid);
-        match edge {
+        let outcome = match edge {
             AbandonEdge::Applied { .. } | AbandonEdge::AlreadyAbandoned => {
                 let before = self.sync_state.pending_tx_hashes.len();
                 self.sync_state.pending_tx_hashes.retain(|h| h != txid);
@@ -529,7 +530,12 @@ impl WalletLedger {
                 (edge, was_pending)
             }
             AbandonEdge::NotFound | AbandonEdge::Forbidden { .. } => (edge, false),
-        }
+        };
+        // The abandon can be what first locks a send whose end is already
+        // final. The end step reads that lock in this write; the merges
+        // during the round trip passed over a row with no baseline.
+        self.end_final_sends(send_end);
+        outcome
     }
 
     /// Fail-closed rollback of [`Self::abandon_send`] for a caller whose
@@ -936,7 +942,16 @@ mod tests {
         staking_block::STAKING_BLOCK_VERSION, sync_state_block::SYNC_STATE_BLOCK_VERSION,
         tx_meta_block::TX_META_BLOCK_VERSION,
     };
-    use shekyl_types::BlockHeight;
+    use shekyl_types::{BlockCount, BlockHeight};
+
+    /// A rule that does not end the fixtures in this module: their heights
+    /// sit far below `reference + max_age + depth`.
+    fn holding_rule() -> SendEndRule {
+        SendEndRule {
+            max_age: BlockCount::from_raw(100),
+            max_reorg_depth: BlockCount::from_raw(720),
+        }
+    }
 
     #[test]
     fn empty_bundle_roundtrips_and_pins_versions() {
@@ -1752,7 +1767,7 @@ mod tests {
         );
         w.check_invariants().expect("pre-abandon shape is valid");
 
-        let (edge, was_pending) = w.abandon_send(&txid);
+        let (edge, was_pending) = w.abandon_send(&txid, holding_rule());
         assert_eq!(
             edge,
             AbandonEdge::Applied {
@@ -1776,12 +1791,15 @@ mod tests {
         assert!(w.tx_meta.tx_keys.contains_key(&txid));
 
         // Idempotent re-call: no edge, nothing else changes.
-        let (edge, was_pending) = w.abandon_send(&txid);
+        let (edge, was_pending) = w.abandon_send(&txid, holding_rule());
         assert_eq!(edge, AbandonEdge::AlreadyAbandoned);
         assert!(!was_pending);
 
         // Unknown txid is named, not collapsed.
-        assert_eq!(w.abandon_send(&[0xEE; 32]), (AbandonEdge::NotFound, false));
+        assert_eq!(
+            w.abandon_send(&[0xEE; 32], holding_rule()),
+            (AbandonEdge::NotFound, false)
+        );
     }
 
     /// The fail-closed rollback restores exactly the pre-abandon shape:
@@ -1814,7 +1832,7 @@ mod tests {
             },
         );
 
-        let (edge, was_pending) = w.abandon_send(&txid);
+        let (edge, was_pending) = w.abandon_send(&txid, holding_rule());
         let AbandonEdge::Applied { previous, locked } = edge else {
             panic!("expected Applied, got {edge:?}");
         };
@@ -2048,6 +2066,106 @@ mod tests {
             w.send_journal.rows[&txid].state,
             SendState::Dispatched,
             "a reorg at the confirming height returns the row to Dispatched"
+        );
+    }
+
+    /// A refresh can confirm a send before its verdict returns, leaving
+    /// `Confirmed` with no baseline. The lost-answer stamp places the
+    /// dispatch baseline on that row, so the reorg that returns it to
+    /// `Dispatched` keeps the inputs locked. Red edit: stamp only
+    /// `Dispatched`, and the reorg frees the input.
+    #[test]
+    fn a_confirm_before_the_verdict_keeps_its_lock_across_a_reorg() {
+        use crate::send_journal_block::{SendInputRef, SendRecord, SendState};
+
+        let txid = [0x44; 32];
+        let mut w = WalletLedger::empty();
+        w.ledger.tip.synced_height = BlockHeight::from_raw(30);
+        // The input is still in the ledger, unspent: the reorg undid the
+        // spend, so the row is witnessable and the refute edge does not fire.
+        let mut owned = mk_transfer(0x07, 10);
+        owned.global_output_index = shekyl_types::GlobalOutputIndex::from_raw(7);
+        w.ledger.transfers.push(owned);
+        w.send_journal.rows.insert(
+            txid,
+            SendRecord {
+                dispatched_at_height: BlockHeight::from_raw(15),
+                reference_height: BlockHeight::from_raw(15),
+                fee: 5,
+                recipients: Vec::new(),
+                change_amount: 0,
+                inputs: vec![SendInputRef {
+                    gindex: 7,
+                    amount: 50,
+                }],
+                lock_baseline: None,
+                state: SendState::Confirmed {
+                    height: BlockHeight::from_raw(20),
+                },
+                tx_bytes: Some(vec![0xAA]),
+            },
+        );
+
+        assert!(w.send_journal.lock_unverdicted_dispatch(&txid));
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(15));
+
+        w.reconcile_send_journal(Some(BlockHeight::from_raw(20)));
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            SendState::Dispatched,
+            "the confirming block is gone"
+        );
+        assert!(
+            w.send_journal
+                .spend_locks()
+                .contains(shekyl_types::GlobalOutputIndex::from_raw(7)),
+            "the reorg keeps the input locked"
+        );
+    }
+
+    /// An abandon is what first locks a send still in its round trip. When
+    /// that lock's end date is already final, the same write releases it.
+    /// Red edit: drop the end step from `abandon_send`, and the baseline stays.
+    #[test]
+    fn an_abandon_past_the_end_date_releases_the_lock() {
+        use crate::send_journal_block::{SendInputRef, SendRecord, SendState};
+
+        let txid = [0x45; 32];
+        let mut w = WalletLedger::empty();
+        w.ledger.tip.synced_height = BlockHeight::from_raw(200);
+        w.send_journal.rows.insert(
+            txid,
+            SendRecord {
+                dispatched_at_height: BlockHeight::from_raw(10),
+                reference_height: BlockHeight::from_raw(10),
+                fee: 5,
+                recipients: Vec::new(),
+                change_amount: 0,
+                inputs: vec![SendInputRef {
+                    gindex: 9,
+                    amount: 50,
+                }],
+                lock_baseline: None,
+                state: SendState::Dispatched,
+                tx_bytes: Some(vec![0xAA]),
+            },
+        );
+        let rule = SendEndRule {
+            max_age: BlockCount::from_raw(100),
+            max_reorg_depth: BlockCount::from_raw(10),
+        };
+        // 10 + 100 + 10 = 120, and the wallet is at 200.
+        let (edge, _) = w.abandon_send(&txid, rule);
+        assert!(matches!(
+            edge,
+            crate::AbandonEdge::Applied { locked: true, .. }
+        ));
+        let row = &w.send_journal.rows[&txid];
+        assert_eq!(row.state, SendState::Abandoned);
+        assert_eq!(row.lock_baseline, None, "the end step released the lock");
+        assert!(
+            w.send_journal.spend_locks().is_empty(),
+            "the inputs are free"
         );
     }
 }

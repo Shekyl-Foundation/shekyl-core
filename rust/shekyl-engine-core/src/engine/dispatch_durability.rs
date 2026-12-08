@@ -399,10 +399,12 @@ pub(crate) fn lock_unverdicted_send(
     txid: &[u8; 32],
     send_end: SendEndRule,
 ) {
-    if wallet.send_journal.lock_unverdicted_dispatch(txid) {
-        wallet.reconcile_send_journal(None);
-        wallet.end_final_sends(send_end);
-    }
+    // The stamp is conditional. The post-pass is not: an abandon can have
+    // placed the baseline already, and the end step still has to read it
+    // when the round trip outlasted the end date.
+    wallet.send_journal.lock_unverdicted_dispatch(txid);
+    wallet.reconcile_send_journal(None);
+    wallet.end_final_sends(send_end);
 }
 
 /// What [`commit_release`] did with the confirmed-absent release.

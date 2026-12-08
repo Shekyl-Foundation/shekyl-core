@@ -120,7 +120,8 @@ impl<
         // rollback). `save_state` takes `&WalletLedger` — no second
         // lock — so concurrent merge/watchdog block until we finish.
         let mut guard = self.ledger.write();
-        match guard.ledger.abandon_send(&key) {
+        let send_end = guard.send_end;
+        match guard.ledger.abandon_send(&key, send_end) {
             (AbandonEdge::AlreadyAbandoned, _) => {
                 // Committed by a prior successful abandon_tx_persisted
                 // (failure paths roll back), so disk already matches.
