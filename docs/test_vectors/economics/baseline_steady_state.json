@@ -1,6 +1,6 @@
 {
   "calibration_generation": 1,
-  "params_digest": "blake2b:9aded74c2c705bfc3dacdfc26e68f89a8df12e19cdd78a4d6029088dfeec036b",
+  "params_digest": "blake2b:131f64f3acb03a5dfe22793b07e7d2524a75e0836a0cade4e264e3d8255fbba3",
   "scenario": "baseline_steady_state",
   "staking_state": "live",
   "records": [
