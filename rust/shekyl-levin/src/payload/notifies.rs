@@ -110,6 +110,57 @@ const FLUFF_FIELD_BYTES: u64 = key_bytes(KEY_FLUFF) + TYPE_TAG_BYTES + BOOL_BYTE
 /// tag. Written only when there is an entry.
 const TXS_FIELD_BYTES: u64 = key_bytes(KEY_TXS) + TYPE_TAG_BYTES;
 
+/// A list of length-prefixed blobs, counted without building it.
+///
+/// [`NewTransactionsSize`] and [`ResponseTxpoolComplementSize`] each compose
+/// one. The envelopes differ; the list does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BlobList {
+    /// How many blobs.
+    count: u64,
+    /// Their bytes, each with its length varint.
+    entries: u64,
+}
+
+impl BlobList {
+    const EMPTY: Self = Self {
+        count: 0,
+        entries: 0,
+    };
+
+    /// This list with one more blob of `blob_len` bytes.
+    const fn with(self, blob_len: usize) -> Self {
+        let blob_len = blob_len as u64;
+        Self {
+            count: self.count.saturating_add(1),
+            entries: self
+                .entries
+                .saturating_add(varint_len(blob_len))
+                .saturating_add(blob_len),
+        }
+    }
+
+    /// The `txs` member when the list is written: one section member, and
+    /// its field bytes. An empty list omits the key, so both are zero.
+    const fn txs_member(self) -> (u64, u64) {
+        if self.count == 0 {
+            (0, 0)
+        } else {
+            (
+                1,
+                TXS_FIELD_BYTES
+                    .saturating_add(varint_len(self.count))
+                    .saturating_add(self.entries),
+            )
+        }
+    }
+}
+
+/// A portable-storage section of `members` whose field bytes are `fields`.
+const fn section_len(members: u64, fields: u64) -> u64 {
+    (HEADER.len() as u64 + varint_len(members)).saturating_add(fields)
+}
+
 /// The encoded size of a [`NewTransactions`] with no padding, counted
 /// without building it.
 ///
@@ -120,30 +171,21 @@ const TXS_FIELD_BYTES: u64 = key_bytes(KEY_TXS) + TYPE_TAG_BYTES;
 /// holds the count to the encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewTransactionsSize {
-    /// How many blobs.
-    count: u64,
-    /// Their bytes, each with its length varint.
-    entries: u64,
+    blobs: BlobList,
 }
 
 impl NewTransactionsSize {
     /// A notice with no transaction.
     pub const EMPTY: Self = Self {
-        count: 0,
-        entries: 0,
+        blobs: BlobList::EMPTY,
     };
 
     /// This notice with one more blob of `blob_len` bytes: the blob and
     /// the varint of its length.
     #[must_use]
     pub const fn with(self, blob_len: usize) -> Self {
-        let blob_len = blob_len as u64;
         Self {
-            count: self.count.saturating_add(1),
-            entries: self
-                .entries
-                .saturating_add(varint_len(blob_len))
-                .saturating_add(blob_len),
+            blobs: self.blobs.with(blob_len),
         }
     }
 
@@ -156,23 +198,16 @@ impl NewTransactionsSize {
     /// member when the notice is a stem.
     #[must_use]
     pub const fn encoded_len(self, dandelionpp_fluff: bool) -> u64 {
-        let has_txs = self.count > 0;
+        let (tx_members, tx_fields) = self.blobs.txs_member();
         let writes_flag = dandelionpp_fluff != FLUFF_DEFAULT;
+        let flag_members = if writes_flag { 1 } else { 0 };
         // The padding member is always there.
-        let mut members: u64 = 1;
-        let mut fields = EMPTY_PADDING_FIELD_BYTES;
-        if has_txs {
-            members += 1;
-            fields = fields
-                .saturating_add(TXS_FIELD_BYTES)
-                .saturating_add(varint_len(self.count))
-                .saturating_add(self.entries);
-        }
+        let members = 1 + tx_members + flag_members;
+        let mut fields = EMPTY_PADDING_FIELD_BYTES.saturating_add(tx_fields);
         if writes_flag {
-            members += 1;
             fields = fields.saturating_add(FLUFF_FIELD_BYTES);
         }
-        (HEADER.len() as u64 + varint_len(members)).saturating_add(fields)
+        section_len(members, fields)
     }
 }
 
@@ -369,30 +404,21 @@ const MORE_FIELD_BYTES: u64 = key_bytes(KEY_MORE) + TYPE_TAG_BYTES + BOOL_BYTES;
 /// count to the encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResponseTxpoolComplementSize {
-    /// How many blobs.
-    count: u64,
-    /// Their bytes, each with its length varint.
-    entries: u64,
+    blobs: BlobList,
 }
 
 impl ResponseTxpoolComplementSize {
     /// An answer with no transaction.
     pub const EMPTY: Self = Self {
-        count: 0,
-        entries: 0,
+        blobs: BlobList::EMPTY,
     };
 
     /// This answer with one more blob of `blob_len` bytes: the blob and the
     /// varint of its length.
     #[must_use]
     pub const fn with(self, blob_len: usize) -> Self {
-        let blob_len = blob_len as u64;
         Self {
-            count: self.count.saturating_add(1),
-            entries: self
-                .entries
-                .saturating_add(varint_len(blob_len))
-                .saturating_add(blob_len),
+            blobs: self.blobs.with(blob_len),
         }
     }
 
@@ -403,16 +429,9 @@ impl ResponseTxpoolComplementSize {
     /// of the entry count, the entries); the `more` member, always.
     #[must_use]
     pub const fn encoded_len(self) -> u64 {
-        let mut members: u64 = 1;
-        let mut fields = MORE_FIELD_BYTES;
-        if self.count > 0 {
-            members += 1;
-            fields = fields
-                .saturating_add(TXS_FIELD_BYTES)
-                .saturating_add(varint_len(self.count))
-                .saturating_add(self.entries);
-        }
-        (HEADER.len() as u64 + varint_len(members)).saturating_add(fields)
+        let (tx_members, tx_fields) = self.blobs.txs_member();
+        // The `more` member is always there.
+        section_len(1 + tx_members, MORE_FIELD_BYTES.saturating_add(tx_fields))
     }
 }
 
