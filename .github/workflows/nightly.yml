@@ -682,7 +682,9 @@ jobs:
         uses: ./.github/actions/install-rust
 
       - name: install gungraun-runner
-        run: cargo install gungraun-runner --version '=0.19.4' --locked
+        # The runner the checked-out tree's `rust/Cargo.lock` locks: gungraun
+        # runs only with its own version (`scripts/bench/install_gungraun_runner.py`).
+        run: python3 scripts/bench/install_gungraun_runner.py
 
       - name: Capture the nightly set
         env:
