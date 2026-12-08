@@ -19,7 +19,7 @@ stuffing_attack             2       21891210         127.64      42545          
 stake_concentration        10      105987208         631.67     210555             6.32
 mass_unstaking              5       53427208         316.65     105549             3.17
 chain_bootstrap             5       39891330         235.52      78506             2.36
-late_chain_tail             5      603879500        3706.62    1235540            37.07
+late_chain_tail             5      583414924        3577.42    1192472            35.77
 high_history_low_activity     60      526470598        3217.90    1072633            32.18
 
 Reading: `final_n` is the D2 operand at horizon; `final_burden` is the
@@ -96,7 +96,7 @@ stuffing_attack      90%/10000000       inf     inf     inf       inf     inf   
 stake_concentration    90%/500000    382.96  155.01   77.81    384.38  155.58   78.10     466.87   468.60
 mass_unstaking         90%/500000   1659.62  671.75  337.21   1660.57  672.13  337.41    2023.28  2024.44
 chain_bootstrap        90%/500000   2231.31  903.15  453.37   2232.26  903.53  453.57    2720.24  2721.40
-late_chain_tail        90%/500000     11.89    4.81    2.42     41.71   16.88    8.48      14.50    50.85
+late_chain_tail        90%/500000     12.33    4.99    2.50     43.23   17.50    8.78      15.03    52.71
 high_history_low_act   90%/500000      0.29    0.12    0.06      0.97    0.39    0.20       0.35     1.18
   -> rate cols each = [0.02, 0.05, 0.1] (10% binding, last). The D2 case is where the
 best candidate clears (>=1.0) at 10% while flat-25 does NOT — escalation
@@ -135,7 +135,7 @@ stuffing_attack         1293851    y31       y43   never       y36     y41      
 stake_concentration     1293851    y31       y43   never       y36     y41       y32     y34   77.81 8.35 1.27 0.27 0.11 0.07
 mass_unstaking          1293851    y31       y43   never       y36     y41       y32     y34   77.81 8.35 1.27 0.27 0.11 0.07
 chain_bootstrap         1265364    y31       y43   never       y36     y41       y32     y34   89.28 8.92 1.33 0.28 0.11 0.07
-late_chain_tail        14619655     y3       y59   never       y24   never       y12     y43   1.19 0.59 0.39 0.30 0.24 0.20
+late_chain_tail        14576587     y3       y59   never       y24   never       y13     y43   1.21 0.60 0.40 0.30 0.24 0.20
 high_history_low_act    1072633    y32       y43     y59       y36     y39       y32     y34   77.81 8.35 1.34 0.28 0.10 0.06
   -> ORDINARY FEE per transaction, mean over the year (SKL), at y10/20/30/40/50/60.
 The run's fee arm made visible: a year's fees are its traffic times this.
@@ -168,7 +168,7 @@ or refused, below). Blocks take what the producer's fill rule admits at the effe
        stake_concentration   21.0/50.0   301K 28.9 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   307K 30.0 | 20.0/50.0   307K 30.0
        mass_unstaking        21.0/50.0   301K 28.9 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   300K 30.0 | 20.0/50.0   307K 30.0 | 20.0/50.0   307K 30.0
        chain_bootstrap        5.0/5.0    300K  0.0 | 20.0/50.0   300K 30.0 | 20.0/75.0   300K 55.0 | 20.0/75.0   300K 55.0 | 20.0/75.0   300K 55.0 | 20.0/75.0   300K 55.0 | 20.0/75.0   300K 55.0 | 20.0/75.0   300K 55.0 | 20.0/75.0   307K 55.0 | 20.0/75.0   307K 55.0
-       late_chain_tail      198.9/200.0 2930K  1.1 |300.0/300.0 4586K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0
+       late_chain_tail      198.9/200.0 2930K  1.1 |261.0/300.0 3990K 38.9 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0
        high_history_low_act  21.0/150.0  301K 128.9 | 20.0/150.0  300K 130.0 | 20.0/250.0  300K 230.0 | 20.0/250.0  300K 230.0 | 20.0/250.0  300K 230.0 | 20.0/250.0  300K 230.0 | 20.0/120.0  300K 100.0 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0
   -> POOL (ESR-17) at y1/4/8/10/12/15/20/30/40/60: per block, expired (reference out of CEN-I11's window) /
 evicted (CEN-M10, for a richer arrival or the limit) / refused (no room); waiting after
@@ -180,7 +180,7 @@ the year's last block; age at inclusion in blocks, median/p95 ('-' when nothing 
        stake_concentration   25.4/  0.0/  3.6   4159 86/93 | 25.1/  0.0/  4.9   4056 86/93 | 25.1/  0.0/  4.9   4051 86/93 | 25.1/  0.0/  4.9   4056 86/93 | 25.1/  0.0/  4.9   4051 86/93 | 25.1/  0.0/  4.9   4051 86/93 | 25.1/  0.0/  4.9   4056 86/93 | 25.1/  0.0/  4.9   4056 86/93 | 24.3/  0.0/  5.7   3993 85/93 | 24.3/  0.0/  5.7   3993 85/93
        mass_unstaking        25.4/  0.0/  3.6   4159 86/93 | 25.1/  0.0/  4.9   4056 86/93 | 25.1/  0.0/  4.9   4051 86/93 | 25.1/  0.0/  4.9   4056 86/93 | 25.1/  0.0/  4.9   4051 86/93 | 25.1/  0.0/  4.9   4051 86/93 | 25.1/  0.0/  4.9   4056 86/93 | 25.1/  0.0/  4.9   4056 86/93 | 24.3/  0.0/  5.7   3993 85/93 | 24.3/  0.0/  5.7   3993 85/93
        chain_bootstrap        0.0/  0.0/  0.0      0  0/ 0 | 25.1/  0.0/  4.9   4056 86/93 | 25.4/  0.0/ 29.6   4077 86/93 | 25.4/  0.0/ 29.6   4077 86/93 | 25.4/  0.0/ 29.6   4077 86/93 | 25.4/  0.0/ 29.6   4077 86/93 | 25.4/  0.0/ 29.6   4077 86/93 | 25.4/  0.0/ 29.6   4077 86/93 | 24.6/  0.0/ 30.4   3998 86/93 | 24.6/  0.0/ 30.4   3998 86/93
-       late_chain_tail        0.6/  0.0/  0.4      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
+       late_chain_tail        0.6/  0.0/  0.4      0  0/ 0 | 38.9/  0.0/  0.0  23594 77/91 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
        high_history_low_act  25.9/  0.0/103.0   4198 86/93 | 25.4/  0.0/104.6   4077 86/93 | 25.4/  0.0/204.6   4077 86/93 | 25.4/  0.0/204.6   4077 86/93 | 25.4/  0.0/204.6   4077 86/93 | 25.4/  0.0/204.6   4077 86/93 | 25.4/  0.0/ 74.6   4077 86/93 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
   -> FEE HORIZON (closed form, constant traffic V): the fee leg clears a corpus no
 deeper than H = fee x base x share x W / (bond x R x rate x bytes/tx) traffic-years.
@@ -437,7 +437,7 @@ stuffing_attack          0.0000         0.0000         0.0000          0/    0/ 
 stake_concentration      0.0000         0.2469         0.4876      84548/100000/10
 mass_unstaking           0.0000         0.2469         0.4876      84548/100000/10
 chain_bootstrap          0.0000         0.3496         0.6608      36504/100000/10
-late_chain_tail          0.0000         1.7540         8.7250     992192/100000/10
+late_chain_tail          0.0000         1.5887         7.7741     949041/100000/10
 high_history_low_act     0.0000         0.2469         0.4876      84548/100000/10
   -> W9 gate (realistic hHold=4 end): FAIL — rule-21 per-output fee-floor reopen (§11.3), NOT a D2 redesign (§8). Flat-25 = 0 (no share lever): the
 premium is purely the escalation's. A steeper share (higher asymptote /
@@ -459,14 +459,14 @@ sustained_growth            4880.3  54.21%   1.0     26456.3   92148.1 15000.00 
 stake_concentration         4880.3  54.21%   1.0     26456.3   92148.1 15000.00      0.1      0.08
 mass_unstaking              4880.3  54.21%   1.0     26456.3   92148.1 15000.00      0.1      0.08
 chain_bootstrap             5111.6  73.28%   1.0     37456.5   92148.1 15000.00      0.2      0.12
-late_chain_tail           204984.8   9.16%   1.0    187848.4   92098.4 15000.00      1.9      0.58
+late_chain_tail           178329.3   9.54%   1.0    170142.8   92098.4 15000.00      1.7      0.53
 high_history_low_act        4880.3  54.21%   1.0     26456.3   92148.1 15000.00      0.1      0.08
   -> Read: prem≈1.0 at the realistic end ⇒ NO concentration premium — the attack is
 pure fee-flow-volume leverage (cheap stuffing unlocks a large Δpool; the attacker
 takes only their proportional slice, but the pool dwarfs the stuffing cost). The
-fee-RATE cancels in fee×→1, so its 0.1→1.9x spread is volume/share-slope
+fee-RATE cancels in fee×→1, so its 0.1→1.7x spread is volume/share-slope
 variation: one fee-floor sized for the worst regime over-charges benign traffic
-~15x in the mildest — the remedy's real cost. Denominate it in WEIGHT (a
+~14x in the mildest — the remedy's real cost. Denominate it in WEIGHT (a
 virtual-weight surcharge rides the fee market over time; an atomic constant rots)
 — but weight alone can't erase the cross-regime spread. The D3 dodge is load-bearing
 at the CAPPED-honest end (prem>1, ROI several x higher); its undodgeable-cap fix
