@@ -276,6 +276,10 @@ shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 # channel's record payload, `MAX_RECORD_PLAINTEXT` less `OCCUPANCY_LEN`,
 # read from the crate that owns them rather than restated.
 shekyl-noise = { path = "../shekyl-noise" }
+# The identity walk (`engine::regtest_e2e_channel_identity`) waits out the
+# handshake deadline, the bound on every channel open, read from the crate
+# that owns it. Already in the graph through `shekyl-rpc-transport`.
+shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
 # The regtest walks' simulated Levin peer (`regtest_e2e_peer.rs`): the
 # adversary lives in the test, speaking the daemon's own codec and its
 # network id derivation. Both are workspace crates already in the graph.
