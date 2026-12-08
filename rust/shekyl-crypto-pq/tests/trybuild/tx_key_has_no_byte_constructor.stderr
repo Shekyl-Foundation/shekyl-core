@@ -1,8 +1,8 @@
-error[E0599]: no function or associated item named `from_bytes` found for struct `TxKey` in the current scope
+error[E0599]: no associated function or constant named `from_bytes` found for struct `TxKey` in the current scope
   --> tests/trybuild/tx_key_has_no_byte_constructor.rs:13:12
    |
 13 |     TxKey::from_bytes(bytes)
-   |            ^^^^^^^^^^ function or associated item not found in `TxKey`
+   |            ^^^^^^^^^^ associated function or constant not found in `TxKey`
    |
 note: if you're trying to build a new `TxKey` consider using one of the following associated functions:
       TxKey::random
