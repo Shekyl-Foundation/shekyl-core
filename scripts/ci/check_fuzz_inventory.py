@@ -101,7 +101,7 @@ CHANGED_FILE = "CHANGED_FILE"
 # The fuzz lanes. Their own workflow, so nightly.yml keeps one cron.
 FUZZ_WORKFLOW = ".github/workflows/fuzz-nightly.yml"
 # Its schedule: a caller that runs the workflow on `dev` under `dev`'s own
-# copy of it (a schedule in the workflow ran `main`'s copy over `dev`).
+# copy of it (a schedule in the workflow would run `main`'s copy over `dev`).
 FUZZ_CALLER = ".github/workflows/schedule-fuzz-nightly.yml"
 # Twelve hours from nightly.yml's 03:00 cron, and off the hour, where
 # GitHub's start delay is worst. Sunday's weekly run is after the nightly
@@ -129,7 +129,7 @@ WEEKLY = (
 )
 WORKSPACE_LOCK = "rust/Cargo.lock"
 # What `on_merge` checks out of the trial merge: this check's subjects, and
-# nothing else. `merge_selftest` holds the three named files in this tuple,
+# nothing else. `merge_selftest` holds the four named files in this tuple,
 # so a hand-listed path cannot drift away from what the check reads (rule 47).
 MERGE_PATHS = (
     f"/{WORKSPACE_LOCK}",
