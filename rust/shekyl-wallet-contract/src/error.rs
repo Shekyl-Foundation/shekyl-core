@@ -1129,10 +1129,14 @@ pub enum WalletRpcError {
         /// What the save was of.
         of: SaveOf,
     },
-    /// `-29121`: `tx_resend` named a transaction that is not a held send:
-    /// it confirmed, was released, or was never this wallet's.
-    #[error("no held send with this id — tx_alarm lists the held sends")]
-    TxNotHeld,
+    /// `-29121`: `tx_resend` named a transaction that is not a held send.
+    /// `words` is [`shekyl_engine_core::engine::UnheldSend::words`]: what
+    /// the journal holds, and what to do.
+    #[error("{words}")]
+    TxNotHeld {
+        /// The sentence for this standing.
+        words: &'static str,
+    },
     /// `-29122`: the held send's record holds no bytes to resend.
     #[error(
         "this held send has no saved bytes to resend — abandon it, or wait for refresh to \
@@ -1713,7 +1717,7 @@ impl WalletRpcError {
             Self::SaveRenameUnconfirmed { .. } => WalletRpcErrorCode::SaveRenameUnconfirmed,
             Self::SaveInternalFault { .. } => WalletRpcErrorCode::SaveInternalFault,
             Self::SaveOnNetworkDrive { .. } => WalletRpcErrorCode::SaveOnNetworkDrive,
-            Self::TxNotHeld => WalletRpcErrorCode::TxNotHeld,
+            Self::TxNotHeld { .. } => WalletRpcErrorCode::TxNotHeld,
             Self::TxBytesMissing => WalletRpcErrorCode::TxBytesMissing,
             Self::ReservationNotFound => WalletRpcErrorCode::ReservationNotFound,
             Self::SnapshotInvalidated => WalletRpcErrorCode::SnapshotInvalidated,
@@ -3136,14 +3140,17 @@ impl From<ResendError> for WalletRpcError {
     /// A resend's refusals speak the submit's vocabulary: a daemon refusal
     /// is `-29106` with the same `data` (`verdict`, `cause`, and `row` for
     /// a consensus refusal), and no verdict is `-29107`. A resend's refusal
-    /// data also always carries `ended`: whether the send has ended and its
-    /// inputs are released. A terminal refusal ends it. A stale refusal ends
-    /// nothing; `ended` is true for one only when the send's end date is
-    /// already final on the wallet's own chain. The cause alone cannot say
-    /// which: a stale cause is the same word either way.
+    /// data also always carries `ended`: whether that refusal released the
+    /// inputs. A terminal refusal does. A retryable refusal does not — a
+    /// stale root stops the wallet's resubmits and asks for a new payment,
+    /// and a reference the daemon has not reached is offered again. A send
+    /// the end step has already released is not held (`-29121`), and the
+    /// message says the funds are free.
     fn from(err: ResendError) -> Self {
         match err {
-            ResendError::NotHeld => Self::TxNotHeld,
+            ResendError::NotHeld(standing) => Self::TxNotHeld {
+                words: standing.words(),
+            },
             ResendError::BytesMissing => Self::TxBytesMissing,
             ResendError::RejectedTerminal { kind, .. } => Self::resend_rejected(
                 terminal_to_reject_cause(kind),
@@ -3155,9 +3162,6 @@ impl From<ResendError> for WalletRpcError {
             ),
             ResendError::RejectedRetryable { cause } => {
                 Self::resend_rejected(retryable_to_reject_cause(cause), None, false)
-            }
-            ResendError::Expired { cause, .. } => {
-                Self::resend_rejected(retryable_to_reject_cause(cause), None, true)
             }
             ResendError::Ambiguous { .. } => Self::SubmitAmbiguous,
         }
@@ -3731,14 +3735,13 @@ mod tests {
         );
     }
 
-    /// Issue 3a's answer to the caller: a resend refused stale after the
-    /// send's end date is final says the send ended. The cause alone reads
-    /// the same as a stale refusal of a send still held, so the resend's
-    /// data says which in `ended`, on every refusal.
+    /// A resend's refusal says whether that refusal released the inputs.
+    /// A terminal refusal did. A stale refusal did not: the send ends at
+    /// its end date, and a resend of that id is not held.
     #[test]
-    fn a_resend_refusal_says_whether_it_ended_the_send() {
+    fn a_resend_refusal_says_whether_it_released_the_inputs() {
         use shekyl_engine_core::engine::error::TerminalErrorKind;
-        use shekyl_engine_core::engine::ResendError;
+        use shekyl_engine_core::engine::{ResendError, UnheldSend};
 
         let ended = |err: ResendError| {
             let err: WalletRpcError = err.into();
@@ -3747,17 +3750,16 @@ mod tests {
             (data["cause"].clone(), data["ended"].clone())
         };
         assert_eq!(
-            ended(ResendError::Expired {
-                cause: RetryableRejectCause::StaleRoot,
-                released: true,
-            }),
-            (json!("stale_root"), json!(true))
-        );
-        assert_eq!(
             ended(ResendError::RejectedRetryable {
                 cause: RetryableRejectCause::StaleRoot,
             }),
             (json!("stale_root"), json!(false))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedRetryable {
+                cause: RetryableRejectCause::ReferenceTooRecent,
+            }),
+            (json!("reference_too_recent"), json!(false))
         );
         assert_eq!(
             ended(ResendError::RejectedTerminal {
@@ -3765,6 +3767,20 @@ mod tests {
                 released: true,
             }),
             (json!("fee_too_low"), json!(true))
+        );
+
+        let released: WalletRpcError = ResendError::NotHeld(UnheldSend::Released).into();
+        assert_eq!(released.code(), WalletRpcErrorCode::TxNotHeld);
+        assert!(
+            released.message().contains("funds are free"),
+            "{}",
+            released.message()
+        );
+        let unknown: WalletRpcError = ResendError::NotHeld(UnheldSend::Unknown).into();
+        assert!(
+            unknown.message().contains("tx_alarm"),
+            "{}",
+            unknown.message()
         );
     }
 

@@ -20,6 +20,7 @@ use super::super::dispatch_durability::{commit_release, LedgerCommit};
 use super::super::error::{PendingTxError, SendError, SignerError, SubmitError};
 use super::super::fee_estimator::FeeEstimator;
 use super::super::fee_snapshot::FeeSnapshotSource;
+use super::super::held_sends::UnheldSend;
 use super::super::output_selector::OutputSelector;
 use super::super::pending::{
     OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
@@ -86,18 +87,17 @@ where
         LocalPendingTx::held_bytes_for(self, tx_hash)
     }
 
-    fn send_has_ended(&self, tx_hash: &TxHash) -> bool {
-        let send_end = self.ledger.send_end_rule();
+    fn unheld_send(&self, tx_hash: &TxHash) -> UnheldSend {
         self.ledger.with_wallet_ledger(|wallet| {
-            let synced = wallet.ledger.height();
-            wallet
-                .send_journal
-                .rows
-                .get(&tx_hash.to_bytes())
-                .is_some_and(|row| {
-                    !matches!(row.state, SendState::Confirmed { .. })
-                        && row.end_is_final(synced, send_end)
-                })
+            match wallet.send_journal.rows.get(&tx_hash.to_bytes()) {
+                None => UnheldSend::Unknown,
+                Some(row) => match row.state {
+                    SendState::Confirmed { .. } => UnheldSend::Confirmed,
+                    SendState::PresumedDead | SendState::TerminalRejected => UnheldSend::Released,
+                    SendState::Abandoned => UnheldSend::Abandoned,
+                    SendState::Dispatched => UnheldSend::Pending,
+                },
+            }
         })
     }
 

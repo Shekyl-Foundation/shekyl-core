@@ -39,6 +39,49 @@ use super::traits::{
 use super::transaction_submitter::{outcome_to_result, SubmitSuccess, SubmitterError};
 use super::{Engine, EngineSignerKind};
 
+/// What the journal says about an id that is not a held send. The resend
+/// reads it once, so the answer matches the record instead of sending the
+/// reader to a list the send has already left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnheldSend {
+    /// No journal row for this id.
+    Unknown,
+    /// The scan confirmed the send.
+    Confirmed,
+    /// The wait ended without a confirmation: the end date, or a terminal
+    /// refusal of the re-offered bytes. The inputs are free.
+    Released,
+    /// The user abandoned the send and its locks are released.
+    Abandoned,
+    /// The submit has not named a verdict. The row is `Dispatched` with no
+    /// lock yet.
+    Pending,
+}
+
+impl UnheldSend {
+    /// The sentence `tx_resend` returns for this standing. One wording, so
+    /// the engine's log and the wallet RPC say the same thing.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Unknown => "no held send with this id — tx_alarm lists the held sends",
+            Self::Confirmed => "this send has confirmed, so there is nothing to resend",
+            Self::Released => {
+                "this send has ended and its funds are free — build a new payment if you \
+                 still want to pay"
+            }
+            Self::Abandoned => "this send was given up and its funds are free",
+            Self::Pending => "this send is still being submitted — wait for it to finish",
+        }
+    }
+}
+
+impl std::fmt::Display for UnheldSend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.words())
+    }
+}
+
 /// One held send that needs the user's decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeldSend {
@@ -53,10 +96,10 @@ pub struct HeldSend {
 /// Why a resend did not reach a verdict that keeps the send.
 #[derive(Debug, thiserror::Error)]
 pub enum ResendError {
-    /// No held send has this id: it confirmed, was released, or was never
-    /// this wallet's.
-    #[error("no held send with this id")]
-    NotHeld,
+    /// No held send has this id. [`UnheldSend`] says what the journal
+    /// holds instead.
+    #[error("{0}")]
+    NotHeld(UnheldSend),
     /// The held send's record holds no bytes to resend
     /// ([`WatchdogAlarmReason::HeldBytesMissing`]).
     #[error("the held send has no saved bytes to resend")]
@@ -80,18 +123,6 @@ pub enum ResendError {
     RejectedRetryable {
         /// The daemon's cause.
         cause: RetryableRejectCause,
-    },
-    /// The daemon refused the bytes as stale, and the send has ended: its
-    /// end date is final on the wallet's own chain
-    /// (`SendRecord::end_is_final`, the predicate the merge's end step
-    /// applies), so no block can include it and its input locks were
-    /// released. `released` says whether that release was saved.
-    #[error("the resend's send has ended: {cause:?}")]
-    Expired {
-        /// The daemon's cause.
-        cause: RetryableRejectCause,
-        /// Whether the release of the send's inputs was saved.
-        released: bool,
     },
     /// The daemon gave no verdict. The send stays held; resending again
     /// is the status query.
@@ -198,11 +229,13 @@ impl<
     pub async fn resend(&self, tx_hash: TxHash) -> Result<SubmitReceipt, ResendError> {
         let engine = self.engine;
         let host: &dyn WatchdogHost = &engine.pending;
-        let held = host
+        let Some(held) = host
             .held_submits()
             .into_iter()
             .find(|held| held.tx_hash == tx_hash)
-            .ok_or(ResendError::NotHeld)?;
+        else {
+            return Err(ResendError::NotHeld(host.unheld_send(&tx_hash)));
+        };
         let bytes = host
             .held_bytes_for(&tx_hash)
             .ok_or(ResendError::BytesMissing)?;
@@ -233,60 +266,52 @@ impl<
 /// The answer to a resend, from the daemon's verdict and what the submit
 /// driver recorded of it.
 ///
-/// The record decides whether a stale refusal answers that the send ended:
-/// when the send's end date is final on the wallet's own chain, the driver
-/// releases its inputs and the answer says so ([`ResendError::Expired`]),
-/// never asking for a rebuild of a send that has ended. The refusal does not
-/// end the send; the end-date predicate does.
+/// The record and the verdict are one classification. A continuation is an
+/// admission, a release is a terminal refusal, and a retryable record is a
+/// retryable refusal. A refusal does not end a send: the merge's end step
+/// does, and a resend of that id is [`ResendError::NotHeld`].
 fn resend_answer(
     tx_hash: TxHash,
     outcome: TxSubmitOutcome,
     recorded: &ReportedVerdict,
 ) -> Result<SubmitReceipt, ResendError> {
-    // A continuation records an in-memory sight; there is no ledger
-    // write to fail. A release reports whether the inputs are
-    // confirmed free.
-    let ended = matches!(recorded, ReportedVerdict::Released(_));
-    let verdict_saved = match recorded {
-        ReportedVerdict::Continued
-        | ReportedVerdict::ReferenceStale
-        | ReportedVerdict::ReferenceNotYetServed => true,
-        ReportedVerdict::Released(persistence) => persistence.inputs_confirmed_free(),
-    };
-    match outcome_to_result(outcome) {
-        Ok(SubmitSuccess::Broadcast { kind, .. }) => Ok(SubmitReceipt {
-            outcome: kind.into_outcome(tx_hash),
-            verdict_saved,
-        }),
-        Ok(SubmitSuccess::AlreadyInChain { height, .. }) => Ok(SubmitReceipt {
-            outcome: SubmitOutcome::AlreadyInChain {
-                hash: tx_hash,
-                height,
-            },
-            verdict_saved,
-        }),
-        Err(SubmitterError::RejectedTerminal { kind }) => Err(ResendError::RejectedTerminal {
-            kind,
-            released: verdict_saved,
-        }),
-        // The send's end date is final, and the driver released its
-        // inputs: the send ended, so the answer says so, never "rebuild"
-        // for a send that has ended.
-        Err(SubmitterError::RejectedRetryable { cause }) if ended => Err(ResendError::Expired {
-            cause,
-            released: verdict_saved,
-        }),
-        Err(SubmitterError::RejectedRetryable { cause }) => {
-            Err(ResendError::RejectedRetryable { cause })
-        }
-        Err(SubmitterError::Ambiguous { kind }) => Err(ResendError::Ambiguous { kind }),
+    let result = outcome_to_result(outcome);
+    match recorded {
+        // A continuation records an in-memory sight; there is no ledger
+        // write to fail.
+        ReportedVerdict::Continued => match result {
+            Ok(SubmitSuccess::Broadcast { kind, .. }) => Ok(SubmitReceipt {
+                outcome: kind.into_outcome(tx_hash),
+                verdict_saved: true,
+            }),
+            Ok(SubmitSuccess::AlreadyInChain { height, .. }) => Ok(SubmitReceipt {
+                outcome: SubmitOutcome::AlreadyInChain {
+                    hash: tx_hash,
+                    height,
+                },
+                verdict_saved: true,
+            }),
+            Err(error) => panic!("a recorded continuation is an admission, not {error:?}"),
+        },
+        ReportedVerdict::Released(persistence) => match result {
+            Err(SubmitterError::RejectedTerminal { kind }) => Err(ResendError::RejectedTerminal {
+                kind,
+                released: persistence.inputs_confirmed_free(),
+            }),
+            other => panic!("a recorded release is a terminal refusal, not {other:?}"),
+        },
+        ReportedVerdict::Retryable => match result {
+            Err(SubmitterError::RejectedRetryable { cause }) => {
+                Err(ResendError::RejectedRetryable { cause })
+            }
+            other => panic!("a recorded retryable refusal is retryable, not {other:?}"),
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::submit_lifecycle::ReleasePersistence;
     use shekyl_rpc_client::Rejection;
 
     fn stale() -> TxSubmitOutcome {
@@ -295,33 +320,29 @@ mod tests {
         }
     }
 
-    /// The resend's own answer: when the driver released a send whose end
-    /// date is final, the user's resend reports the send ended, not
-    /// "rebuild". Red edit: drop the `ended` arm, and the release goes out as
-    /// a retryable refusal of a send that is gone.
-    #[test]
-    fn a_stale_refusal_the_driver_released_answers_that_the_send_ended() {
-        let tx = TxHash::from_bytes([7; 32]);
-        let recorded = ReportedVerdict::Released(ReleasePersistence::Confirmed);
-        match resend_answer(tx, stale(), &recorded) {
-            Err(ResendError::Expired { cause, released }) => {
-                assert_eq!(cause, RetryableRejectCause::StaleRoot);
-                assert!(released, "the release was saved");
-            }
-            other => panic!("expected Expired, got {other:?}"),
-        }
-    }
-
-    /// A stale refusal before the send's end keeps the send held, and the
-    /// answer stays the retryable refusal.
+    /// A stale refusal of a send that is still held stays a retryable
+    /// refusal. The end step, not the refusal, ends a send.
     #[test]
     fn a_stale_refusal_the_driver_kept_answers_retryable() {
         let tx = TxHash::from_bytes([7; 32]);
-        match resend_answer(tx, stale(), &ReportedVerdict::ReferenceStale) {
+        match resend_answer(tx, stale(), &ReportedVerdict::Retryable) {
             Err(ResendError::RejectedRetryable { cause }) => {
                 assert_eq!(cause, RetryableRejectCause::StaleRoot);
             }
             other => panic!("expected RejectedRetryable, got {other:?}"),
         }
+    }
+
+    /// The five standings say what the record is, and the unknown one still
+    /// points at the held-send list.
+    #[test]
+    fn an_unheld_send_names_what_the_record_is() {
+        assert!(UnheldSend::Unknown.words().contains("tx_alarm"));
+        assert!(UnheldSend::Confirmed.words().contains("confirmed"));
+        assert!(UnheldSend::Released.words().contains("funds are free"));
+        assert!(UnheldSend::Abandoned.words().contains("given up"));
+        assert!(UnheldSend::Pending
+            .words()
+            .contains("still being submitted"));
     }
 }

@@ -7715,11 +7715,13 @@ merge applies it after the scan's confirm edge, so a send whose key image
 landed is spent, not ended, and the wallet applies it again when it opens.
 A daemon's stale verdict only stops the watchdog's resubmits and raises the
 alarm; it is neither a precondition for ending nor evidence for it. Stale
-is a `StaleRoot` refusal: a reference too recent or unknown to the daemon
-is a daemon behind the bytes, which raises the same alarm while the
-watchdog keeps re-offering them (`RetryableRejectCause`'s dispositions). A send
-no daemon ever answered ends at the same height. `tx_resend`'s `ended` and
-the CLI's words read the same predicate.
+is a `StaleRoot` refusal. A reference too recent or unknown to the daemon
+is a daemon behind the bytes: it raises no alarm, and the watchdog keeps
+re-offering the same bytes (`RetryableRejectCause`'s dispositions). A send
+no daemon ever answered ends at the same height. `tx_resend`'s `ended` is
+true only when the refusal itself released the inputs, which a retryable
+refusal never does. A resend of an id the end step has already released is
+not held, and the message says the funds are free.
 
 **Why.** The first fix for stressnet issue 3a released a send on a stale
 refusal once the wallet had synced past the dispatch height plus the proof's

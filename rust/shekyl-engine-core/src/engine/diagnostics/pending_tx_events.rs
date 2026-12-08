@@ -268,13 +268,13 @@ pub enum WatchdogAlarmReason {
     /// send or waits for refresh to settle it.
     HeldBytesMissing,
 
-    /// The probe was rejected with a **retryable** cause
-    /// ([`RetryableRejectCause`]: stale root / reference too recent /
-    /// reference not found). The bytes are neither admitted nor
-    /// terminally dead: recovery needs a fresh reference, which is a
-    /// human-authorized rebuild (§7.1), not an automatic one. The
-    /// driver alarms directly (the kernel's [`ProbeOutcome`](crate::engine::submit_watchdog::ProbeOutcome)
-    /// has no retryable arm by construction).
+    /// The probe was rejected with a stale root. The bytes need a fresh
+    /// reference, a human-authorized rebuild (§7.1), so the driver stops
+    /// re-offering them. A reference too recent or unknown to the daemon
+    /// is not this alarm: the watchdog keeps offering those bytes and
+    /// raises nothing. The kernel's
+    /// [`ProbeOutcome`](crate::engine::submit_watchdog::ProbeOutcome) has
+    /// no retryable arm by construction.
     ReferenceStaleNeedsRebuild,
 }
 
@@ -306,8 +306,9 @@ pub enum WatchdogProbeOutcome {
     /// chain (§7.1), so the confirmed-absent release fires.
     RejectedTerminal,
 
-    /// `Rejected{retryable}`: reference stale — the driver raises the
-    /// [`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`] alarm.
+    /// `Rejected{retryable}`: a stale root, or a reference the daemon has
+    /// not reached. Only a stale root raises
+    /// [`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`].
     RejectedRetryable,
 
     /// The daemon round-trip failed (timeout / connection drop). Not a

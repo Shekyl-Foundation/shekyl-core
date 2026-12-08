@@ -390,9 +390,10 @@ privacy. Binding invariant, enforced by PR-4 and tested in §10 item 8:
      watchdog's resubmits of them and raises the operator alarm, and the
      send stays held (Rick, 2026-12-07). A `ReferenceTooRecent` or
      `ReferenceUnknown` refusal is a daemon behind the bytes, not stale
-     bytes (`RetryableRejectCause`'s dispositions): it raises the same
-     alarm, and the watchdog keeps re-offering the same bytes on later
-     advances, since they can be admitted once the daemon catches up.
+     bytes (`RetryableRejectCause`'s dispositions): it raises no alarm
+     and does not ask the user, and the watchdog keeps re-offering the
+     same bytes on later advances, since they can be admitted once the
+     daemon catches up.
      When the daemon cannot be asked,
      the alarm rung carries the decision to the operator.
    - *Ended:* one height releases without any daemon's word: the send's

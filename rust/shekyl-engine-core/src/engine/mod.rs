@@ -489,7 +489,7 @@ pub use shekyl_address::ShekylAddress;
 // `shekyl-scanner`; do not wrap or redefine (type-placement).
 pub use shekyl_scanner::ScannableBlock;
 
-pub use held_sends::{HeldSend, HeldSends, ResendError};
+pub use held_sends::{HeldSend, HeldSends, ResendError, UnheldSend};
 pub use output_selector::{
     OutputCandidate, OutputSelector, SelectedInputs, SelectedOutputs, WalletGreedyOutputSelector,
 };
