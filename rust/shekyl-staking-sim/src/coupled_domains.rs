@@ -11,7 +11,7 @@ use crate::failure_confirmation::{production_window, sliding_window_first_slash_
 use crate::metrics::N_BANDS;
 use crate::model::{r_target, World};
 use crate::participation::{admit_entrants, process_exits, slash_exit, ParticipationParams};
-use crate::reward::{evaluate, RewardEval, RewardParams};
+use crate::reward::{evaluate, RewardParams};
 use crate::rng::SplitMix64;
 use crate::scenarios::SimConfig;
 use serde::Serialize;
@@ -21,7 +21,7 @@ use shekyl_types::archival::{SettlementOutcome, SettlementRow, COUNTED_DRAWS};
 pub(super) struct Stress {
     personas_per_operator: usize,
     operators_per_provider: usize,
-    event: &'static str,
+    event: Event,
     affected_operators: usize,
     duration_epochs: Option<f64>,
     mean_independent_copies_before: f64,
@@ -34,6 +34,15 @@ pub(super) struct Stress {
     replacement_copies_needed: usize,
     replacement_copies_per_epoch: Option<f64>,
     recovered_after_epochs: Option<usize>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Event {
+    ProviderOutage,
+    OperatorExit,
+    BadUpgrade,
+    SmallOperatorHardware,
 }
 
 fn copies(world: &World, group: usize, offline: &[bool]) -> Vec<usize> {
@@ -82,7 +91,7 @@ fn slashable(duration: f64, start: f64, rng: &mut SplitMix64) -> bool {
             })
             .count() as u8;
         let row = SettlementRow::settle(passes, COUNTED_DRAWS).expect("counted draws");
-        misses.push(row.outcome() != SettlementOutcome::Served);
+        misses.push(row.outcome() == SettlementOutcome::Missed);
     }
     sliding_window_first_slash_baseline(&misses, m, n).is_some()
 }
@@ -94,7 +103,7 @@ fn recovery(
     offline: &[bool],
     before: &[usize],
     after: &[usize],
-    mut price: f64,
+    sample: &super::Observer<'_>,
 ) -> Option<usize> {
     let mut w = initial.clone();
     let ap = cfg.agent_params();
@@ -129,6 +138,7 @@ fn recovery(
             slash_exit(&mut w, a, &ap);
         }
     }
+    let mut price = super::entry_price(&w, &rp, &evaluate(&w, &rp, 0.));
     for ep in 1..=48 {
         w.tick_releases();
         // Right-censor when a target leaves the sampled window before
@@ -141,6 +151,7 @@ fn recovery(
             return None;
         }
         w.advance_epoch(cfg.epoch_aging);
+        sample.restore_sample_depth(&mut w, cfg, cfg.epochs - 1 + ep);
         for (a, active) in w.active.iter_mut().enumerate() {
             if offline[a / group] {
                 *active = true;
@@ -154,9 +165,7 @@ fn recovery(
         }
         run_epoch(&mut w, price, &ap, cfg.age_weight, &mut rng);
         let eval = evaluate(&w, &rp, price);
-        if eval.price > 0. {
-            price = eval.price;
-        }
+        price = super::entry_price(&w, &rp, &eval);
         process_exits(&mut w, &eval, &ap, &pp, 0., 1., false, 1.);
         if copies(&w, group, offline)
             .iter()
@@ -172,8 +181,8 @@ fn recovery(
 pub(super) fn measure(
     w: &World,
     cfg: &SimConfig,
-    eval: &RewardEval,
     epoch_days: f64,
+    sample: &super::Observer<'_>,
 ) -> Vec<Stress> {
     let mut result = Vec::new();
     for personas in [1, 4] {
@@ -181,26 +190,29 @@ pub(super) fn measure(
         let before = copies(w, personas, &vec![false; ops]);
         for providers in [1, 4] {
             // Fix operator membership across the four events and both starts.
-            let mut rng = SplitMix64::new(cfg.seed);
-            let op = rng.below(ops);
+            let mut incidents = SplitMix64::new(cfg.seed);
+            let op = incidents.below(ops);
             for (event, duration) in [
-                ("provider_outage", Some(3. / epoch_days)),
-                ("operator_exit", None),
-                ("bad_upgrade", Some(12.0)),
-                ("small_operator_hardware", Some(2.0)),
+                (Event::ProviderOutage, Some(3. / epoch_days)),
+                (Event::OperatorExit, None),
+                (Event::BadUpgrade, Some(12.0)),
+                (Event::SmallOperatorHardware, Some(2.0)),
             ] {
                 let offline: Vec<_> = (0..ops)
                     .map(|i| match event {
-                        "provider_outage" => i / providers == op / providers,
+                        Event::ProviderOutage => i / providers == op / providers,
                         // One-year exposure with a 1% incident probability per
                         // single-persona operator. Multiple-persona operators
                         // have local storage redundancy in this sensitivity.
-                        "small_operator_hardware" => personas == 1 && rng.unit() < 0.01,
-                        _ => i == op,
+                        Event::SmallOperatorHardware => personas == 1 && incidents.unit() < 0.01,
+                        Event::OperatorExit | Event::BadUpgrade => i == op,
                     })
                     .collect();
                 let after = copies(w, personas, &offline);
-                let start = rng.unit();
+                let start = incidents.unit();
+                // Portfolio size changes the number of challenge draws. Keep
+                // those draws independent of subsequent incident selection.
+                let mut challenges = SplitMix64::new(incidents.next_u64());
                 let mut pairs = 0;
                 let mut slashes = 0;
                 for (a, holdings) in w.holdings.iter().enumerate() {
@@ -209,13 +221,13 @@ pub(super) fn measure(
                     }
                     for _ in holdings.iter().filter(|&&held| held) {
                         pairs += 1;
-                        if duration.is_some_and(|d| slashable(d, start, &mut rng)) {
+                        if duration.is_some_and(|d| slashable(d, start, &mut challenges)) {
                             slashes += 1;
                         }
                     }
                 }
                 let recovered = if duration.is_none() {
-                    recovery(w, cfg, personas, &offline, &before, &after, eval.price)
+                    recovery(w, cfg, personas, &offline, &before, &after, sample)
                 } else {
                     None
                 };

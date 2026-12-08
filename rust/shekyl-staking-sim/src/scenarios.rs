@@ -1495,7 +1495,11 @@ pub(crate) fn run_observed(
         sole_source_shard_epochs += ss_open_now;
         sole_source_max_window = sole_source_max_window.max(ss_max_now);
         series_active.push(world.active.iter().filter(|&&x| x).count());
-        series_bonded_active.push(bonded_active_count(&world, &ap));
+        let bonded = bonded_active_count(&world, &ap);
+        series_bonded_active.push(bonded);
+        if let Some(o) = observer.as_deref_mut() {
+            o.end_epoch(ep, cfg, bonded, &world);
+        }
 
         // L13: record the realized purse and refresh the feedback signal. The signal is an
         // EMA of the *serving* deep shortfall, not its instantaneous value — trust/price is

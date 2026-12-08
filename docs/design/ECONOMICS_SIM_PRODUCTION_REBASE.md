@@ -6300,7 +6300,7 @@ count once toward retrieval. The stress reads one three-day provider outage,
 one permanent operator exit, one 12-epoch bad upgrade and two epochs of
 hardware loss at a 1% annual probability per single-persona operator.
 Recoverable events use a fixed portfolio and production settlement on three
-draws per pair and epoch with the 11-of-13 window. The output counts exposed
+draws per pair and epoch. Eleven misses within thirteen epochs trigger a slash. The output counts exposed
 and slashable pairs. Permanent exit advances the population with the exited
 personas excluded until the damaged shards recover their prior independent
 replication up to target. A null recovery time with a positive shortfall
@@ -6372,6 +6372,21 @@ sha256sum eup3-coupled.jsonl
 ```sh
 bash scripts/ci/ignored_set_staking_sim.sh
 ```
+
+#### Review predictions recorded 2026-12-08 before the corrected coupled run
+
+Appendix B R6 identifies the 4/4 retention term as a proposed constraint.
+The chain enforces a release cooldown. It does not enforce that term. The
+December 7 sweep applied both. The corrected primary arm uses the cooldown
+alone. Matched 4/4 and 4/0 arms measure the duration proposals. Appendix B
+D2's in-place portfolio updates remain a behavioral approximation.
+
+On A-honest as built at 32 floors and cost 1/16, I expect the inherited
+year-10 window to retain deep coverage and both zones at year 30 to miss
+it. I expect removing the term to change at least one year-10 oldest-churn
+reading. The writer's three income legs, supply and byte counts should
+reproduce. The abstract controls should retain both five-seed vectors.
+The original §6.3 predictions and cost grid also apply to the rerun.
 
 ## 7. What this round does not decide
 

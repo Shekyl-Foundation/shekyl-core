@@ -191,7 +191,7 @@ impl<'a> Observer<'a> {
             if world.active[a] {
                 for &s in slots.iter().take(n) {
                     world.holdings[a][s] = true;
-                    if world.shards[s].is_deep(cfg.deep_threshold) {
+                    if cfg.bond_dur_base > 0. && world.shards[s].is_deep(cfg.deep_threshold) {
                         world.locks[a][s] = bond_duration(
                             world.shards[s].age,
                             cfg.bond_dur_base,
@@ -210,22 +210,6 @@ impl<'a> Observer<'a> {
         }
     }
     pub(crate) fn observe(&mut self, ep: usize, cfg: &SimConfig, world: &World, eval: &RewardEval) {
-        if ep + 1 == cfg.epochs && self.diagnostic {
-            let epoch_days = 365.0 * table().epoch_blocks as f64 / table().blocks_per_year as f64;
-            self.domains = domains::measure(world, cfg, eval, epoch_days);
-        }
-        if ep + 2 * cfg.churn_window >= cfg.epochs {
-            let count = world
-                .holdings
-                .iter()
-                .filter(|h| h.iter().any(|b| *b))
-                .count();
-            if ep + cfg.churn_window < cfg.epochs {
-                self.prev_bonded += count;
-            } else {
-                self.last_bonded += count;
-            }
-        }
         if ep + cfg.churn_window < cfg.epochs {
             return;
         }
@@ -241,6 +225,17 @@ impl<'a> Observer<'a> {
             self.copies[b] += n;
             self.posted += n;
             self.at_ceiling |= n == world.actors.len();
+        }
+    }
+    pub(crate) fn end_epoch(&mut self, ep: usize, cfg: &SimConfig, bonded: usize, world: &World) {
+        if ep + cfg.churn_window >= cfg.epochs {
+            self.last_bonded += bonded;
+        } else if ep + 2 * cfg.churn_window >= cfg.epochs {
+            self.prev_bonded += bonded;
+        }
+        if ep + 1 == cfg.epochs && self.diagnostic {
+            let epoch_days = 365.0 * table().epoch_blocks as f64 / table().blocks_per_year as f64;
+            self.domains = domains::measure(world, cfg, epoch_days, self);
         }
     }
 }
@@ -281,6 +276,7 @@ enum Calibration {
     Shipped,
     AbstractPurse,
     FlatAgeWeight,
+    AgeScaledDuration,
     FlatDuration,
     ImmediateRelease,
     TwoEpochFetch,
@@ -308,8 +304,6 @@ fn population(
     c.bond_rate = BOND_FLOOR;
     c.capital_rich_capital = capital as f64 * BOND_FLOOR;
     c.storage_rich_capital = c.capital_rich_capital;
-    c.bond_dur_base = archival_params().bond_duration_base_epochs as f64;
-    c.bond_dur_age_scale = archival_params().bond_duration_age_scale as f64;
     let total = y.per_shard() * cost_fraction;
     // L19i's paid-egress face: one storage charge and three reads
     // together cost the grid value. The observed 80:1 mix is conditional.
@@ -328,7 +322,13 @@ fn population(
         Calibration::Shipped => {}
         Calibration::AbstractPurse => c.budget = baseline().budget,
         Calibration::FlatAgeWeight => c.age_weight = 0.,
-        Calibration::FlatDuration => c.bond_dur_age_scale = 0.,
+        Calibration::AgeScaledDuration => {
+            c.bond_dur_base = archival_params().bond_duration_base_epochs as f64;
+            c.bond_dur_age_scale = archival_params().bond_duration_age_scale as f64;
+        }
+        Calibration::FlatDuration => {
+            c.bond_dur_base = archival_params().bond_duration_base_epochs as f64;
+        }
         Calibration::ImmediateRelease => c.exit_cooldown_epochs = Some(0),
         Calibration::TwoEpochFetch => c.fetch_latency_per_unit = 2.,
     }
@@ -390,9 +390,13 @@ fn population(
         cooldown_under_margin: 0.10 - r.committed_deep_under,
         deep_coverage_margin: COVERED_BAR - r.committed_deep_under,
         age_churn_margin: 0.05 - r.oldest_under_max.max(r.serving_oldest_under_max),
-        age_coverage_margin: 0.05 - r.final_metrics.frac_under_target,
+        age_coverage_margin: COVERED_BAR
+            - r.series_frac_under[c.epochs - c.churn_window..]
+                .iter()
+                .sum::<f64>()
+                / c.churn_window as f64,
         bond_capital_deployed_fraction: o.posted as f64
-            / (c.churn_window * c.n_actors * capital) as f64,
+            / ((c.churn_window * c.n_actors) as f64 * capital as f64),
         domains: o.domains,
     }
 }
@@ -424,10 +428,34 @@ struct Bracket {
     covered_costs: Vec<[f64; 2]>,
     highest: Option<[f64; 2]>,
     next: Option<[f64; 2]>,
+    next_status: Option<CoverageStatus>,
 }
 
-fn sweep(y: &Snapshot, k: usize) -> CapitalRead {
-    let costs: Vec<_> = COSTS
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CoverageStatus {
+    Covered,
+    Undercovered,
+    Unsettled,
+    ActorCeiling,
+}
+
+impl Read {
+    fn coverage_status(&self) -> CoverageStatus {
+        if self.ceiling {
+            CoverageStatus::ActorCeiling
+        } else if !self.settled {
+            CoverageStatus::Unsettled
+        } else if self.c_deep_u < COVERED_BAR {
+            CoverageStatus::Covered
+        } else {
+            CoverageStatus::Undercovered
+        }
+    }
+}
+
+fn sweep(y: &Snapshot, k: usize, fractions: &[f64]) -> CapitalRead {
+    let costs: Vec<_> = fractions
         .iter()
         .map(|&f| {
             let reads: Vec<_> = SEEDS
@@ -481,20 +509,20 @@ fn sweep(y: &Snapshot, k: usize) -> CapitalRead {
         .map(|i| {
             let covered_costs: Vec<_> = costs
                 .iter()
-                .filter(|p| p.reads[i].settled && p.reads[i].c_deep_u < COVERED_BAR)
+                .filter(|p| p.reads[i].coverage_status() == CoverageStatus::Covered)
                 .map(|p| [p.fraction, p.skl])
                 .collect();
             let highest = covered_costs.last().copied();
             let next = costs
                 .iter()
-                .find(|p| highest.is_none_or(|h| p.fraction > h[0]))
-                .map(|p| [p.fraction, p.skl]);
+                .find(|p| highest.is_none_or(|h| p.fraction > h[0]));
             Bracket {
                 seed: SEEDS[i / 2],
                 start_full: i % 2 == 1,
                 covered_costs,
                 highest,
-                next,
+                next: next.map(|p| [p.fraction, p.skl]),
+                next_status: next.map(|p| p.reads[i].coverage_status()),
             }
         })
         .collect();
@@ -504,10 +532,11 @@ fn sweep(y: &Snapshot, k: usize) -> CapitalRead {
         floors: k,
         represented_skl,
         represented_supply_fraction: represented_skl / y.supply(),
-        comparisons: if k == 32 {
+        comparisons: if k == 32 && fractions.contains(&(1. / 16.)) {
             [
                 Calibration::AbstractPurse,
                 Calibration::FlatAgeWeight,
+                Calibration::AgeScaledDuration,
                 Calibration::FlatDuration,
                 Calibration::ImmediateRelease,
                 Calibration::TwoEpochFetch,
@@ -543,7 +572,66 @@ struct Report<'a> {
     capital: CapitalRead,
 }
 
-pub(crate) fn report() {
+fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64]) -> String {
+    let capital = sweep(y, k, fractions);
+    let row = Report {
+        digest: DIGEST.split_whitespace().next().unwrap(),
+        economy: &s.economy,
+        zone: &s.zone,
+        emission_share_arm: &s.emission_share_arm,
+        snapshot: y,
+        real_purse: y.purse(),
+        sample_purse: y.per_shard() * baseline().n_shard as f64,
+        deep_under_coverage_bar: COVERED_BAR,
+        real_shards_per_sample_shard: y.closed_shards as f64 / baseline().n_shard as f64,
+        emis_frac: y.emis_frac(),
+        capital,
+    };
+    serde_json::to_string(&row).expect("serialize coupled snapshot")
+}
+
+pub(crate) const CELL_USAGE: &str =
+    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION]";
+
+pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
+    let [economy, zone, share, year, floors, extra @ ..] = args else {
+        return Err(CELL_USAGE.into());
+    };
+    let year = year
+        .parse::<u64>()
+        .map_err(|_| "YEAR must be a snapshot year")?;
+    let floors = floors
+        .parse::<std::num::NonZeroU32>()
+        .map_err(|_| "BOND-FLOORS must be a positive integer")?;
+    let s = table()
+        .series
+        .iter()
+        .find(|s| s.economy == *economy && s.zone == *zone && s.emission_share_arm == *share)
+        .ok_or_else(|| format!("unknown EUP-3 series ({economy}, {zone}, {share})"))?;
+    let y = s
+        .snapshots
+        .iter()
+        .find(|y| y.year == year)
+        .ok_or_else(|| format!("year {year} is absent from the purse table"))?;
+    let fraction;
+    let costs = match extra {
+        [] => COSTS.as_slice(),
+        [value] => {
+            fraction = value
+                .parse::<f64>()
+                .map_err(|_| "COST-FRACTION must be a nonnegative finite number")?;
+            let cost = fraction * y.per_shard();
+            if fraction < 0. || !(cost * table().blocks_per_year as f64 / BOND_FLOOR).is_finite() {
+                return Err("COST-FRACTION must give a finite nonnegative annualized cost".into());
+            }
+            std::slice::from_ref(&fraction)
+        }
+        _ => return Err(CELL_USAGE.into()),
+    };
+    Ok(report_row(s, y, floors.get() as usize, costs))
+}
+
+pub(crate) fn report() -> impl Iterator<Item = String> {
     let t = table();
     let jobs: Vec<_> = t
         .series
@@ -563,30 +651,14 @@ pub(crate) fn report() {
             scope.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&(s, y, k)) = jobs.get(i) else { break };
-                let capital = sweep(y, k);
-                let row = Report {
-                    digest: DIGEST.split_whitespace().next().unwrap(),
-                    economy: &s.economy,
-                    zone: &s.zone,
-                    emission_share_arm: &s.emission_share_arm,
-                    snapshot: y,
-                    real_purse: y.purse(),
-                    sample_purse: y.per_shard() * baseline().n_shard as f64,
-                    deep_under_coverage_bar: COVERED_BAR,
-                    real_shards_per_sample_shard: y.closed_shards as f64
-                        / baseline().n_shard as f64,
-                    emis_frac: y.emis_frac(),
-                    capital,
-                };
                 rows[i]
-                    .set(serde_json::to_string(&row).unwrap())
+                    .set(report_row(s, y, k, &COSTS))
                     .expect("one output per work item");
             });
         }
     });
-    for row in rows {
-        println!("{}", row.into_inner().expect("all snapshot jobs completed"));
-    }
+    rows.into_iter()
+        .map(|row| row.into_inner().expect("all snapshot jobs completed"))
 }
 
 #[cfg(test)]
@@ -594,6 +666,30 @@ mod tests {
     use super::*;
     use crate::model::Shard;
     use crate::reward::{evaluate, RewardParams};
+
+    #[test]
+    fn selected_cell_reports_the_requested_capital_cost_and_paired_seeds() {
+        let args = ["A-honest", "inherited", "as-built", "1", "2", "0"].map(String::from);
+        let json: serde_json::Value =
+            serde_json::from_str(&selected_report(&args).unwrap()).unwrap();
+        assert_eq!(json["capital"]["floors"], 2);
+        let costs = json["capital"]["costs"].as_array().unwrap();
+        assert_eq!(costs.len(), 1);
+        assert_eq!(costs[0]["skl"], 0.);
+        let reads = costs[0]["reads"].as_array().unwrap();
+        assert_eq!(reads.len(), 2 * SEEDS.len());
+        for (pair, seed) in reads.chunks_exact(2).zip(SEEDS) {
+            assert_eq!(pair[0]["seed"], seed);
+            assert_eq!(pair[1]["seed"], seed);
+            assert_eq!(pair[0]["start_full"], false);
+            assert_eq!(pair[1]["start_full"], true);
+        }
+        for (index, value) in [(0, "missing"), (3, "3"), (4, "0"), (5, "NaN"), (5, "-1")] {
+            let mut invalid = args.clone();
+            invalid[index] = value.into();
+            assert!(selected_report(&invalid).is_err());
+        }
+    }
 
     #[test]
     fn the_first_seat_can_claim_the_purse_at_both_scales() {

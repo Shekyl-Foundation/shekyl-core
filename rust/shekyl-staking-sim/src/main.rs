@@ -830,7 +830,7 @@ fn print_clustering_report() {
 }
 
 /// F-B1c-c2 disposition-(b) coverage cross-check (`--budget-throttle`) —
-/// renders `budget_throttle`'s computed evidence: table to stderr, verdict to
+/// renders `budget_throttle`'s computed evidence: table and thresholds to
 /// stderr, full per-point JSON to stdout. See `budget_throttle.rs` for the
 /// model, the emis_frac weighting, and the reopen framing.
 fn print_budget_throttle_report() {
@@ -860,7 +860,7 @@ fn print_budget_throttle_report() {
     eprintln!();
     eprintln!(
         "{:<19} {:>4} {:>8} {:>7} {:>7} {:>8} {:>8} {:>8} {:>8}",
-        "regime", "real", "emisFrac", "bud_a", "bud_b", "cDeepU_a", "cDeepU_b", "delta", "verdict"
+        "regime", "real", "emisFrac", "bud_a", "bud_b", "cDeepU_a", "cDeepU_b", "delta", "over_bar"
     );
 
     let mut points = Vec::new();
@@ -868,13 +868,6 @@ fn print_budget_throttle_report() {
     for (regime, base, emis_frac, real) in points_spec() {
         let point = evaluate_point(&template, regime, base, emis_frac, real);
         any_material |= point.material_starvation;
-        let verdict = if !real {
-            "counterfact"
-        } else if point.material_starvation {
-            "MATERIAL"
-        } else {
-            "tolerable"
-        };
         eprintln!(
             "{:<19} {:>4} {:>8.3} {:>7.2} {:>7.1} {:>8.4} {:>8.4} {:>+8.4} {:>8}",
             point.regime,
@@ -885,7 +878,7 @@ fn print_budget_throttle_report() {
             point.read_a.cdeepu_mean,
             point.read_b.cdeepu_mean,
             point.coverage_delta,
-            verdict,
+            point.coverage_delta > budget_throttle::MATERIAL_DELTA,
         );
         points.push(point);
     }
@@ -907,16 +900,10 @@ fn print_budget_throttle_report() {
     }
 
     eprintln!();
-    if any_material {
-        eprintln!(
-            "VERDICT: a real operating point shows material starvation under (a) —\n\
-             the swing is MATERIAL; disposition (b) reopens (§9.9 rule-21 criterion)."
-        );
-    } else {
-        eprintln!(
-            "No real operating point exceeded the registered material-degradation bar. See the reported coverage levels and deltas."
-        );
-    }
+    eprintln!(
+        "Coverage-delta threshold = {}",
+        budget_throttle::MATERIAL_DELTA
+    );
 
     let report = BudgetThrottleReport {
         points,
@@ -928,19 +915,28 @@ fn print_budget_throttle_report() {
 }
 
 fn main() {
-    if std::env::args().any(|arg| arg == "--coupled") && std::env::args().len() != 2 {
-        eprintln!("--coupled takes no additional arguments");
-        std::process::exit(2);
-    }
-    if std::env::args().len() == 1
-        || (std::env::args().len() == 2
-            && matches!(
-                std::env::args().nth(1).as_deref(),
-                Some("--coupled" | "--reward-arm=production")
-            ))
-    {
-        coupled::report();
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.len() > 1 && args[0] == "--coupled" {
+        match coupled::selected_report(&args[1..]) {
+            Ok(row) => println!("{row}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+        }
         return;
+    }
+    if args.is_empty()
+        || matches!(args.as_slice(), [mode] if mode == "--coupled" || mode == "--reward-arm=production")
+    {
+        for row in coupled::report() {
+            println!("{row}");
+        }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--coupled") {
+        eprintln!("{}", coupled::CELL_USAGE);
+        std::process::exit(2);
     }
 
     if std::env::args().any(|a| a == "--timing-cluster") {
