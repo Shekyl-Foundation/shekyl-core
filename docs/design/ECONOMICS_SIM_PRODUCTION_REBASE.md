@@ -6158,9 +6158,11 @@ shards and scaled purse for each run. Compute R18's `emis_frac` as emission
 divided by total. Scale closures per epoch by 240/archive shards for sample
 turnover, carrying fractional arrivals across epochs. Rick's 2026-12-08
 clarification keeps relative depth within the byte partition for deep coverage.
-For rewards, use production `shard_age_milli` from whole settlement epochs
-since the sampled shard closed, normalized by chain depth in settlement epochs. An empty calendar
-band has no holders-per-shard reading. Multiply per-byte storage and egress
+For rewards, use production `shard_age_milli` at the first settlement close
+at or after the frozen year-end block. It normalizes whole epochs since
+the shard closed by chain depth in settlement epochs. The proposed 4/4
+holding term uses the same age at acquisition. An empty calendar band
+has no holders-per-shard reading. Multiply per-byte storage and egress
 rates by `shekyl_types::SHARD_LENGTH` (3,000,000 bytes), charging L19i's
 three reads per challenged pair per epoch. Report the tested deep-coverage
 criterion (`cDeepU < 0.05`) beside the cost bracket.
@@ -6237,15 +6239,16 @@ and annual closures are integer counts. Each income field is the year's mean
 SKL per reward epoch. The circulating balance is in atomic units, net of the
 actual destruction through the last block of the year.
 
-**2026-12-08 C-1 production reward age.** At each snapshot's final block index
-H, the writer records cumulative closed shards through H − k × epoch blocks
-for every whole age k starting at zero. A closing block exactly on a boundary
+**2026-12-08 C-1 production reward age.** The year-end archive freezes at block index Y.
+The production settlement schedule gives H, the first close at or after Y.
+The writer exports H and cumulative closed shards through the earlier of Y
+and H − k × epoch blocks, for every whole age k starting at zero. A closing block exactly on a boundary
 counts toward that age. These counts identify the consensus age for any
 sampled ordinal even when bytes per block change during the scenario.
 
 From the Rust workspace, the command below regenerates the table and its
 [SHA-256](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.sha256).
-The committed digest begins `b175eec9ba94`. The fast `whole_economy::purse` tests check the complete
+The committed digest begins `f4d77928ba59`. The fast `whole_economy::purse` tests check the complete
 matrix, digest, byte partition and whole-epoch closure counts.
 
 The year-one A-honest test independently accumulates each priced block's

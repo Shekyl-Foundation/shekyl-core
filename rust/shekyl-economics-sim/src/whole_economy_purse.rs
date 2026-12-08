@@ -13,6 +13,7 @@ use crate::burden::closed_shards;
 use crate::engine::net_supply;
 use crate::proxy::epochs_per_year;
 use sha2::{Digest, Sha256};
+use shekyl_archival_retention::SettlementSchedule;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -31,6 +32,7 @@ struct PurseRow {
     closed_shards: u64,
     closed_shards_by_age: [u64; 3],
     closed_shards_in_year: u64,
+    reward_close_height: u64,
     #[serde(serialize_with = "compact_epoch_counts")]
     closed_at_least_epochs_ago: Vec<u64>,
     closures_per_epoch: f64,
@@ -68,23 +70,35 @@ struct Table {
     series: Vec<Series>,
 }
 
-/// At snapshot height H, a shard has age at least k whole epochs exactly
-/// when its closing block is at or below H - k × epoch_blocks. Recording
-/// only these boundaries preserves consensus age for every shard ordinal.
+/// The archive freezes at the last block of the year. Its first payout can
+/// take place only at a settlement close. A year ending on a close uses it.
+fn reward_close(snapshot: u64, schedule: SettlementSchedule) -> u64 {
+    let epoch = schedule
+        .close_due_at_height(snapshot)
+        .unwrap_or_else(|| schedule.epoch_at_height(snapshot));
+    schedule
+        .close_height(epoch)
+        .expect("the simulation horizon fits in a block height")
+}
+
+/// At payout height H, age is at least k epochs if the shard closed by
+/// H − k × epoch_blocks. Count only shards in the frozen year-end archive.
 pub(super) struct ClosureHistory {
     pending: Vec<u64>,
     closed: BTreeMap<u64, u64>,
 }
 
 impl ClosureHistory {
-    fn boundaries(height: u64, epoch_blocks: u64) -> impl Iterator<Item = u64> {
-        (0..=height / epoch_blocks).map(move |k| height - k * epoch_blocks)
+    fn boundaries(snapshot: u64, schedule: SettlementSchedule) -> impl Iterator<Item = u64> {
+        let close = reward_close(snapshot, schedule);
+        let blocks = schedule.blocks().get();
+        (0..=close / blocks).map(move |k| snapshot.min(close - k * blocks))
     }
 
-    fn new(blocks_per_year: u64, epoch_blocks: u64) -> Self {
+    fn new(blocks_per_year: u64, schedule: SettlementSchedule) -> Self {
         let mut pending: Vec<_> = YEARS
             .into_iter()
-            .flat_map(|year| Self::boundaries(year * blocks_per_year - 1, epoch_blocks))
+            .flat_map(|year| Self::boundaries(year * blocks_per_year - 1, schedule))
             .collect();
         pending.sort_unstable_by(|a, b| b.cmp(a));
         pending.dedup();
@@ -101,8 +115,8 @@ impl ClosureHistory {
         }
     }
 
-    fn snapshot(&self, height: u64, epoch_blocks: u64) -> Vec<u64> {
-        Self::boundaries(height, epoch_blocks)
+    fn snapshot(&self, height: u64, schedule: SettlementSchedule) -> Vec<u64> {
+        Self::boundaries(height, schedule)
             .map(|h| self.closed[&h])
             .collect()
     }
@@ -129,8 +143,8 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
         label: format!("EUP-3 {} {} {share}", economy.name(), place.zone),
         started: std::time::Instant::now(),
     });
-    let epoch_blocks = params.archival().settlement_epoch_blocks;
-    probe.closure_history = Some(ClosureHistory::new(params.blocks_per_year(), epoch_blocks));
+    let schedule = params.archival().schedule();
+    probe.closure_history = Some(ClosureHistory::new(params.blocks_per_year(), schedule));
     let config = scenario(&params, BASELINE_STEADY_STATE);
     assert_eq!(config.genesis_height_offset, 0);
     let aggs = a1_year_aggs_probed(&params, &config, &mut probe);
@@ -163,6 +177,7 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
         let added = count - previous;
         previous = count;
         if YEARS.contains(&y.year) {
+            let year_end = y.year * params.blocks_per_year() - 1;
             snapshots.push(PurseRow {
                 year: y.year,
                 emission_skl_per_epoch: epoch * y.staker_emission,
@@ -174,8 +189,8 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
                 closed_shards: count,
                 closed_shards_by_age: band_counts(y.bytes_by_age),
                 closed_shards_in_year: added,
-                closed_at_least_epochs_ago: history
-                    .snapshot(y.year * params.blocks_per_year() - 1, epoch_blocks),
+                reward_close_height: reward_close(year_end, schedule),
+                closed_at_least_epochs_ago: history.snapshot(year_end, schedule),
                 closures_per_epoch: added as f64 / epochs_per_year(&params),
             });
         }
@@ -252,19 +267,22 @@ fn regenerate_eup3_purse() {
 
 #[test]
 fn closure_history_includes_boundary_blocks_shared_by_snapshots() {
-    // Year ends 11 and 23 share boundaries 11, 7 and 3.
-    let mut history = ClosureHistory::new(12, 4);
-    let closes = [2, 3, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15, 16, 22, 23];
+    // Year ends 11 and 23 settle at 12 and 24. Both read blocks 8, 4 and 0.
+    let schedule =
+        SettlementSchedule::new(shekyl_archival_retention::SettlementEpochBlocks::new(4).unwrap());
+    assert_eq!(reward_close(12, schedule), 12);
+    let mut history = ClosureHistory::new(12, schedule);
+    let closes = [2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 22, 23];
     let mut closed = 0;
     for height in 0..=23 {
         closed += closes.iter().filter(|&&h| h == height).count() as u64;
         history.observe(height, closed);
         if height == 11 {
-            assert_eq!(history.snapshot(height, 4), [9, 6, 3]);
+            assert_eq!(history.snapshot(height, schedule), [10, 7, 4, 0]);
         }
     }
-    assert_eq!(history.snapshot(23, 4), [15, 13, 12, 9, 6, 3]);
-    assert_eq!(history.snapshot(11, 4), [9, 6, 3]);
+    assert_eq!(history.snapshot(23, schedule), [16, 14, 14, 11, 7, 4, 0]);
+    assert_eq!(history.snapshot(11, schedule), [10, 7, 4, 0]);
 }
 
 #[test]
@@ -322,7 +340,11 @@ fn first_production_year_matches_block_payments_and_circulating_supply() {
     );
     let mut scenario = scenario(&params, BASELINE_STEADY_STATE);
     scenario.sim_years = 1;
-    let end_height = params.blocks_per_year() - 1;
+    let end_height = row.reward_close_height;
+    let schedule = params.archival().schedule();
+    assert!(schedule.close_due_at_height(end_height).is_some());
+    assert!(end_height >= params.blocks_per_year() - 1);
+    assert!(end_height - (params.blocks_per_year() - 1) < schedule.blocks().get());
     let epoch_blocks = params.archival().settlement_epoch_blocks;
     let mut ledger = Ledger {
         end_height,
@@ -407,7 +429,7 @@ fn committed_purse_covers_every_arm_and_conserves_the_byte_partition() {
                     assert!(y.closed_at_least_epochs_ago.is_sorted_by(|a, b| a >= b));
                     assert_eq!(
                         u64::try_from(y.closed_at_least_epochs_ago.len()).unwrap(),
-                        1 + (y.year * table.blocks_per_year - 1) / table.epoch_blocks
+                        1 + y.reward_close_height / table.epoch_blocks
                     );
                     assert!(y.circulating_atomic > 0);
                     let sources = [
