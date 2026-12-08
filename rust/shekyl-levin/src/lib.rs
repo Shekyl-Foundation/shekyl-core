@@ -184,6 +184,11 @@ pub use message::{invoke, notify, response};
 pub use payload::Error as PayloadError;
 pub use payload::{body_budget_bytes, plan_bodies, BodiesFormFault, BodyPlan, BodyPlanner};
 pub use payload::{
+    missing_tx_request_len, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, MAX_BLOCK_TXS,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+};
+pub use payload::{
     BasicNodeData, BlockCompleteEntry, CoreSyncData, GetTxpoolComplement, HandshakeRequest,
     HandshakeResponse, NetworkAddress, NewCompactBlock, NewTransactions, NewTransactionsSize,
     PeerlistEntry, PortableMap, RequestBodies, RequestCompactMissingTx, RequestHeaders,
@@ -201,8 +206,5 @@ pub use payload::{
     HeldBundleBody, NewBundle, RequestBundleBodies, ResponseBundleBodies, CAP_NEW_BUNDLE,
     CAP_REQUEST_BUNDLE_BODIES, CAP_RESPONSE_BUNDLE_BODIES, MAX_BUNDLE_BODY_REQUEST_COUNT,
     NOTIFY_NEW_BUNDLE, NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES,
-};
-pub use payload::{
-    ResponseTxpoolComplement, CAP_RESPONSE_TXPOOL_COMPLEMENT, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 pub use reader::{BucketReader, Received, RECEIVE_BUFFER_BYTES};

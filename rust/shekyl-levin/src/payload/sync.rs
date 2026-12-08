@@ -123,7 +123,7 @@ const _: () = assert!(MIN_POW_BLOB_SIZE as u64 <= TWO_BYTE_LENGTH_TO);
 /// A cap or a count as `usize`. Each one is at most `u32::MAX`, so the
 /// conversion does not truncate on a 32-bit target.
 #[allow(clippy::cast_possible_truncation)]
-const fn cap_usize(n: u64) -> usize {
+pub(super) const fn cap_usize(n: u64) -> usize {
     assert!(n <= 4_294_967_295);
     n as usize
 }

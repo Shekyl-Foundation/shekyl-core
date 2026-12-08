@@ -4143,7 +4143,7 @@ is not a table of constants.**
 | `NOTIFY_REQUEST_CHAIN` (2006) | 512 kB | **Arm deleted** — retired by chain sync's cutover (CS-5); 2011 replaces it |
 | `NOTIFY_RESPONSE_CHAIN_ENTRY` (2007) | 4 MB | **Arm deleted** — retired by chain sync's cutover (CS-5); 2012 replaces it |
 | `NOTIFY_NEW_COMPACT_BLOCK` (2008) | 4 MB | **The dynamic one** — see below |
-| `NOTIFY_REQUEST_COMPACT_MISSING_TX` (2009) | 1 MB | An index list; derives from the block's tx count bound |
+| `NOTIFY_REQUEST_COMPACT_MISSING_TX` (2009) | 1 MB | **Derived** — 2,528 bytes: an index list of at most `MAX_BLOCK_TXS` = ⌊`block_weight_max_bytes` ÷ `MIN_TX_WEIGHT`⌋ = 302 (`CAP_REQUEST_COMPACT_MISSING_TX`) |
 | `NOTIFY_GET_TXPOOL_COMPLEMENT` (2010) | 4 MB | A hash list; derives from the pool bound |
 | `NOTIFY_NEW_BUNDLE` (2015) | — (new: `SO-D12` 4b, 2026-11-09) | The packet. A bundle relayed between queues (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, `SCS-P25`): `reference` (`BundleRef::encode`, `76 + ⌈count / 8⌉` bytes with its support bitmap) and `body` (`3,193 + 1,397 ×` set bits). The body's length grows with the count cap `⌊9·D / SEB⌋ + 1` (§7.4), and `D` is chain state with no compile-time bound, so the ingress bound is the packet and the receiver refuses any body whose length its own reference does not fix (`BundleRef::accept_body`) |
 | `NOTIFY_REQUEST_BUNDLE_BODIES` (2016) | — (new) | `hash_list_cap(500)` = 24,256 bytes: `hashes`, prunable hashes as one POD blob. One request names at most one block's references, a section holds at most `W₂` of them (CEN-J31), and `W₂ ≤ W2_MAX_DEFENSIBLE_BLOCKS` (500) on every rule set `ArchivalParams::validate` admits; `MAX_BUNDLE_BODY_REQUEST_COUNT` is pinned to it by test |
