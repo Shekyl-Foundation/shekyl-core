@@ -368,6 +368,28 @@ disposition = "floor"
 
 
 [[path_set]]
+id = "block-weight-max"
+spec = [
+  "rust/shekyl-levin/src",
+  "rust/shekyl-tor/src",
+  "rust/shekyl-clearnet/src",
+]
+crypto_exempt = { class = "shared-types", reason = "The floor link's throughput over Tor and clearnet: the measured path frames and carries a block's bytes and proves and verifies nothing." }
+
+[[constant]]
+name = "block_weight_max_bytes"
+defined_in = "config/consensus_constants.json"
+needle = '"block_weight_max_bytes": 4000000'
+measured_by = ["BA-T49"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The floor link's bytes per second over Tor and clearnet: set by the link and the Tor network, not by codegen."
+carrier = "BA-T49. PROVISIONAL (ruled 2026-12-07): about 90 spends a block x about 10 860 weight bytes per 2-in/2-out spend at depth 4 x multiple 2 x S 2, about 3.91 MB, rounded up to 4 000 000. It binds nothing at genesis (the largest block is 1 200 000). The value that replaces it is the economics sim lane's derivation: the smallest of the burst, sustained, catch-up and storage bounds on the floor link of record (named by Rick), from BA-T49's throughput. Owner: the economics sim lane. It moves by ruling, never on a schedule."
+path_set = "block-weight-max"
+disposition = "floor"
+
+
+[[path_set]]
 id = "bp-verify"
 spec = [
   "rust/shekyl-bulletproofs/src",
