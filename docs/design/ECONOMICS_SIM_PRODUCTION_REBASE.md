@@ -6124,7 +6124,7 @@ the registered plateau arm against the abstract purse, so each derivation
 is marked to be repeated at the coupling half, on the production arm and
 the economy's purse.
 
-### 6.3 EUP-3 coupling, Round 0 — PROPOSED 2026-12-07, awaiting Rick's ruling
+### 6.3 EUP-3 coupling, Round 0 — RULED (Rick, 2026-12-07)
 
 The abstract purse pays 100/240 ≈ 0.42 SKL per shard per reward epoch. At the
 inherited zone the brief estimates 56, 1.25 and 0.016 SKL at years 1, 10 and
@@ -6133,16 +6133,18 @@ from the economy table. At year 10 the N = 90 estimate (0.60) is 1.44 times
 the abstract baseline, while the inherited estimate is three times baseline.
 Read the year-10 prediction separately for each zone.
 
-| Choice | Recommendation for ruling | Reason |
+| Choice | Rick’s ruling, 2026-12-07 | Reason |
 | --- | --- | --- |
 | C-1 · Archive scale | **(a) Sample 240 closed shards.** Give the sample 240 times the economy's SKL per closed shard per epoch. Sample by calendar band in proportion to closed shards and retain each sampled shard's relative depth for the production reward weight. | A full-archive population would also need a defensible scaling rule for actors and their capital. Sampling preserves the purse per shard and makes the capital assumption explicit. |
 | C-2 · Time | **(a) Independent snapshots** at years 1, 2, 5, 10, 20, 30, 60, 100 and 135. Hold each year's conditions fixed while the population settles. Report seed spread and flag cells that fail to settle. | Nine snapshots locate coverage transitions. An epoch-by-epoch trajectory would then answer a specific question about the timing of a transition. |
 | C-3 · Purse source | **(b) Commit a small table and its digest.** The economics sim writes it. The staking sim reads it. Use two implementation PRs. | The writer can be checked against its fold independently. The reader can test population behavior and reproduce the pin vectors without running the economy. |
 | C-4 · Cost and capital | **Sweep both.** At each endowment, expressed in multiples of the 0.75 SKL bond, report the highest tested operating cost at which deep coverage holds and the next tested cost. Give both in SKL/shard/epoch and as fractions of that year's purse per shard. | Price and endowment are unmeasured. Report a one-sided bound when the grid finds just one side and show any disconnected covered intervals. |
 
-**Writer.** Use §5.38's gross A-honest and B, inherited zone and N = 90,
+**Writer (A-3, ruled).** Fold gross A-honest, B and A-stuffed, inherited zone and N = 90,
 `w_ref` 3,000, as-built and held-15% **emission** share. Nine years give
-72 keyed rows at the baseline traffic and economy seed. Convert `YearFig`'s
+108 keyed rows at the baseline traffic and economy seed, including all 36
+A-stuffed rows in the same digest. The first reader run covers A-honest and B.
+The table also supplies the stuffed chain’s closure rate and pay per shard. Convert `YearFig`'s
 per-block staker emission, fee-pool and penalty means to SKL per 10,000-block
 epoch. Their sum is the purse. Export the same fold's year-end circulating
 supply (generated less destroyed), archival bytes and bytes by age. Difference
@@ -6161,6 +6163,20 @@ rates by `shekyl_types::SHARD_LENGTH` (3,000,000 bytes), charging L19i's
 three reads per challenged pair per epoch. Report the tested deep-coverage
 criterion (`cDeepU < 0.05`) beside the cost bracket.
 
+**Starting states (A-1, ruled).** Run every cell with paired seeds from both
+an empty pool and a full pool of bonded incumbents. Use the starting fractions
+0 and 1. Report each start’s settled measures, seed spread and settling status
+in the same cell. Mark a gap between settled states there as a candidate for
+an epoch-by-epoch trajectory. A clean release refunds the incumbent’s bond.
+
+**Scale and ceiling (A-2, ruled).** One sampled shard represents
+`archive_closed_shards / 240` real shards. For each actor endowment of `k`
+bond floors, show its represented capital in SKL,
+`k × 0.75 × archive_closed_shards / 240`, and divide that amount by the
+snapshot’s circulating SKL for its supply share. Flag any cell that reaches
+80 holders on a shard as **at the actor ceiling**. An equilibrium estimate
+there would require a larger actor pool.
+
 **Population measures.** Production is the default. Bond every held shard at
 0.75 SKL. Report holders per shard by band, a seat's annualized gross and
 net earnings per SKL of posted bond, and the archive-wide lock as a share of circulating supply
@@ -6174,6 +6190,13 @@ report the §6.2 criteria and observed margins at the shipped floor, age
 weight, bond duration, failure window and release cooldown. Each L11–L19
 section will cite its replacement run and its predecessor's commit.
 
+**Cost grid (A-4, fixed 2026-12-07 before any coupled run).** Test total
+operating cost per held shard per epoch at 0, 1/256, 1/128, 1/64, 1/32,
+1/16, 1/8, 1/4, 1/2, 1 and 2 times the row’s SKL purse per closed shard.
+The grid spans free operation, the vicinity of six holders sharing a shard’s
+pay, and a cost above the entire shard’s pay. Include storage and challenge
+egress in that total once. Keep capital carry separate.
+
 **Before the fold, 2026-12-07.** The brief predicts exact five-seed pins,
 near-baseline year-10 coverage, slack year-1 capital, thin year-30 coverage,
 partial recovery at a held share, the oldest depth band losing coverage first,
@@ -6184,7 +6207,13 @@ zone sustains a higher absolute break-even cost than N = 90 at the same
 nonbinding endowment, and (2) at year 1 in the inherited zone, the lowest
 endowment that can fund one shard will leave fewer bonded holders per shard
 than an endowment of ten floors, even at zero operating cost. Record both
-with the seed spread. The distance from a candidate zone to a ratchet edge
+with the seed spread. For A-1, at matched cost, capital and seed, I predict
+a persistent fill/trim gap in at least one interior cost cell at years 10 and
+20 on A-honest as built. I expect the full start to sustain deep coverage
+where the empty start misses it. I predict no such split at years 1, 2, 5,
+30, 60, 100 or 135 on that arm. Compare the two settled `cDeepU` values
+against 0.05 and report differences in participation and replication even
+where coverage is on the same side. The distance from a candidate zone to a ratchet edge
 (§5.39.2) remains a proposed EUP-4 measure.
 
 **Shard wording found at `4d0ad3378c`.** In
