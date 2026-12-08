@@ -19,7 +19,6 @@ use std::time::Duration;
 use shekyl_clearnet::{listen, Config, Listener, Session};
 use shekyl_levin::{
     response, BucketReader, HandshakeRequest, PortableMap, Received, COMMAND_HANDSHAKE,
-    DEFAULT_MAX_PACKET_SIZE,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_runtime::{runtime, RuntimeBudget, ThreadName};
@@ -135,7 +134,7 @@ fn serve(
                 }
                 end = End::Established;
                 if !raised {
-                    reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+                    reader.complete_handshake();
                     raised = true;
                 }
                 apply_after(&mut session, plan, &mut sent, &mut events)?;

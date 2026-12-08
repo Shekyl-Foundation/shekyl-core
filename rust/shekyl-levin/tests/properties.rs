@@ -20,8 +20,10 @@ use shekyl_levin::{
 /// the handshake's derived cap would fail 0..8192.
 const WIDE_CAP_COMMANDS: &[u32] = &[2002, 2008, 2009, 2010];
 
-/// Feed a byte stream to a fresh reader in chunks of at most `chunk` bytes,
-/// pulling messages as they complete.
+/// Feed a byte stream to a fresh reader on an established session in
+/// chunks of at most `chunk` bytes, pulling messages as they complete.
+/// Before the session every bucket is held to the handshake's cap, which
+/// these payloads pass.
 ///
 /// The builders under test emit exactly one logical message, so this returns
 /// `Option` rather than a `Vec`: collecting into a growable batch is the
@@ -30,6 +32,7 @@ const WIDE_CAP_COMMANDS: &[u32] = &[2002, 2008, 2009, 2010];
 /// Any second message is a failure, not an extra element.
 fn read_chunked(stream: &[u8], chunk: usize) -> Option<Received> {
     let mut reader = BucketReader::new();
+    reader.complete_handshake();
     let mut got = None;
     for piece in stream.chunks(chunk) {
         reader.feed(piece).expect("stream within limits");

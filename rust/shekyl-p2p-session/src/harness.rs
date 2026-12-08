@@ -17,7 +17,7 @@ use shekyl_capped_stream::{ByteQueue, InboundEnd, QueueHold, Session, StreamEnds
 use shekyl_levin::{
     invoke, notify, response, BasicNodeData, BucketReader, CoreSyncData, GetTxpoolComplement,
     HandshakeRequest, HandshakeResponse, NewTransactions, PeerlistEntry, PortableMap, Received,
-    RequestHeaders, TimedSyncRequest, TimedSyncResponse, DEFAULT_MAX_PACKET_SIZE,
+    RequestHeaders, TimedSyncRequest, TimedSyncResponse,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::Tick;
@@ -75,7 +75,7 @@ impl Wire {
             })
         });
         let mut reader = BucketReader::new();
-        reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+        reader.complete_handshake();
         (
             Self {
                 id,

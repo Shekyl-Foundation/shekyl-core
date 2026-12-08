@@ -138,15 +138,16 @@ Read at dev `598700aa59`. Eight caps a message may be sent under have no Shekyl 
 | --- | --- | --- | --- |
 | Transaction size, CEN-H1 (consensus) | 1,000,000 B | Monero `CRYPTONOTE_MAX_TX_SIZE` (`rust/shekyl-chain-rules/src/rules/tx.rs:200`, `rust/shekyl-wire/src/transaction.rs:198`) | the CEN-I4 lane, from the largest legal shape |
 | Transaction notice | 1,000,044 B | follows the line above | follows |
-| Bundle notice | 100 MB | Monero packet limit (`rust/shekyl-levin/src/payload/bundles.rs:54`) | the archival lane |
-| Bundle bodies reply | 100 MB | Monero packet limit (`bundles.rs:60`) | the archival lane |
-| Compact block notice | 4 MiB | inherited envelope (`rust/shekyl-levin/src/ingress.rs:126`) | the cover lane |
-| Missing-transactions request | 1 MiB | inherited envelope (`ingress.rs:132`) | the cover lane |
-| Pool refill request | 4 MiB | inherited envelope (`ingress.rs:136`) | the cover lane |
-| Block bodies reply | 100 MB | Monero packet limit (`rust/shekyl-levin/src/payload/sync.rs:110`) | the cover lane |
+| Bundle notice | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`rust/shekyl-levin/src/payload/bundles.rs:54`) | the archival lane |
+| Bundle bodies reply | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`bundles.rs:60`) | the archival lane |
+| Compact block notice | 4 MiB | inherited envelope (`rust/shekyl-levin/src/ingress.rs:144`) | the cover lane |
+| Missing-transactions request | 1 MiB | inherited envelope (`ingress.rs:150`) | the cover lane |
+| Pool refill request | 4 MiB | inherited envelope (`ingress.rs:154`) | the cover lane |
+| Block bodies reply | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`rust/shekyl-levin/src/payload/sync.rs:113`) | the cover lane |
 
 - Every cap gets a const assertion tying it to its derivation, as the derived caps already have.
 - The block caps are written as functions of the block-size rule, not as numbers.
+- The packet limits are deleted (`PWD-T6`, 2026-12-07); `SECTION_ENVELOPE` is the three 100 MB caps' value and is applied as nothing else. Those three carry bundle bodies, and a bundle section has no byte bound at arrival: the count cap rides on the epoch's `D`, which a node behind the epoch's opening block does not hold. The section's bound is SO-D12's, and the three rows wait on it.
 - The cell codec does not wait. The receive side and the share wait for the census.
 
 ### Item 4. What the charge counts — RULED 2026-12-06 (Rick)

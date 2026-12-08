@@ -126,9 +126,9 @@ Operators and indexers must accommodate the increased per-transaction size:
 - **RPC consumers:** adjust any hardcoded maximum payload buffers to at
   least 150 KB per transaction (typical 2-input/2-output tx + PQC auth).
   For multisig, budget up to 200 KB.
-- **Levin relay:** the existing 100 MB default message limit is sufficient, but
-  per-message transaction count assumptions should be revisited if batching
-  relay payloads.
+- **Levin relay:** a transaction notice is capped at one largest transaction
+  (`CAP_NEW_TRANSACTIONS`); there is no packet limit beside the per-command
+  caps.
 - **Monitoring dashboards:** alert thresholds tied to tx size should be
   rebased against post-v3 norms, not pre-PQC averages. Consider separate
   alerting bands for `scheme_id = 1` (single) and `scheme_id = 2` (multisig).

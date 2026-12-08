@@ -19,7 +19,7 @@
 //! predictor pinned to `Transaction::write` by
 //! `predict_weight_matches_wire_weight`), the envelope comes from building a
 //! real `NOTIFY_NEW_TRANSACTIONS` with `notify`, and the two ceilings come from
-//! `noise_windows_in_epoch` and levin's own `DEFAULT_MAX_PACKET_SIZE`.
+//! `noise_windows_in_epoch` and levin's own `CAP_NOISE_CLASS`.
 //!
 //! **Why this file exists at all.** The sizes it replaces — 8395 B "modal" and
 //! 16651 B "max admissible" — were asserted flatly, with no derivation, and
@@ -148,12 +148,15 @@ fn the_cap_stays_under_both_ceilings() {
     // The guard `levin_notify.cpp` used to carry as a static_assert over two
     // C++ #defines, moved here with the constants it guards — which is what
     // that comment's own FOLLOWUP asked for.
+    // Levin has no packet limit; what bounds a train is its inner message,
+    // one transaction notice behind its header.
     let widest = u64::from(carrier::MAX_FRAGMENTS) * carrier::WINDOW_BYTES as u64;
     assert!(
-        widest <= shekyl_levin::DEFAULT_MAX_PACKET_SIZE,
+        widest <= shekyl_levin::CAP_NOISE_CLASS,
         "a full-size fragmented message is {widest} B, over levin's \
-         {} B packet limit — most nodes would reject this fragment setting",
-        shekyl_levin::DEFAULT_MAX_PACKET_SIZE,
+         {} B bound on a train's inner message — most nodes would reject \
+         this fragment setting",
+        shekyl_levin::CAP_NOISE_CLASS,
     );
 }
 

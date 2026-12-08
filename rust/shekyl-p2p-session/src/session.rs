@@ -24,7 +24,6 @@ use shekyl_capped_stream::Session;
 use shekyl_levin::{
     BucketReader, Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PortableMap,
     Received, ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse,
-    DEFAULT_MAX_PACKET_SIZE,
 };
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId, StreamEnd};
@@ -553,7 +552,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     /// the row, tell the owners, draw the first timed sync.
     fn establish(&mut self) -> Option<Established> {
         let session = self.shared.establish(self.id)?;
-        self.reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+        self.reader.complete_handshake();
         if let Some(gap) = self.gap.take() {
             // A connector that no longer waits is one that closed the
             // channel; the row's end says so.

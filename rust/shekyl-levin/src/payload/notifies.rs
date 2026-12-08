@@ -16,7 +16,6 @@ use super::block::BlockCompleteEntry;
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
 use super::PortableMap;
-use crate::header::DEFAULT_MAX_PACKET_SIZE;
 
 /// `NOTIFY_NEW_TRANSACTIONS`.
 pub const NOTIFY_NEW_TRANSACTIONS: u32 = 2002;
@@ -208,7 +207,6 @@ const _: () = assert!(
         + FLUFF_FIELD_BYTES
         == CAP_NEW_TRANSACTIONS
 );
-const _: () = assert!(CAP_NEW_TRANSACTIONS < DEFAULT_MAX_PACKET_SIZE);
 
 /// `NOTIFY_NEW_TRANSACTIONS` body.
 ///

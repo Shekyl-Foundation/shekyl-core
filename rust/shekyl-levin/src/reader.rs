@@ -36,18 +36,19 @@
 //! # Mirrored behaviors
 //!
 //! - early connection-fatal signature check as soon as 8 bytes arrive;
-//! - per-header payload-length check against
-//!   `min(packet limit, per-command cap)` after the PWD-B3a flag-class
-//!   discriminator ([`crate::ingress_payload_cap`]): unknown flag bits are
-//!   rejected; a Q/S-flagged bucket whose command is not a
-//!   [`crate::Command`] is rejected; a noise/fragment bucket (neither
-//!   Q nor S) takes the class cap ([`crate::CAP_NOISE_CLASS`]) whatever
-//!   its command field says, so cover traffic with command 0 is not
-//!   treated as an unknown command. The packet limit is
-//!   256 KiB before the handshake and 100 MB after (the caller raises it
-//!   with [`BucketReader::complete_handshake`], as the C++ does at its
-//!   three handshake sites);
-//! - total buffered-bytes cap (cache + fragment buffer) against that limit;
+//! - per-header payload-length check against the per-command cap after
+//!   the PWD-B3a flag-class discriminator
+//!   ([`crate::ingress_payload_cap`]): unknown flag bits are rejected; a
+//!   Q/S-flagged bucket whose command is not a [`crate::Command`] is
+//!   rejected; a noise/fragment bucket (neither Q nor S) takes the class
+//!   cap ([`crate::CAP_NOISE_CLASS`]) whatever its command field says, so
+//!   cover traffic with command 0 is not treated as an unknown command.
+//!   There is no packet limit (`PWD-T6`): before the session is
+//!   established every bucket is held to the Levin handshake's cap
+//!   ([`crate::CAP_BEFORE_SESSION`]), the only legal message in that state,
+//!   and the caller lifts that with [`BucketReader::complete_handshake`];
+//! - total buffered-bytes cap (cache + fragment buffer) against
+//!   [`RECEIVE_BUFFER_BYTES`], derived from the caps;
 //! - noise/fragment class = header with **neither** `Q` nor `S` set: `B|E`
 //!   is a dummy (discarded), `B` restarts reassembly, `E` completes it and
 //!   the reassembled bytes must open with an inner Levin header, which
@@ -65,8 +66,8 @@
 //! So an unfinished train holds fewer bytes than one inner message its
 //! command admits, and the reassembly buffer never holds more than that
 //! inner message. What a train does not bound is the bucket in front of
-//! it: one fragment's body waits in the receive buffer, up to the packet
-//! limit, until the bucket is complete. These checks are
+//! it: one fragment's body waits in the receive buffer, up to the class
+//! cap, until the bucket is complete. These checks are
 //! stricter than the oracle's, which judged the inner header only when the
 //! train ended (crate docs, "inner header judged on arrival", "train
 //! overrun", "inner dispatch class").
@@ -84,10 +85,23 @@
 //! sites below point at it by name rather than restating it.
 
 use crate::error::Error;
-use crate::header::{
-    signature_matches, BucketHead, Flags, HEADER_SIZE, INITIAL_MAX_PACKET_SIZE, PROTOCOL_VERSION_1,
-};
-use crate::ingress;
+use crate::header::{signature_matches, BucketHead, Flags, HEADER_SIZE, PROTOCOL_VERSION_1};
+use crate::ingress::{self, CAP_BEFORE_SESSION, LARGEST_ADMITTED_PAYLOAD};
+use crate::CAP_NEW_TRANSACTIONS;
+
+/// The most bytes a reader holds: one bucket of the largest payload any
+/// command admits waiting in the receive buffer, beside a reassembly
+/// buffer of at most one inner transaction notice (module docs, "a
+/// fragment train is bounded by its own inner header"). Derived from the
+/// caps, not chosen.
+///
+/// A caller that drains [`BucketReader::next_message`] before each
+/// [`BucketReader::feed`] never meets it: a bucket's header is judged
+/// against its cap as soon as it is whole, so what waits is at most one
+/// admitted bucket's remainder and the bytes of one feed. Before the
+/// session is established that bucket is at most [`CAP_BEFORE_SESSION`].
+pub const RECEIVE_BUFFER_BYTES: u64 =
+    (HEADER_SIZE as u64 + LARGEST_ADMITTED_PAYLOAD) + (HEADER_SIZE as u64 + CAP_NEW_TRANSACTIONS);
 
 /// A complete message delivered by [`BucketReader::next_message`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +150,9 @@ pub struct BucketReader {
     /// less than a header; reset wherever the buffer is cleared or taken.
     inner: Option<BucketHead>,
     state: State,
-    max_packet_size: u64,
+    /// The Levin handshake has completed: each bucket takes its command's
+    /// cap, not [`CAP_BEFORE_SESSION`].
+    established: bool,
     /// Set by the first [`Error`]. Every framing error is connection-fatal in
     /// the oracle, where returning `false` *is* the disconnect; here the
     /// guard and the consequence are separate statements, so the reader
@@ -151,8 +167,8 @@ impl Default for BucketReader {
 }
 
 impl BucketReader {
-    /// A reader with the pre-handshake packet-size limit
-    /// ([`INITIAL_MAX_PACKET_SIZE`]).
+    /// A reader before the session is established: every bucket is held
+    /// to [`CAP_BEFORE_SESSION`].
     #[must_use]
     pub fn new() -> BucketReader {
         BucketReader {
@@ -161,35 +177,35 @@ impl BucketReader {
             fragment: Vec::new(),
             inner: None,
             state: State::Head,
-            max_packet_size: INITIAL_MAX_PACKET_SIZE,
+            established: false,
             failed: false,
         }
     }
 
-    /// Raise the packet-size limit because the p2p handshake has completed.
+    /// The Levin handshake has completed: from the next bucket on, each
+    /// bucket takes its own command's cap in place of
+    /// [`CAP_BEFORE_SESSION`].
     ///
-    /// This is the **only** way the limit moves, and it is deliberately not a
-    /// general setter. A fresh reader is pinned to [`INITIAL_MAX_PACKET_SIZE`]
-    /// (256 KiB), which is what structurally caps an unauthenticated peer;
-    /// the C++ raises `m_max_packet_size` to `m_config.m_max_packet_size` at
-    /// exactly three sites, each gated on the handshake command
-    /// (`levin_protocol_handler_async.h:564` inbound, `:661`/`:699` on the
-    /// outbound invoke paths). Framing cannot detect handshake completion on
-    /// its own — it does not decode command bodies — so the caller must make
-    /// this call at that moment and no earlier.
-    ///
-    /// `post_handshake_limit` mirrors the configurable
-    /// `async_protocol_handler_config::m_max_packet_size`, whose only value
-    /// in this tree is [`crate::DEFAULT_MAX_PACKET_SIZE`].
-    pub fn complete_handshake(&mut self, post_handshake_limit: u64) {
-        self.max_packet_size = post_handshake_limit;
+    /// This is the **only** way the cap in force moves, and it is not a
+    /// general setter. A fresh reader holds every bucket to the
+    /// handshake's cap, which is what structurally caps a peer with no
+    /// session (`PWD-T6`). Framing cannot detect handshake completion on
+    /// its own — it does not decode command bodies — so the caller must
+    /// make this call at that moment and no earlier.
+    pub fn complete_handshake(&mut self) {
+        self.established = true;
     }
 
-    /// The limit in force for one parsed header: packet limit and the
-    /// PWD-B3 command cap (the class cap for the noise/fragment class).
+    /// The limit in force for one parsed header: the PWD-B3 command cap
+    /// (the class cap for the noise/fragment class), held to
+    /// [`CAP_BEFORE_SESSION`] until the handshake completes.
     fn limit_for(&self, command: u32, flags: Flags) -> Result<u64, Error> {
         let admitted = ingress::ingress_payload_cap(command, flags)?;
-        Ok(self.max_packet_size.min(admitted))
+        Ok(if self.established {
+            admitted
+        } else {
+            admitted.min(CAP_BEFORE_SESSION)
+        })
     }
 
     /// Bytes still waiting to be parsed.
@@ -197,7 +213,7 @@ impl BucketReader {
         &self.cache[self.read_pos..]
     }
 
-    /// Bytes held by this reader and counted toward the packet-size cap:
+    /// Bytes held by this reader and counted toward [`RECEIVE_BUFFER_BYTES`]:
     /// buffered-but-unparsed input plus the fragment reassembly buffer. The
     /// consumed-but-not-yet-compacted prefix is not charged — it is already
     /// accounted for by delivered messages.
@@ -247,17 +263,17 @@ impl BucketReader {
     /// # Errors
     ///
     /// [`Error::BufferLimit`] if the bytes would push the buffered total
-    /// (pending cache + fragment buffer) past the packet-size limit, and
+    /// (pending cache + fragment buffer) past [`RECEIVE_BUFFER_BYTES`], and
     /// [`Error::Poisoned`] if a previous call already failed. Both are
     /// connection-fatal — see [`Self::next_message`].
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.latching(|reader| {
-            // Total buffered-bytes cap, exactly the C++ subtraction shape.
+            // Total buffered-bytes cap, the C++ subtraction shape.
             let buffered = reader.buffered_bytes();
             let incoming = u64::try_from(bytes.len()).expect("slice length fits in u64");
-            if incoming > reader.max_packet_size.saturating_sub(buffered) {
+            if incoming > RECEIVE_BUFFER_BYTES.saturating_sub(buffered) {
                 return Err(Error::BufferLimit {
-                    limit: reader.max_packet_size,
+                    limit: RECEIVE_BUFFER_BYTES,
                 });
             }
             reader.cache.extend_from_slice(bytes);
@@ -330,7 +346,7 @@ impl BucketReader {
                 }
                 State::Body(head) => {
                     let need = usize::try_from(head.payload_len)
-                        .expect("payload_len bounded by max_packet_size");
+                        .expect("payload_len bounded by its command's cap");
                     if self.pending().len() < need {
                         self.compact();
                         return Ok(None);
@@ -408,7 +424,8 @@ impl BucketReader {
 
         if let Some(inner) = self.inner {
             let inner_len = HEADER_SIZE
-                + usize::try_from(inner.payload_len).expect("bounded by max_packet_size");
+                + usize::try_from(inner.payload_len)
+                    .expect("bounded by the transaction notice's cap");
             if ends {
                 // The last fragment is the padded one: copy what the inner
                 // message still lacks and leave the padding where it is, so

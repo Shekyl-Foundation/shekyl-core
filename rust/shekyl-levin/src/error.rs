@@ -17,20 +17,20 @@ pub enum Error {
     #[error("levin signature mismatch")]
     BadSignature,
 
-    /// A bucket's payload (`m_cb`) exceeds the configured packet-size
-    /// limit — claimed by a received header, or by an emit that would
-    /// write that `m_cb`.
-    #[error("payload length {claimed} exceeds the packet-size limit {limit}")]
+    /// A bucket's payload (`m_cb`) exceeds the cap in force — claimed by a
+    /// received header, or by an emit that would write that `m_cb`.
+    #[error("payload length {claimed} exceeds the cap in force {limit}")]
     OversizePacket {
         /// The `length` field the header claimed, or would claim on emit.
         claimed: u64,
-        /// The limit in force ([`crate::DEFAULT_MAX_PACKET_SIZE`] on emit).
+        /// The cap in force: the command's, [`crate::CAP_BEFORE_SESSION`]
+        /// before the session, [`crate::CAP_NOISE_CLASS`] on emit.
         limit: u64,
     },
 
-    /// More bytes were buffered than the packet-size limit allows
-    /// (mirrors the `handle_recv` cache + fragment-buffer cap).
-    #[error("receive buffer would exceed the packet-size limit {limit}")]
+    /// More bytes were buffered than [`crate::RECEIVE_BUFFER_BYTES`] allows
+    /// (the `handle_recv` cache + fragment-buffer cap's shape).
+    #[error("receive buffer would exceed {limit} bytes")]
     BufferLimit {
         /// The limit in force.
         limit: u64,

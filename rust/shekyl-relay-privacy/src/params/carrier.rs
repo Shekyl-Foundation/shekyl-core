@@ -104,8 +104,9 @@ pub const WINDOW_BYTES: usize = 20_480;
 /// Two ceilings sit above it and neither binds: the epoch affords
 /// [`noise_windows_in_epoch`]`(300) = 44` windows — 20 before the 2026-08-28
 /// cadence change, and the coincidence that made the inherited cap equal to
-/// that number is gone rather than moved — and the levin packet limit affords
-/// far more. Both are asserted in
+/// that number is gone rather than moved — and the most a levin train's
+/// inner message may be, one transaction notice behind its header
+/// (`CAP_NOISE_CLASS`), affords far more. Both are asserted in
 /// `tests/carrier_window.rs` against the real constants. The derivation itself
 /// is `ceil(S_max / WINDOW_BYTES)`, pinned as equality there — the inherited
 /// 20 sat in `[ceil, epoch-ceiling]` and would still go green under a
