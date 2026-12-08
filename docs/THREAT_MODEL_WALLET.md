@@ -174,10 +174,19 @@ about 4.5 KB of memory per output the wallet holds. Its timing sessions on the f
 the x86 host are registered before they run. Status and evidence:
 [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7 (`CA-7`).
 
-**Whether an output is ours, while the wallet syncs (`CA-8`).** Open: does syncing or scanning
-do CPU work that depends on which outputs belong to the wallet, so that T8's attacker could time
-which blocks pay it? Registered 2026-12-03, not yet reviewed:
-[`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8.
+**Whether an output is ours, while the wallet syncs (`CA-8`).** Open. Syncing does CPU work that
+depends on which outputs belong to the wallet, so T8's attacker could time which blocks pay it:
+- the scan does extra work for an output it recognises as the wallet's, in the block that pays it;
+- the curve tree's writes for the wallet's outputs land at heights those outputs decide;
+- the staking persona's scan does extra work for an output it discovers;
+- work that grows with the wallet's holdings changes in the block that paid.
+
+The fix (Rick, 2026-12-08) is constant-rate ownership work. The scan only queues a recognised
+output, and every block runs the same fixed number of work slots, each doing the full owned-output
+work on a queued output or on random inputs. The writes and the published state go out on the same
+cadence in a fixed shape. Until it lands, a wallet whose CPU is shared with software you do not
+trust can be timed into revealing which blocks pay it. Findings, owners and close criteria:
+[`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8a` to `CA-8f`).
 
 ---
 

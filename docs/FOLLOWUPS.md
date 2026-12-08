@@ -1323,6 +1323,22 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the structural lane (from the crypto-audit lane, 2026-12-08) — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, the four reopen triggers; the ignores are in `rust/.cargo/audit.toml` and the fork's `deny.toml`)
   - Target: pre-genesis
 
+- **Constant-rate ownership work in sync, so T8's attacker cannot time which blocks pay the wallet (`CA-8a`, `CA-8b`, `CA-8d`; Rick, 2026-12-08).** The scan only queues a recognised output. Every block runs a fixed number of slots doing the full owned-output work on a queued output or on random inputs. The curve tree's writes for owned outputs, the final-spend commit and the held set's publish go out on the same cadence in a fixed shape. Catch-up sync runs the slots per scanned block, then drains at the fixed rate. The slot count is sized, and its CPU measured, on the floor device; the writes are measured there before and after.
+  - Owner: the wallet lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8a`, `CA-8b`, `CA-8d`: findings, close criteria)
+  - Target: pre-genesis
+
+- **The staking persona scan's discovery work becomes fixed-work (`CA-8c`); SP-1a's deferral of constant-time scanning is reopened by its own criterion (a) (Rick, 2026-12-08).**
+  - Owner: the wallet lane, with the persona scan's design — [`ARCHIVAL_BOND_2D1_PSCAN_PLAN.md`](design/ARCHIVAL_BOND_2D1_PSCAN_PLAN.md) (SP-1a) and [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8c`)
+  - Target: pre-genesis
+
+- **ML-KEM decapsulation of every output in sync has no registered dynamic run in the x86_64 release binary (`CA-8e`).** It follows the view key, not ownership. Falsify by: a registered dynamic run on x86, or a ruling that the branch gate's `fips203` subject and CA-4's band cover it.
+  - Owner: the RPC connection security lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8e`)
+  - Target: pre-genesis
+
+- **The multisig receive path does extra work for an owned output, and nothing in sync calls it yet (`CA-8f`).** The pull request that calls it from sync shows it adds no owned-only time signal, on the constant-rate cadence.
+  - Owner: the wallet lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8f`)
+  - Target: pre-genesis
+
 - **One surge factor at every tree depth: how is the surge bound derived dynamically, so it is not a constant signed at the deepest legal depth? (Rick, 2026-11-28 and 2026-11-29; gated before genesis).** S = 2 (C2-R2 Q3, re-signed 2026-11-28) is a placeholder held by ruling until this round. It is set for the deepest legal tree: verification cost per weight byte rises about threefold from depth 2 to depth 14 while weight barely moves (floor `surge_max` 5.80 at depth 2, 2.02 at depth 14, `gap7_block_verify_pi4_rust_20261128T062911Z.txt`; 2.012 at depth 14 with #1575's RandomX, `gap7_zone_recheck_pi4_rust_20261129T061205Z.txt`). So one weight limit is set for the worst depth, and today's chain is charged for a depth it will not reach for decades, if ever. S is not re-swept before this round (ruled 2026-11-29). The round's question is how the bound follows the chain rather than being signed once. One candidate is that weight carries a membership-proof verification charge, as it does for range proofs, so that one S holds at every depth (`ICD-Q6`); it is a candidate, not the round's scope. Whatever the round chooses must cover what it does to fees as the tree deepens, and to the input cap, the generator counts and the exit reserve, which all recompute from the weight model. It is not a table of S by depth (rejected 2026-11-08). Falsify by: a surge bound derived from the chain's own state and ratified, or a ruling that keeps S a constant signed at the deepest legal depth.
   - Owner: EUP-5 G ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1), with `ICD-Q6` ([`CEN_I4_INPUT_CAP_DERIVATION.md`](design/CEN_I4_INPUT_CAP_DERIVATION.md)) as one candidate
   - Target: pre-genesis

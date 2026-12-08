@@ -140,6 +140,12 @@ defer is right** — both as I first framed them are wrong:
   or (b) the cold-start/cover analysis shows the scan-timing channel meaningfully narrows
   `P`'s anonymity set beyond what the **network** and **funder-scope** seams already cover.
   Filed, named, swappable — not silently dropped.
+- **REOPENED 2026-12-08 by criterion (a)** (Rick's ruling, `CRYPTO_AUDIT.md` §8, `CA-8c`). T8
+  (`THREAT_MODEL_WALLET.md`, 2026-12-03) defines the attacker who times the wallet's CPU without
+  reading its files or memory, so timing without memory is in scope. The persona scan's discovery
+  work becomes fixed-work under `CA-8c`, owned by the wallet lane with this design. The
+  constant-rate ownership work the same ruling chose for the principal scan (`CA-8a`) is the pattern:
+  the scan queues, and fixed slots do the work.
 
 So 2d-1 reuses the scanner's primitives (`GuaranteedViewPair`, `Scanner`,
 `scan_output_recover`) with `P`'s keys; isolates **state and the fetch layer** (per-`P`
