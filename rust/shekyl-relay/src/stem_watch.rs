@@ -247,12 +247,27 @@ struct Pending {
     #[cfg_attr(not(test), allow(dead_code))]
     connector: crate::ConnectorId,
     deadline: Millis,
-    /// Whether the outcome is charged to `successor`'s tally. False once
-    /// the successor has disconnected ([`StemWatch::forget`]): it was not
-    /// given its deadline, so neither its silence nor a third peer's
+    /// Whether the outcome is written to `successor`'s tally. [`Charge::Released`]
+    /// once the successor has disconnected ([`StemWatch::forget`]): it was
+    /// not given its deadline, so neither its silence nor a third peer's
     /// arrival is its to count. The observation stays, at its drawn
     /// deadline, because the embargo it drives still has to fire.
-    charged: bool,
+    charge: Charge,
+}
+
+/// Whether a pending observation's outcome is written to its successor's tally.
+///
+/// The embargo clock is [`Pending::deadline`] either way. What this chooses
+/// is the tally alone: a successor that disconnected was not given its
+/// deadline, and a tally is not re-created for a closed connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Charge {
+    /// The successor was given the deadline. Silence and a third peer's
+    /// arrival both count on its tally.
+    Charged,
+    /// The successor disconnected before the deadline. The embargo still
+    /// fires then. The outcome counts for nobody.
+    Released,
 }
 
 impl StemWatch {
@@ -288,7 +303,7 @@ impl StemWatch {
                 source,
                 connector,
                 deadline,
-                charged: true,
+                charge: Charge::Charged,
             },
         );
     }
@@ -389,23 +404,28 @@ impl StemWatch {
         due
     }
 
-    /// Count `outcome` against the successor `p` was charged to; nothing
-    /// for a released observation, whose successor is gone and has no
-    /// tally to keep.
+    /// Count `outcome` against the successor `p` was charged to.
+    ///
+    /// A [`Charge::Released`] observation writes nothing. Its successor is
+    /// gone, and entering the tally map here would re-create a row for a
+    /// closed connection. The match is the whole decision: a new charge
+    /// has to say, here, whether it writes.
     fn resolve(&mut self, p: Pending, outcome: StemOutcome) {
-        if !p.charged {
-            return;
+        match p.charge {
+            Charge::Released => {}
+            Charge::Charged => {
+                let tally = self.tallies.entry(p.successor).or_default();
+                // First observation wins. The successor is one session.
+                if tally.connector.is_none() {
+                    tally.connector = Some(p.connector);
+                }
+                match outcome {
+                    StemOutcome::Propagated => tally.propagated += 1,
+                    StemOutcome::Silent => tally.silent += 1,
+                }
+                tally.sources.insert(p.source);
+            }
         }
-        let tally = self.tallies.entry(p.successor).or_default();
-        // First observation wins. The successor is one session.
-        if tally.connector.is_none() {
-            tally.connector = Some(p.connector);
-        }
-        match outcome {
-            StemOutcome::Propagated => tally.propagated += 1,
-            StemOutcome::Silent => tally.silent += 1,
-        }
-        tally.sources.insert(p.source);
     }
 
     /// The tally for one successor, if it has any resolved observations.
@@ -495,7 +515,7 @@ impl StemWatch {
         self.tallies.remove(peer);
         for p in self.pending.values_mut() {
             if p.successor == *peer {
-                p.charged = false;
+                p.charge = Charge::Released;
             }
         }
     }
@@ -871,7 +891,9 @@ mod tests {
     /// its embargo is disarmed, but counts for nobody: the successor's
     /// tally is gone and is not re-created for a closed connection.
     ///
-    /// Red edit: drop the `charged` check in `resolve`.
+    /// Red edit: tally from the [`Charge::Released`] arm the same way as
+    /// from [`Charge::Charged`]. Deleting the arm does not compile: the
+    /// match is what makes a new charge say whether it writes.
     #[test]
     fn a_released_observation_resolves_without_a_tally() {
         let mut w = StemWatch::default();

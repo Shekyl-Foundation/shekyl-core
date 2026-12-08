@@ -818,7 +818,12 @@ fn a_late_poll_emits_at_most_one_noise_channel() {
 }
 
 /// A stem observation resolves on the **poll clock**, not on a timer of its
-/// own — and a disconnect drops it rather than charging the departed peer.
+/// own. A close drops the departed peer's tally (F-8). This close happens
+/// after the observation has already resolved, so the assertion is the
+/// tally. An observation still in flight at the close is released and
+/// fires at its drawn deadline; that path is
+/// `forgetting_a_peer_drops_its_tally_and_releases_its_in_flight_observations`
+/// and `a_successor_that_closes_fires_its_embargo_at_its_deadline`.
 ///
 /// This is the wiring witness for §38: `StemWatch` landed unwired, and an
 /// unwired accumulator is the "unwired-is-closed" fossil this project has had
@@ -832,7 +837,7 @@ fn a_late_poll_emits_at_most_one_noise_channel() {
 /// - remove `forget` from `on_connection_close` → the departed peer keeps a
 ///   tally and the drop assertion fails.
 #[test]
-fn a_stem_observation_resolves_on_the_poll_clock_and_a_close_drops_it() {
+fn a_stem_observation_resolves_on_the_poll_clock_and_a_close_drops_the_tally() {
     let mut rng = SplitMix64::new(0x57E3);
     let mut d = driver(&mut rng);
     d.zone_mut().on_session_established(
