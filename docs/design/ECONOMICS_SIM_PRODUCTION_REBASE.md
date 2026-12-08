@@ -2897,7 +2897,7 @@ time and stays exactly the single-offer walk. Nothing below is a result.
 
 **Two facts at the pin that the brief stated otherwise.**
 
-- The fill's block limit is a literal two medians:
+- The fill's block limit is a literal two medians (records-was at `b8b11453e`; §5.40 moves the fill onto `block_weight_limit`):
   `median_weight.saturating_mul(2)` in
   `rust/shekyl-block-template/src/fill.rs`, on the raw median. ESR-16's
   completion (#1218) moved the penalty to `k × max(median, zone)`
@@ -5970,9 +5970,9 @@ Each of these three rows lies within about 5 % of a regime edge in zone size.
 
 ### 5.40 The maximum block weight: what it moves in the sim, predicted before the regeneration (2026-12-08)
 
-**The change.** Rick ruled on 2026-12-07 that blocks have a consensus maximum weight, `block_weight_max_bytes` = 4 000 000 B, provisional. The CEN-I4 lane built it on 2026-12-08 (`feat/block-weight-max-bytes`). The block-weight limit is `min(multiple × effective median, block_weight_max_bytes)` (`shekyl_economics::block_weight_limit`), and the fill's limit takes the same maximum (`Fill::block_limit`), so the sim's producer and stuffer stop at it. The penalty curve below the maximum, both medians, the 1.7 clamp, S and the fee ladder are unchanged. The maximum is an `EconomicParams` field, so a cell can override it (`economic.block_weight_max_bytes`).
+**The change.** Rick ruled on 2026-12-07 that blocks have a consensus maximum weight, `block_weight_max_bytes` = 4 000 000 B, provisional. The CEN-I4 lane built it on 2026-12-08 (`feat/block-weight-max-bytes`). The block-weight limit is `min(multiple × effective median, block_weight_max_bytes)` (`shekyl_economics::block_weight_limit`). The fill's limit is that function (`Fill::block_limit`), so the sim's producer and stuffer follow the set's multiple and stop at the maximum. At the shipped multiple of 2 this is the stop a private `2 × median` had, up to the maximum. The penalty curve below the maximum, both medians, the 1.7 clamp, S and the fee ladder are unchanged. The maximum is an `EconomicParams` field, so a cell can override it (`economic.block_weight_max_bytes`).
 
-**The mechanism.** The limit is twice the effective median, which is at most S × LTEM. The maximum binds only where the effective median passes 2 000 000 B. Then a block stops at 4 000 000 B, and is paid the curve's value there, which is above zero. The long-term median is fed by blocks no heavier than the maximum, so it stops growing near it, and the fee ladder carries what the room does not.
+**The mechanism.** At the shipped multiple the limit is twice the effective median, which is at most S × LTEM. The maximum binds only where the effective median passes 2 000 000 B. Then a block stops at 4 000 000 B, and is paid the curve's value there, which is above zero. The long-term median is fed by blocks no heavier than the maximum, so it stops growing near it, and the fee ladder carries what the room does not.
 
 **Predictions** (registered before the regeneration). Figures are from the committed fixtures at `dev` `718cc4b1f9`.
 

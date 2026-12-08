@@ -26,8 +26,8 @@ use std::fmt::{self, Write};
 use serde::{Deserialize, Serialize};
 use shekyl_economics::params::{BLOCK_WEIGHT_LONG_TERM_WINDOW, SCALE, TX_VOLUME_WINDOW};
 use shekyl_economics::{
-    effective_emission, split_block_emission, staker_pool_share_at, tail_subsidy_per_block,
-    ClosedShardCount, PrePenaltyEmission, TxVolume,
+    block_weight_limit, effective_emission, split_block_emission, staker_pool_share_at,
+    tail_subsidy_per_block, ClosedShardCount, PrePenaltyEmission, TxVolume,
 };
 use shekyl_types::SHARD_LENGTH;
 
@@ -97,8 +97,8 @@ const STAKER_STAKE_PERMILLE: [u64; 3] = [5, 50, 200];
 const PER_MILLE: u64 = 1_000;
 /// Percent.
 const PERCENT: u64 = 100;
-/// The ratchet's excess over the median: a quarter (blocks at 1.25 times
-/// the median).
+/// The ratchet's excess over the median: a quarter. The offer is 1.25
+/// times the median, stopped at the consensus block-weight limit.
 const RATCHET_EXCESS_QUARTERS: u64 = 1;
 /// Quarters of the median.
 const QUARTERS: u64 = 4;
@@ -925,7 +925,10 @@ fn adversaries(snapshots: &[Snapshot], aggs: &[A1YearAgg], params: &SimParams) -
     snapshots
         .iter()
         .map(|s| {
-            let ratchet_weight = s.median + s.median * RATCHET_EXCESS_QUARTERS / QUARTERS;
+            let quarter_over = s.median + s.median * RATCHET_EXCESS_QUARTERS / QUARTERS;
+            // A quarter over the median that the consensus limit does not
+            // admit is not a block. The offer stops at the limit.
+            let ratchet_weight = quarter_over.min(block_weight_limit(s.median, economic));
             let emission = PrePenaltyEmission::of(s.generated, s.volume, economic)
                 .expect("the fold priced this state");
             let free = emission
@@ -933,7 +936,7 @@ fn adversaries(snapshots: &[Snapshot], aggs: &[A1YearAgg], params: &SimParams) -
                 .expect("a block at the median is priced");
             let ratcheted = emission
                 .penalised(s.median, ratchet_weight, economic)
-                .expect("a block under twice the median is priced");
+                .expect("a block at the consensus block-weight limit is priced");
             let penalty = free - ratcheted;
             // The ratchet's own bodies fill the excess at the relay floor;
             // the miner keeps their fees but the burn.

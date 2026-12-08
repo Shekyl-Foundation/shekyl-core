@@ -19,7 +19,8 @@
 //! - **CEN-G6b** — the remainder: the effective median is the short-term
 //!   median over the last `min(W_short, h)` weights clamped to
 //!   `[LTEM, S · LTEM]` (`shekyl_economics::effective_median`, the ratified
-//!   `S = 2`); the block-weight limit is twice it; and the connecting
+//!   `S = 2`); the block-weight limit is [`EffectiveMedian::limit`], the
+//!   set's multiple of it up to the maximum block weight; and the connecting
 //!   block's **long-term weight** is its weight clamped to
 //!   `[LTEM · 10/17, LTEM · 1.7]` (`shekyl_economics::long_term_weight`).
 //!   Recorded by [`Weights::derive`], which needs the block's weight and so
@@ -120,8 +121,9 @@ pub struct EffectiveMedian {
     /// store records beside it.
     pub long_term_effective_median: LongTermWeight,
     /// The short-term median clamped to `[LTEM, S · LTEM]` (CEN-G6b). The
-    /// block-weight limit is twice this, up to the maximum block weight; the
-    /// penalty (F14b) prices against it.
+    /// block-weight limit is [`Self::limit`]: the set's multiple of this, up
+    /// to the maximum block weight. The penalty (F14b) prices against this
+    /// median.
     pub effective_median: BlockWeight,
 }
 

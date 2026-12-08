@@ -46,7 +46,7 @@ pub const BLOCK_WEIGHT_LONG_TERM_WINDOW: u64 = GENERATED_BLOCK_WEIGHT_LONG_TERM_
 /// The short-term median's window in blocks (CEN-G6b): the median of
 /// `weight` over the last `min(window, height)` blocks, clamped to
 /// `[LTEM, S · LTEM]` by [`effective_median`](crate::effective_median);
-/// the block-weight limit is twice the result, up to
+/// the block-weight limit is the set's multiple of the result, up to
 /// [`BLOCK_WEIGHT_MAX_BYTES`].
 ///
 /// Generated from `config/consensus_constants.json`
@@ -299,8 +299,10 @@ pub struct EconomicParams {
     /// behaviour bit-identical to today's constant until the ceremony pins it.
     pub escalation_asymptote_share: u64,
     /// Penalty-free block-weight zone in bytes (CEN-F14b, G6b). The effective
-    /// median is soft-raised to it before the weight penalty, and the
-    /// block-weight limit is twice it.
+    /// median is soft-raised to it before the weight penalty
+    /// ([`penalty_free_weight`](crate::penalty_free_weight)); the block-weight
+    /// limit is the set's multiple of that median, up to the maximum
+    /// ([`block_weight_limit`](crate::block_weight_limit)).
     ///
     /// Authority: `config/consensus_constants.json`
     /// `block_weight_full_reward_zone_bytes`, also read by the C++ header
