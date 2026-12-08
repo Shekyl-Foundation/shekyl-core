@@ -395,6 +395,7 @@ pub fn spawn_peer(
             return PeerOutcome::Failed;
         }
         let mut buf = [0u8; 8192];
+        let mut pending = Vec::new();
         let outcome = |shaken: bool| {
             if shaken {
                 PeerOutcome::Admitted
@@ -415,17 +416,18 @@ pub fn spawn_peer(
                     Err(_) => return outcome(shook.load(Ordering::SeqCst)),
                 }
             }
-            match s.read(&mut buf) {
-                Ok(0) => return outcome(shook.load(Ordering::SeqCst)),
-                Ok(n) => {
-                    if reader.feed(&buf[..n]).is_err() {
-                        return outcome(shook.load(Ordering::SeqCst));
-                    }
+            if pending.is_empty() {
+                match s.read(&mut buf) {
+                    Ok(0) => return outcome(shook.load(Ordering::SeqCst)),
+                    Ok(n) => pending.extend_from_slice(&buf[..n]),
+                    Err(ref e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            || e.kind() == std::io::ErrorKind::TimedOut => {}
+                    Err(_) => return outcome(shook.load(Ordering::SeqCst)),
                 }
-                Err(ref e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(_) => return outcome(shook.load(Ordering::SeqCst)),
+            }
+            if !pending.is_empty() && reader.feed_pending(&mut pending).is_err() {
+                return outcome(shook.load(Ordering::SeqCst));
             }
         }
         outcome(shook.load(Ordering::SeqCst))

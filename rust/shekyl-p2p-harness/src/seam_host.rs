@@ -114,8 +114,17 @@ fn serve(
     let mut events = Vec::new();
     let mut end = End::Closed;
     let mut raised = false;
+    // A frame can be larger than the pre-session ceiling. The suffix waits
+    // here until the handshake parses and the ceiling lifts.
+    let mut pending = Vec::new();
     loop {
-        let framed = match read_one(&handle, &mut session, &mut reader, &mut delivered) {
+        let framed = match read_one(
+            &handle,
+            &mut session,
+            &mut reader,
+            &mut delivered,
+            &mut pending,
+        ) {
             Read::Message(framed) => framed,
             Read::Closed => break,
             Read::Failed(err) => return Err(err),
@@ -231,6 +240,7 @@ fn read_one(
     session: &mut Session,
     reader: &mut BucketReader,
     raw: &mut Vec<u8>,
+    pending: &mut Vec<u8>,
 ) -> Read {
     let start = raw.len();
     loop {
@@ -244,17 +254,20 @@ fn read_one(
             Ok(None) => {}
             Err(err) => return Read::Failed(Error::from(err)),
         }
-        let waited: Result<Option<Vec<u8>>, tokio::time::error::Elapsed> =
-            handle.block_on(async { tokio::time::timeout(HOST_READ_WAIT, session.recv()).await });
-        match waited {
-            Err(_) => return Read::Failed(Error::new("seam host read timed out")),
-            Ok(None) => return Read::Closed,
-            Ok(Some(chunk)) => {
-                raw.extend_from_slice(&chunk);
-                if let Err(err) = reader.feed(&chunk) {
-                    return Read::Failed(Error::from(err));
+        if pending.is_empty() {
+            let waited: Result<Option<Vec<u8>>, tokio::time::error::Elapsed> = handle
+                .block_on(async { tokio::time::timeout(HOST_READ_WAIT, session.recv()).await });
+            match waited {
+                Err(_) => return Read::Failed(Error::new("seam host read timed out")),
+                Ok(None) => return Read::Closed,
+                Ok(Some(chunk)) => {
+                    raw.extend_from_slice(&chunk);
+                    pending.extend_from_slice(&chunk);
                 }
             }
+        }
+        if let Err(err) = reader.feed_pending(pending) {
+            return Read::Failed(Error::from(err));
         }
     }
 }

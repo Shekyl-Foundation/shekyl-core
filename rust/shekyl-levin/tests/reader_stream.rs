@@ -17,7 +17,7 @@
 use shekyl_levin::{
     fragmented_notify, ingress_payload_cap, invoke, noise_notify, notify, response, BucketReader,
     Error, Flags, Received, CAP_BEFORE_SESSION, CAP_NOISE_CLASS, COMMAND_HANDSHAKE, HEADER_SIZE,
-    LARGEST_ADMITTED_PAYLOAD, RECEIVE_BUFFER_BYTES,
+    LARGEST_ADMITTED_PAYLOAD, RECEIVE_BUFFER_BEFORE_SESSION, RECEIVE_BUFFER_BYTES,
 };
 
 /// A reader on an established session: each bucket takes its command's
@@ -113,7 +113,10 @@ fn a_multi_message_feed_decodes_one_message_per_pull() {
         stream.extend_from_slice(&one);
     }
 
-    let mut reader = BucketReader::new();
+    // Sixteen transaction notices are session traffic. A reader that has
+    // not completed the handshake holds one handshake bucket, and this
+    // feed is the pull API, not that cap.
+    let mut reader = established();
     reader.feed(&stream).unwrap();
 
     for remaining in (0..16).rev() {
@@ -344,29 +347,92 @@ fn a_peer_with_no_session_is_held_to_the_handshake_cap() {
     assert!(reader.next_message().unwrap().is_some());
 }
 
-/// The buffered-bytes cap is derived from the caps: one bucket of the
-/// largest admitted payload and one reassembly. A feed one byte past it is
-/// refused, before and after the handshake, and nothing of it is copied.
+/// The buffered-bytes ceiling follows the cap in force. Before the session
+/// it is one handshake bucket; after it, one largest payload beside one
+/// transaction notice. A feed one byte past the ceiling in force is
+/// refused, and nothing of it is copied. A delivery between the two is
+/// refused before the handshake and taken after it.
 #[test]
-fn buffered_bytes_capped_by_the_largest_admitted_bucket() {
+fn buffered_bytes_follow_the_cap_in_force() {
+    assert_eq!(
+        RECEIVE_BUFFER_BEFORE_SESSION,
+        u64::try_from(HEADER_SIZE).unwrap() + CAP_BEFORE_SESSION
+    );
     assert_eq!(
         RECEIVE_BUFFER_BYTES,
         u64::try_from(HEADER_SIZE).unwrap() + LARGEST_ADMITTED_PAYLOAD + CAP_NOISE_CLASS
     );
+    let before = usize::try_from(RECEIVE_BUFFER_BEFORE_SESSION).unwrap();
+    let mut pre = BucketReader::new();
+    pre.feed(&vec![0u8; before]).unwrap();
+    assert_eq!(pre.buffered_bytes(), RECEIVE_BUFFER_BEFORE_SESSION);
+    let mut refused = BucketReader::new();
+    assert_eq!(
+        refused.feed(&vec![0u8; before + 1]),
+        Err(Error::BufferLimit {
+            limit: RECEIVE_BUFFER_BEFORE_SESSION,
+        })
+    );
+    assert_eq!(refused.buffered_bytes(), 0, "a refused feed copies nothing");
+    let between = vec![0u8; before + 1];
+    let mut post = BucketReader::new();
+    post.complete_handshake();
+    post.feed(&between).unwrap();
     let oversized = vec![0u8; usize::try_from(RECEIVE_BUFFER_BYTES).unwrap() + 1];
-    for established in [false, true] {
-        let mut reader = BucketReader::new();
-        if established {
-            reader.complete_handshake();
+    let mut established = BucketReader::new();
+    established.complete_handshake();
+    assert_eq!(
+        established.feed(&oversized),
+        Err(Error::BufferLimit {
+            limit: RECEIVE_BUFFER_BYTES,
+        })
+    );
+    assert_eq!(
+        established.buffered_bytes(),
+        0,
+        "a refused feed copies nothing"
+    );
+}
+
+/// A transport delivery larger than the pre-session ceiling still yields
+/// the handshake at its front. `feed` refuses the whole slice; `feed_pending`
+/// takes one handshake bucket, the handshake parses, and the suffix stays
+/// with the caller until the ceiling lifts.
+#[test]
+fn a_delivery_past_the_pre_session_ceiling_keeps_its_handshake() {
+    let body = vec![0x11u8; 32];
+    let handshake = invoke(COMMAND_HANDSHAKE, &body);
+    let ceiling = usize::try_from(RECEIVE_BUFFER_BEFORE_SESSION).unwrap();
+    assert!(handshake.len() <= ceiling);
+    let mut delivery = handshake;
+    delivery.resize(ceiling + 64, 0x5A);
+    assert_eq!(
+        BucketReader::new().feed(&delivery),
+        Err(Error::BufferLimit {
+            limit: RECEIVE_BUFFER_BEFORE_SESSION,
+        })
+    );
+    let mut pending = delivery;
+    let mut reader = BucketReader::new();
+    reader.feed_pending(&mut pending).unwrap();
+    assert_eq!(
+        pending.len(),
+        64,
+        "the suffix past the ceiling stays with the caller"
+    );
+    match reader.next_message().unwrap() {
+        Some(Received::Request { command, payload }) => {
+            assert_eq!(command, COMMAND_HANDSHAKE);
+            assert_eq!(payload, vec![0x11u8; 32]);
         }
-        assert_eq!(
-            reader.feed(&oversized),
-            Err(Error::BufferLimit {
-                limit: RECEIVE_BUFFER_BYTES,
-            })
-        );
-        assert_eq!(reader.buffered_bytes(), 0);
+        other => panic!("the handshake must parse out of the prefix: {other:?}"),
     }
+    reader.complete_handshake();
+    reader.feed_pending(&mut pending).unwrap();
+    assert!(
+        pending.is_empty(),
+        "the suffix fits once the session exists"
+    );
 }
 
 #[test]
@@ -651,8 +717,11 @@ fn a_bucket_with_the_retired_compression_bit_is_refused() {
     };
     for bucket in [notify(2002, &[7u8; 4096]), noise_notify(256).unwrap()] {
         let (bucket, flags) = with_bit(bucket);
+        // The 4 096-byte body does not fit in a pre-session buffer. The
+        // prefix does, and the flag is refused from that header.
+        let mut pending = bucket;
         let mut reader = BucketReader::new();
-        reader.feed(&bucket).unwrap();
+        reader.feed_pending(&mut pending).unwrap();
         assert_eq!(
             reader.next_message().unwrap_err(),
             Error::UnknownFlags { flags }

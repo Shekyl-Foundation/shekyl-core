@@ -111,13 +111,18 @@ impl Train {
 }
 
 /// Feed one bucket in pieces of `piece` bytes and pull everything it
-/// completes. `Err` is the reader's first error.
+/// completes. A piece may be larger than the room left under the ceiling;
+/// the prefix is taken, what it completes is pulled, and the suffix follows.
+/// `Err` is the reader's first error.
 fn feed(reader: &mut BucketReader, wire: &[u8], piece: usize) -> Result<Vec<Received>, Error> {
     let mut delivered = Vec::new();
     for part in wire.chunks(piece.max(1)) {
-        reader.feed(part)?;
-        while let Some(message) = reader.next_message()? {
-            delivered.push(message);
+        let mut pending = part.to_vec();
+        while !pending.is_empty() {
+            reader.feed_pending(&mut pending)?;
+            while let Some(message) = reader.next_message()? {
+                delivered.push(message);
+            }
         }
     }
     Ok(delivered)

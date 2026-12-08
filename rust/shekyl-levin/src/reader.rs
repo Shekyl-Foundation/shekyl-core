@@ -47,8 +47,9 @@
 //!   established every bucket is held to the Levin handshake's cap
 //!   ([`crate::CAP_BEFORE_SESSION`]), the only legal message in that state,
 //!   and the caller lifts that with [`BucketReader::complete_handshake`];
-//! - total buffered-bytes cap (cache + fragment buffer) against
-//!   [`RECEIVE_BUFFER_BYTES`], derived from the caps;
+//! - total buffered-bytes cap (cache + fragment buffer) against the
+//!   ceiling in force: [`RECEIVE_BUFFER_BEFORE_SESSION`] until the
+//!   handshake completes, [`RECEIVE_BUFFER_BYTES`] after it;
 //! - noise/fragment class = header with **neither** `Q` nor `S` set: `B|E`
 //!   is a dummy (discarded), `B` restarts reassembly, `E` completes it and
 //!   the reassembled bytes must open with an inner Levin header, which
@@ -89,19 +90,24 @@ use crate::header::{signature_matches, BucketHead, Flags, HEADER_SIZE, PROTOCOL_
 use crate::ingress::{self, CAP_BEFORE_SESSION, LARGEST_ADMITTED_PAYLOAD};
 use crate::CAP_NEW_TRANSACTIONS;
 
-/// The most bytes a reader holds: one bucket of the largest payload any
-/// command admits waiting in the receive buffer, beside a reassembly
-/// buffer of at most one inner transaction notice (module docs, "a
-/// fragment train is bounded by its own inner header"). Derived from the
-/// caps, not chosen.
-///
-/// A caller that drains [`BucketReader::next_message`] before each
-/// [`BucketReader::feed`] never meets it: a bucket's header is judged
-/// against its cap as soon as it is whole, so what waits is at most one
-/// admitted bucket's remainder and the bytes of one feed. Before the
-/// session is established that bucket is at most [`CAP_BEFORE_SESSION`].
+/// One bucket: its header and a payload of `payload` bytes.
+const fn bucket_bytes(payload: u64) -> u64 {
+    (HEADER_SIZE as u64).saturating_add(payload)
+}
+
+/// The most a reader buffers before the session is established: one
+/// handshake bucket. The only legal message in that state is the Levin
+/// handshake, and it is not a fragment train.
+pub const RECEIVE_BUFFER_BEFORE_SESSION: u64 = bucket_bytes(CAP_BEFORE_SESSION);
+
+/// The most a reader buffers once the session is established: one bucket
+/// of the largest payload any command admits, beside a reassembly buffer
+/// of at most one inner transaction notice (module docs, "a fragment train
+/// is bounded by its own inner header"). Derived from the caps, not chosen.
 pub const RECEIVE_BUFFER_BYTES: u64 =
-    (HEADER_SIZE as u64 + LARGEST_ADMITTED_PAYLOAD) + (HEADER_SIZE as u64 + CAP_NEW_TRANSACTIONS);
+    bucket_bytes(LARGEST_ADMITTED_PAYLOAD) + bucket_bytes(CAP_NEW_TRANSACTIONS);
+
+const _: () = assert!(RECEIVE_BUFFER_BEFORE_SESSION < RECEIVE_BUFFER_BYTES);
 
 /// A complete message delivered by [`BucketReader::next_message`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,10 +219,10 @@ impl BucketReader {
         &self.cache[self.read_pos..]
     }
 
-    /// Bytes held by this reader and counted toward [`RECEIVE_BUFFER_BYTES`]:
-    /// buffered-but-unparsed input plus the fragment reassembly buffer. The
-    /// consumed-but-not-yet-compacted prefix is not charged — it is already
-    /// accounted for by delivered messages.
+    /// Bytes held by this reader and counted toward the ceiling in force
+    /// ([`Self::buffer_ceiling`]): buffered-but-unparsed input plus the
+    /// fragment reassembly buffer. The consumed-but-not-yet-compacted prefix
+    /// is not charged — it is already accounted for by delivered messages.
     ///
     /// No decoded message is retained: [`Self::next_message`] hands each one
     /// to the caller and keeps nothing.
@@ -258,25 +264,77 @@ impl BucketReader {
         }
     }
 
+    /// The ceiling on [`Self::buffered_bytes`]: one handshake bucket before
+    /// the session, [`RECEIVE_BUFFER_BYTES`] after [`Self::complete_handshake`].
+    fn buffer_ceiling(&self) -> u64 {
+        if self.established {
+            RECEIVE_BUFFER_BYTES
+        } else {
+            RECEIVE_BUFFER_BEFORE_SESSION
+        }
+    }
+
+    /// How many more bytes fit under [`Self::buffer_ceiling`].
+    fn room(&self) -> u64 {
+        self.buffer_ceiling().saturating_sub(self.buffered_bytes())
+    }
+
     /// Buffer received bytes. Parsing happens in [`Self::next_message`].
+    ///
+    /// The whole slice is taken or none of it is. A delivery that may be
+    /// larger than the ceiling — a transport frame, a socket read — is
+    /// [`Self::feed_pending`], which takes the prefix that fits and leaves
+    /// the rest with the caller.
     ///
     /// # Errors
     ///
     /// [`Error::BufferLimit`] if the bytes would push the buffered total
-    /// (pending cache + fragment buffer) past [`RECEIVE_BUFFER_BYTES`], and
+    /// (pending cache + fragment buffer) past the ceiling in force, and
     /// [`Error::Poisoned`] if a previous call already failed. Both are
     /// connection-fatal — see [`Self::next_message`].
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.latching(|reader| {
-            // Total buffered-bytes cap, the C++ subtraction shape.
-            let buffered = reader.buffered_bytes();
             let incoming = u64::try_from(bytes.len()).expect("slice length fits in u64");
-            if incoming > RECEIVE_BUFFER_BYTES.saturating_sub(buffered) {
+            if incoming > reader.room() {
                 return Err(Error::BufferLimit {
-                    limit: RECEIVE_BUFFER_BYTES,
+                    limit: reader.buffer_ceiling(),
                 });
             }
             reader.cache.extend_from_slice(bytes);
+            Ok(())
+        })
+    }
+
+    /// Buffer the prefix of `pending` that fits under the ceiling, and
+    /// remove that prefix. An empty `pending` is a no-op.
+    ///
+    /// A transport delivery can be larger than one handshake bucket before
+    /// the session exists. The caller keeps the suffix, parses with
+    /// [`Self::next_message`], and feeds again: the handshake at the front
+    /// is delivered, and the bytes after it wait until the ceiling lifts
+    /// or the next message has room.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BufferLimit`] when `pending` is non-empty and nothing more
+    /// fits — the ceiling is full and parsing has not freed it. A previous
+    /// failure returns [`Error::Poisoned`].
+    pub fn feed_pending(&mut self, pending: &mut Vec<u8>) -> Result<(), Error> {
+        self.latching(|reader| {
+            if pending.is_empty() {
+                return Ok(());
+            }
+            let room = reader.room();
+            if room == 0 {
+                return Err(Error::BufferLimit {
+                    limit: reader.buffer_ceiling(),
+                });
+            }
+            let n = usize::try_from(room)
+                .unwrap_or(usize::MAX)
+                .min(pending.len());
+            reader.cache.extend_from_slice(&pending[..n]);
+            pending.drain(..n);
             Ok(())
         })
     }

@@ -28,11 +28,13 @@ pub enum Error {
         limit: u64,
     },
 
-    /// More bytes were buffered than [`crate::RECEIVE_BUFFER_BYTES`] allows
-    /// (the `handle_recv` cache + fragment-buffer cap's shape).
+    /// More bytes were buffered than the ceiling in force allows: one
+    /// handshake bucket before the session
+    /// ([`crate::RECEIVE_BUFFER_BEFORE_SESSION`]), and
+    /// [`crate::RECEIVE_BUFFER_BYTES`] after it.
     #[error("receive buffer would exceed {limit} bytes")]
     BufferLimit {
-        /// The limit in force.
+        /// The ceiling in force.
         limit: u64,
     },
 
