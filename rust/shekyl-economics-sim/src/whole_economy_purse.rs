@@ -13,6 +13,7 @@ use crate::burden::closed_shards;
 use crate::engine::net_supply;
 use crate::proxy::epochs_per_year;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const YEARS: [u64; 9] = [1, 2, 5, 10, 20, 30, 60, 100, HORIZON_YEARS];
@@ -30,7 +31,19 @@ struct PurseRow {
     closed_shards: u64,
     closed_shards_by_age: [u64; 3],
     closed_shards_in_year: u64,
+    #[serde(serialize_with = "compact_epoch_counts")]
+    closed_at_least_epochs_ago: Vec<u64>,
     closures_per_epoch: f64,
+}
+
+// Keep each snapshot legible in a diff even at year 135 (over 3,500 epochs).
+fn compact_epoch_counts<S: serde::Serializer>(
+    counts: &[u64],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde_json::value::to_raw_value(&counts)
+        .map_err(serde::ser::Error::custom)?
+        .serialize(serializer)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,6 +68,46 @@ struct Table {
     series: Vec<Series>,
 }
 
+/// At snapshot height H, a shard has age at least k whole epochs exactly
+/// when its closing block is at or below H - k × epoch_blocks. Recording
+/// only these boundaries preserves consensus age for every shard ordinal.
+pub(super) struct ClosureHistory {
+    pending: Vec<u64>,
+    closed: BTreeMap<u64, u64>,
+}
+
+impl ClosureHistory {
+    fn boundaries(height: u64, epoch_blocks: u64) -> impl Iterator<Item = u64> {
+        (0..=height / epoch_blocks).map(move |k| height - k * epoch_blocks)
+    }
+
+    fn new(blocks_per_year: u64, epoch_blocks: u64) -> Self {
+        let mut pending: Vec<_> = YEARS
+            .into_iter()
+            .flat_map(|year| Self::boundaries(year * blocks_per_year - 1, epoch_blocks))
+            .collect();
+        pending.sort_unstable_by(|a, b| b.cmp(a));
+        pending.dedup();
+        Self {
+            pending,
+            closed: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn observe(&mut self, height: u64, closed: u64) {
+        if self.pending.last() == Some(&height) {
+            self.closed.insert(height, closed);
+            self.pending.pop();
+        }
+    }
+
+    fn snapshot(&self, height: u64, epoch_blocks: u64) -> Vec<u64> {
+        Self::boundaries(height, epoch_blocks)
+            .map(|h| self.closed[&h])
+            .collect()
+    }
+}
+
 // Attribute a shard to the band in which its closing byte fell. Rounding
 // each band's own bytes independently would lose cross-boundary shards.
 fn band_counts([young, middle, old]: [u64; 3]) -> [u64; 3] {
@@ -76,11 +129,11 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
         label: format!("EUP-3 {} {} {share}", economy.name(), place.zone),
         started: std::time::Instant::now(),
     });
-    let aggs = a1_year_aggs_probed(
-        &params,
-        &scenario(&params, BASELINE_STEADY_STATE),
-        &mut probe,
-    );
+    let epoch_blocks = params.archival().settlement_epoch_blocks;
+    probe.closure_history = Some(ClosureHistory::new(params.blocks_per_year(), epoch_blocks));
+    let config = scenario(&params, BASELINE_STEADY_STATE);
+    assert_eq!(config.genesis_height_offset, 0);
+    let aggs = a1_year_aggs_probed(&params, &config, &mut probe);
     assert_eq!(
         aggs.last().map(|a| a.year),
         Some(HORIZON_YEARS),
@@ -99,6 +152,8 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
             net_supply(closed.generated, burned).to_raw()
         })
         .collect();
+    let history = probe.closure_history.unwrap();
+    assert!(history.pending.is_empty());
     let years = years_from(probe.closed, &aggs, &params, probe.tail);
     let mut previous = 0;
     let epoch = params.archival().settlement_epoch_blocks as f64;
@@ -119,6 +174,8 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
                 closed_shards: count,
                 closed_shards_by_age: band_counts(y.bytes_by_age),
                 closed_shards_in_year: added,
+                closed_at_least_epochs_ago: history
+                    .snapshot(y.year * params.blocks_per_year() - 1, epoch_blocks),
                 closures_per_epoch: added as f64 / epochs_per_year(&params),
             });
         }
@@ -208,10 +265,17 @@ fn first_production_year_matches_block_payments_and_circulating_supply() {
         generated: u128,
         destroyed: u128,
         income: [u128; 3],
+        closed: u64,
+        by_age: Vec<u64>,
+        end_height: u64,
+        epoch_blocks: u64,
     }
     impl FoldProbe for Ledger {
         fn seen(&mut self, block: &BlockSeen<'_, '_>) {
             let p = block.priced;
+            let age = (self.end_height - block.block) / self.epoch_blocks;
+            self.by_age[usize::try_from(age).unwrap()] += block.closed_shards - self.closed;
+            self.closed = block.closed_shards;
             self.generated = block.already_generated;
             self.destroyed += u128::from(p.paid.burned().to_raw());
             self.income[0] += u128::from(p.paid.split.staker_emission);
@@ -241,10 +305,27 @@ fn first_production_year_matches_block_payments_and_circulating_supply() {
     );
     let mut scenario = scenario(&params, BASELINE_STEADY_STATE);
     scenario.sim_years = 1;
-    let mut ledger = Ledger::default();
+    let end_height = params.blocks_per_year() - 1;
+    let epoch_blocks = params.archival().settlement_epoch_blocks;
+    let mut ledger = Ledger {
+        end_height,
+        epoch_blocks,
+        by_age: vec![0; usize::try_from(1 + end_height / epoch_blocks).unwrap()],
+        ..Ledger::default()
+    };
     let years = a1_year_aggs_probed(&params, &scenario, &mut ledger);
     assert_eq!(years.len(), 1);
     assert_eq!(row.closed_shards_in_year, years[0].n);
+    let mut older = 0;
+    for (count, &reported) in ledger
+        .by_age
+        .iter()
+        .zip(&row.closed_at_least_epochs_ago)
+        .rev()
+    {
+        older += count;
+        assert_eq!(older, reported);
+    }
     assert_eq!(
         u128::from(row.circulating_atomic),
         ledger.generated - ledger.destroyed
@@ -305,6 +386,12 @@ fn committed_purse_covers_every_arm_and_conserves_the_byte_partition() {
                     assert_eq!(y.bytes_by_age.iter().sum::<u64>(), y.archival_bytes);
                     assert_eq!(y.closed_shards, closed_shards(y.archival_bytes));
                     assert_eq!(y.closed_shards_by_age, band_counts(y.bytes_by_age));
+                    assert_eq!(y.closed_at_least_epochs_ago.first(), Some(&y.closed_shards));
+                    assert!(y.closed_at_least_epochs_ago.is_sorted_by(|a, b| a >= b));
+                    assert_eq!(
+                        u64::try_from(y.closed_at_least_epochs_ago.len()).unwrap(),
+                        1 + (y.year * table.blocks_per_year - 1) / table.epoch_blocks
+                    );
                     assert!(y.circulating_atomic > 0);
                     let sources = [
                         y.emission_skl_per_epoch,
