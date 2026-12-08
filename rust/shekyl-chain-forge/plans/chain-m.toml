@@ -15,15 +15,19 @@
 #
 # D is 324 personas holding 20 shards each: 6,480 drawable pairs, whose
 # section budget at 200 blocks an epoch is the mature network's at the
-# shipped epoch, 584 draws (the max-bundle step refuses another D). The
-# section is the held bundles of a window whose draws sum to the budget.
-# Between sections a block admits the held bundle whose window closes at
-# it, so the shortfall keeps falling and the count passes each charge a
-# section can be made of. Which pairs are drawn follows the block hashes,
-# and a pair counts at most three draws, so the plan cannot know the counts;
-# the plan's admission policy is one the count rule reaches four such
-# sections with in one drawn epoch over every selection the plan builder
-# tries (forged_chain.rs, chain_m_plans_sections_the_count_rule_produces).
+# shipped epoch, 584 draws. The max-bundle step states that target, four
+# sections of 584, and the forge holds it to the budget the plan's D gives.
+# How the sections are reached is not planned: which pairs a block draws
+# follows its hash, so no count is known before its block exists. The
+# forge's admission controller chooses, at each block of the drawn epoch,
+# which held bundles it admits, by an exact search over those inside their
+# windows for a section at the target, reading each count from production
+# on the chain as it stands, and stops at the first block after which the
+# sections left cannot be formed (CHAIN_FORGE.md CF-7).
+#
+# The drawn epoch's attempts resume from the checkpoint at its eve,
+# drawn-epoch-eve: that event's snapshot, built by a replay from genesis
+# (forge --resume-at). The nightly forges the whole chain from genesis.
 #
 # The ballast is 1-in/16-out spends to the miner. The fan-out's blocks, one
 # coinbase maturity of them, spend as few kept coinbases as feed twice a
@@ -70,10 +74,13 @@ personas = 324
 shards = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
 
 [[step]]
+event = "drawn-epoch-eve"
+do = "ballast-to-drawn-epoch"
+
+[[step]]
 do = "max-bundle"
 sections = 4
-admit_first = 17
-admit_after = 25
+budget = 584
 measured = { source = "docs/benchmarks/gap7_block_verify_pi4_rust_20261128T062911Z.txt", outputs = 2, by_layers = [
     { layers = 2, inputs = 19 },
     { layers = 3, inputs = 13 },

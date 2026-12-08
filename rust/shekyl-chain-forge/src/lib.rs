@@ -34,8 +34,9 @@ pub use manifest::{
     MANIFEST_FORMAT_VERSION,
 };
 pub use plan::{
-    close_event, close_shard, is_close_event, is_max_bundle_event, max_bundle_event, Action, Check,
-    EpochBlocks, FillTo, LayersInputs, MeasuredShape, Plan, PlanFault, Schedule, Step,
+    close_event, close_shard, is_close_event, is_max_bundle_event, max_bundle_eve_event,
+    max_bundle_event, Action, Check, EpochBlocks, FillTo, LayersInputs, MeasuredShape, Plan,
+    PlanFault, Schedule, Step,
 };
 pub use seed::{
     message_id, seed_for, seed_for_message, PlanSeed, Role, SeedFault, SEED_CUSTOMIZATION,

@@ -8,7 +8,7 @@
 //!
 //! Chain M carries the block `PB-D1` times: the costliest shape to verify,
 //! filled to the design-load limit, beside a bundle section at its full
-//! budget. Four steps build it:
+//! budget. Five steps build it:
 //!
 //! - [`Action::FanOut`] mines the ballast's first blocks, whose inputs are
 //!   kept coinbases, until the outputs they pay are spendable.
@@ -18,23 +18,30 @@
 //!   and the limit in force comes to the design-load limit.
 //! - [`Action::JoinAll`] joins the personas, packed into as few blocks as
 //!   the limit holds, inside one epoch.
-//! - [`Action::MaxBundle`] serves the epoch after the joins', every draw
-//!   passing, holding some bundles back, and mines a measured block each
-//!   time the held bundles inside the window sum to the section budget.
+//! - [`Action::BallastToDrawnEpoch`] mines ballast to the eve of the epoch
+//!   after the joins', the drawn epoch: the checkpoint its attempts resume
+//!   from (`executor/resume.rs`).
+//! - [`Action::MaxBundle`] serves the drawn epoch, every draw passing. At
+//!   each block the admission controller (`executor/admission.rs`) chooses
+//!   which held bundles it admits: a section at the budget when the held
+//!   bundles inside their windows can make one, and that block is a
+//!   measured block, offered beside its control, the same block without
+//!   the section; or else the bundle whose window closes there.
 //!
 //! Nothing here is a weight or a count written down. The design load is
 //! [`DESIGN_LOAD_SPENDS`] spends of the design-load shape at the chain's
 //! own layers, priced at the daemon's rate; the limits are the validator's
-//! (`ChainFacts::medians`, `block_weight_limit`); the section budget is
-//! `section_budget` at the plan's `D`, held equal to the mature network's
-//! at the shipped epoch ([`MATURE_NETWORK_PAIRS`]). A block-size
+//! (`ChainFacts::medians`, `block_weight_limit`); the section budget the
+//! plan states is held to `section_budget` at the plan's `D` and to the
+//! mature network's at the shipped epoch ([`MATURE_NETWORK_PAIRS`]); each
+//! count is the store's record of its block. A block-size
 //! re-derivation moves them and costs a re-forge, nothing more.
 
 use std::collections::VecDeque;
 
 use shekyl_archival_retention::bundle::section_budget;
 use shekyl_archival_retention::{archival_params, MATURE_NETWORK_PAIRS};
-use shekyl_chain_forge::{max_bundle_event, EventRecord, MeasuredShape};
+use shekyl_chain_forge::{max_bundle_eve_event, max_bundle_event, EventRecord, MeasuredShape};
 use shekyl_chain_ingest::admitted_draws::{bundle_for, every_draw_passes, DrawnBundle};
 use shekyl_chain_ingest::chain_drive::Driven;
 use shekyl_chain_ingest::connector::{BundleOffered, OfferBundle};
@@ -56,6 +63,7 @@ use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch, ShardId};
 use shekyl_wire::transaction::COINBASE_RESERVE;
 use shekyl_wire::{Ct, Transaction};
 
+use super::admission::{Admission, Admit, Controller, Held};
 use super::{Built, BuiltKind, Forge, ForgeFault, Joined, ENDPOINT};
 
 /// How many times the watched outputs a block of the design load spends
@@ -225,178 +233,12 @@ pub fn plan_section_budget(pairs: u64, epoch_blocks: u64) -> Result<u64, ForgeFa
     }
 }
 
-/// The held bundles, in height order, whose charges sum to `budget`: the
-/// first such subset in the order of the bitmask over `held`. `None` when
-/// no subset does.
-fn exact_section(held: &[(BlockHeight, u64)], budget: u64) -> Option<Vec<BlockHeight>> {
-    let n = held.len();
-    if n == 0 || n >= u64::BITS as usize {
-        return None;
+/// The controller's view of a held bundle: its block and its charge.
+fn held_of(bundle: &DrawnBundle) -> Held {
+    Held {
+        h: bundle.kept.h,
+        charge: bundle.kept.charge(),
     }
-    (1u64..(1u64 << n)).find_map(|mask| {
-        let chosen: Vec<&(BlockHeight, u64)> = held
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| mask >> i & 1 == 1)
-            .map(|(_, held)| held)
-            .collect();
-        (chosen.iter().map(|(_, charge)| charge).sum::<u64>() == budget)
-            .then(|| chosen.iter().map(|(h, _)| *h).collect())
-    })
-}
-
-/// One measured block the plan's policy reaches: its height in the drawn
-/// epoch and the charges of the bundles its section admits.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlannedSection {
-    /// Blocks past the drawn epoch's first.
-    pub at: u64,
-    /// Each admitted bundle's charge, in height order.
-    pub charges: Vec<u64>,
-}
-
-/// The measured blocks [`Action::MaxBundle`]'s policy reaches in one drawn
-/// epoch of `epoch_blocks`, at `pairs` drawable pairs, every draw passing,
-/// over one selection of the draws seeded by `seed`: the plan builder's
-/// check that the section it plans is one the count rule can produce
-/// (`CHAIN_FORGE.md` `CF-7`). The plan builder runs it over many seeds.
-///
-/// The count is the production one (`draw_count` at `draw_horizon`), its
-/// shortfall kept as `shekyl_chain_rules`' count keeps it: the epoch opens
-/// at `COUNTED_DRAWS · D` visible, a block reads the prior shortfall less
-/// what the prior block's admissions issued, and the draws of unadmitted
-/// heights in its window are in flight. What an admission issues is
-/// `shekyl_chain_rules::admission_plan`'s reduction: each pair counts at
-/// most `COUNTED_DRAWS` draws, those already visible included. Selection
-/// is with replacement, so a pair can be drawn past its counted draws, and
-/// which pairs are drawn follows the block hashes, which the plan cannot
-/// know. The model draws each block's pairs uniformly from a seeded
-/// generator. The forging finds its sections on the chain itself and
-/// refuses when it finds fewer; this is the plan-time answer.
-///
-/// [`Action::MaxBundle`]: shekyl_chain_forge::Action::MaxBundle
-///
-/// # Errors
-///
-/// [`ForgeFault::Plan`] for an epoch with no response window, or a count
-/// the production functions refuse.
-pub fn planned_sections(
-    pairs: u64,
-    epoch_blocks: u64,
-    admit_first: u64,
-    admit_after: u64,
-    seed: u64,
-) -> Result<Vec<PlannedSection>, ForgeFault> {
-    use rand::{Rng as _, SeedableRng as _};
-    use shekyl_archival_retention::{draw_count, draw_horizon};
-    use shekyl_types::archival::COUNTED_DRAWS;
-    let params = archival_params();
-    let schedule = SettlementEpochBlocks::new(epoch_blocks)
-        .ok_or_else(|| ForgeFault::Plan(format!("{epoch_blocks} is not an epoch length")))?;
-    let window =
-        usize::try_from(epoch_blocks / shekyl_archival_retention::constants::W2_EPOCH_DIVISOR)
-            .expect("small");
-    if window == 0 {
-        return Err(ForgeFault::Plan(
-            "the schedule has no response window".into(),
-        ));
-    }
-    let budget = section_budget(params, pairs, schedule).get();
-    let counted = u64::try_from(COUNTED_DRAWS).expect("a count fits");
-    let mut rng = rand_chacha::ChaCha20Rng::seed_from_u64(seed);
-    // Each pair's draws visible so far in the epoch.
-    let mut visible_draws = vec![0u64; usize::try_from(pairs).expect("a count fits")];
-    // What admitting the bundles of `heights` issues against the shortfall.
-    let mut issue = |heights: &[usize], drawn: &[Vec<usize>]| -> u64 {
-        let mut new: std::collections::BTreeMap<usize, u64> = std::collections::BTreeMap::new();
-        for &h in heights {
-            for &pair in &drawn[h] {
-                *new.entry(pair).or_insert(0) += 1;
-            }
-        }
-        new.into_iter()
-            .map(|(pair, draws)| {
-                let room = counted - visible_draws[pair].min(counted);
-                visible_draws[pair] += draws;
-                draws.min(room)
-            })
-            .sum()
-    };
-    let mut visible = counted * pairs;
-    let mut carry = 0u32;
-    let mut issued = 0u64;
-    let mut counts: Vec<u64> = Vec::new();
-    let mut drawn: Vec<Vec<usize>> = Vec::new();
-    let mut revealed: Vec<bool> = Vec::new();
-    let mut admit_until = admit_first;
-    let mut filed: Option<usize> = None;
-    let mut sections = Vec::new();
-    for r in 0..epoch_blocks {
-        let at = usize::try_from(r).expect("small");
-        let lo = at.saturating_sub(window);
-        // The count, on the parent's state: the prior shortfall less what
-        // the prior block's admissions issued, and every unrevealed height
-        // of the window in flight, this block's own admissions included.
-        visible = visible.saturating_sub(issued);
-        let in_flight: u64 = (lo..at).filter(|&h| !revealed[h]).map(|h| counts[h]).sum();
-        let (count, next_carry) = draw_count(
-            pairs,
-            visible.saturating_sub(in_flight),
-            draw_horizon(r, epoch_blocks, window as u64, params),
-            epoch_blocks,
-            carry,
-            params,
-        )
-        .ok_or_else(|| ForgeFault::Plan(format!("no draw target at r {r}")))?;
-        carry = next_carry;
-        // This block's admissions, decided as the executor decides them:
-        // the bundle filed after the block before it, or else a section of
-        // held bundles whose charges reach the budget, or else the held
-        // bundle whose window closes here.
-        let admitted: Vec<usize> = if let Some(h) = filed.take() {
-            vec![h]
-        } else if r >= admit_until {
-            let held: Vec<(BlockHeight, u64)> = (lo..at)
-                .filter(|&h| !revealed[h])
-                .map(|h| (BlockHeight::from_raw(h as u64), counts[h]))
-                .collect();
-            if let Some(heights) = exact_section(&held, budget) {
-                let heights: Vec<usize> = heights
-                    .iter()
-                    .map(|h| usize::try_from(h.to_raw()).expect("small"))
-                    .collect();
-                sections.push(PlannedSection {
-                    at: r,
-                    charges: heights.iter().map(|&h| counts[h]).collect(),
-                });
-                admit_until = r + admit_after;
-                heights
-            } else {
-                at.checked_sub(window)
-                    .filter(|&closing| !revealed[closing])
-                    .into_iter()
-                    .collect()
-            }
-        } else {
-            Vec::new()
-        };
-        for &h in &admitted {
-            revealed[h] = true;
-        }
-        issued = issue(&admitted, &drawn);
-        counts.push(count);
-        drawn.push(
-            (0..count)
-                .map(|_| usize::try_from(rng.gen_range(0..pairs)).expect("a pair fits"))
-                .collect(),
-        );
-        revealed.push(false);
-        // This block's own bundle: filed now, or held.
-        if r < admit_until && count > 0 {
-            filed = Some(at);
-        }
-    }
-    Ok(sections)
 }
 
 /// A join a resumed forging's prefix carries: the persona's slot, the block
@@ -1231,18 +1073,9 @@ impl Forge {
         Ok(joins)
     }
 
-    /// [`Action::MaxBundle`]: serve the epoch after the joins', ballast in
-    /// every block, and mine `sections` measured blocks. Returns each
-    /// measured block's event.
-    ///
-    /// [`Action::MaxBundle`]: shekyl_chain_forge::Action::MaxBundle
-    pub(super) async fn max_bundle(
-        &mut self,
-        sections: u32,
-        admit_first: u64,
-        admit_after: u64,
-        measured: &MeasuredShape,
-    ) -> Result<Vec<(String, BlockHeight)>, ForgeFault> {
+    /// The epoch after the joins', whose blocks draw: its open and its
+    /// last block.
+    fn drawn_epoch(&self) -> Result<(SettlementEpoch, BlockHeight, BlockHeight), ForgeFault> {
         let join_epoch = self
             .personas
             .values()
@@ -1252,6 +1085,63 @@ impl Forge {
         let drawn = SettlementEpoch::from_raw(join_epoch.to_raw() + 1);
         let seb = self.schedule.blocks().get();
         let open = BlockHeight::from_raw(drawn.to_raw() * seb);
+        Ok((drawn, open, BlockHeight::from_raw(open.to_raw() + seb - 1)))
+    }
+
+    /// [`Action::BallastToDrawnEpoch`]: ballast blocks until the block
+    /// before the drawn epoch opens, the checkpoint a resumed forging
+    /// starts from.
+    ///
+    /// [`Action::BallastToDrawnEpoch`]: shekyl_chain_forge::Action::BallastToDrawnEpoch
+    pub(super) async fn ballast_to_drawn_epoch(&mut self) -> Result<(), ForgeFault> {
+        let (_, open, _) = self.drawn_epoch()?;
+        if self.connecting() >= open {
+            return Err(ForgeFault::Plan(format!(
+                "block {} is past the drawn epoch's eve",
+                self.tip_height()
+            )));
+        }
+        while self.connecting() < open {
+            self.mine_ballasted(Vec::new()).await?;
+        }
+        self.report("drawn epoch's eve").await;
+        Ok(())
+    }
+
+    /// [`Action::MaxBundle`]: serve the drawn epoch, ballast in every block,
+    /// until `sections` blocks have each admitted a section of `budget`
+    /// draws. Returns each measured block's event and its parent's.
+    ///
+    /// Which held bundles a block admits is `admission`'s: the controller
+    /// (`executor/admission.rs`), or, as the negative control, every one
+    /// held. Every number it reads is production's on the chain as it
+    /// stands: a bundle's charge is its block's count, and after each block
+    /// the count and the shortfall it was computed from are the store's
+    /// record of the block (`block_draws`). The forging stops at the first
+    /// block after which the sections left cannot be formed.
+    ///
+    /// A measured block admits its section and lists the measured shape;
+    /// beside it the same block without the section, its control, is
+    /// offered on a branch of its own, so `PB-D1` times the section's share
+    /// directly.
+    ///
+    /// [`Action::MaxBundle`]: shekyl_chain_forge::Action::MaxBundle
+    pub(super) async fn max_bundle(
+        &mut self,
+        sections: u32,
+        budget: u64,
+        measured: &MeasuredShape,
+        admission: Admission,
+    ) -> Result<Vec<(String, BlockHeight)>, ForgeFault> {
+        let (drawn, open, last) = self.drawn_epoch()?;
+        if self.connecting() != open {
+            return Err(ForgeFault::Plan(format!(
+                "a max-bundle step starts at the drawn epoch's open, block {open}; the next block \
+                 is {}",
+                self.connecting()
+            )));
+        }
+        let seb = self.schedule.blocks().get();
         let window = self
             .schedule
             .challenge_response_blocks()
@@ -1262,100 +1152,108 @@ impl Forge {
             .values()
             .map(|joined| joined.shards.len() as u64)
             .sum();
-        let budget = plan_section_budget(pairs, seb)?;
-        // Ballast to the drawn epoch's open.
-        while self.connecting() < open {
-            self.mine_ballasted(Vec::new()).await?;
+        let derived = plan_section_budget(pairs, seb)?;
+        if budget != derived {
+            return Err(ForgeFault::Plan(format!(
+                "the plan's section budget is {budget}; {pairs} drawable pairs give {derived}"
+            )));
         }
+        let control = Controller::new(budget, window);
         let witness = self.witness();
         let network = self.scenario().network_id();
         let mut held: Vec<DrawnBundle> = Vec::new();
-        let mut filed: Option<BlockHeight> = None;
-        let mut admit_until = BlockHeight::from_raw(open.to_raw() + admit_first);
         let mut events = Vec::new();
-        while u32::try_from(events.len()).expect("small") < sections {
+        let mut measured_count = 0u32;
+        while measured_count < sections {
             let h = self.connecting();
             if self.schedule.epoch_at(h) != drawn {
                 return Err(ForgeFault::Plan(format!(
-                    "{} of {sections} measured blocks in epoch {}; the count rule gave no more",
-                    events.len(),
+                    "{measured_count} of {sections} sections by the end of epoch {}",
                     drawn.to_raw()
                 )));
             }
-            // The held bundles still inside the window of a block at `h`.
-            held.retain(|bundle| bundle.kept.h.to_raw() + window >= h.to_raw());
-            let charges: Vec<(BlockHeight, u64)> = held
-                .iter()
-                .map(|bundle| (bundle.kept.h, bundle.kept.charge()))
+            let lapsed: Vec<BlockHeight> = held
+                .extract_if(.., |bundle| control.closes(bundle.kept.h) < h)
+                .map(|bundle| bundle.kept.h)
                 .collect();
-            let section = if filed.is_none() && h >= admit_until {
-                exact_section(&charges, budget)
-            } else {
-                None
+            if !lapsed.is_empty() {
+                eprintln!("forge: max-bundle block {h}: lapsed unadmitted {lapsed:?}");
+            }
+            let holding: Vec<Held> = held.iter().map(held_of).collect();
+            let admit = match admission {
+                Admission::Controlled => control
+                    .admit(h, &holding)
+                    .map_err(|fault| ForgeFault::Plan(fault.to_string()))?,
+                Admission::Everything => Admit::Every(control.inside_heights(h, &holding)),
             };
-            // Without a section, the held bundle whose window closes here
-            // is admitted alone, so the shortfall keeps falling while the
-            // forging holds (`planned_sections`).
-            let closing = (section.is_none() && filed.is_none() && h >= admit_until)
-                .then(|| {
-                    held.extract_if(.., |bundle| bundle.kept.h.to_raw() + window == h.to_raw())
-                        .next()
-                })
-                .flatten();
-            let held_charges: Vec<u64> = held.iter().map(|bundle| bundle.kept.charge()).collect();
-            let (listed, plan, offered, admitted) = match section {
-                Some(heights) => {
-                    let section: Vec<DrawnBundle> = held
-                        .extract_if(.., |bundle| heights.contains(&bundle.kept.h))
-                        .collect();
+            let take = |held: &mut Vec<DrawnBundle>, heights: &[BlockHeight]| -> Vec<DrawnBundle> {
+                held.extract_if(.., |bundle| heights.contains(&bundle.kept.h))
+                    .collect()
+            };
+            let facts = self
+                .scenario()
+                .facts()
+                .await
+                .map_err(|fault| ForgeFault::Plan(format!("the connector's facts: {fault}")))?;
+            let (listed, plan, admitted, section) = match &admit {
+                Admit::Section(heights) => {
+                    let section = take(&mut held, heights);
                     let measured = self.measured_block(section, measured).await?;
-                    let offered = measured.section.len();
+                    Self::assert_section(&measured.section, budget, h)?;
                     for bundle in &measured.section {
                         self.offer(&witness, network, bundle).await;
                     }
-                    Self::assert_section(&measured.section, budget, h)?;
-                    let admitted = format!(
-                        "section {:?}",
-                        measured
-                            .section
-                            .iter()
-                            .map(|bundle| bundle.kept.charge())
-                            .collect::<Vec<_>>()
-                    );
-                    (measured.spends, None, offered, admitted)
+                    (measured.spends, None, measured.section, true)
                 }
-                None => {
+                Admit::Closing(at) => {
+                    let bundles = take(&mut held, &[*at]);
                     let plan = self.ballast_block(0, Inputs::Pool).await?;
                     let listed = self.build_ballast(&plan)?;
-                    let admitted = match (&closing, filed) {
-                        (Some(bundle), _) => {
-                            self.offer(&witness, network, bundle).await;
-                            format!(
-                                "closing {} of block {}",
-                                bundle.kept.charge(),
-                                bundle.kept.h
-                            )
-                        }
-                        (None, Some(at)) => format!("filed of block {at}"),
-                        (None, None) => "none".to_owned(),
-                    };
-                    let offered = usize::from(filed.is_some() || closing.is_some());
-                    (listed, Some(plan), offered, admitted)
+                    for bundle in &bundles {
+                        self.offer(&witness, network, bundle).await;
+                    }
+                    (listed, Some(plan), bundles, false)
+                }
+                Admit::Every(heights) => {
+                    let bundles = take(&mut held, heights);
+                    let plan = self.ballast_block(0, Inputs::Pool).await?;
+                    let listed = self.build_ballast(&plan)?;
+                    for bundle in &bundles {
+                        self.offer(&witness, network, bundle).await;
+                    }
+                    (listed, Some(plan), bundles, false)
+                }
+                Admit::Nothing => {
+                    let plan = self.ballast_block(0, Inputs::Pool).await?;
+                    let listed = self.build_ballast(&plan)?;
+                    (listed, Some(plan), Vec::new(), false)
                 }
             };
-            let block = self.connect_serving(&witness, listed, offered).await?;
+            let control_listed = section.then(|| listed.clone());
+            let block = self
+                .connect_serving(&witness, listed, admitted.len())
+                .await?;
             if let Some(plan) = &plan {
                 Self::held_to(&block, plan)?;
-            } else {
-                self.hold_measured(&block)?;
-                events.push((
-                    max_bundle_event(u32::try_from(events.len() + 1).expect("small")),
-                    block.height,
-                ));
-                admit_until = BlockHeight::from_raw(block.height.to_raw() + admit_after);
             }
-            filed = None;
-            // The block's own draws: filed now, or held.
+            if let Some(control_listed) = control_listed {
+                self.hold_measured(&block)?;
+                measured_count += 1;
+                events.push((
+                    max_bundle_eve_event(measured_count),
+                    h.checked_sub_count(BlockCount::ONE)
+                        .expect("the drawn epoch opens above genesis"),
+                ));
+                events.push((max_bundle_event(measured_count), h));
+                let now = shekyl_types::Timestamp::from_raw(block.template.block.header.timestamp);
+                let sibling = self
+                    .scenario()
+                    .sibling_template(&facts, now, &control_listed)
+                    .map_err(|fault| ForgeFault::Plan(format!("block {h}'s control: {fault}")))?;
+                self.controls
+                    .push_back((h, sibling.block, sibling.transactions));
+            }
+            // The block's own draws, held; and production's record of it.
             let signers: Vec<&Persona> = self.personas.values().map(|j| &j.persona).collect();
             let drawn_bundle = bundle_for(
                 self.scenario.as_ref().expect("home"),
@@ -1367,11 +1265,42 @@ impl Forge {
                 block.hash,
             )
             .await;
+            let row = self
+                .scenario()
+                .read_chain(move |view, _| {
+                    shekyl_chain_rules::ChainView::block_draws(
+                        view,
+                        h,
+                        shekyl_chain_rules::BlockDrawsFloor::NONE,
+                    )
+                })
+                .await
+                .map_err(|fault| ForgeFault::Plan(format!("block {h}'s draw row: {fault:?}")))?
+                .ok_or_else(|| ForgeFault::Plan(format!("block {h} recorded no draw row")))?;
+            let count = u64::from(row.count);
+            if drawn_bundle
+                .as_ref()
+                .map_or(0, |bundle| bundle.kept.charge())
+                != count
+            {
+                return Err(ForgeFault::Plan(format!(
+                    "block {h}'s bundle charges {:?}; its row counts {count}",
+                    drawn_bundle.as_ref().map(|bundle| bundle.kept.charge())
+                )));
+            }
             eprintln!(
-                "forge: max-bundle block {h}: count {}, admitted {admitted}, held {held_charges:?}",
-                drawn_bundle
-                    .as_ref()
-                    .map_or(0, |bundle| bundle.kept.charge())
+                "forge: max-bundle block {h}: count {count}, shortfall {}, issued {}, admitted \
+                 {}{:?}, held {:?}",
+                row.shortfall,
+                row.issued_short,
+                if section { "section " } else { "" },
+                admitted
+                    .iter()
+                    .map(|bundle| (bundle.kept.h.to_raw(), bundle.kept.charge()))
+                    .collect::<Vec<_>>(),
+                held.iter()
+                    .map(|bundle| (bundle.kept.h.to_raw(), bundle.kept.charge()))
+                    .collect::<Vec<_>>()
             );
             if let Some(bundle) = drawn_bundle {
                 if bundle.kept.support.count() != 0 {
@@ -1380,12 +1309,20 @@ impl Forge {
                         bundle.kept.support.count()
                     )));
                 }
-                if h < admit_until {
-                    self.offer(&witness, network, &bundle).await;
-                    filed = Some(h);
-                } else {
-                    held.push(bundle);
-                }
+                held.push(bundle);
+            }
+            if measured_count < sections {
+                let holding: Vec<Held> = held.iter().map(held_of).collect();
+                control
+                    .check(
+                        h,
+                        count,
+                        row.shortfall,
+                        &holding,
+                        last,
+                        sections - measured_count,
+                    )
+                    .map_err(|stopped| ForgeFault::Plan(stopped.to_string()))?;
             }
         }
         Ok(events)
@@ -1630,22 +1567,5 @@ impl Forge {
                 }
             })
             .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(h: u64) -> BlockHeight {
-        BlockHeight::from_raw(h)
-    }
-
-    #[test]
-    fn an_exact_section_is_found_and_a_short_one_is_not() {
-        let held = [(at(1), 118), (at(2), 60), (at(3), 117), (at(4), 349)];
-        assert_eq!(exact_section(&held, 584), Some(vec![at(1), at(3), at(4)]));
-        assert_eq!(exact_section(&held, 1_000), None);
-        assert_eq!(exact_section(&[], 584), None);
     }
 }

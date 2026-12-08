@@ -286,6 +286,7 @@ async fn forged(plan: &Plan, live: bool) -> (tempfile::TempDir, Forge) {
                 // timing differs from the planned run's on purpose.
                 start_spread: live.then(|| std::time::Duration::from_millis(400)),
             },
+            admission: Default::default(),
         },
     )
     .await

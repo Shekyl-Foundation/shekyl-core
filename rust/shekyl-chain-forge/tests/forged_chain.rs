@@ -63,8 +63,9 @@ const OTHERS: [Network; 3] = [Network::Mainnet, Network::Testnet, Network::Stage
 /// Blocks mined at the tip, each committing its draws, before one draws.
 const DRAWING_WITHIN: u64 = 64;
 
-/// The draw selections Chain M's plan check runs its policy over.
-const CHAIN_M_SELECTIONS: u64 = 64;
+/// Chain M's checkpoint: the drawn epoch's attempts resume from its
+/// snapshot (`CHAIN_FORGE.md` `CF-7`).
+const CHAIN_M_CHECKPOINT: &str = "drawn-epoch-eve";
 
 fn plan(file: &str) -> Plan {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -73,16 +74,16 @@ fn plan(file: &str) -> Plan {
     Plan::parse(&std::fs::read_to_string(path).expect("the plan reads")).expect("parses")
 }
 
-/// Chain M's plan (`CHAIN_FORGE.md` `CF-7`), before any forging: its `D`
-/// gives the mature network's section budget, the count rule reaches every
-/// section it asks for under its admission policy over every selection of
-/// the draws it tries, each a section of two or more bundles at the full
-/// budget (the plan builder's check), the measured
-/// shape's source is in the repository, and its levers are regtest's alone
-/// (§6, lock 1).
+/// Chain M's plan (`CHAIN_FORGE.md` `CF-7`), before any forging: the
+/// section budget it states is the one its `D` gives, the mature network's;
+/// the drawn epoch's attempts start from the checkpoint the step before the
+/// measured one names; the measured shape's source is in the repository;
+/// and its levers are regtest's alone (§6, lock 1). How the sections are
+/// reached is the admission controller's, on the chain as it stands: the
+/// plan holds no model of the count rule.
 #[test]
-fn chain_m_plans_sections_the_count_rule_produces() {
-    use executor::max_bundle::{plan_section_budget, planned_sections};
+fn chain_m_states_the_mature_networks_section_and_its_checkpoint() {
+    use executor::max_bundle::plan_section_budget;
     use shekyl_chain_forge::Action;
     let plan = plan("chain-m.toml");
     let (rules, capped) = executor::rules_for(&plan).expect("regtest admits the schedule");
@@ -97,39 +98,28 @@ fn chain_m_plans_sections_the_count_rule_produces() {
             _ => None,
         })
         .expect("chain M joins its personas");
-    let (sections, admit_first, admit_after, measured) = plan
+    let at = plan
         .steps
         .iter()
-        .find_map(|step| match &step.action {
-            Action::MaxBundle {
-                sections,
-                admit_first,
-                admit_after,
-                measured,
-            } => Some((*sections, *admit_first, *admit_after, measured.clone())),
-            _ => None,
-        })
+        .position(|step| matches!(step.action, Action::MaxBundle { .. }))
         .expect("chain M measures");
-    let budget = plan_section_budget(pairs, seb).expect("the mature network's budget");
-    // The draws follow the block hashes, so the plan holds over every
-    // selection it tries, not one.
-    for seed in 0..CHAIN_M_SELECTIONS {
-        let planned =
-            planned_sections(pairs, seb, admit_first, admit_after, seed).expect("the count runs");
-        assert!(
-            planned.len() >= usize::try_from(sections).expect("small"),
-            "selection {seed}: the policy reaches {} sections; the plan asks for {sections}: \
-             {planned:?}",
-            planned.len()
-        );
-        for section in planned
-            .iter()
-            .take(usize::try_from(sections).expect("small"))
-        {
-            assert_eq!(section.charges.iter().sum::<u64>(), budget, "{section:?}");
-            assert!(section.charges.len() >= 2, "{section:?}");
-        }
-    }
+    let Action::MaxBundle {
+        sections,
+        budget,
+        measured,
+    } = &plan.steps[at].action
+    else {
+        unreachable!("found above");
+    };
+    assert_eq!(*sections, 4, "the ruled four measured blocks");
+    assert_eq!(
+        *budget,
+        plan_section_budget(pairs, seb).expect("the mature network's budget"),
+        "the plan states the budget its D gives"
+    );
+    let eve = &plan.steps[at - 1];
+    assert_eq!(eve.action, Action::BallastToDrawnEpoch);
+    assert_eq!(eve.event.as_deref(), Some(CHAIN_M_CHECKPOINT));
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(&measured.source);
@@ -156,6 +146,7 @@ async fn forged_open(plan: &Plan, out: &std::path::Path) -> Forge {
             stop_at_difference: None,
             hashers: NonZeroUsize::MIN,
             producer: executor::ProducerOptions::default(),
+            admission: Default::default(),
         },
     )
     .await
@@ -202,6 +193,7 @@ depth = 20
             stop_at_difference: None,
             hashers: NonZeroUsize::MIN,
             producer: executor::ProducerOptions::default(),
+            admission: Default::default(),
         },
     )
     .await

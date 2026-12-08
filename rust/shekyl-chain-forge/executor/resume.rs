@@ -96,7 +96,7 @@ impl Forge {
                 Action::FanOut { outputs: paid } => {
                     outputs = Some(usize::try_from(*paid).expect("a count fits"));
                 }
-                Action::Ballast { .. } => {}
+                Action::Ballast { .. } | Action::BallastToDrawnEpoch => {}
                 Action::JoinAll { personas, shards } => joined = Some((*personas, shards.clone())),
                 other => {
                     return Err(ForgeFault::Plan(format!(
@@ -261,6 +261,8 @@ impl Forge {
             producer: options.producer,
             ballast: None,
             measured_limit: None,
+            controls: std::collections::VecDeque::new(),
+            admission: options.admission,
         };
         // The pinned ledger and this one agree through the prefix, or the
         // stop's comparison would start misaligned.

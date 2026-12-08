@@ -108,6 +108,9 @@ pub struct Options {
     pub hashers: NonZeroUsize,
     /// How a `produce` step's producer runs.
     pub producer: ProducerOptions,
+    /// Who chooses what a max-bundle step's blocks admit: the controller,
+    /// or every held bundle, the negative control's swap.
+    pub admission: admission::Admission,
 }
 
 /// How a `produce` step's producer runs.
@@ -415,6 +418,16 @@ pub struct Forge {
     producer: ProducerOptions,
     /// Chain M's ballast, once a fan-out step has started it.
     ballast: Option<max_bundle::Ballast>,
+    /// Each measured block's control not yet written: the same block
+    /// without its section, offered right after the measured block's record
+    /// ([`Self::write_new`]).
+    controls: std::collections::VecDeque<(
+        BlockHeight,
+        shekyl_wire::block::Block,
+        Vec<shekyl_wire::Transaction>,
+    )>,
+    /// Who chooses what a measured epoch's block admits.
+    admission: admission::Admission,
     /// The measured block being built: the design-load limit it fills to,
     /// and one spend's weight.
     measured_limit: Option<(u64, u64)>,
@@ -481,6 +494,8 @@ impl Forge {
             producer: options.producer,
             ballast: None,
             measured_limit: None,
+            controls: std::collections::VecDeque::new(),
+            admission: options.admission,
         };
         forge.write_new()?;
         Ok(forge)
@@ -772,21 +787,53 @@ impl Forge {
                 branch: self.branch,
                 id: *mined.hash.as_bytes(),
             };
-            self.ledger.push(line);
+            let line_height = mined.height;
             self.written += 1;
-            if let Some(committed) = &self.stop {
-                let at = self.ledger.lines().len();
-                if committed.lines().get(at - 1) != Some(&line) {
-                    self.stopped = Some(Difference {
-                        line: at,
-                        ours: Some(line),
-                        theirs: committed.lines().get(at - 1).copied(),
-                    });
+            if self.push_line(line) {
+                return Ok(written_blocks);
+            }
+            if self
+                .controls
+                .front()
+                .is_some_and(|(height, ..)| *height == line_height)
+            {
+                let (height, block, bodies) = self.controls.pop_front().expect("checked");
+                let listed: Vec<Vec<u8>> = bodies
+                    .iter()
+                    .map(shekyl_wire::Transaction::serialize)
+                    .collect();
+                self.corpus.offer(&block.serialize(), &listed, &[], &[])?;
+                self.records += 1;
+                self.transactions += u64::try_from(listed.len()).expect("a block's list fits");
+                self.alternatives += 1;
+                if self.push_line(Line {
+                    height: height.to_raw(),
+                    branch: Branch::Alt(self.alternatives),
+                    id: *block.hash().as_bytes(),
+                }) {
                     return Ok(written_blocks);
                 }
             }
         }
         Ok(written_blocks)
+    }
+
+    /// Push `line` to the ledger. `true` when a committed ledger to stop at
+    /// differs there: the run ends at it.
+    fn push_line(&mut self, line: Line) -> bool {
+        self.ledger.push(line);
+        if let Some(committed) = &self.stop {
+            let at = self.ledger.lines().len();
+            if committed.lines().get(at - 1) != Some(&line) {
+                self.stopped = Some(Difference {
+                    line: at,
+                    ours: Some(line),
+                    theirs: committed.lines().get(at - 1).copied(),
+                });
+                return true;
+            }
+        }
+        false
     }
 
     async fn step(&mut self, action: &Action) -> Result<Vec<EventRecord>, ForgeFault> {
@@ -846,14 +893,14 @@ impl Forge {
             Action::FanOut { outputs } => self.fan_out(*outputs).await?,
             Action::Ballast { shards } => self.ballast_to(*shards).await?,
             Action::JoinAll { personas, shards } => self.join_all(*personas, shards).await?,
+            Action::BallastToDrawnEpoch => self.ballast_to_drawn_epoch().await?,
             Action::MaxBundle {
                 sections,
-                admit_first,
-                admit_after,
+                budget,
                 measured: shape,
             } => {
                 measured = self
-                    .max_bundle(*sections, *admit_first, *admit_after, shape)
+                    .max_bundle(*sections, *budget, shape, self.admission)
                     .await?;
             }
             Action::Produce {
@@ -872,6 +919,7 @@ impl Forge {
             Action::FanOut { .. }
                 | Action::Ballast { .. }
                 | Action::JoinAll { .. }
+                | Action::BallastToDrawnEpoch
                 | Action::MaxBundle { .. }
         ) {
             // Every block of a ballast step records its own closes.

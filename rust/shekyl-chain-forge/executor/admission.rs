@@ -19,13 +19,15 @@
 //! section, it admits the held bundle whose window closes at the block, so
 //! the shortfall keeps falling while bundles are held.
 //!
-//! After each block it checks the next section is still reachable, and
-//! names the block at which it is not ([`Unreachable`]). A block not yet
+//! After each block it checks the sections left are still reachable, and
+//! names the block at which they are not ([`Unreachable`]). A block not yet
 //! mined has no count, so the check reads none for it: a later block's
-//! bundle could carry any charge. The next section is unreachable when no
-//! subset of the bundles held at the next block reaches the target and no
-//! block after the next one remains in the drawn epoch, so no bundle not
-//! yet drawn could join a section.
+//! bundle could carry any charge. So what it can refuse is what no count
+//! changes: each section is admitted by a block of its own, so more
+//! sections left than blocks left in the drawn epoch is unreachable; and
+//! at the epoch's last block no bundle not yet drawn can join, so a
+//! section is unreachable there when no subset of the bundles held reaches
+//! the target.
 
 use std::fmt;
 
@@ -45,6 +47,17 @@ pub struct Held {
     pub charge: u64,
 }
 
+/// Who chooses what a block of the measured epoch admits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Admission {
+    /// The controller ([`Controller::admit`]).
+    #[default]
+    Controlled,
+    /// Every held bundle inside its window, at every block: the negative
+    /// control the ruling holds the forging's test to (it must go red).
+    Everything,
+}
+
 /// What a block of the measured epoch admits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Admit {
@@ -53,6 +66,8 @@ pub enum Admit {
     Section(Vec<BlockHeight>),
     /// The held bundle whose window closes at the block, alone.
     Closing(BlockHeight),
+    /// Every held bundle inside its window ([`Admission::Everything`]).
+    Every(Vec<BlockHeight>),
     /// Nothing.
     Nothing,
 }
@@ -63,6 +78,8 @@ pub enum Admit {
 pub struct Unreachable {
     /// The block just connected.
     pub at: BlockHeight,
+    /// The sections not yet admitted.
+    pub left: u32,
     /// Its count.
     pub count: u64,
     /// The drawn epoch's shortfall the block's count was computed from.
@@ -80,9 +97,16 @@ impl fmt::Display for Unreachable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "after block {} (count {}, shortfall {}) no section of {} can be formed by block {}: \
-             no held bundles sum to it and no later block's bundle can join one; held:",
-            self.at, self.count, self.shortfall, self.target, self.last
+            "after block {} (count {}, shortfall {}) {} section(s) of {} cannot be formed by \
+             block {}: {} block(s) left, each section admitted by a block of its own, and at the \
+             last no later block's bundle can join one; held:",
+            self.at,
+            self.count,
+            self.shortfall,
+            self.left,
+            self.target,
+            self.last,
+            self.last.to_raw().saturating_sub(self.at.to_raw())
         )?;
         if self.held.is_empty() {
             write!(f, " none")?;
@@ -155,6 +179,16 @@ impl Controller {
         inside
     }
 
+    /// The heights of the bundles of `held` inside their windows at `at`,
+    /// in order.
+    #[must_use]
+    pub fn inside_heights(&self, at: BlockHeight, held: &[Held]) -> Vec<BlockHeight> {
+        self.inside(at, held)
+            .into_iter()
+            .map(|bundle| bundle.h)
+            .collect()
+    }
+
     /// The section a block at `at` admits from `held`: every subset of the
     /// bundles inside their windows is tried, and of those reaching the
     /// target the one whose heights come first in order is taken.
@@ -209,14 +243,18 @@ impl Controller {
             .map_or(Admit::Nothing, |bundle| Admit::Closing(bundle.h)))
     }
 
-    /// Whether the next section can still be formed after the block `at`,
-    /// whose count is `count` at `shortfall`, with `held` held after it and
-    /// `last` the drawn epoch's last block.
+    /// Whether the `left` sections not yet admitted can still be formed
+    /// after the block `at`, whose count is `count` at `shortfall`, with
+    /// `held` held after it and `last` the drawn epoch's last block.
     ///
     /// # Errors
     ///
     /// [`Unreachable`] with the state, or [`ControlFault`] through it as
     /// the search's refusal.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the block's numbers, what is held, and what is left"
+    )]
     pub fn check(
         &self,
         at: BlockHeight,
@@ -224,19 +262,26 @@ impl Controller {
         shortfall: u64,
         held: &[Held],
         last: BlockHeight,
+        left: u32,
     ) -> Result<(), Checked> {
         let next = BlockHeight::from_raw(at.to_raw() + 1);
-        // A block after the next one remains: the next block's bundle,
-        // whose charge is not known until it is mined, can still join a
-        // section admitted then.
-        if next < last {
-            return Ok(());
-        }
-        if next == last && self.section(next, held).map_err(Checked::Fault)?.is_some() {
+        let blocks_left = last.to_raw().saturating_sub(at.to_raw());
+        let reachable = if u64::from(left) > blocks_left {
+            false
+        } else if next < last {
+            // A block after the next one remains: the next block's bundle,
+            // whose charge is not known until it is mined, can still join
+            // a section admitted then.
+            true
+        } else {
+            self.section(next, held).map_err(Checked::Fault)?.is_some()
+        };
+        if reachable {
             return Ok(());
         }
         Err(Checked::Unreachable(Unreachable {
             at,
+            left,
             count,
             shortfall,
             held: self
@@ -322,7 +367,9 @@ mod tests {
         let control = Controller::new(100, 3);
         let bundles = held(&[(17, 30), (18, 31)]);
         let last = at(20);
-        assert_eq!(control.check(at(18), 31, 900, &bundles, last), Ok(()));
+        assert_eq!(control.check(at(18), 31, 900, &bundles, last, 1), Ok(()));
+        // Two sections left and two blocks: each admitted by its own.
+        assert_eq!(control.check(at(18), 31, 900, &bundles, last, 2), Ok(()));
         let failed = control
             .check(
                 at(19),
@@ -330,12 +377,14 @@ mod tests {
                 880,
                 &held(&[(17, 30), (18, 31), (19, 29)]),
                 last,
+                1,
             )
             .expect_err("no later bundle can reach 100");
         let Checked::Unreachable(state) = &failed else {
             panic!("{failed}");
         };
         assert_eq!(state.at, at(19));
+        assert_eq!(state.left, 1);
         assert_eq!(state.count, 29);
         assert_eq!(state.shortfall, 880);
         assert_eq!(
@@ -377,9 +426,29 @@ mod tests {
                 29,
                 880,
                 &held(&[(17, 30), (18, 31), (19, 29)]),
-                last
+                last,
+                1,
             ),
             Ok(())
         );
+    }
+
+    /// Each section is admitted by a block of its own: more sections left
+    /// than blocks left fails at once, whatever is held, with no count
+    /// read for a block not yet mined.
+    #[test]
+    fn more_sections_than_blocks_left_fails_at_once() {
+        let control = Controller::new(100, 3);
+        let bundles = held(&[(15, 100), (16, 100)]);
+        let last = at(20);
+        assert_eq!(control.check(at(16), 100, 700, &bundles, last, 4), Ok(()));
+        let failed = control
+            .check(at(17), 100, 600, &bundles, last, 4)
+            .expect_err("three blocks cannot admit four sections");
+        let Checked::Unreachable(state) = &failed else {
+            panic!("{failed}");
+        };
+        assert_eq!((state.at, state.left), (at(17), 4));
+        assert!(failed.to_string().contains("3 block(s) left"), "{failed}");
     }
 }

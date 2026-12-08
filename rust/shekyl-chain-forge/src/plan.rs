@@ -304,24 +304,27 @@ pub enum Action {
         /// The closed shards each holds.
         shards: Vec<u64>,
     },
-    /// Chain M's measured blocks (`CF-E35`): serve the epoch after the
-    /// joins', every draw passing, ballast in every block. A drawing
-    /// block's bundle is filed at once while it is among the epoch's first
-    /// `admit_first` heights, or within `admit_after` heights of the last
-    /// measured block; otherwise it is held. The first block whose window
-    /// holds bundles whose draws sum to the section budget is a measured
-    /// block: those bundles are filed, it admits them as its section, and
-    /// it lists the measured shape filled to the design-load limit. A
-    /// block that is neither admits the held bundle whose window closes at
-    /// it, so the shortfall keeps falling while bundles are held. Names
-    /// its blocks itself, `max-bundle-<k>`.
+    /// Ballast blocks until the block before the drawn epoch opens: the
+    /// epoch after the personas' joins, whose blocks draw. Its event is a
+    /// resumed forging's checkpoint (`CHAIN_FORGE.md` `CF-7`): the drawn
+    /// epoch's attempts start from its snapshot.
+    BallastToDrawnEpoch,
+    /// Chain M's measured blocks (`CF-E35`): serve the drawn epoch, every
+    /// draw passing, ballast in every block, until `sections` blocks have
+    /// each admitted a section of `budget` draws. Which bundles a block
+    /// admits is the forge's admission controller's to choose, on the
+    /// chain as it stands (`executor/admission.rs`); the plan states the
+    /// target and nothing about how it is reached. A measured block lists
+    /// the measured shape filled to the design-load limit; beside each,
+    /// the same block without its section is offered as a control. Names
+    /// its blocks itself, `max-bundle-<k>`, and each one's parent,
+    /// `max-bundle-<k>-eve`.
     MaxBundle {
         /// Measured blocks.
         sections: u32,
-        /// The drawn epoch's first heights whose bundles are filed at once.
-        admit_first: u64,
-        /// Heights after a measured block whose bundles are filed at once.
-        admit_after: u64,
+        /// The draws each section admits: the section budget at the plan's
+        /// `D`, which the forge derives and holds this to.
+        budget: u64,
         /// The measured blocks' spends.
         measured: MeasuredShape,
     },
@@ -444,7 +447,7 @@ pub enum PlanFault {
     #[error("plan: the event {0:?} has the form a fill names its closes with (shard-<k>-closed)")]
     FillEventName(String),
     /// A step that names an event of the measured blocks' form.
-    #[error("plan: the event {0:?} has the form a max-bundle step names its blocks with (max-bundle-<k>)")]
+    #[error("plan: the event {0:?} has the form a max-bundle step names its blocks with (max-bundle-<k>, max-bundle-<k>-eve)")]
     MaxBundleEventName(String),
     /// A plan with nothing to do.
     #[error("plan: no steps")]
@@ -535,11 +538,20 @@ pub fn max_bundle_event(k: u32) -> String {
     format!("max-bundle-{k}")
 }
 
-/// Whether `name` has the form a max-bundle step reserves,
-/// `max-bundle-<digits>`, in any spelling of the digits.
+/// The event a max-bundle step records for its `k`-th measured block's
+/// parent: the store the measured block, and its control, connect onto.
+#[must_use]
+pub fn max_bundle_eve_event(k: u32) -> String {
+    format!("max-bundle-{k}-eve")
+}
+
+/// Whether `name` has a form a max-bundle step reserves,
+/// `max-bundle-<digits>` or `max-bundle-<digits>-eve`, in any spelling of
+/// the digits.
 #[must_use]
 pub fn is_max_bundle_event(name: &str) -> bool {
     name.strip_prefix("max-bundle-")
+        .map(|rest| rest.strip_suffix("-eve").unwrap_or(rest))
         .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
 }
 
@@ -722,6 +734,34 @@ start_spread_ms = 50
         for reserved in ["shard-00-closed", "shard-99999999999999999999-closed"] {
             assert!(is_close_event(reserved), "{reserved}");
             assert_eq!(close_shard(reserved), None, "{reserved}");
+        }
+    }
+
+    /// A max-bundle step names each measured block and its parent; no
+    /// plan step takes either form.
+    #[test]
+    fn a_max_bundle_step_names_its_blocks_and_their_eves() {
+        assert_eq!(max_bundle_event(3), "max-bundle-3");
+        assert_eq!(max_bundle_eve_event(3), "max-bundle-3-eve");
+        for reserved in [
+            "max-bundle-3",
+            "max-bundle-3-eve",
+            "max-bundle-03",
+            "max-bundle-03-eve",
+        ] {
+            assert!(is_max_bundle_event(reserved), "{reserved}");
+            assert!(matches!(
+                Plan::parse(&PLAN.replace("first-join", reserved)),
+                Err(PlanFault::MaxBundleEventName(name)) if name == reserved
+            ));
+        }
+        for not in [
+            "max-bundle-",
+            "max-bundle--eve",
+            "max-bundle-x",
+            "max-bundle-3-eves",
+        ] {
+            assert!(!is_max_bundle_event(not), "{not}");
         }
     }
 }

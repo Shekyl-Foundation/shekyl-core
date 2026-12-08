@@ -210,6 +210,7 @@ fn child_forge() {
                         )
                     }),
                 },
+                admission: Default::default(),
             },
         ))
         .expect("the forging finishes");
