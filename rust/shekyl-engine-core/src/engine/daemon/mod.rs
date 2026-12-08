@@ -619,15 +619,19 @@ mod tests {
     /// Clones whose handshakes finish together all store at once, and each
     /// is told the one stored verdict; none panics. The daemon holds every
     /// `version` reply until all the clones have asked, then answers them
-    /// together, and the race is run [`RACE_ROUNDS`] times. Red edit: store
-    /// with tokio's `OnceCell::set` and read the refused store with
-    /// `expect`, as before this fix: `set` refuses while another clone's
-    /// `set` holds the cell and nothing is stored yet, and the `expect`
-    /// panics on a clone's task.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    /// together, and the race is run [`RACE_ROUNDS`] times. The runtime has
+    /// one worker per clone, so the clones' stores run in parallel rather
+    /// than taking turns on fewer threads. This is the whole path under
+    /// load. Whether two stores overlap here is left to scheduling, so the
+    /// overlap itself is pinned by
+    /// `a_clone_storing_while_another_store_holds_the_cell_is_told_that_store`,
+    /// which carries the red edit.
+    // One worker per clone: `worker_threads` takes a literal, so it is
+    // `CLONES` written out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
     async fn clones_storing_their_verdicts_at_once_all_get_the_stored_one() {
         const CLONES: usize = 16;
-        const RACE_ROUNDS: usize = 25;
+        const RACE_ROUNDS: usize = 100;
         // One daemon for every round; the barrier is reused, each round's
         // CLONES asks passing it once.
         let reply = version_reply(|_| {});
@@ -662,6 +666,69 @@ mod tests {
                 "round {round}: the verdict is stored"
             );
         }
+    }
+
+    /// A clone that finishes its handshake while another clone's store holds
+    /// the cell is told the verdict that store makes, not its own, and does
+    /// not panic. The holder takes the cell's initialisation and keeps it.
+    /// The clone's daemon is on another wire version, so its own verdict is
+    /// a mismatch. The clone must not finish while the holder holds the
+    /// cell; then the holder stores `Ok`, and the clone is told `Ok`. Red
+    /// edit: the old store (tokio's `OnceCell::set`, the refused store read
+    /// back with `expect`), with the holder taking the cell through tokio's
+    /// `get_or_init`. The clone's `set` is refused while the holder holds
+    /// the cell, nothing is stored yet, and the `expect` panics the clone's
+    /// task, every run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_clone_storing_while_another_store_holds_the_cell_is_told_that_store() {
+        // How long the clone is given to finish while the cell is held. It
+        // has its daemon's answer before this starts, so a store that does
+        // not wait for the holder finishes well inside it.
+        const HELD: std::time::Duration = std::time::Duration::from_secs(2);
+        let reply = version_reply(|r| r.version.0 -= 1);
+        let answered = std::sync::Arc::new(AtomicUsize::new(0));
+        let node = {
+            let answered = std::sync::Arc::clone(&answered);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                answered.fetch_add(1, Ordering::SeqCst);
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+        let (holding, held) = std::sync::mpsc::channel::<()>();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = {
+            let cell = std::sync::Arc::clone(&wallet.checked);
+            std::thread::spawn(move || {
+                *cell.get_or_init(|| {
+                    holding.send(()).expect("the test waits for the hold");
+                    released.recv().expect("the test releases the hold");
+                    Ok(())
+                })
+            })
+        };
+        held.recv().expect("the holder holds the cell");
+        let mut asked = {
+            let clone = wallet.clone();
+            tokio::spawn(async move { clone.ensure_identity().await })
+        };
+        while answered.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        if let Ok(done) = tokio::time::timeout(HELD, &mut asked).await {
+            panic!("the clone finished while another store held the cell: {done:?}");
+        }
+        release.send(()).expect("the holder waits for the release");
+        assert_eq!(
+            holder.join().expect("the holder"),
+            Ok(()),
+            "the holder stored its verdict"
+        );
+        let told = asked.await.expect("the clone's task");
+        assert!(
+            told.is_ok(),
+            "the clone is told the stored verdict, not its own mismatch: {told:?}"
+        );
     }
 
     /// A clone whose own handshake fails on the transport takes a verdict
