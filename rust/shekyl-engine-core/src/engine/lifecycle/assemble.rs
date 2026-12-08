@@ -61,6 +61,24 @@ impl Engine<SoloSigner> {
             );
         }
 
+        // A send ends when its end date is final on the wallet's own chain,
+        // under this session's reorg depth (Rick, 2026-12-07). The merge
+        // applies it at every block; it is applied here too, after the sweep
+        // above locks what it must, since this session's depth can differ
+        // from the last one's and no merge may come before the user acts.
+        // In-memory, like the sweep: it re-derives from the same records at
+        // every open until a save writes it.
+        let send_end =
+            crate::engine::pscan::end_date::send_end_rule(file.effective_max_reorg_depth());
+        let ended = ledger.end_final_sends(send_end);
+        if ended > 0 {
+            tracing::info!(
+                ended,
+                "open: sends whose end date is final on this chain have ended; their funds \
+                 are free"
+            );
+        }
+
         // SP-R0 open-time staking reconciliation (arms #2 retired GC, #3
         // phantom GC, #4 SA-5 monotone raise) — before the persona derive.
         // The raise's interesting slots sit *outside* the bonded hint (a
@@ -313,7 +331,7 @@ impl Engine<SoloSigner> {
         };
 
         let ledger = std::sync::Arc::new(crate::engine::local_ledger::LocalLedger::new(
-            ledger, indexes,
+            ledger, indexes, send_end,
         ));
         let fee_snapshot_source =
             crate::engine::fee_snapshot::DaemonFeeSnapshotSource::new(daemon.clone());

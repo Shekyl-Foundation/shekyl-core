@@ -4387,13 +4387,22 @@ statistic and the same bound (§19.6).
 | Graded runs `R` | 24 | 240 naming tasks; binomial SE at chance `p = 1/9` ≈ 0.021, resolving `r` to ≈ ±0.19 at N = 10 against a bound of 2 — adequate a-priori for a confirmatory form whose expectation is `r ≈ 1` |
 | Phase `φ` | each wallet's task start instant, drawn uniformly staggered over `[0, T)` by the harness | §19.1: the embedder call contributes only the start instant; the harness places `φ ~ U[0, T)` by design |
 | Chain | one `shekyld --regtest` shared across the whole seal session, pre-mined past the production finality horizon (≈ `ARCHIVAL_REORG_DEPTH_BLOCKS` + 30 blocks) before the first run; a background generator mines ~1 block / 30 s during runs | with `reorg_depth = 720` a sub-horizon chain gives the sweep an empty scan window forever — the fetch-burst residue this form exists to catch would be idled away. Pre-mining once (≈ 30 min) puts every sweep on real per-tick fetch work; run independence comes from fresh wallets + fresh `φ` draws, and shared-infrastructure phase coupling is exactly what the §19.8.3 negative control trips on |
-| Posts | seeded directly into `.wallet.pending` (`PendingPostBlock` is `pub`) with `due = anchor_t0` (due immediately) and synthetic tx bytes; round `j+1` is appended through the engine-held `pending_write_lock` (the WI-2 two-writer discipline) after round `j`'s receipts arrive, so the task — and its `φ` — never restarts | the emit precedes the send (`dispatch.rs` phase 3), so the receipt instant is outcome-independent; the daemon's terminal rejection of synthetic bytes retires the record, which is what permits re-seeding under the one-live-post rule |
+| Posts | sealed by each wallet's own dispatch tick through the sealing seam's seeder (`SealingSeeder`, `test` + `gf7-hooks` only), inside the tick's select seal and at the tip that tick reads: `due` is that tip and the reference its canonical one, so no block can land between a seed and the tick that sends it (Rick, 2026-12-08; a synthetic post cannot be re-signed, so one sealed at a count the tick no longer reads is never sent). A post is sealed only when every live post has a terminal verdict, so the tick selects it; round `j+1` follows round `j`'s receipt, so the task — and its `φ` — never restarts | the emit precedes the send (`dispatch.rs` phase 3), so the receipt instant is outcome-independent; the daemon refuses the synthetic bytes terminally, and the record is held to its end date (BD-Q3 Rule 2) before the persona's next round can be sealed under the one-live-post rule |
 
 Wall-clock budget, named so the run is planned and not aborted:
 each round costs `K` ticks per wallet (one dispatch per tick), so a
 run is ≈ `m · K · T` ≈ 8 min plus setup; `R = 24` graded runs plus
 controls ≈ 4–5 h, sequential (runs are not parallelized — scheduler
 contention across concurrent runs would be an unmodeled timing input).
+That figure predates BD-Q3 Rule 2: a persona's next round now waits for
+its previous record's release, which comes when the scan's frontier
+covers the record's end date, `FCMP_REFERENCE_BLOCK_MAX_AGE` blocks past
+its reference. The reference sits `REF_ANCHOR_AGE` (6) below the sealing
+tip and the frontier `ARCHIVAL_REORG_DEPTH_BLOCKS` (720) below the tip, so
+each round after the first waits 814 blocks, ≈ 6.8 h at the chain row's
+rate: ≈ 20 h a run at `m = 4`, and weeks for the 24 graded runs and 8
+controls. The harness bounds the gap between receipts by that hold, not
+the run by a fixed figure (`gf7_sealing_run.rs`, `receipt_gap_bound`).
 
 #### 19.8.3 Controls (adapted to the live form; a failed control grades the run INVALID)
 

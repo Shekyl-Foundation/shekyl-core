@@ -57,7 +57,8 @@ use crate::{
     error::WalletLedgerError,
     ledger_block::LedgerBlock,
     send_journal_block::{
-        AbandonEdge, JournalRecipient, SendInputRef, SendJournalBlock, SendState,
+        AbandonEdge, DispatchHeights, JournalRecipient, SendEndRule, SendInputRef,
+        SendJournalBlock, SendRecord, SendState,
     },
     staking_block::StakingBlock,
     sync_state_block::SyncStateBlock,
@@ -164,7 +165,12 @@ use crate::{
 /// journal names the group and stores its address
 /// (`SEND_JOURNAL_BLOCK_VERSION` 7). A version-26 wallet file is refused
 /// and restored from its seed; pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 27;
+///
+/// `28` (2026-12-07): a send record carries the height of its bytes'
+/// reference block, on which its end date is keyed
+/// (`SEND_JOURNAL_BLOCK_VERSION` 8). A version-27 wallet file is refused and
+/// restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 28;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
@@ -222,6 +228,25 @@ pub enum SetNoteError {
     /// only — never the note content (rules 35/36).
     #[error(transparent)]
     NoteTooLong(#[from] TxNoteTooLong),
+}
+
+/// What [`WalletLedger::abandon_send`] did, and the journal rows a failed
+/// save puts back.
+///
+/// `edge` and `was_pending` are the answer. `preimage` is every row the
+/// call changed, as it was before the call: the abandoned send, and any
+/// other in-flight send whose end date the same write released. A refusal
+/// carries an empty pre-image.
+#[derive(Debug, Clone)]
+pub struct AbandonSend {
+    /// The journal edge.
+    pub edge: AbandonEdge,
+    /// Whether the txid left `sync_state.pending_tx_hashes`.
+    pub was_pending: bool,
+    /// The canonical transaction id.
+    txid: shekyl_types::TxHash,
+    /// The rows this write changed, by transaction id.
+    preimage: Vec<(shekyl_types::TxHash, SendRecord)>,
 }
 
 impl WalletLedger {
@@ -431,17 +456,30 @@ impl WalletLedger {
     /// [`Self::record_retained_tx_key`] — pin-1 form). A group's address
     /// rides on its [`JournalRecipient`]; the journal stores the address
     /// and writes the fingerprint ([`SendJournalBlock::record_dispatched_payees`]).
+    /// `reference_height` is the height of the block the bytes' proof is
+    /// anchored to: the send's end date is keyed on it
+    /// ([`SendRecord::end_is_final`](crate::SendRecord::end_is_final)).
     pub fn record_dispatched_send(
         &mut self,
         txid: [u8; 32],
+        reference_height: shekyl_types::BlockHeight,
         fee: u64,
         recipients: Vec<JournalRecipient>,
         inputs: Vec<SendInputRef>,
         tx_bytes: Vec<u8>,
     ) {
         let height = self.ledger.height();
-        self.send_journal
-            .record_dispatched_payees(txid, height, fee, recipients, inputs, tx_bytes);
+        self.send_journal.record_dispatched_payees(
+            txid,
+            DispatchHeights {
+                dispatched_at: height,
+                reference: reference_height,
+            },
+            fee,
+            recipients,
+            inputs,
+            tx_bytes,
+        );
     }
 
     /// Undo a dispatch whose save failed, before its bytes left: the
@@ -494,68 +532,168 @@ impl WalletLedger {
     /// Idempotent: re-abandoning an `Abandoned` row re-runs only the
     /// (idempotent) pending removal.
     ///
-    /// Returns the edge outcome plus `was_pending` so a fail-closed
-    /// caller can roll back via [`Self::unabandon_send`] when the
-    /// durable save fails. Callers that pair this with a durable save
-    /// **must** hold the same write guard across edge + save + optional
-    /// rollback — abandon does not touch baseline or F14 locks, but a
-    /// concurrent refresh/watchdog under a released guard could.
-    pub fn abandon_send(&mut self, txid: &[u8; 32]) -> (AbandonEdge, bool) {
+    /// Returns the edge, whether the txid left the pending set, and the
+    /// pre-image of every journal row the call changed
+    /// ([`AbandonSend`]). A fail-closed caller rolls that image back with
+    /// [`Self::undo_abandon`] when the durable save fails. Callers that
+    /// pair this with a durable save **must** hold the same write guard
+    /// across the call, the save, and the undo.
+    ///
+    /// The end step runs only when the edge applied, in this same write:
+    /// an abandon is what first locks a send still in its round trip, and
+    /// that lock is released here when the end date is already final. It
+    /// also releases every other in-flight send whose end date is already
+    /// final, and those rows are in the pre-image. A refusal and an
+    /// already-abandoned row change no journal row: those sends end on the
+    /// next merge and at open.
+    pub fn abandon_send(&mut self, txid: &[u8; 32], send_end: SendEndRule) -> AbandonSend {
+        let applies = self
+            .send_journal
+            .rows
+            .get(txid)
+            .is_some_and(|row| row.state.is_abandonable());
+        // Snapshot before the edge. The target's pre-image is the row as
+        // it is now, including a baseline the end step would clear. Every
+        // other in-flight send whose end is already final is released in
+        // the same write, so its pre-image rides along.
+        let preimage = if applies {
+            self.abandon_preimage(txid, send_end)
+        } else {
+            Vec::new()
+        };
         let edge = self.send_journal.mark_abandoned(txid);
-        match edge {
+        let was_pending = match edge {
             AbandonEdge::Applied { .. } | AbandonEdge::AlreadyAbandoned => {
                 let before = self.sync_state.pending_tx_hashes.len();
                 self.sync_state.pending_tx_hashes.retain(|h| h != txid);
-                let was_pending = self.sync_state.pending_tx_hashes.len() != before;
-                (edge, was_pending)
+                self.sync_state.pending_tx_hashes.len() != before
             }
-            AbandonEdge::NotFound | AbandonEdge::Forbidden { .. } => (edge, false),
+            AbandonEdge::NotFound | AbandonEdge::Forbidden { .. } => false,
+        };
+        if matches!(edge, AbandonEdge::Applied { .. }) {
+            self.end_final_sends(send_end);
+        }
+        AbandonSend {
+            edge,
+            was_pending,
+            txid: shekyl_types::TxHash::from_bytes(*txid),
+            preimage,
         }
     }
 
-    /// Fail-closed rollback of [`Self::abandon_send`] for a caller whose
-    /// durable save failed: restore the previous row state and, when the
-    /// abandon removed the pending reference, re-add it.
+    /// The rows [`Self::abandon_send`] will change: the target, and every
+    /// other in-flight send whose end date is already final.
+    fn abandon_preimage(
+        &self,
+        txid: &[u8; 32],
+        send_end: SendEndRule,
+    ) -> Vec<(shekyl_types::TxHash, SendRecord)> {
+        let synced = self.ledger.height();
+        let mut rows = Vec::new();
+        if let Some(row) = self.send_journal.rows.get(txid) {
+            rows.push((shekyl_types::TxHash::from_bytes(*txid), row.clone()));
+        }
+        for (other, row) in &self.send_journal.rows {
+            if other != txid && row.is_in_flight() && row.end_is_final(synced, send_end) {
+                rows.push((shekyl_types::TxHash::from_bytes(*other), row.clone()));
+            }
+        }
+        rows
+    }
+
+    /// Put back the journal rows [`Self::abandon_send`] changed, and the
+    /// pending reference it removed, after a save that failed before the
+    /// rename.
     ///
     /// **Exclusive-guard contract:** must run under the same write guard
-    /// that applied `abandon_send` and attempted the save. Under that
-    /// contract no concurrent merge/watchdog can have advanced the row
-    /// (confirm) or cleared its baseline, so restoring `state` + pending
-    /// is a full pre-abandon restore — abandon itself never mutates
-    /// `lock_baseline` or F14 locks.
-    ///
-    /// Defense in depth: if the row is no longer `Abandoned` (a caller
-    /// released the guard and a concurrent path advanced it), this is a
-    /// no-op rather than clobbering a confirm or re-adding a stale
-    /// pending reference.
-    pub fn unabandon_send(&mut self, txid: &[u8; 32], previous: SendState, was_pending: bool) {
-        let restored = if let Some(row) = self.send_journal.rows.get_mut(txid) {
-            if matches!(row.state, SendState::Abandoned) {
-                row.state = previous;
-                true
-            } else {
-                false
+    /// that applied `abandon_send` and attempted the save. A row is
+    /// restored only while it is still `Abandoned` or `PresumedDead`, the
+    /// two states this write leaves. A confirm that arrived because the
+    /// guard was released is left as it is, and its pending reference is
+    /// not put back.
+    pub fn undo_abandon(&mut self, abandon: AbandonSend) {
+        let AbandonSend {
+            was_pending,
+            txid,
+            preimage,
+            ..
+        } = abandon;
+        let target = txid.to_bytes();
+        let mut target_restored = false;
+        for (id, previous) in preimage {
+            let key = id.to_bytes();
+            let Some(slot) = self.send_journal.rows.get_mut(&key) else {
+                continue;
+            };
+            if !matches!(slot.state, SendState::Abandoned | SendState::PresumedDead) {
+                continue;
             }
-        } else {
-            false
-        };
-        if restored && was_pending && !self.sync_state.pending_tx_hashes.contains(txid) {
-            self.sync_state.pending_tx_hashes.push(*txid);
+            *slot = previous;
+            if key == target {
+                target_restored = true;
+            }
+        }
+        if target_restored && was_pending && !self.sync_state.pending_tx_hashes.contains(&target) {
+            self.sync_state.pending_tx_hashes.push(target);
         }
     }
 
     /// Merge post-passes that must share the scan-merge write guard
     /// (crash-ordering: a trigger and its edges persist together):
-    /// WI-RPC-3 retention reconciliation (I-2) and the send-journal
-    /// lifecycle edges ([`Self::reconcile_send_journal`], P3-1). Called
-    /// once from the engine merge path so `merge.rs` does not grow a
-    /// second post-pass call site for every new ledger edge.
+    /// WI-RPC-3 retention reconciliation (I-2), the send-journal
+    /// lifecycle edges ([`Self::reconcile_send_journal`], P3-1), and then
+    /// the end step ([`Self::end_final_sends`]). Called once from the
+    /// engine merge path so `merge.rs` does not grow a second post-pass
+    /// call site for every new ledger edge.
+    ///
+    /// The end step runs after the lifecycle edges, so it reads the scan
+    /// first: a send whose key image the scan saw is `Confirmed` (or, spent
+    /// by another transaction, refuted) before the end step looks at it,
+    /// and a confirmed row keeps the baseline a later reorg re-locks from.
     pub fn reconcile_after_scan_merge(
         &mut self,
         reorg_fork_height: Option<shekyl_types::BlockHeight>,
+        send_end: SendEndRule,
     ) {
         self.reconcile_tx_key_retention(reorg_fork_height.is_some());
         self.reconcile_send_journal(reorg_fork_height);
+        self.end_final_sends(send_end);
+    }
+
+    /// The end step (Rick, 2026-12-07): every in-flight send whose end
+    /// date is final on the wallet's own chain ([`SendRecord::end_is_final`](crate::SendRecord::end_is_final)
+    /// at the synced height) has ended, and its inputs are released
+    /// ([`SendJournalBlock::mark_presumed_dead`]). Returns how many ended.
+    ///
+    /// Read off the wallet's own chain and records, never a daemon's: a
+    /// daemon's stale refusal is neither a precondition for ending nor
+    /// evidence for it, and a send no daemon ever answered ends at the same
+    /// height. In-flight rows only ([`SendRecord::is_in_flight`](crate::SendRecord::is_in_flight)): a
+    /// `Dispatched` or `Abandoned` row with a baseline. A `Dispatched` row
+    /// without one is a submit still running in this session, which the
+    /// submit settles.
+    ///
+    /// The scan is read first. The caller runs this after
+    /// [`Self::reconcile_send_journal`], whose confirm edge moves a send the
+    /// scan saw spent to `Confirmed`, so a spent send is spent, not ended.
+    /// That order holds: past the end date nothing can include the
+    /// transaction, and the scan has passed the end date, so any block that
+    /// spent its key images is already scanned. Idempotent; also run when
+    /// the wallet opens, since a session's reorg depth can differ from the
+    /// last one's.
+    pub fn end_final_sends(&mut self, send_end: SendEndRule) -> usize {
+        let synced = self.ledger.height();
+        let ended: Vec<[u8; 32]> = self
+            .send_journal
+            .rows
+            .iter()
+            .filter(|(_, row)| row.is_in_flight() && row.end_is_final(synced, send_end))
+            .map(|(txid, _)| *txid)
+            .collect();
+        for txid in &ended {
+            self.send_journal.mark_presumed_dead(txid);
+        }
+        ended.len()
     }
 
     /// Send-journal reconciler (`WALLET_SEND_RECORD.md` P3-1) — the
@@ -862,7 +1000,16 @@ mod tests {
         staking_block::STAKING_BLOCK_VERSION, sync_state_block::SYNC_STATE_BLOCK_VERSION,
         tx_meta_block::TX_META_BLOCK_VERSION,
     };
-    use shekyl_types::BlockHeight;
+    use shekyl_types::{BlockCount, BlockHeight};
+
+    /// A rule that does not end the fixtures in this module: their heights
+    /// sit far below `reference + max_age + depth`.
+    fn holding_rule() -> SendEndRule {
+        SendEndRule {
+            max_age: BlockCount::from_raw(100),
+            max_reorg_depth: BlockCount::from_raw(720),
+        }
+    }
 
     #[test]
     fn empty_bundle_roundtrips_and_pins_versions() {
@@ -1268,6 +1415,7 @@ mod tests {
                 txid,
                 SendRecord {
                     dispatched_at_height: BlockHeight::from_raw(20),
+                    reference_height: BlockHeight::from_raw(20),
                     fee: 5,
                     recipients: Vec::new(),
                     change_amount: 0,
@@ -1306,6 +1454,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1428,6 +1577,7 @@ mod tests {
                 txid,
                 SendRecord {
                     dispatched_at_height: BlockHeight::from_raw(20),
+                    reference_height: BlockHeight::from_raw(20),
                     fee: 5,
                     recipients: Vec::new(),
                     change_amount: 0,
@@ -1494,7 +1644,14 @@ mod tests {
                 shekyl_crypto_pq::TxKey::seeded([0x5C; 32]).store(),
             ),
         );
-        w.record_dispatched_send(txid, 0, Vec::new(), Vec::new(), vec![0xAA]);
+        w.record_dispatched_send(
+            txid,
+            shekyl_types::BlockHeight::from_raw(0),
+            0,
+            Vec::new(),
+            Vec::new(),
+            vec![0xAA],
+        );
         assert!(w.send_journal.rows.contains_key(&txid));
         assert!(w.tx_meta.tx_keys.contains_key(&txid));
         assert!(w.sync_state.pending_tx_hashes.contains(&txid));
@@ -1520,6 +1677,7 @@ mod tests {
         w.ledger.tip.synced_height = shekyl_types::BlockHeight::from_raw(30);
         w.record_dispatched_send(
             txid,
+            shekyl_types::BlockHeight::from_raw(0),
             5,
             vec![JournalRecipient {
                 payee: JournalPayee::Address("shekyl1example".to_owned()),
@@ -1586,6 +1744,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1651,6 +1810,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1665,11 +1825,13 @@ mod tests {
         );
         w.check_invariants().expect("pre-abandon shape is valid");
 
-        let (edge, was_pending) = w.abandon_send(&txid);
+        let abandoned = w.abandon_send(&txid, holding_rule());
+        let was_pending = abandoned.was_pending;
         assert_eq!(
-            edge,
+            abandoned.edge,
             AbandonEdge::Applied {
-                previous: SendState::PresumedDead
+                previous: SendState::PresumedDead,
+                locked: false,
             }
         );
         assert!(was_pending, "the pending entry was migrated");
@@ -1688,18 +1850,21 @@ mod tests {
         assert!(w.tx_meta.tx_keys.contains_key(&txid));
 
         // Idempotent re-call: no edge, nothing else changes.
-        let (edge, was_pending) = w.abandon_send(&txid);
-        assert_eq!(edge, AbandonEdge::AlreadyAbandoned);
-        assert!(!was_pending);
+        let again = w.abandon_send(&txid, holding_rule());
+        assert_eq!(again.edge, AbandonEdge::AlreadyAbandoned);
+        assert!(!again.was_pending);
 
-        // Unknown txid is named, not collapsed.
-        assert_eq!(w.abandon_send(&[0xEE; 32]), (AbandonEdge::NotFound, false));
+        // Unknown txid is named, not collapsed, and releases nothing.
+        let missing = w.abandon_send(&[0xEE; 32], holding_rule());
+        assert_eq!(missing.edge, AbandonEdge::NotFound);
+        assert!(!missing.was_pending);
     }
 
     /// The fail-closed rollback restores exactly the pre-abandon shape:
-    /// previous state back on the row, pending reference re-added.
+    /// the row's state and baseline, and the pending reference. Red edit:
+    /// restore only the state, and the rolled-back row stays held.
     #[test]
-    fn unabandon_send_restores_the_pre_abandon_shape() {
+    fn undo_abandon_restores_the_pre_abandon_shape() {
         use crate::send_journal_block::{AbandonEdge, SendInputRef, SendRecord, SendState};
 
         let txid = [0x67; 32];
@@ -1710,6 +1875,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1723,31 +1889,42 @@ mod tests {
             },
         );
 
-        let (edge, was_pending) = w.abandon_send(&txid);
-        let AbandonEdge::Applied { previous } = edge else {
-            panic!("expected Applied, got {edge:?}");
+        let abandoned = w.abandon_send(&txid, holding_rule());
+        let AbandonEdge::Applied { locked, .. } = abandoned.edge else {
+            panic!("expected Applied, got {:?}", abandoned.edge);
         };
-        w.unabandon_send(&txid, previous, was_pending);
+        assert!(
+            locked,
+            "a dispatch with no verdict is locked by its abandon"
+        );
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(20));
+        w.undo_abandon(abandoned);
 
         assert_eq!(w.send_journal.rows[&txid].state, SendState::Dispatched);
+        assert_eq!(
+            w.send_journal.rows[&txid].lock_baseline, None,
+            "the rollback clears the baseline the abandon stamped"
+        );
         assert_eq!(w.sync_state.pending_tx_hashes, vec![txid]);
         w.check_invariants().expect("rollback restores I-2");
     }
 
-    /// Defense in depth: if a concurrent path advanced the row past
-    /// `Abandoned` before rollback, `unabandon_send` must not clobber
-    /// the confirm or re-introduce a stale pending reference.
+    /// Defense in depth: if a concurrent path confirmed the row before
+    /// rollback, `undo_abandon` must not clobber the confirm or
+    /// re-introduce a stale pending reference.
     #[test]
-    fn unabandon_send_is_noop_when_row_already_advanced() {
+    fn undo_abandon_is_noop_when_row_already_advanced() {
         use crate::send_journal_block::{SendInputRef, SendRecord, SendState};
 
         let txid = [0x68; 32];
         let mut w = WalletLedger::empty();
         insert_secret(&mut w, txid);
+        w.sync_state.pending_tx_hashes.push(txid);
         w.send_journal.rows.insert(
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1756,14 +1933,16 @@ mod tests {
                     amount: 1,
                 }],
                 lock_baseline: None,
-                state: SendState::Confirmed {
-                    height: BlockHeight::from_raw(30),
-                },
+                state: SendState::Dispatched,
                 tx_bytes: None,
             },
         );
+        let abandoned = w.abandon_send(&txid, holding_rule());
+        w.send_journal.rows.get_mut(&txid).expect("row").state = SendState::Confirmed {
+            height: BlockHeight::from_raw(30),
+        };
 
-        w.unabandon_send(&txid, SendState::Dispatched, true);
+        w.undo_abandon(abandoned);
 
         assert_eq!(
             w.send_journal.rows[&txid].state,
@@ -1803,6 +1982,7 @@ mod tests {
                 txid,
                 SendRecord {
                     dispatched_at_height: BlockHeight::from_raw(20),
+                    reference_height: BlockHeight::from_raw(20),
                     fee: 5,
                     recipients: Vec::new(),
                     change_amount: 0,
@@ -1866,6 +2046,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(15),
+                reference_height: BlockHeight::from_raw(15),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1910,6 +2091,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(15),
+                reference_height: BlockHeight::from_raw(15),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -1945,5 +2127,294 @@ mod tests {
             SendState::Dispatched,
             "a reorg at the confirming height returns the row to Dispatched"
         );
+    }
+
+    /// A refresh can confirm a send before its verdict returns, leaving
+    /// `Confirmed` with no baseline. The lost-answer stamp places the
+    /// dispatch baseline on that row, so the reorg that returns it to
+    /// `Dispatched` keeps the inputs locked. Red edit: stamp only
+    /// `Dispatched`, and the reorg frees the input.
+    #[test]
+    fn a_confirm_before_the_verdict_keeps_its_lock_across_a_reorg() {
+        use crate::send_journal_block::{SendInputRef, SendRecord, SendState};
+
+        let txid = [0x44; 32];
+        let mut w = WalletLedger::empty();
+        w.ledger.tip.synced_height = BlockHeight::from_raw(30);
+        // The input is still in the ledger, unspent: the reorg undid the
+        // spend, so the row is witnessable and the refute edge does not fire.
+        let mut owned = mk_transfer(0x07, 10);
+        owned.global_output_index = shekyl_types::GlobalOutputIndex::from_raw(7);
+        w.ledger.transfers.push(owned);
+        w.send_journal.rows.insert(
+            txid,
+            SendRecord {
+                dispatched_at_height: BlockHeight::from_raw(15),
+                reference_height: BlockHeight::from_raw(15),
+                fee: 5,
+                recipients: Vec::new(),
+                change_amount: 0,
+                inputs: vec![SendInputRef {
+                    gindex: 7,
+                    amount: 50,
+                }],
+                lock_baseline: None,
+                state: SendState::Confirmed {
+                    height: BlockHeight::from_raw(20),
+                },
+                tx_bytes: Some(vec![0xAA]),
+            },
+        );
+
+        assert!(w.send_journal.lock_unverdicted_dispatch(&txid));
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(15));
+
+        w.reconcile_send_journal(Some(BlockHeight::from_raw(20)));
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            SendState::Dispatched,
+            "the confirming block is gone"
+        );
+        assert!(
+            w.send_journal
+                .spend_locks()
+                .contains(shekyl_types::GlobalOutputIndex::from_raw(7)),
+            "the reorg keeps the input locked"
+        );
+    }
+
+    /// An abandon is what first locks a send still in its round trip. When
+    /// that lock's end date is already final, the same write releases it.
+    /// Red edit: drop the end step from `abandon_send`, and the baseline stays.
+    #[test]
+    fn an_abandon_past_the_end_date_releases_the_lock() {
+        use crate::send_journal_block::{SendInputRef, SendRecord, SendState};
+
+        let txid = [0x45; 32];
+        let mut w = WalletLedger::empty();
+        w.ledger.tip.synced_height = BlockHeight::from_raw(200);
+        w.send_journal.rows.insert(
+            txid,
+            SendRecord {
+                dispatched_at_height: BlockHeight::from_raw(10),
+                reference_height: BlockHeight::from_raw(10),
+                fee: 5,
+                recipients: Vec::new(),
+                change_amount: 0,
+                inputs: vec![SendInputRef {
+                    gindex: 9,
+                    amount: 50,
+                }],
+                lock_baseline: None,
+                state: SendState::Dispatched,
+                tx_bytes: Some(vec![0xAA]),
+            },
+        );
+        let rule = SendEndRule {
+            max_age: BlockCount::from_raw(100),
+            max_reorg_depth: BlockCount::from_raw(10),
+        };
+        // 10 + 100 + 10 = 120, and the wallet is at 200.
+        let abandoned = w.abandon_send(&txid, rule);
+        assert!(matches!(
+            abandoned.edge,
+            crate::AbandonEdge::Applied { locked: true, .. }
+        ));
+        let row = &w.send_journal.rows[&txid];
+        assert_eq!(row.state, SendState::Abandoned);
+        assert_eq!(row.lock_baseline, None, "the end step released the lock");
+        assert!(
+            w.send_journal.spend_locks().is_empty(),
+            "the inputs are free"
+        );
+    }
+
+    /// A failed save restores every row the abandon write changed. The
+    /// target already held a lock and was past its end, so the end step
+    /// cleared that baseline; a sibling past its end was released in the
+    /// same write. Red edit: restore only the target's state, and the
+    /// sibling stays released while the target comes back with no lock.
+    #[test]
+    fn a_failed_abandon_restores_the_locked_send_and_its_sibling() {
+        use crate::send_journal_block::{SendInputRef, SendRecord, SendState};
+
+        let target = [0x46; 32];
+        let sibling = [0x47; 32];
+        let mut w = WalletLedger::empty();
+        w.ledger.tip.synced_height = BlockHeight::from_raw(200);
+        for (txid, gindex) in [(target, 11u64), (sibling, 12)] {
+            w.send_journal.rows.insert(
+                txid,
+                SendRecord {
+                    dispatched_at_height: BlockHeight::from_raw(10),
+                    reference_height: BlockHeight::from_raw(10),
+                    fee: 5,
+                    recipients: Vec::new(),
+                    change_amount: 0,
+                    inputs: vec![SendInputRef { gindex, amount: 50 }],
+                    lock_baseline: Some(10),
+                    state: SendState::Dispatched,
+                    tx_bytes: Some(vec![0xAA]),
+                },
+            );
+        }
+        let rule = SendEndRule {
+            max_age: BlockCount::from_raw(100),
+            max_reorg_depth: BlockCount::from_raw(10),
+        };
+        let abandoned = w.abandon_send(&target, rule);
+        assert_eq!(w.send_journal.rows[&target].state, SendState::Abandoned);
+        assert_eq!(w.send_journal.rows[&target].lock_baseline, None);
+        assert_eq!(w.send_journal.rows[&sibling].state, SendState::PresumedDead);
+        assert_eq!(w.send_journal.rows[&sibling].lock_baseline, None);
+
+        w.undo_abandon(abandoned);
+
+        for (txid, gindex) in [(target, 11u64), (sibling, 12)] {
+            let row = &w.send_journal.rows[&txid];
+            assert_eq!(row.state, SendState::Dispatched, "{txid:?}");
+            assert_eq!(row.lock_baseline, Some(10), "{txid:?}");
+            assert!(
+                w.send_journal
+                    .spend_locks()
+                    .contains(shekyl_types::GlobalOutputIndex::from_raw(gindex)),
+                "gindex {gindex} is locked again"
+            );
+        }
+    }
+
+    /// A refusal writes nothing. A send already past its end stays locked
+    /// until the merge or the open, which is where that release is saved.
+    #[test]
+    fn a_refused_abandon_leaves_a_final_send_locked() {
+        use crate::send_journal_block::{SendInputRef, SendRecord, SendState};
+
+        let sibling = [0x48; 32];
+        let mut w = WalletLedger::empty();
+        w.ledger.tip.synced_height = BlockHeight::from_raw(200);
+        w.send_journal.rows.insert(
+            sibling,
+            SendRecord {
+                dispatched_at_height: BlockHeight::from_raw(10),
+                reference_height: BlockHeight::from_raw(10),
+                fee: 5,
+                recipients: Vec::new(),
+                change_amount: 0,
+                inputs: vec![SendInputRef {
+                    gindex: 13,
+                    amount: 50,
+                }],
+                lock_baseline: Some(10),
+                state: SendState::Dispatched,
+                tx_bytes: Some(vec![0xAA]),
+            },
+        );
+        let rule = SendEndRule {
+            max_age: BlockCount::from_raw(100),
+            max_reorg_depth: BlockCount::from_raw(10),
+        };
+        let refused = w.abandon_send(&[0xEE; 32], rule);
+        assert_eq!(refused.edge, crate::AbandonEdge::NotFound);
+        let row = &w.send_journal.rows[&sibling];
+        assert_eq!(row.state, SendState::Dispatched);
+        assert_eq!(row.lock_baseline, Some(10));
+    }
+
+    /// A send released, then confirmed by the scan, then reorged. The open
+    /// sweep stamps a `Confirmed` row that has no baseline, because a
+    /// refresh can confirm a send before its verdict. When the end date is
+    /// already final, the same merge that reorgs the row back to
+    /// `Dispatched` ends it again. Red edit: drop the end step from the
+    /// merge, and the reorg leaves the input locked.
+    #[test]
+    fn a_late_confirm_past_the_end_does_not_stay_locked() {
+        let (mut w, txid, rule) = released_then_confirmed(200, 10);
+        assert!(w.send_journal.lock_unverdicted_dispatches() >= 1);
+        unconfirm(&mut w);
+        w.reconcile_after_scan_merge(Some(BlockHeight::from_raw(20)), rule);
+        let row = &w.send_journal.rows[&txid];
+        assert_eq!(row.state, crate::SendState::PresumedDead);
+        assert_eq!(row.lock_baseline, None);
+        assert!(w.send_journal.spend_locks().is_empty());
+    }
+
+    /// The same shape before the end date keeps the lock. The open stamp
+    /// on a confirmed row with no baseline is what a reorg re-locks from.
+    /// Red edit: stamp only `Dispatched` at open, and the reorg frees the
+    /// input.
+    #[test]
+    fn a_late_confirm_before_the_end_keeps_its_lock() {
+        let (mut w, txid, rule) = released_then_confirmed(50, 40);
+        assert!(w.send_journal.lock_unverdicted_dispatches() >= 1);
+        unconfirm(&mut w);
+        w.reconcile_after_scan_merge(Some(BlockHeight::from_raw(45)), rule);
+        let row = &w.send_journal.rows[&txid];
+        assert_eq!(row.state, crate::SendState::Dispatched);
+        assert_eq!(row.lock_baseline, Some(40));
+        assert!(w
+            .send_journal
+            .spend_locks()
+            .contains(shekyl_types::GlobalOutputIndex::from_raw(7)));
+    }
+
+    /// A `PresumedDead` row the scan then confirms, at `synced`, referencing
+    /// `reference`. The confirming spend sits at height 20 when `reference`
+    /// is 10, and at 45 when `reference` is 40.
+    fn released_then_confirmed(
+        synced: u64,
+        reference: u64,
+    ) -> (WalletLedger, [u8; 32], SendEndRule) {
+        use crate::send_journal_block::{SendInputRef, SendRecord, SendState};
+
+        let txid = [0x49; 32];
+        let mut w = WalletLedger::empty();
+        w.ledger.tip.synced_height = BlockHeight::from_raw(synced);
+        let mut spent = mk_transfer(0x07, 10);
+        spent.global_output_index = shekyl_types::GlobalOutputIndex::from_raw(7);
+        spent.spent = true;
+        spent.spent_height = Some(BlockHeight::from_raw(if reference == 10 { 20 } else { 45 }));
+        spent.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes(txid));
+        w.ledger.transfers.push(spent);
+        w.send_journal.rows.insert(
+            txid,
+            SendRecord {
+                dispatched_at_height: BlockHeight::from_raw(reference),
+                reference_height: BlockHeight::from_raw(reference),
+                fee: 5,
+                recipients: Vec::new(),
+                change_amount: 0,
+                inputs: vec![SendInputRef {
+                    gindex: 7,
+                    amount: 50,
+                }],
+                lock_baseline: None,
+                state: SendState::PresumedDead,
+                tx_bytes: Some(vec![0xAA]),
+            },
+        );
+        let rule = SendEndRule {
+            max_age: BlockCount::from_raw(100),
+            max_reorg_depth: BlockCount::from_raw(10),
+        };
+        w.reconcile_send_journal(None);
+        assert!(
+            matches!(
+                w.send_journal.rows[&txid].state,
+                SendState::Confirmed { .. }
+            ),
+            "the scan confirms the released send"
+        );
+        assert_eq!(
+            w.send_journal.rows[&txid].lock_baseline, None,
+            "a release's confirm does not grow a lock by itself"
+        );
+        (w, txid, rule)
+    }
+
+    fn unconfirm(w: &mut WalletLedger) {
+        let td = &mut w.ledger.transfers[0];
+        td.spent = false;
+        td.spent_height = None;
+        td.spending_tx_hash = None;
     }
 }

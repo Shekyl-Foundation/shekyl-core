@@ -20,6 +20,7 @@
 //! breaker) → escape ladder → probe → outcome — through
 //! [`SubmitLifecycleDriver::tick`] over hermetic stubs.
 
+use super::super::held_sends::UnheldSend;
 use super::*;
 use crate::engine::dispatch_durability::NoSaveCommit;
 use std::collections::VecDeque;
@@ -75,6 +76,8 @@ struct HostState {
     /// Sends refresh has settled: their journal rows drop their bytes at
     /// the next prune (the state-driven rule).
     settled: HashSet<TxHash>,
+    /// Sends whose resubmits a stale refusal stopped.
+    stopped: HashSet<TxHash>,
 }
 
 struct StubHost {
@@ -99,6 +102,10 @@ impl StubHost {
     fn with_bytes(self, tx: TxHash, bytes: Vec<u8>) -> Self {
         self.state.lock().unwrap().held_bytes.insert(tx, bytes);
         self
+    }
+
+    fn resubmits_are_stopped(&self, tx: &TxHash) -> bool {
+        self.state.lock().unwrap().stopped.contains(tx)
     }
 
     fn with_block_hash(self, height: u64, hash: [u8; 32]) -> Self {
@@ -180,6 +187,20 @@ impl WatchdogHost for StubHost {
         self.state.lock().unwrap().held_bytes.get(tx_hash).cloned()
     }
 
+    fn unheld_send(&self, _tx_hash: &TxHash) -> UnheldSend {
+        // The stub holds no journal. A probe test never asks; a resend
+        // test that needs a standing sets it on the production host.
+        UnheldSend::Unknown
+    }
+
+    fn stop_resubmits(&self, tx_hash: TxHash) -> bool {
+        self.state.lock().unwrap().stopped.insert(tx_hash)
+    }
+
+    fn resubmits_stopped(&self, tx_hash: &TxHash) -> bool {
+        self.state.lock().unwrap().stopped.contains(tx_hash)
+    }
+
     fn prune_settled_send_bytes(&self) {
         let mut s = self.state.lock().unwrap();
         let settled = s.settled.clone();
@@ -201,11 +222,9 @@ impl WatchdogHost for StubHost {
     }
 
     fn release_alarms(&self, live: &HashSet<TxHash>) {
-        self.state
-            .lock()
-            .unwrap()
-            .alarms
-            .retain(|tx, _| live.contains(tx));
+        let mut s = self.state.lock().unwrap();
+        s.alarms.retain(|tx, _| live.contains(tx));
+        s.stopped.retain(|tx| live.contains(tx));
     }
 
     fn clear_alarm(&self, tx_hash: &TxHash) {
@@ -221,6 +240,7 @@ impl WatchdogHost for StubHost {
                 sent_height: BlockHeight::from_raw(held.baseline_height),
                 has_bytes: s.held_bytes.contains_key(&held.tx_hash),
                 dispatched_this_session: !s.earlier.contains(&held.tx_hash),
+                resubmits_stopped: s.stopped.contains(&held.tx_hash),
                 latched: s.alarms.get(&held.tx_hash).copied(),
             })
             .collect()
@@ -230,6 +250,7 @@ impl WatchdogHost for StubHost {
         let mut s = self.state.lock().unwrap();
         s.earlier.remove(&tx_hash);
         s.alarms.remove(&tx_hash);
+        s.stopped.remove(&tx_hash);
     }
 
     fn drain_rescan_queue(&self) -> Vec<RescanRequest> {
@@ -514,32 +535,8 @@ async fn held_overdue_alarms_once_and_does_not_probe_again() {
 #[path = "submit_lifecycle_session_tests.rs"]
 mod session_tests;
 
-/// A retryable probe rejection (stale reference) is a driver-level
-/// condition the kernel cannot represent: the bytes are neither
-/// admitted nor terminally dead, and recovery needs a fresh reference
-/// (a human-authorized rebuild, §7.1). The driver alarms directly and
-/// keeps the lock.
-#[tokio::test]
-async fn retryable_rejection_alarms_needs_rebuild() {
-    let tx = txid(1);
-    let host = StubHost::new(1_000 + CEILING)
-        .with_held(held(1, 1_000))
-        .with_bytes(tx, vec![0xAB; 8]);
-    let daemon = StubDaemon::new();
-    daemon.push_submit(Ok(TxSubmitOutcome::Rejected {
-        cause: Rejection::StaleRoot,
-    }));
-    let mut d = driver();
-
-    d.tick(&host, &daemon, &NoSaveCommit).await;
-
-    assert_eq!(
-        alarm_reasons(&host.events()),
-        vec![WatchdogAlarmReason::ReferenceStaleNeedsRebuild]
-    );
-    assert!(host.is_held(&tx), "no release on a retryable rejection");
-    assert!(host.released().is_empty());
-}
+#[path = "submit_lifecycle_refusal_tests.rs"]
+mod refusal_tests;
 
 /// §5.2 item 3 health gating: a peerless daemon (relay impossible, no
 /// wallet action can help) goes straight to the operator-alarm rung

@@ -3202,6 +3202,18 @@
                               }
                             },
                             {
+                              "name": "reference_height",
+                              "ty": {
+                                "name": "BlockHeight",
+                                "ty": {
+                                  "NewtypeStruct": {
+                                    "name": "u64",
+                                    "ty": "U64"
+                                  }
+                                }
+                              }
+                            },
+                            {
                               "name": "fee",
                               "ty": {
                                 "name": "u64",
