@@ -21,7 +21,7 @@ use shekyl_frost::{
     algorithm::Algorithm, curve::Curve, FrostError, Participant, ThresholdKeys, ThresholdView,
 };
 
-use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, T};
+use shekyl_curve_generators::ed25519;
 use shekyl_types::TxSignableHash;
 
 use crate::sal::*;
@@ -37,7 +37,7 @@ impl Ciphersuite for Ed25519T {
     const ID: &'static [u8] = b"Ed25519 Monero T"; // FROZEN DST (inherited) — see docs/FROZEN_DOMAIN_SEPARATORS.md
 
     fn generator() -> Self::G {
-        EdwardsPoint(*T)
+        *ed25519::T
     }
 
     fn hash_to_F(dst: &[u8], data: &[u8]) -> Self::F {
@@ -162,7 +162,7 @@ impl<
     }
 
     fn nonces(&self) -> Vec<Vec<EdwardsPoint>> {
-        vec![vec![EdwardsPoint(*T)]]
+        vec![vec![*ed25519::T]]
     }
 
     fn preprocess_addendum<R2: RngCore + CryptoRng>(
@@ -195,9 +195,9 @@ impl<
         assert!(msg.is_empty(), "SalAlgorithm message wasn't empty");
 
         let G = <Ed25519 as Ciphersuite>::G::generator();
-        let T_ = EdwardsPoint(*T);
-        let U = EdwardsPoint(*FCMP_PLUS_PLUS_U);
-        let V = EdwardsPoint(*FCMP_PLUS_PLUS_V);
+        let T_ = *ed25519::T;
+        let U = *ed25519::FCMP_PLUS_PLUS_U;
+        let V = *ed25519::FCMP_PLUS_PLUS_V;
 
         // We deterministically derive all the nonces which aren't for the `y` parameter as that's the
         // only variable considered private by this protocol
@@ -376,7 +376,7 @@ impl<
         Ok(vec![
             (Scalar::ONE, nonces[0][0]),
             (self.e.unwrap(), verification_share),
-            (-share, EdwardsPoint(*T)),
+            (-share, *ed25519::T),
         ])
     }
 }
@@ -412,7 +412,7 @@ impl<
         transcript.append_message(b"x", x.to_repr());
 
         let L = (rerandomized_output.input.I_tilde
-            - (EdwardsPoint(*FCMP_PLUS_PLUS_U) * rerandomized_output.r_i))
+            - (*ed25519::FCMP_PLUS_PLUS_U * rerandomized_output.r_i))
             * x;
 
         Self {

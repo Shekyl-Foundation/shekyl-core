@@ -20,12 +20,11 @@
 //! [`36-secret-locality`]: ../../../../../.cursor/rules/36-secret-locality.mdc
 
 use shekyl_curve_tree::{
-    AssembledPath, AssembledPaths, ChunkLeaf, ClientError, TreeContext as CurveTreeContext,
+    AssembledPath, AssembledPaths, ClientError, TreeContext as CurveTreeContext, WidePath,
 };
 use shekyl_engine_state::TransferDetails;
-use shekyl_tx_builder::{InternalSignFault, LeafEntry, SignFault, TreeContext};
+use shekyl_tx_builder::{InternalSignFault, SignFault, TreeContext};
 
-use super::backing_set::MembershipPath;
 use super::error::SendError;
 use super::network::Network;
 use super::pending::TxRequest;
@@ -198,11 +197,6 @@ fn input_context_from_transfer(
     // commitment from its secrets and checks it against that entry before
     // proving (`PL-D3`; a mismatch is the typed received-but-unspendable
     // refusal), so nothing about the own leaf is read here.
-    let MembershipPath {
-        leaf_chunk,
-        c1_layers,
-        c2_layers,
-    } = membership_path_from(path);
 
     Ok(TxInputSigningContext {
         handle,
@@ -213,42 +207,22 @@ fn input_context_from_transfer(
         source_ciphertext,
         output_key,
         commitment,
-        leaf_chunk,
-        c1_layers,
-        c2_layers,
+        path: membership_path_from(path),
     })
 }
 
 /// One path's public material across the curve-tree → tx-builder boundary:
-/// the leaf chunk as tx-builder's entries and both branch sets. Every
-/// spending flow copies its paths through this one function and keeps the
+/// the leaf chunk and both branch sets, each already at the circuit's width
+/// (`CA-7`), so the copy is the whole transform. Every spending flow copies
+/// its paths through this one function and keeps the
 /// batch it read them from for [`map_path_fault`], so no flow copies a
 /// batch for the failure-only fold.
-pub(crate) fn membership_path_from(path: &AssembledPath) -> MembershipPath {
-    MembershipPath {
-        leaf_chunk: path
-            .leaf_chunk()
-            .iter()
-            .map(leaf_entry_from_chunk)
-            .collect(),
-        c1_layers: path.c1_layers().to_vec(),
-        c2_layers: path.c2_layers().to_vec(),
-    }
-}
-
-/// Field copy of one leaf across the same boundary (mirror types, no
-/// transform).
-fn leaf_entry_from_chunk(cl: &ChunkLeaf) -> LeafEntry {
-    LeafEntry {
-        output_key: cl.output_key.to_bytes(),
-        key_image_gen: cl.key_image_gen,
-        commitment: cl.commitment.to_bytes(),
-        cm_x: cl.cm_x,
-    }
+pub(crate) fn membership_path_from(path: &AssembledPath) -> WidePath {
+    path.wide().clone()
 }
 
 /// Field copy for the tree context half of the same boundary (see
-/// [`leaf_entry_from_chunk`]).
+/// [`membership_path_from`]).
 pub(crate) fn tree_context_from(tree: &CurveTreeContext) -> TreeContext {
     TreeContext {
         reference_block: tree.reference_block,
@@ -262,7 +236,7 @@ mod tests {
     use super::{path_fault_after_sign, SignFault};
     use shekyl_curve_tree::{
         AssembleInput, AssembledPaths, BlockHash, BlockHeight, CommitmentBytes, CurveTreeRoot,
-        Gindex, OneTimePubkey, PathParts, ReferenceBlock,
+        Gindex, OneTimePubkey, ReferenceBlock, WidePath, PADDING_LEAF,
     };
     use shekyl_tx_builder::InternalSignFault;
 
@@ -281,11 +255,7 @@ mod tests {
             3,
             vec![(
                 input,
-                PathParts {
-                    leaf_chunk: Vec::new(),
-                    c1_layers: Vec::new(),
-                    c2_layers: Vec::new(),
-                },
+                WidePath::from_narrow(&[PADDING_LEAF], &[], &[]).expect("one leaf fits a chunk"),
             )],
         )
     }

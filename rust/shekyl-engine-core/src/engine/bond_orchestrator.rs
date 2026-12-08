@@ -21,7 +21,6 @@ use shekyl_curve_tree::{
 };
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture, SealAdmission};
-use shekyl_rpc_transport::DaemonTarget;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
@@ -120,6 +119,11 @@ fn funding_refusal_detail(e: &BondAssemblyError) -> String {
              wait for the tree to catch up and retry"
                 .to_owned()
         }
+        BondAssemblyError::OutputNotYetRegistered { .. } => {
+            "a persona funding output is not ready to spend yet, the wallet is still \
+             syncing; retry after the next refresh"
+                .to_owned()
+        }
         other => other.to_string(),
     }
 }
@@ -183,7 +187,8 @@ fn preflight_error(e: &BondAssemblyError) -> FirstStakeError {
         | BondAssemblyError::OutputsUnfillable { .. }
         | BondAssemblyError::NoSpendableFunding
         | BondAssemblyError::ReferenceResyncing { .. }
-        | BondAssemblyError::OutputNotYetDrained { .. } => {
+        | BondAssemblyError::OutputNotYetDrained { .. }
+        | BondAssemblyError::OutputNotYetRegistered { .. } => {
             FirstStakeError::Funding(funding_refusal_detail(e))
         }
         // Its own arm, because BOTH standing buckets misdiagnose it
@@ -826,7 +831,7 @@ where
     /// The first-stake continuation (`ARCHIVAL_STAKE_ACTIVATION_PLAN.md`
     /// §5.0 steps 4–6, SA-R1-b typestate-forced order; `ARCHIVAL_BOND_POST_DELAY.md`
     /// BD-Q2, BD-Q3): idempotency/W2 split → **preflight sweep** → **the fill**
-    /// (every shard the bond owes is fetched from `node`, verified and written
+    /// (every shard the bond owes is fetched from the wallet's own daemon, verified and written
     /// to the persona body store, `WSS-Q4`) → both before any durable staker
     /// state, so a failure here is W1-clean → `persist_bond_record` (the
     /// durable point: mints the ticket, flips `staking_enabled`, writes
@@ -868,7 +873,6 @@ where
     /// the seal stores that one.
     pub async fn first_stake(
         self_arc: Arc<RwLock<Self>>,
-        node: &DaemonTarget,
         slot: u32,
         posture: StakePosture,
     ) -> Result<FirstStakeOutcome, FirstStakeError> {
@@ -1027,7 +1031,7 @@ where
         // so a wallet whose node cannot fill hears it here, W1-clean, and not
         // only when the plan comes due. The fill at due adds the shards that
         // close while the plan waits.
-        Self::fill_complete_tree(self_arc.clone(), node, holdings)
+        Self::fill_complete_tree(self_arc.clone(), holdings)
             .await
             .map(drop)
             .map_err(FirstStakeError::Fill)?;

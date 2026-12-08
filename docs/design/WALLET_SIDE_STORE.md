@@ -117,10 +117,10 @@ design-review material awaiting a ruling, and is marked so.
   only closed, final shards, which are **old by construction**, so it cannot
   know the current tip. `P` asks **the daemon the wallet is configured to
   use**. *There is no alternative mechanism to weigh — this is forced, not
-  chosen.* `P`'s transport (`PersonaIsolatedTransport`,
-  `engine/prpc.rs`) resolves to that same configured daemon: `LocalNodeRpc`
-  (loopback) by default, `PRpc` being `P`'s own circuit to its configured
-  remote daemon. **Never a random peer.** *A "tip follower over `P`'s own
+  chosen.* `P` reads through the wallet's own daemon client
+  (`WalletChainReader`, `engine/prpc.rs`): this computer, or an enrolled
+  channel, through the wallet's one connection (RT-W12). **Never a random
+  peer.** *A "tip follower over `P`'s own
   transport" was floated in review and is **withdrawn**; it is not a mechanism
   and is not recorded as one.*
 - **`R-B` — this applies to every consensus-derived task.** Anything the wallet

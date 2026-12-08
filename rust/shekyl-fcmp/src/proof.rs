@@ -12,11 +12,11 @@
 //! the spend reveals. The key is bound to the spent leaf without the leaf value
 //! being a public function of the key.
 
-use crate::fixed_width::fill_prefix;
 use crate::leaf::PqcKeyScalar;
+use crate::wide_path::{WideBranch, WideLeafChunk, WidePath};
 use crate::MAX_TREE_DEPTH;
 use shekyl_curve_generators::{fcmp_fits_generators, ProofLayers};
-use subtle::{Choice, ConstantTimeLess};
+use subtle::Choice;
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -32,7 +32,7 @@ use shekyl_ec_divisors::{DivisorError, ScalarDecomposition};
 use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 use shekyl_helioselene::{Helios, Selene};
 
-use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, PQC_LEAF_COMMITMENT_J, T};
+use shekyl_curve_generators::ed25519;
 use shekyl_fcmp_proofs::{
     fcmps::{
         BranchBlind, Branches, CBlind, Fcmp, IBlind, IBlindBlind, KBlind, OBlind, OutputBlinds,
@@ -136,9 +136,6 @@ pub enum ProveError {
     #[error("empty inputs")]
     EmptyInputs,
 
-    #[error("tree path unavailable for input {0}")]
-    TreePathUnavailable(usize),
-
     #[error("invalid Ed25519 point at input {input_index}: {field}")]
     InvalidPoint {
         input_index: usize,
@@ -149,25 +146,6 @@ pub enum ProveError {
     InvalidScalar {
         input_index: usize,
         field: &'static str,
-    },
-
-    #[error(
-        "branch chunk too wide at input {input_index}: {field} has {len} siblings (max {max})"
-    )]
-    BranchChunkTooWide {
-        input_index: usize,
-        field: &'static str,
-        len: usize,
-        max: usize,
-    },
-
-    #[error(
-        "leaf chunk arity mismatch at input {input_index}: {outputs} outputs, {cm_x} cm_x scalars"
-    )]
-    LeafChunkArityMismatch {
-        input_index: usize,
-        outputs: usize,
-        cm_x: usize,
     },
 
     #[error("scalar decomposition failed (zero blinding factor)")]
@@ -291,12 +269,6 @@ pub struct ShekylFcmpProof {
     pub tree_depth: u8,
 }
 
-/// A branch layer in the Merkle path (sibling hashes at one tree level).
-#[derive(Clone, Debug)]
-pub struct BranchLayer {
-    pub siblings: Vec<[u8; 32]>,
-}
-
 /// Full witness data for one input in an FCMP++ proof.
 ///
 /// The wallet constructs this from the output being spent, the per-output
@@ -346,21 +318,11 @@ pub struct ProveInput {
     /// output masks for the balance equation.
     pub pseudo_out_blind: [u8; 32],
 
-    /// Sibling outputs in the same leaf chunk (compressed Ed25519 points).
-    /// Each entry is (O, I, C) as 3x32 bytes.
+    /// The membership path at the circuit's width (`CA-7`): the leaf chunk
+    /// holding this output, at [`crate::tree::SELENE_CHUNK_WIDTH`], and both
+    /// branch sets, bottom to top.
     #[zeroize(skip)]
-    pub leaf_chunk_outputs: Vec<([u8; 32], [u8; 32], [u8; 32])>,
-    /// The 4th leaf scalar (`CM.x`) of each output in the chunk, parallel to
-    /// `leaf_chunk_outputs` — the sibling values as the leaf holds them.
-    #[zeroize(skip)]
-    pub leaf_chunk_cm_x: Vec<[u8; 32]>,
-
-    /// Selene (C1) branch layers, bottom to top.
-    #[zeroize(skip)]
-    pub c1_branch_layers: Vec<BranchLayer>,
-    /// Helios (C2) branch layers, bottom to top.
-    #[zeroize(skip)]
-    pub c2_branch_layers: Vec<BranchLayer>,
+    pub path: WidePath,
 }
 
 // The secret fields never reach logs or error messages: redacted here, at the
@@ -377,10 +339,7 @@ impl std::fmt::Debug for ProveInput {
             .field("spend_key_y", &"[REDACTED]")
             .field("commitment_mask", &"[REDACTED]")
             .field("pseudo_out_blind", &"[REDACTED]")
-            .field("leaf_chunk_outputs", &self.leaf_chunk_outputs)
-            .field("leaf_chunk_cm_x", &self.leaf_chunk_cm_x)
-            .field("c1_branch_layers", &self.c1_branch_layers)
-            .field("c2_branch_layers", &self.c2_branch_layers)
+            .field("path", &self.path)
             .finish()
     }
 }
@@ -392,10 +351,7 @@ impl ProveInput {
         InputPathData {
             pqc_leaf_commitment: &self.pqc_leaf_commitment,
             pqc_leaf_blind: &self.pqc_leaf_blind,
-            leaf_outputs: &self.leaf_chunk_outputs,
-            leaf_cm_x: &self.leaf_chunk_cm_x,
-            c1_branch_layers: &self.c1_branch_layers,
-            c2_branch_layers: &self.c2_branch_layers,
+            path: &self.path,
         }
     }
 }
@@ -421,10 +377,7 @@ pub struct ProveResult {
 struct InputPathData<'a> {
     pqc_leaf_commitment: &'a [u8; 32],
     pqc_leaf_blind: &'a [u8; 32],
-    leaf_outputs: &'a [([u8; 32], [u8; 32], [u8; 32])],
-    leaf_cm_x: &'a [[u8; 32]],
-    c1_branch_layers: &'a [BranchLayer],
-    c2_branch_layers: &'a [BranchLayer],
+    path: &'a WidePath,
 }
 
 /// Assemble one input's membership leg: the [`OutputBlinds`] (rerandomization
@@ -465,20 +418,20 @@ fn assemble_input_path(
     };
     let output_blind = OutputBlinds::new(
         OBlind::new(
-            EdwardsPoint(*T),
+            *ed25519::T,
             ScalarDecomposition::new(rerand.o_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
         .map_err(|cause| unusable(RerandomizationBlind::O, cause))?,
         IBlind::new(
-            EdwardsPoint(*FCMP_PLUS_PLUS_U),
-            EdwardsPoint(*FCMP_PLUS_PLUS_V),
+            *ed25519::FCMP_PLUS_PLUS_U,
+            *ed25519::FCMP_PLUS_PLUS_V,
             ScalarDecomposition::new(rerand.i_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
         .map_err(|cause| unusable(RerandomizationBlind::I, cause))?,
         IBlindBlind::new(
-            EdwardsPoint(*T),
+            *ed25519::T,
             ScalarDecomposition::new(rerand.i_blind_blind())
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
@@ -490,7 +443,7 @@ fn assemble_input_path(
         )
         .map_err(|cause| unusable(RerandomizationBlind::C, cause))?,
         KBlind::new(
-            EdwardsPoint(*PQC_LEAF_COMMITMENT_J),
+            *ed25519::PQC_LEAF_COMMITMENT_J,
             ScalarDecomposition::new(pqc_leaf_blind)
                 .ok_or(ProveError::ScalarDecompositionFailed)?,
         )
@@ -499,47 +452,25 @@ fn assemble_input_path(
         })?,
     );
 
-    if data.leaf_outputs.is_empty() {
-        return Err(ProveError::TreePathUnavailable(idx));
-    }
-    // Wire arity is data: the two chunk vectors arrive independently
-    // (public `ProveInput` fields; the multisig witness carrier), so their
-    // agreement is validated rather than assumed — an under-length
-    // `leaf_cm_x` would panic at the index below, an over-length one would
-    // be silently truncated.
-    if data.leaf_cm_x.len() != data.leaf_outputs.len() {
-        return Err(ProveError::LeafChunkArityMismatch {
-            input_index: idx,
-            outputs: data.leaf_outputs.len(),
-            cm_x: data.leaf_cm_x.len(),
-        });
-    }
-
-    let (chunk_outputs, chunk_cm_x) = pad_leaf_chunk(data.leaf_outputs, data.leaf_cm_x, idx)?;
-
-    // Zero-pad partial branch chunks to the full chunk width — see
-    // `pad_branch_chunk` for the rationale (the consensus tree stores narrow
-    // chunks; the FCMP circuit needs full width; zero scalars vanish in the
-    // layer hash so the consensus root is unchanged; an over-wide chunk is
-    // rejected rather than silently truncated).
-    let mut c1_layers = Vec::new();
-    for layer in data.c1_branch_layers {
-        c1_layers.push(pad_branch_chunk::<Selene>(
-            &layer.siblings,
-            crate::tree::SELENE_CHUNK_WIDTH,
-            idx,
-            "c1_branch",
-        )?);
-    }
-    let mut c2_layers = Vec::new();
-    for layer in data.c2_branch_layers {
-        c2_layers.push(pad_branch_chunk::<Helios>(
-            &layer.siblings,
-            crate::tree::HELIOS_CHUNK_WIDTH,
-            idx,
-            "c2_branch",
-        )?);
-    }
+    // The path is at the circuit's width by its type (`CA-7`): every slot of
+    // the leaf chunk and of each branch is decoded, whatever the fill.
+    let (chunk_outputs, chunk_cm_x) = decode_leaf_chunk(&data.path.leaf, idx)?;
+    let c1_layers = data
+        .path
+        .c1
+        .iter()
+        .map(|chunk| {
+            decode_branch::<Selene, { crate::tree::SELENE_CHUNK_WIDTH }>(chunk, idx, "c1_branch")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let c2_layers = data
+        .path
+        .c2
+        .iter()
+        .map(|chunk| {
+            decode_branch::<Helios, { crate::tree::HELIOS_CHUNK_WIDTH }>(chunk, idx, "c2_branch")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     Ok((
         output_blind,
@@ -1002,14 +933,9 @@ pub struct ProveInputLeafChunk {
     pub pqc_leaf_commitment: [u8; 32],
     /// The commitment's blind `r` (Ed25519 scalar).
     pub pqc_leaf_blind: [u8; 32],
+    /// The membership path at the circuit's width (`CA-7`).
     #[zeroize(skip)]
-    pub leaf_outputs: Vec<([u8; 32], [u8; 32], [u8; 32])>,
-    #[zeroize(skip)]
-    pub leaf_cm_x: Vec<[u8; 32]>,
-    #[zeroize(skip)]
-    pub c1_branch_layers: Vec<BranchLayer>,
-    #[zeroize(skip)]
-    pub c2_branch_layers: Vec<BranchLayer>,
+    pub path: WidePath,
 }
 
 // The blind never reaches logs or error messages: redacted here, at the only
@@ -1020,10 +946,7 @@ impl std::fmt::Debug for ProveInputLeafChunk {
         f.debug_struct("ProveInputLeafChunk")
             .field("pqc_leaf_commitment", &self.pqc_leaf_commitment)
             .field("pqc_leaf_blind", &"[REDACTED]")
-            .field("leaf_outputs", &self.leaf_outputs)
-            .field("leaf_cm_x", &self.leaf_cm_x)
-            .field("c1_branch_layers", &self.c1_branch_layers)
-            .field("c2_branch_layers", &self.c2_branch_layers)
+            .field("path", &self.path)
             .finish()
     }
 }
@@ -1036,10 +959,7 @@ impl ProveInputLeafChunk {
         InputPathData {
             pqc_leaf_commitment: &self.pqc_leaf_commitment,
             pqc_leaf_blind: &self.pqc_leaf_blind,
-            leaf_outputs: &self.leaf_outputs,
-            leaf_cm_x: &self.leaf_cm_x,
-            c1_branch_layers: &self.c1_branch_layers,
-            c2_branch_layers: &self.c2_branch_layers,
+            path: &self.path,
         }
     }
 }
@@ -1311,104 +1231,63 @@ pub fn verify_membership_only(
 // Deserialization helpers
 // ---------------------------------------------------------------------------
 
-/// The padding leaf's point, compressed: the Ed25519 point whose Wei25519 `x`
-/// is zero, with even Edwards `x`.
-///
-/// A leaf slot past a chunk's real leaves holds `(P, P, P)` with a zero `CM.x`
-/// (Shekyl `CA-7`), so it flattens to the four zero scalars the prover pads a
-/// leaf layer with, and the proof is the one the narrow chunk gave. `P` is
-/// outside the prime-order subgroup, so no output can be it
-/// ([`decompress_ed25519`] refuses a point with torsion), and a padding slot
-/// never matches the spent output.
-const PADDING_LEAF_POINT: [u8; 32] = [
-    0x52, 0x78, 0xd5, 0x45, 0xcf, 0x9c, 0x85, 0x9b, 0xb5, 0xce, 0x01, 0xdc, 0x6c, 0x8b, 0x8d, 0x4e,
-    0x3a, 0x02, 0x27, 0x1c, 0xa6, 0xd5, 0x29, 0xc8, 0x35, 0xe0, 0x5a, 0x64, 0x98, 0x1f, 0xcb, 0x0c,
-];
-
 /// Decompress one leaf-chunk point at the same cost whether the slot is real
 /// or padding: the decompression and the torsion test always run. A real
 /// slot must be torsion-free ([`decompress_ed25519`]'s rule); a padding slot
-/// holds [`PADDING_LEAF_POINT`], which is not. `None` only for a real slot's
+/// holds [`PADDING_LEAF_POINT`](crate::wide_path::PADDING_LEAF_POINT), which is not. `None` only for a real slot's
 /// malformed point.
 fn decompress_leaf_point(bytes: &[u8; 32], padding: Choice) -> Option<EdwardsPoint> {
     let point = curve25519_dalek::edwards::CompressedEdwardsY(*bytes).decompress()?;
     let torsion_free = Choice::from(u8::from(point.is_torsion_free()));
-    bool::from(torsion_free | padding).then_some(EdwardsPoint(point))
+    // Unchecked: a real slot passed the torsion test above, and a padding
+    // slot is outside the subgroup on purpose (CA-7).
+    bool::from(torsion_free | padding).then_some(EdwardsPoint::from_dalek_unchecked(point))
 }
 
-/// The leaf chunk at [`crate::tree::SELENE_CHUNK_WIDTH`].
+/// Decode every slot of a leaf chunk at [`crate::tree::SELENE_CHUNK_WIDTH`].
 ///
 /// Every slot past the chunk's real leaves holds the padding leaf
-/// ([`PADDING_LEAF_POINT`] for O, I and C, a zero `CM.x`), which flattens to
-/// the zero scalars the prover pads a leaf layer with, so the proof is the
-/// one the narrow chunk gave. The live prefix is written by a walk of the
-/// width, then every slot is decompressed and decoded. `outputs` and `cm_x`
-/// are the same length; the caller checked that.
+/// ([`PADDING_LEAF_POINT`](crate::wide_path::PADDING_LEAF_POINT) for O, I and C, a zero `CM.x`; written by the
+/// chunk's own constructor), which flattens to the zero scalars the circuit
+/// pads a leaf layer with, so the proof is the one the narrow chunk gives.
+/// Every slot is decompressed and decoded, whatever the count.
 ///
 /// # Errors
 ///
-/// [`ProveError::BranchChunkTooWide`] when the chunk is wider than the
-/// circuit. [`ProveError::InvalidPoint`] or [`ProveError::InvalidScalar`]
-/// when a real slot does not decode. A padding slot decodes: its point is
-/// not torsion-free, and the padding flag admits it.
-fn pad_leaf_chunk(
-    outputs: &[([u8; 32], [u8; 32], [u8; 32])],
-    cm_x: &[[u8; 32]],
+/// [`ProveError::InvalidPoint`] or [`ProveError::InvalidScalar`] when a real
+/// slot does not decode. A padding slot decodes: its point is not
+/// torsion-free, and the padding flag admits it.
+fn decode_leaf_chunk(
+    chunk: &WideLeafChunk,
     input_index: usize,
 ) -> Result<(Vec<Output>, Vec<<Selene as Ciphersuite>::F>), ProveError> {
     let width = crate::tree::SELENE_CHUNK_WIDTH;
-    debug_assert_eq!(
-        outputs.len(),
-        cm_x.len(),
-        "the caller checked the leaf chunk's arity"
-    );
-    if outputs.len() > width {
-        return Err(ProveError::BranchChunkTooWide {
-            input_index,
-            field: "leaf_chunk",
-            len: outputs.len(),
-            max: width,
-        });
-    }
-    let mut slot_o = [PADDING_LEAF_POINT; crate::tree::SELENE_CHUNK_WIDTH];
-    let mut slot_i = [PADDING_LEAF_POINT; crate::tree::SELENE_CHUNK_WIDTH];
-    let mut slot_c = [PADDING_LEAF_POINT; crate::tree::SELENE_CHUNK_WIDTH];
-    let mut slot_cm_x = [[0u8; 32]; crate::tree::SELENE_CHUNK_WIDTH];
-    if !outputs.is_empty() {
-        let live_count = outputs.len() as u64;
-        for j in 0..width {
-            let live = (j as u64).ct_lt(&live_count);
-            let idx = crate::fixed_width::live_index(live, j);
-            let (o, i, c) = outputs[idx];
-            slot_o[j] = crate::fixed_width::select_word(&slot_o[j], &o, live);
-            slot_i[j] = crate::fixed_width::select_word(&slot_i[j], &i, live);
-            slot_c[j] = crate::fixed_width::select_word(&slot_c[j], &c, live);
-            slot_cm_x[j] = crate::fixed_width::select_word(&slot_cm_x[j], &cm_x[idx], live);
-        }
-    }
-
     let mut chunk_outputs = Vec::with_capacity(width);
     let mut chunk_cm_x = Vec::with_capacity(width);
-    for j in 0..width {
-        let padding = !(j as u64).ct_lt(&(outputs.len() as u64));
-        let lo = decompress_leaf_point(&slot_o[j], padding).ok_or(ProveError::InvalidPoint {
-            input_index,
-            field: "leaf_O",
-        })?;
-        let li = decompress_leaf_point(&slot_i[j], padding).ok_or(ProveError::InvalidPoint {
-            input_index,
-            field: "leaf_I",
-        })?;
-        let lc = decompress_leaf_point(&slot_c[j], padding).ok_or(ProveError::InvalidPoint {
-            input_index,
-            field: "leaf_C",
-        })?;
+    for (j, slot) in chunk.slots().iter().enumerate() {
+        let padding = !chunk.count().is_real(j);
+        let lo =
+            decompress_leaf_point(&slot.output_key, padding).ok_or(ProveError::InvalidPoint {
+                input_index,
+                field: "leaf_O",
+            })?;
+        let li = decompress_leaf_point(&slot.key_image_gen, padding).ok_or(
+            ProveError::InvalidPoint {
+                input_index,
+                field: "leaf_I",
+            },
+        )?;
+        let lc =
+            decompress_leaf_point(&slot.commitment, padding).ok_or(ProveError::InvalidPoint {
+                input_index,
+                field: "leaf_C",
+            })?;
         chunk_outputs.push(Output::new(lo, li, lc).map_err(|e| {
             ProveError::UpstreamError(format!(
                 "leaf Output::new at input {input_index}, leaf {j}: {e:?}"
             ))
         })?);
-        let scalar = deserialize_selene_scalar(&slot_cm_x[j]).ok_or(ProveError::InvalidScalar {
+        let scalar = deserialize_selene_scalar(&slot.cm_x).ok_or(ProveError::InvalidScalar {
             input_index,
             field: "leaf_cm_x",
         })?;
@@ -1462,47 +1341,24 @@ fn refuse_trailing_bytes(rest: &[u8], proof_len: usize, layers: usize) -> Result
     Err(VerifyError::DeserializationFailed)
 }
 
-/// Zero-pad a branch-layer chunk to the FCMP circuit's fixed chunk `width`,
-/// then decode every slot, rejecting an over-wide chunk instead of silently
-/// truncating it.
+/// Decode every child slot of a branch chunk at its layer's width `W`.
 ///
-/// The consensus curve tree stores PARTIAL (narrow) chunks for incomplete nodes
-/// (`shekyl-curve-tree::assemble` slices `prev[start..end]`), but the FCMP
-/// membership circuit is built for fixed-width chunks. Zero scalars vanish in the
-/// layer hash (`hash_grow([c]) == hash_grow([c, 0…])`), so zero-padding here
-/// satisfies the circuit while leaving the consensus root unchanged.
-///
-/// The padding comes before the decode, so every chunk costs `width` decodes
-/// whatever its fill (Shekyl `CA-7`): a narrow chunk is the tree's newest edge,
-/// and the time to decode it must not say so.
-///
-/// A real chunk has at most `width` children, so `len > width` is malformed
-/// input and is rejected: silently dropping the extra siblings would produce a
-/// proof for a *different* path, and a wrong proof from bad input is the failure
-/// class the security precondition forbids.
-fn pad_branch_chunk<C: Ciphersuite>(
-    siblings: &[[u8; 32]],
-    width: usize,
+/// The consensus tree stores a partial chunk narrow; the circuit is built
+/// for full width. Zero scalars vanish in the layer hash
+/// (`hash_grow([c]) == hash_grow([c, 0…])`), so the chunk's zeros past its
+/// real children satisfy the circuit and leave the consensus root unchanged.
+/// Every slot is decoded, so the time does not say how full the chunk is
+/// (`CA-7`): a narrow chunk is the tree's newest edge.
+fn decode_branch<C: Ciphersuite, const W: usize>(
+    chunk: &WideBranch<W>,
     input_index: usize,
     field: &'static str,
 ) -> Result<Vec<C::F>, ProveError>
 where
     C::F: PrimeField<Repr = [u8; 32]>,
 {
-    if siblings.len() > width {
-        return Err(ProveError::BranchChunkTooWide {
-            input_index,
-            field,
-            len: siblings.len(),
-            max: width,
-        });
-    }
-    // The buffer is the full width before any sibling is copied, and the
-    // copy walks that width. A partial chunk and a full one allocate once
-    // and decode `width` slots (`CA-7`).
-    let mut padded = vec![[0u8; 32]; width];
-    fill_prefix(&mut padded, siblings);
-    padded
+    chunk
+        .children()
         .iter()
         .map(|bytes| {
             let ct = C::F::from_repr(*bytes);
@@ -1533,6 +1389,25 @@ fn deserialize_tree_root(bytes: &[u8; 32], layers: usize) -> Option<TreeRoot<Sel
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wide_path::{LeafSlot, PADDING_LEAF_POINT};
+
+    /// A path whose leaf chunk holds the one leaf `(o, i, c, cm_x)` and whose
+    /// Helios layers are `c2` (each a narrow chunk the path widens).
+    fn one_leaf_path(
+        output_key: [u8; 32],
+        key_image_gen: [u8; 32],
+        commitment: [u8; 32],
+        cm_x: [u8; 32],
+        c2: &[Vec<[u8; 32]>],
+    ) -> WidePath {
+        let leaf = LeafSlot {
+            output_key,
+            key_image_gen,
+            commitment,
+            cm_x,
+        };
+        WidePath::from_narrow(&[leaf], &[], c2).expect("one leaf and narrow chunks fit")
+    }
 
     /// The most inputs the generator tables prove at `tree_depth`.
     fn most_provable_inputs(layers: ProofLayers) -> usize {
@@ -1576,12 +1451,10 @@ mod tests {
     }
 
     fn random_pqc_leaf(rng: &mut (impl RngCore + CryptoRng)) -> PqcLeaf {
-        use shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K;
         use shekyl_ec_divisors::DivisorCurve;
         let k = Scalar::random(&mut *rng);
         let r = Scalar::random(&mut *rng);
-        let cm = (EdwardsPoint(*PQC_LEAF_COMMITMENT_G_K) * k)
-            + (EdwardsPoint(*PQC_LEAF_COMMITMENT_J) * r);
+        let cm = (*ed25519::PQC_LEAF_COMMITMENT_G_K * k) + (*ed25519::PQC_LEAF_COMMITMENT_J * r);
         PqcLeaf {
             key: PqcKeyScalar::from_canonical_bytes(k.to_repr())
                 .expect("a reduced scalar's encoding is canonical"),
@@ -1622,10 +1495,13 @@ mod tests {
                 spend_key_y: self.y.to_repr(),
                 commitment_mask: self.z.to_repr(),
                 pseudo_out_blind: self.a.to_repr(),
-                leaf_chunk_outputs: vec![(self.o_bytes, self.i_bytes, self.c_bytes)],
-                leaf_chunk_cm_x: vec![self.h_pqc_bytes],
-                c1_branch_layers: vec![],
-                c2_branch_layers: vec![],
+                path: one_leaf_path(
+                    self.o_bytes,
+                    self.i_bytes,
+                    self.c_bytes,
+                    self.h_pqc_bytes,
+                    &[],
+                ),
             }
         }
     }
@@ -1638,7 +1514,7 @@ mod tests {
 
         let x = Scalar::random(&mut *rng);
         let y = Scalar::random(&mut *rng);
-        let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let I = EdwardsPoint::random(&mut *rng);
         let C = EdwardsPoint::random(&mut *rng);
         let L = I * x;
@@ -1835,49 +1711,41 @@ mod tests {
         assert!(matches!(result, Err(ProveError::TooManyInputs(n)) if n == count));
     }
 
-    /// `pad_branch_chunk` zero-pads short chunks (the partial-chunk fix) but
-    /// rejects an over-wide chunk rather than silently truncating it — a too-long
-    /// chunk is malformed input and must not yield a proof over a different path.
+    /// A branch chunk reaches the prover at its width: a short chunk is
+    /// zero-filled when the path is built (the partial-chunk fix), an over-wide
+    /// one cannot be built at all, and `decode_branch` refuses a non-canonical
+    /// sibling by name.
     #[test]
-    fn pad_branch_chunk_pads_short_and_rejects_oversize() {
+    fn decode_branch_reads_the_whole_width_and_refuses_a_bad_sibling() {
         use crate::tree::HELIOS_CHUNK_WIDTH;
+        use crate::wide_path::{C2Branch, WidthError};
         type F = <Helios as Ciphersuite>::F;
         let one = F::ONE.to_repr();
 
-        // Short chunk → zero-padded to width, original sibling preserved at index 0.
-        let padded =
-            pad_branch_chunk::<Helios>(&[one], HELIOS_CHUNK_WIDTH, 0, "c2_branch").unwrap();
-        assert_eq!(padded.len(), HELIOS_CHUNK_WIDTH);
-        assert_eq!(padded[0], F::ONE);
-        assert!(padded[1..].iter().all(|s| *s == F::ZERO));
+        // Short chunk → zero-filled to width, the real sibling at index 0.
+        let short = C2Branch::from_prefix(&[one]).unwrap();
+        let decoded = decode_branch::<Helios, HELIOS_CHUNK_WIDTH>(&short, 0, "c2_branch").unwrap();
+        assert_eq!(decoded.len(), HELIOS_CHUNK_WIDTH);
+        assert_eq!(decoded[0], F::ONE);
+        assert!(decoded[1..].iter().all(|s| *s == F::ZERO));
 
-        // Exactly width → unchanged (no truncation, no pad).
-        let full = pad_branch_chunk::<Helios>(
-            &[one; HELIOS_CHUNK_WIDTH],
-            HELIOS_CHUNK_WIDTH,
-            0,
-            "c2_branch",
-        )
-        .unwrap();
-        assert_eq!(full.len(), HELIOS_CHUNK_WIDTH);
+        // Exactly width → every sibling read.
+        let full = C2Branch::new([one; HELIOS_CHUNK_WIDTH]);
+        let decoded = decode_branch::<Helios, HELIOS_CHUNK_WIDTH>(&full, 0, "c2_branch").unwrap();
+        assert!(decoded.iter().all(|s| *s == F::ONE));
 
-        // Over-wide → rejected, not truncated.
-        let err = pad_branch_chunk::<Helios>(
-            &[one; HELIOS_CHUNK_WIDTH + 1],
-            HELIOS_CHUNK_WIDTH,
-            3,
-            "c2_branch",
-        )
-        .unwrap_err();
-        assert!(matches!(
-            err,
-            ProveError::BranchChunkTooWide { input_index: 3, field: "c2_branch", len, max }
-                if len == HELIOS_CHUNK_WIDTH + 1 && max == HELIOS_CHUNK_WIDTH
-        ));
+        // Over-wide → no chunk exists to hand the prover.
+        assert_eq!(
+            C2Branch::from_prefix(&[one; HELIOS_CHUNK_WIDTH + 1]).unwrap_err(),
+            WidthError::TooWide {
+                len: HELIOS_CHUNK_WIDTH + 1,
+                max: HELIOS_CHUNK_WIDTH
+            }
+        );
 
-        // A non-canonical sibling → refused by name, padded or not.
-        let err = pad_branch_chunk::<Helios>(&[[0xff; 32]], HELIOS_CHUNK_WIDTH, 1, "c2_branch")
-            .unwrap_err();
+        // A non-canonical sibling → refused by name.
+        let bad = C2Branch::from_prefix(&[[0xff; 32]]).unwrap();
+        let err = decode_branch::<Helios, HELIOS_CHUNK_WIDTH>(&bad, 1, "c2_branch").unwrap_err();
         assert!(matches!(
             err,
             ProveError::InvalidScalar {
@@ -1901,7 +1769,7 @@ mod tests {
             "its Wei25519 x is zero"
         );
         assert!(
-            !point.0.is_torsion_free(),
+            !point.is_torsion_free(),
             "it is outside the prime-order subgroup"
         );
         assert!(
@@ -1984,10 +1852,7 @@ mod tests {
             spend_key_y: [0; 32],
             commitment_mask: [0; 32],
             pseudo_out_blind: [0; 32],
-            leaf_chunk_outputs: vec![],
-            leaf_chunk_cm_x: vec![],
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![],
+            path: one_leaf_path([0; 32], [0; 32], [0; 32], [0; 32], &[]),
         }
     }
 
@@ -2020,10 +1885,7 @@ mod tests {
             spend_key_y: y.to_repr(),
             commitment_mask: z.to_repr(),
             pseudo_out_blind: a.to_repr(),
-            leaf_chunk_outputs: vec![(o_bytes, i_bytes, c_bytes)],
-            leaf_chunk_cm_x: vec![h_pqc_bytes],
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![],
+            path: one_leaf_path(o_bytes, i_bytes, c_bytes, h_pqc_bytes, &[]),
         };
 
         let result = prove(&[input], &tree_root, tree_depth, signable_tx_hash)
@@ -2118,41 +1980,6 @@ mod tests {
             wrong_root.is_err() || matches!(wrong_root, Ok(false)),
             "wrong tree root must not verify"
         );
-
-        // Chunk-arity mismatch is a typed refusal, not a panic: the two
-        // chunk vectors are independently constructible (public fields;
-        // the multisig witness carrier), so an under-length `leaf_cm_x`
-        // must not index out of bounds and an over-length one must not be
-        // silently truncated.
-        for cm_x in [vec![], vec![h_pqc_bytes, h_pqc_bytes]] {
-            let mismatched = ProveInput {
-                output_key: o_bytes,
-                key_image_gen: i_bytes,
-                commitment: c_bytes,
-                pqc_leaf_commitment: pqc.cm.to_bytes(),
-                pqc_leaf_blind: pqc.blind.to_repr(),
-                spend_key_x: x.to_repr(),
-                spend_key_y: y.to_repr(),
-                commitment_mask: z.to_repr(),
-                pseudo_out_blind: a.to_repr(),
-                leaf_chunk_outputs: vec![(o_bytes, i_bytes, c_bytes)],
-                leaf_chunk_cm_x: cm_x,
-                c1_branch_layers: vec![],
-                c2_branch_layers: vec![],
-            };
-            let refused = prove(&[mismatched], &tree_root, tree_depth, signable_tx_hash).err();
-            assert!(
-                matches!(
-                    refused,
-                    Some(ProveError::LeafChunkArityMismatch {
-                        input_index: 0,
-                        outputs: 1,
-                        ..
-                    })
-                ),
-                "chunk-arity mismatch must be a typed refusal, got {refused:?}"
-            );
-        }
     }
 
     /// PR-E1 roundtrip KAT: a valid membership-only proof from `prove_membership_only`
@@ -2219,10 +2046,7 @@ mod tests {
             spend_key_y: y.to_repr(),
             commitment_mask: Scalar::random(&mut OsRng).to_repr(),
             pseudo_out_blind: Scalar::random(&mut OsRng).to_repr(),
-            leaf_chunk_outputs: vec![(o_bytes, i_bytes, c_bytes)],
-            leaf_chunk_cm_x: vec![h_pqc_bytes],
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![],
+            path: one_leaf_path(o_bytes, i_bytes, c_bytes, h_pqc_bytes, &[]),
         };
         // Both `prove*` take `&[ProveInput]` (shared borrow), so one array serves both.
         let inputs = [input];
@@ -2343,7 +2167,7 @@ mod tests {
 
         let x = Scalar::random(&mut rng);
         let y = Scalar::random(&mut rng);
-        let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let I = EdwardsPoint::random(&mut rng);
         let C = EdwardsPoint::random(&mut rng);
         let L = I * x;
@@ -2400,13 +2224,15 @@ mod tests {
             spend_key_y: y.to_repr(),
             commitment_mask: z.to_repr(),
             pseudo_out_blind: a.to_repr(),
-            leaf_chunk_outputs: vec![(o_bytes, i_bytes, c_bytes)],
-            leaf_chunk_cm_x: vec![h_pqc_bytes],
-            c1_branch_layers: vec![],
-            // Narrow 1-wide Helios chunk (the partial-chunk case); `prove` pads it.
-            c2_branch_layers: vec![BranchLayer {
-                siblings: helios_chunk.clone(),
-            }],
+            // Narrow 1-wide Helios chunk (the partial-chunk case); widened to
+            // the circuit's width when the path is built.
+            path: one_leaf_path(
+                o_bytes,
+                i_bytes,
+                c_bytes,
+                h_pqc_bytes,
+                std::slice::from_ref(&helios_chunk),
+            ),
         };
 
         let result = prove(
@@ -2461,23 +2287,6 @@ mod tests {
         assert!(
             !matches!(result, Err(ProveError::TooManyInputs(_))),
             "the generators' capacity should be accepted (may fail for other reasons)"
-        );
-    }
-
-    #[test]
-    fn prove_rejects_missing_tree_path() {
-        let mut input = dummy_prove_input();
-        input.spend_key_x = Scalar::random(&mut OsRng).to_repr();
-        input.spend_key_y = Scalar::random(&mut OsRng).to_repr();
-        let result = prove(
-            &[input],
-            &CurveTreeRoot::from_bytes([0; 32]),
-            8,
-            TxSignableHash::from_bytes([0; 32]),
-        );
-        assert!(
-            result.is_err(),
-            "input with empty leaf_chunk_outputs should fail"
         );
     }
 
@@ -2623,7 +2432,7 @@ mod tests {
 
         let x = Scalar::random(&mut OsRng);
         let y = Scalar::random(&mut OsRng);
-        let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let I = EdwardsPoint::random(&mut OsRng);
         let C = EdwardsPoint::random(&mut OsRng);
         let L = I * x;
@@ -2667,10 +2476,7 @@ mod tests {
             spend_key_y: y.to_repr(),
             commitment_mask: z2.to_repr(),
             pseudo_out_blind: a2.to_repr(),
-            leaf_chunk_outputs: vec![(o_bytes, i_bytes, c_bytes)],
-            leaf_chunk_cm_x: vec![h_pqc_bytes],
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![],
+            path: one_leaf_path(o_bytes, i_bytes, c_bytes, h_pqc_bytes, &[]),
         };
 
         let result = prove(&[input], &tree_root, tree_depth, signable_tx_hash)
@@ -2747,10 +2553,7 @@ mod tests {
             spend_key_y: mask.to_repr(),
             commitment_mask: mask.to_repr(),
             pseudo_out_blind: a.to_repr(),
-            leaf_chunk_outputs: vec![(o_bytes, i_bytes, c_bytes)],
-            leaf_chunk_cm_x: vec![h_pqc_bytes],
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![],
+            path: one_leaf_path(o_bytes, i_bytes, c_bytes, h_pqc_bytes, &[]),
         };
 
         let result = prove(
@@ -2779,7 +2582,7 @@ mod tests {
         let y = Scalar::random(&mut OsRng);
         let z = Scalar::random(&mut OsRng);
 
-        let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+        let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
         let I = EdwardsPoint::random(&mut OsRng);
         let C = EdwardsPoint::random(&mut OsRng);
         let L = I * x;
@@ -2822,10 +2625,7 @@ mod tests {
             spend_key_y: y.to_repr(),
             commitment_mask: z.to_repr(),
             pseudo_out_blind: a.to_repr(),
-            leaf_chunk_outputs: vec![(o_bytes, i_bytes, c_bytes)],
-            leaf_chunk_cm_x: vec![h_pqc_bytes],
-            c1_branch_layers: vec![],
-            c2_branch_layers: vec![],
+            path: one_leaf_path(o_bytes, i_bytes, c_bytes, h_pqc_bytes, &[]),
         };
 
         let result = prove(

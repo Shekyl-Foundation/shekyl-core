@@ -1,6 +1,6 @@
 # Wire size system: rulings
 
-**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-05 (`WSZ-8` amended: K is derived from the protocol).** Nothing here is built. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), a draft for adversarial review.
+**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-06 (the layout's §6 walk: 4-byte request ids, the share a protocol figure, the charge in wire bytes, a missed reply deadline closes; the cap census).** The cell codec, slice 1, is built in `rust/shekyl-link` (as of 2026-12-07, #1654). The receive side is not, and no measured figure is set. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), draft 2.
 
 **Identifier family:** `WSZ-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `WSZ-0`–`WSZ-8` are the rulings below. `CBS-` identifiers are [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md)'s.
 
@@ -31,7 +31,7 @@ A request id on the wire. The requester puts an id on each request; the reply's 
 - The handshake and timed sync use the same mechanism.
 - No cancel message for now.
 
-Not settled, in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md): the late reply. Lean: the session remembers expired ids for a bounded time and reads and drops their replies, so an honest slow peer is not closed.
+**Amended 2026-12-06 (the §6 walk, items 2, 6 and 7):** the request id is 4 bytes. A reply that misses its deadline closes the session, whether it had started or not, so there is no expired-id list. That supersedes the lean this ruling first left open (remember expired ids and drop late replies).
 
 ### WSZ-3. What the budget charges, and when — RULED 2026-11-21 (Rick)
 The declared length, at admission.
@@ -54,9 +54,9 @@ Two pools, a per-session share, and refusal.
 
 Sizes: "we will determine the optimal size once it is built and we run it across different platforms." The pool sizes and the session share are measured figures, not set in design.
 
-Not settled, in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md): whether a refusal is signalled to the sender.
-
 **Amended 2026-11-28 (Rick): "drop the shared pool."** A shared pool that refuses peers while this node's own sends continue marks those sends ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6, item 8), the fault the mempool owner removed from its lanes (#1581, `POOL_OWNER_ROUND.md` A1). So there is no shared pool for messages peers start: each session's share is its own bound, a new opening is refused only when its own session's share is full, and no figure shared across sessions refuses anyone. This node's own traffic has no priority over a peer's. The node-wide byte total is the share times the session ceiling: a consequence, not a separate figure. The bullets above read with this amendment: "the second pool is full" is a session's own share.
+
+**Amended 2026-12-06 (the §6 walk, item 3): "yes, the share becomes a protocol figure."** The share is the same on every node: the largest message a peer may start, plus room for its one-cell messages. A peer past its share is closed, as K+1 closes it; "refused" above becomes "closed" for messages a peer starts, and no refusal is signalled, because none is left to signal. The node-wide bound stays local: the share times this node's own session ceiling. The share is set once every cap a peer may start under has a Shekyl derivation (the cap census below).
 
 ### WSZ-5. The clock for an unfinished message — RULED 2026-11-21 (Rick)
 One deadline per message, fixed at admission.
@@ -64,12 +64,12 @@ One deadline per message, fixed at admission.
 - It is computed from the declared length at a floor rate, plus an allowance. Bytes arriving do not extend it.
 - A second fixed deadline, also set at admission, requires something to follow the opening cell. It is a deadline, not a measure of pace.
 - Neither clock runs while this node is the one not reading (the session's existing rule for its invoke deadline, `rust/shekyl-p2p-session/src/session.rs:306-315` at `ca7085028a`).
-- A reply uses its request's deadline. What happens to the session stays with the owner.
+- A reply uses its request's deadline. What happens to the session stays with the owner. **Amended 2026-12-06 (the §6 walk, items 6 and 7):** the session closes.
 - An expired peer-started message closes the session.
 
 Rejected: a per-interval progress rule. It makes this node's state depend on another node's pace (the test above); it misjudges honest slow peers; an attacker sidesteps it by dripping at the floor rate; and it lets an on-path adversary close honest sessions by delaying one interval.
 
-Figures (floor rate, allowance, second-cell deadline) come from the texture run and the platform tests.
+Figures (floor rate, allowance, second-cell deadline) come from the texture run and the platform tests. Since 2026-12-06 a missed reply deadline closes the session, so the floor rate and allowance must let an honest Tor peer pass: that is an acceptance test for them.
 
 ### WSZ-6. How many messages a session may have open — RULED 2026-11-21 (Rick)
 A protocol constant K, per connection and direction, the same for every node. "It's the first, per connection."
@@ -104,7 +104,7 @@ Design now, build beside the texture run, figures provisional. "yes, a and this 
 
 1. #1489 lands as the interim bound.
 2. The design goes into the repo as a draft PR: the rulings, the cell layout and the receive-state table. A second agent attacks it.
-3. The build follows in slices, none needing a measured figure: the cell codec; the receive side (admission, pools, deadlines); request ids through the session and chain sync; the send scheduler; the deletions (Levin's fragment code, both packet limits, `SEND_QUEUE_BYTES`). Each figure is a named constant marked provisional, with the measurement that settles it and a release-checklist line.
+3. The build follows in slices, none needing a measured figure: the cell codec (slice 1, built in `rust/shekyl-link`, as of 2026-12-07, #1654); the receive side (admission, pools, deadlines); request ids through the session and chain sync; the send scheduler; the deletions (Levin's fragment code, both packet limits, `SEND_QUEUE_BYTES`). Each figure is a named constant marked provisional, with the measurement that settles it and a release-checklist line.
 4. The texture run proceeds on alpha.12 unchanged: the "before" reading. It sets the piece size, the speed-up curve, K and the floor rate.
 5. The CPU and platform tests run on the built layer. They set F, the pools and the session share, and clear WSZ-1's provisional mark.
 6. The texture run is repeated on the new wire: the "after" reading against the pass mark (`CBS-E5`), which also decides filler (`CBS-E3`).
@@ -114,6 +114,59 @@ Design now, build beside the texture run, figures provisional. "yes, a and this 
 
 Effect on cover by shape: `CBS-E6` and `CBS-E7` are answered by cells, interleaving and K. `CBS-E2` stands (a relay validates a whole transaction before forwarding). `CBS-E3` and `CBS-E5` wait for step 6.
 
+## The layout's §6 walk — RULED 2026-12-06 (Rick)
+
+The eight points [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6 left open, walked on 2026-12-06 and read at dev `598700aa59`.
+
+### Item 2. Request id width — RULED 2026-12-06 (Rick: "yes to 4-byte ids")
+- The request id is 4 bytes, as the layout's §2 already lays out. Ids never wrap in practice, so no rule has to tell an old id from a new one.
+- Rejected: 2 bytes. It saves under 1 % of a link's bytes, does not change the shape a watcher sees (the header is inside the encryption), and makes a late reply able to aim at a newer request with the same id.
+
+### Item 3. One-cell messages and a full share — RULED 2026-12-06 (Rick: "yes, the share becomes a protocol figure")
+- **The share is a protocol figure,** the same on every node, like K: the largest message a peer may start, plus room for its one-cell messages. The node-wide bound stays local: the share times this node's own session ceiling.
+- **A peer that exceeds its share is closed,** as K+1 closes it (the layout's transition 6). An honest peer never reaches it, so no honest request is left without an answer.
+- **Amends `WSZ-4`** ("refused" becomes "closed" for messages a peer starts). Item 1 (a refusal signal) falls away; item 5 reduces to replies, which K does not count.
+- Accepted: a node that is behind may hold a smaller chain-dependent cap than its peer and close an honest sender. The layout's transition 5 already has that exposure.
+- **Rick, with the ruling:** the caps were "inherited from Monero with no basis in Shekyl at all". The share cannot be set until every cap a peer may start under is derived from Shekyl's own figures (the census below).
+
+### The cap census and who derives — RULED 2026-12-06 (Rick: "Agree with all")
+Read at dev `598700aa59`. Eight caps a message may be sent under have no Shekyl basis:
+
+| What | Today | Origin | Derived by |
+| --- | --- | --- | --- |
+| Transaction size, CEN-H1 (consensus) | 1,000,000 B | Monero `CRYPTONOTE_MAX_TX_SIZE` (`rust/shekyl-chain-rules/src/rules/tx.rs:200`, `rust/shekyl-wire/src/transaction.rs:198`) | the CEN-I4 lane, from the largest legal shape |
+| Transaction notice | 1,000,044 B | follows the line above | follows |
+| Bundle notice | 100 MB | Monero packet limit (`rust/shekyl-levin/src/payload/bundles.rs:54`) | the archival lane |
+| Bundle bodies reply | 100 MB | Monero packet limit (`bundles.rs:60`) | the archival lane |
+| Compact block notice | 4 MiB | inherited envelope (`rust/shekyl-levin/src/ingress.rs:126`) | the cover lane |
+| Missing-transactions request | 1 MiB | inherited envelope (`ingress.rs:132`) | the cover lane |
+| Pool refill request | 4 MiB | inherited envelope (`ingress.rs:136`) | the cover lane |
+| Block bodies reply | 100 MB | Monero packet limit (`rust/shekyl-levin/src/payload/sync.rs:110`) | the cover lane |
+
+- Every cap gets a const assertion tying it to its derivation, as the derived caps already have.
+- The block caps are written as functions of the block-size rule, not as numbers.
+- The cell codec does not wait. The receive side and the share wait for the census.
+
+### Item 4. What the charge counts — RULED 2026-12-06 (Rick)
+- **The charge counts wire bytes:** the message's declared length. Rick: "because that is much more universal, and also usually a more common limiting factor." The code runs on everything from a Raspberry Pi 4 to a gaming machine to a cloud server; compute is not the limit, and memory and compute are what an operator can change ("I can easily upgrade my cloud server or actual machine with more memory, but I really can't increase my internet speed").
+- Decoding's extra memory is a derived upper-bound multiple per command, with a test that decodes each command's largest legal message and fails past it. The multiple sets the node-wide memory figure (share × multiple × this node's session ceiling), never the share.
+
+### Item 5. Discarding and K — closed by item 3 (2026-12-06)
+- Discarding then held only replies (draft 1 of the layout, transitions 10 and 17), which K does not count; replies are bounded by this node's own request table (`WSZ-2`). Nothing was left to rule, and items 6 and 7 then deleted Discarding.
+
+### Items 6 and 7. A reply that misses its deadline — RULED 2026-12-06 (Rick: "agree, close it")
+- **A missed reply deadline closes the session,** whether the reply had started (draft 1 of the layout, transition 17) or had not (transition 10), as a missed deadline on a message the peer started already does (transition 15). One rule for every deadline.
+- **Deleted:** the Discarding state, the expired-id list and its two bounds (item 7). A message is Absent or Open.
+- Reason: the deadline is set at the reply's size at the floor rate plus an allowance; a peer that misses it is below the network's floor, and reading the rest of its reply spends bandwidth, the scarce resource (item 4), on bytes that are thrown away.
+- **Amends `WSZ-5`:** "what happens to the session stays with the owner" becomes "the session closes". Supersedes `WSZ-2`'s unsettled lean (remember expired ids and drop late replies).
+- **Condition:** `WSZ-5`'s floor rate and allowance are set so an honest Tor peer passes; that is an acceptance test for those figures.
+
+### Item 8
+Settled by `WSZ-4`'s amendment of 2026-11-28.
+
+### The walk — closed 2026-12-06
+Items 2, 3, 4, 6 and 7 ruled; item 1 fell away with item 3; item 5 closed by item 3; item 8 settled by the `WSZ-4` amendment of 2026-11-28. The build follows in slices; the first is [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md).
+
 ## Open
 
-Nothing in the walk. [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6 lists eight points for review.
+Owed before the receive side (slice 2): K's value, derived from the protocol (`WSZ-8` amended 2026-12-05), and the cap census above.

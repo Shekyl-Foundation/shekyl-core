@@ -42,7 +42,10 @@ tokio = { version = "1", default-features = false, features = ["sync", "time", "
 # a SOCKS5h connector can be added): plain `http://` alone, http1, the legacy
 # pooled client. No TLS: a daemon is reached on the owner's leg or the channel
 # (RPC_CHANNEL.md RT-W12 D8).
-hyper = { version = "1", default-features = false, features = ["http1", "client"] }
+# 1.12 at least: a response body cut by its connection's end is an error
+# there (the body sender's drop guard), not a clean, short answer, so a
+# session whose task ends mid-answer reads as closed.
+hyper = { version = "1.12", default-features = false, features = ["http1", "client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["http1", "client-legacy", "tokio"] }
 http-body-util = { version = "0.1", default-features = false }
 tower-service = { version = "0.3", default-features = false }
@@ -81,14 +84,17 @@ shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 tracing = "0.1"
 
+# A channel's TCP connection's dead-path settings (`channel::leg`), on every
+# platform: `all` is the feature of the probe count and of Linux's bound on
+# unacknowledged data. On Unix also the shared socket bind (`listen::bind_owner_only_socket`): bind,
+# narrow to 0600, then listen, which tokio's and std's one-call bind cannot
+# order, and the replace decision's bounded probe, without unsafe code.
+# Close-on-exec before the bind (atomic at creation on Linux and FreeBSD,
+# just after it on macOS). Already in the workspace lockfile (through
+# tokio), and a direct dependency of shekyl-levin.
+socket2 = { version = "0.6", features = ["all"] }
+
 [target.'cfg(unix)'.dependencies]
-# The shared socket bind (`listen::bind_owner_only_socket`): bind, narrow to
-# 0600, then listen, which tokio's and std's one-call bind cannot order, and
-# the replace decision's bounded probe, without unsafe code. Close-on-exec
-# before the bind (atomic at creation on Linux and FreeBSD, just after it on
-# macOS). Already in the workspace lockfile (through tokio), and a
-# direct dependency of shekyl-levin.
-socket2 = "0.6"
 # The bind holds the socket directory and works from that descriptor:
 # `statat` and `unlinkat` for the replace decision, `fchmod` for the mode.
 # Already in the workspace lockfile (through shekyl-daemon-config).

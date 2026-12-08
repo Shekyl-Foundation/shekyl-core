@@ -186,6 +186,39 @@ pub fn build_router(state: Arc<AppState>, cors_origins: &[String], authority: Au
         .with_state(state)
 }
 
+/// The view listener's router: [`build_router`] at
+/// [`Authority::VIEW_LISTENER`], behind the browser boundary.
+///
+/// The view listener is plaintext HTTP on loopback with no credential, so
+/// a web page could make a browser post to it. The boundary
+/// (`shekyl_rpc_types::endpoint::browser_boundary`) refuses a body-carrying
+/// request that is not `application/json` (415) and one addressed by a
+/// name other than an IP literal or `localhost` (421), outermost, before
+/// CORS, the body limit or the handler. The owner's socket and the channel
+/// are not reachable from a browser and carry no boundary.
+pub fn view_router(state: Arc<AppState>, cors_origins: &[String]) -> Router {
+    behind_the_browser_boundary(build_router(state, cors_origins, Authority::VIEW_LISTENER))
+}
+
+/// `router` behind the browser boundary, judged with
+/// [`HostRule::Unrebindable`](shekyl_rpc_types::endpoint::HostRule): no
+/// listener it guards has a credential.
+fn behind_the_browser_boundary(router: Router) -> Router {
+    router.layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            use axum::response::IntoResponse as _;
+            use shekyl_rpc_types::endpoint::{browser_boundary, HostRule};
+            // Taken before the await: the request moves into `next.run`.
+            let verdict =
+                browser_boundary(request.method(), request.headers(), HostRule::Unrebindable);
+            match verdict {
+                Ok(()) => next.run(request).await,
+                Err(refusal) => (refusal.status(), Json(refusal.body())).into_response(),
+            }
+        },
+    ))
+}
+
 /// The channel listener's router: the same routes and layers, not stamped.
 /// Each channel connection stamps its own authority and caller
 /// (`crate::channel::listener`).
@@ -246,8 +279,6 @@ pub async fn serve_listeners(
             channel: config.channel.clone(),
         })
     };
-    let router_at =
-        |authority: Authority| build_router(state_for(), &config.cors_origins, authority);
     // Surface the CORS posture at startup. Default-deny is intentional (a
     // browser cannot reach an unconfigured daemon cross-origin), but it changed
     // from the old permissive reflection, so make it observable rather than a
@@ -284,7 +315,12 @@ pub async fn serve_listeners(
     let owner = owner.map(|listener| {
         // Outside the authority stamp, so it runs first: the owner's leg
         // carries [`OwnerLeg`], and no other listener does.
-        let router = router_at(Authority::owner(config.armed)).layer(axum::middleware::from_fn(
+        let router = build_router(
+            state_for(),
+            &config.cors_origins,
+            Authority::owner(config.armed),
+        )
+        .layer(axum::middleware::from_fn(
             |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
                 request.extensions_mut().insert(crate::authority::OwnerLeg);
                 next.run(request).await
@@ -306,7 +342,7 @@ pub async fn serve_listeners(
         (_, false) => None,
     };
     serve_bound(
-        (router_at(Authority::VIEW_LISTENER), view),
+        (view_router(state_for(), &config.cors_origins), view),
         owner,
         channel,
         conn_tracker,
@@ -322,7 +358,7 @@ pub struct Listeners {
     /// The owner's socket or pipe (RT-15).
     pub owner: Option<crate::owner::ServedListener>,
     /// The channel's `rpc-listen` sockets.
-    pub channel_listen: Vec<BoundListener>,
+    pub channel_listen: Vec<crate::bind::BoundChannelListener>,
     /// A service's console leg (RT-O37).
     pub console: Option<crate::channel::console_leg::ConsoleListener>,
 }
@@ -333,7 +369,7 @@ pub struct Listeners {
 pub(crate) struct ChannelServed {
     pub(crate) router: Router,
     pub(crate) channel: Arc<crate::channel::Channel>,
-    pub(crate) network: Vec<BoundListener>,
+    pub(crate) network: Vec<crate::bind::BoundChannelListener>,
     pub(crate) console: Option<crate::channel::console_leg::ConsoleListener>,
 }
 
@@ -631,6 +667,72 @@ mod tests {
         );
     }
 
+    /// One `version` call through `router`, sent with `content_type` and
+    /// addressed to `host`: the status and the JSON body.
+    async fn version_through(
+        router: Router,
+        content_type: &str,
+        host: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(JSON_RPC_PATH)
+                    .header("content-type", content_type)
+                    .header("host", host)
+                    .body(Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"version"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).expect("a JSON body"))
+    }
+
+    /// **The view listener keeps the browser boundary** (Rick, 2026-12-06):
+    /// it is plaintext on loopback with no credential, so a web page could
+    /// make a browser post to it. A `text/plain` POST, which a page can send
+    /// cross-origin without a preflight, is 415 with the boundary's body,
+    /// and the handler, which would answer it, never runs. A request
+    /// addressed by a name DNS could re-point is 421. The IP literals and
+    /// `localhost` are served. The owner's socket, which no browser can
+    /// reach, carries no boundary. Red edit: build the view listener's
+    /// router without `behind_the_browser_boundary` in [`view_router`].
+    #[tokio::test]
+    async fn the_view_listener_keeps_the_browser_boundary() {
+        use shekyl_rpc_types::endpoint::BrowserRefusal;
+        let state = crate::handlers::rpc::tests::state();
+        let view = || view_router(Arc::clone(&state), &[]);
+        let refusals = [
+            BrowserRefusal::MediaType.body(),
+            BrowserRefusal::Host.body(),
+        ];
+
+        let (status, body) = version_through(view(), "text/plain", "127.0.0.1:11029").await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body, BrowserRefusal::MediaType.body());
+
+        let (status, body) =
+            version_through(view(), "application/json", "evil.example:11029").await;
+        assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+        assert_eq!(body, BrowserRefusal::Host.body());
+
+        for host in ["127.0.0.1:11029", "[::1]:11029", "localhost:11029"] {
+            let (status, body) = version_through(view(), "application/json", host).await;
+            assert_eq!(status, StatusCode::OK, "{host}: {body}");
+            assert!(body.get("id").is_some_and(|id| id == 1), "{host}: {body}");
+            assert!(!refusals.contains(&body), "{host}: {body}");
+        }
+
+        let owner = build_router(Arc::clone(&state), &[], Authority::owner(false));
+        let (status, body) = version_through(owner, "text/plain", "evil.example").await;
+        assert_eq!(status, StatusCode::OK, "the owner's socket: {body}");
+    }
+
     /// Optional live-daemon smoke (Axum-only shekyld). Not run in CI by default.
     #[tokio::test]
     #[ignore = "requires a running Axum-only shekyld; optional e2e smoke"]
@@ -687,8 +789,10 @@ mod lifecycle_tests {
     /// The owner's socket is served beside the view listener, at the
     /// authority it is given and with its own router, through the one
     /// connection tracker, and stops on the same signal: a path only the
-    /// owner's router carries is absent on the view socket. Red edit: drop
-    /// the owner arm in `serve_bound` and the dial finds nothing listening.
+    /// owner's router carries is absent on the view socket. The connection
+    /// is counted while it is open and leaves the count once it has
+    /// answered its one request. Red edit: drop the owner arm in
+    /// `serve_bound` and the dial finds nothing listening.
     #[cfg(unix)]
     #[tokio::test]
     async fn the_owners_socket_is_served_at_its_authority_through_the_one_tracker() {
@@ -729,20 +833,37 @@ mod lifecycle_tests {
             tracker.clone(),
             rx,
         ));
+        let counted_at = |want: u64| {
+            let tracker = tracker.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while tracker.active_total() != want {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .is_ok()
+            }
+        };
         let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+        assert!(counted_at(1).await, "the owner's connection is counted");
         stream
             .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
             .await
             .unwrap();
-        let mut reply = vec![0u8; 512];
-        let n = stream.read(&mut reply).await.unwrap();
-        let reply = String::from_utf8_lossy(&reply[..n]).into_owned();
+        // One request per connection: the reply, then the end.
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).await.unwrap();
+        let reply = String::from_utf8_lossy(&reply).into_owned();
         assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
         assert!(reply.ends_with("host=true armed=true"), "{reply}");
-        assert_eq!(
-            tracker.active_total(),
-            1,
-            "the owner's connection is counted"
+        assert!(
+            reply.to_ascii_lowercase().contains("connection: close"),
+            "the answer says the connection closes: {reply}"
+        );
+        assert!(
+            counted_at(0).await,
+            "the owner's connection leaves the count once it has answered"
         );
         drop(stream);
         assert_eq!(status_of(view_addr, "/").await, 200);

@@ -157,8 +157,9 @@ fn build(
             ));
             None
         }
-        Some(path) => match std::fs::read_to_string(&path) {
-            Err(error) => {
+        Some(path) => match shekyl_rpc_transport::channel::read_bundle_file(&path) {
+            Ok(bundle) => Some(bundle),
+            Err(shekyl_rpc_transport::channel::BundleFileFault::Unreadable(error)) => {
                 faults.push(
                     Diagnostic::new(Code::FileUnreadable, Source::Cli)
                         .option("daemon-bundle-file")
@@ -167,24 +168,21 @@ fn build(
                 );
                 None
             }
-            Ok(text) => match shekyl_rpc_transport::channel::bundle_from_text(&text) {
-                Some(bundle) => Some(bundle),
-                None => {
-                    faults.push(
-                        Diagnostic::new(Code::ValueSyntax, Source::Cli)
-                            .option("daemon-bundle-file")
-                            .param(
-                                "found",
-                                format!(
-                                    "{} does not hold a node's bundle as `rpc bundle show` \
-                                     prints one",
-                                    path.display()
-                                ),
+            Err(shekyl_rpc_transport::channel::BundleFileFault::NotABundle) => {
+                faults.push(
+                    Diagnostic::new(Code::ValueSyntax, Source::Cli)
+                        .option("daemon-bundle-file")
+                        .param(
+                            "found",
+                            format!(
+                                "{} does not hold a node's bundle as `rpc bundle show` \
+                                 prints one",
+                                path.display()
                             ),
-                    );
-                    None
-                }
-            },
+                        ),
+                );
+                None
+            }
         },
     };
     let request = grants_asked(resolved.get("rpc-grant"), &mut faults);

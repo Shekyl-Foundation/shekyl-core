@@ -406,8 +406,7 @@ impl RegtestDaemon {
                 RegtestSpawn::new(None)
                     .with_schedule(schedule)
                     .with_peering(peering)
-                    .with_managed_tor(tor_file.clone())
-                    .with_ports_taken(started.iter().map(|(relay, _)| relay.rpc_port)),
+                    .with_managed_tor(tor_file.clone()),
             )
             .await;
             let onion = relay.published_onion(TOR_PUBLISH_LIMIT).await;
@@ -422,8 +421,7 @@ impl RegtestDaemon {
                 .with_peering(Peering::TorPeers {
                     peers: started.iter().map(|(_, onion)| *onion).collect(),
                 })
-                .with_managed_tor(tor_file)
-                .with_ports_taken(started.iter().map(|(relay, _)| relay.rpc_port)),
+                .with_managed_tor(tor_file),
         )
         .await;
         // Node order: B, the last started, first.

@@ -685,8 +685,10 @@ Every FCMP++ component is Rust, and there is no FFI. Where each part lives:
 
 1. **A path carries every branch layer up to the root.** `tree_depth`
    counts the leaf layer, so a path holds one branch layer for each layer
-   above it: `c1_layers.len() + c2_layers.len() + 1 == tree_depth`.
+   above it: `c1.len() + c2.len() + 1 == tree_depth` (`WidePath`).
    `shekyl-curve-tree/src/assemble.rs` refuses a path with fewer or more.
+   Each layer is held at its full width, and the leaf chunk at 38 slots
+   with its count beside them (`CA-7`).
 2. **A layer hash is a point; its parent takes it as a scalar.** Each layer
    stores points on its own curve (Selene, Helios alternating). A branch
    witness converts them to scalars on the parent curve

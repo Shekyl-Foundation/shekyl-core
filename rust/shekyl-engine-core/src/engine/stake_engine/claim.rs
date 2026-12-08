@@ -314,14 +314,14 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
 
         // ── Step 10: backing spend input (membership-only; no key image).
         // The parts are re-derived from the designation's own record — the
-        // single record owner (the `MembershipPath` doc in `backing_set.rs`:
+        // single record owner (`ClaimOperands` in `backing_set.rs`:
         // paths carry no record copy) — through the SAME
         // [`derive_spend_parts`] the fee spends use (one derivation
         // definition; a divergence would fail every claim at the signer's
         // leaf check).
         let rec = ops.backing.record();
         let backing_index = rec.index_in_transaction;
-        let mut parts = derive_spend_parts(keys, rec, &ops.backing_path.leaf_chunk)?;
+        let mut parts = derive_spend_parts(keys, rec, &ops.backing_path.leaf)?;
         let backing_pubkey = std::mem::take(&mut parts.pqc_pubkey);
         // Retained for Auth-B signing after the bundle moves into the
         // proving closure.
@@ -331,12 +331,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // the signer re-derives the opening and refuses before proving if the
         // chain's leaf is not this record's derivation (stale/defective tree
         // data, or a record not owned by this persona).
-        let backing_spend = parts.into_spend_input(
-            rec,
-            ops.backing_path.leaf_chunk,
-            ops.backing_path.c1_layers,
-            ops.backing_path.c2_layers,
-        );
+        let backing_spend = parts.into_spend_input(rec, ops.backing_path);
 
         // ── Step 11: membership-only proof over the signable hash (CPU-
         // bound → spawn_blocking, SP-5 pattern). The backing secrets end in

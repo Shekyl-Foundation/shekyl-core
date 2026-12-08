@@ -243,8 +243,17 @@ impl GroupLedgerBlockExt for GroupLedgerBlock {
 /// that genuinely needs a transfer-slice balance calls
 /// [`BalanceSummary::compute`] and passes the send journal explicitly.
 pub trait WalletLedgerExt {
-    /// The balance at the wallet's synced tip.
+    /// The balance at the wallet's synced tip, every spendable output
+    /// counted as served ([`BalanceSummary::compute_all_served`]).
     fn balance(&self) -> BalanceSummary;
+
+    /// The balance at the wallet's synced tip, a spendable output the
+    /// wallet's curve tree cannot serve yet at that tip's horizon (`served`
+    /// is false) counted as [`BalanceSummary::syncing`].
+    fn balance_served(
+        &self,
+        served: impl Fn(shekyl_engine_state::SpendHorizon, &TransferDetails) -> bool,
+    ) -> BalanceSummary;
 
     /// The balance at an explicit horizon (tests / historical views).
     fn balance_at(&self, horizon: shekyl_engine_state::SpendHorizon) -> BalanceSummary;
@@ -257,8 +266,20 @@ impl WalletLedgerExt for shekyl_engine_state::WalletLedger {
         ))
     }
 
+    fn balance_served(
+        &self,
+        served: impl Fn(shekyl_engine_state::SpendHorizon, &TransferDetails) -> bool,
+    ) -> BalanceSummary {
+        BalanceSummary::compute(
+            self.ledger.transfers(),
+            shekyl_engine_state::SpendHorizon::at_tip(self.ledger.height()),
+            &self.send_journal,
+            served,
+        )
+    }
+
     fn balance_at(&self, horizon: shekyl_engine_state::SpendHorizon) -> BalanceSummary {
-        BalanceSummary::compute(self.ledger.transfers(), horizon, &self.send_journal)
+        BalanceSummary::compute_all_served(self.ledger.transfers(), horizon, &self.send_journal)
     }
 }
 

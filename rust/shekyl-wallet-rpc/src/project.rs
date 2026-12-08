@@ -36,6 +36,7 @@ pub fn get_balance_result(view: &BalanceView) -> GetBalanceResult {
     GetBalanceResult {
         balance: legs.balance().into(),
         spendable: legs.spendable.into(),
+        syncing: legs.syncing.into(),
         incoming: legs.incoming.into(),
         incoming_wait: legs.incoming_wait.map(shekyl_types::BlockCount::to_raw),
         outgoing: legs.outgoing.into(),
@@ -734,6 +735,7 @@ mod tests {
         let view = BalanceView {
             legs: shekyl_scanner::BalanceSummary {
                 spendable: AtomicUnits::from_raw(40),
+                syncing: AtomicUnits::from_raw(11),
                 incoming: AtomicUnits::from_raw(9),
                 incoming_wait: Some(shekyl_types::BlockCount::from_raw(3)),
                 outgoing: AtomicUnits::from_raw(5),
@@ -745,8 +747,13 @@ mod tests {
             }),
         };
         let r = get_balance_result(&view);
-        assert_eq!(r.balance.to_string(), "49", "spendable + incoming");
+        assert_eq!(
+            r.balance.to_string(),
+            "60",
+            "spendable + syncing + incoming"
+        );
         assert_eq!(r.spendable.to_string(), "40");
+        assert_eq!(r.syncing.to_string(), "11");
         assert_eq!(r.incoming.to_string(), "9");
         assert_eq!(r.incoming_wait, Some(3));
         assert_eq!(r.outgoing.to_string(), "5");

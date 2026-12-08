@@ -968,12 +968,7 @@ pub(crate) async fn orchestrate_drain(
     let funding: Vec<FundingInputContext> = selected
         .into_iter()
         .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
-        .map(|(record, path)| FundingInputContext {
-            record,
-            leaf_chunk: path.leaf_chunk,
-            c1_layers: path.c1_layers,
-            c2_layers: path.c2_layers,
-        })
+        .map(|(record, path)| FundingInputContext { record, path })
         .collect();
 
     // 5. Hand the operands to the actor (derivation, proving, signing stay

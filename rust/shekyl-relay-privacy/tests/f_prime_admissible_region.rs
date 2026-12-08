@@ -438,7 +438,7 @@ fn dependents_at_each_candidate_boundary() {
     // test rather than a report.** The first row is the pair in force today, so
     // it must reproduce the three values the tree pins independently — the
     // clearnet and anonymity embargo means, 230 s and 568 s (each its solved
-    // draw mean, 194 s and 511 s, plus its floor), and
+    // draw mean, 193 s and 511 s, plus its floor), and
     // `ADOPTED_PROPAGATION_TIMEOUT_SECS`. If the derivation
     // drifts, every other row is wrong by the same amount and nothing else here
     // would notice.
@@ -750,7 +750,7 @@ fn leak_at_each_candidate_region() {
     // it, or the column below is measuring a channel the record does not have.
     assert!(
         (base - 0.0108).abs() < NOISE_3SIGMA,
-        "the solved pair (F' = 3250, draw mean 194 s) reads {base:.5}; §6.6's banner \
+        "the solved pair (F' = 3250, draw mean 193 s) reads {base:.5}; §6.6's banner \
          records 0.0108 at exactly this pair. A mismatch means this is not the \
          channel §43.2 names"
     );

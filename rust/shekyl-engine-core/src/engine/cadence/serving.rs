@@ -50,12 +50,8 @@ where
     P: PendingTxEngine,
 {
     pub(super) engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-    /// The daemon target serving derives its shard set over — threaded from
-    /// the embedder at driver start (`into_shared` / `start_cadence`), the
-    /// same "the endpoint is the caller's" shape `start_serving_if_staker`
-    /// itself documents.
-    pub(super) daemon: shekyl_rpc_transport::DaemonTarget,
-    /// The serving host's `tor-file` option, threaded the same way.
+    /// The serving host's `tor-file` option, threaded from the embedder at
+    /// driver start (`into_shared` / `start_cadence`).
     pub(super) tor_file: crate::TorFile,
     pub(super) slot: ServingSlot,
 }
@@ -83,7 +79,6 @@ where
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
-        let daemon = self.daemon.clone();
         let tor_file = self.tor_file.clone();
         let slot = Arc::clone(&self.slot);
         Box::pin(async move {
@@ -107,7 +102,7 @@ where
             let Some(engine) = weak.upgrade() else {
                 return;
             };
-            match Engine::start_serving_if_staker(engine, &daemon, &tor_file).await {
+            match Engine::start_serving_if_staker(engine, &tor_file).await {
                 Ok(Some(handle)) => {
                     *slot.lock().expect("serving slot lock") = Some(handle);
                 }

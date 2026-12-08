@@ -18,10 +18,11 @@
 //!
 //! 1. **Fetch** ([`fetch_vouched_claim_source`]) — the single-field `p_id`
 //!    query (§7.2: the request shape is identical for every claimant),
-//!    over a [`WalletChainReader`] **only** (the §7.4 transport pin,
-//!    structural: the principal's daemon session does not implement the
-//!    marker, so a claim fetch on the principal's network identity is a
-//!    compile error).
+//!    over a [`WalletChainReader`] **only** (the §7.4 transport pin: the
+//!    wallet's daemon, re-bounded for the read). The marker keeps the
+//!    plaintext view reader out. The earlier claim that the principal's
+//!    session does not implement the marker is refuted (RT-W12): that
+//!    session is the connection the read uses.
 //! 2. **Anchor** ([`claim_reference_height`]) — the shared two-sided
 //!    reference gate ([`two_sided_reference_height`], the same definition
 //!    the transfer path's re-anchor consumes): anchor
@@ -73,7 +74,7 @@
 
 use std::collections::BTreeSet;
 
-use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking, MembershipPath};
+use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking};
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::TimelineBreak;
@@ -96,7 +97,7 @@ use super::tx_fee_model::InputCount;
 use shekyl_curve_generators::SpendLayers;
 use shekyl_curve_tree::{
     two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot, ReferenceBlock,
-    TwoSidedRefusal,
+    TwoSidedRefusal, WidePath,
 };
 use shekyl_engine_state::pscan_state::{BondPostRecord, PFundingOutputRecord};
 #[cfg(test)]
@@ -307,10 +308,11 @@ async fn anchor_claim<R: WalletChainReader>(
     p_slot: PSlot,
     block_hash_at: &impl Fn(BlockHeight) -> Option<BlockHash>,
 ) -> Result<AnchoredClaim, ClaimOrchestrationError> {
-    // 1+2a. Fetch the claim source (single-field query over the persona's
-    //    OWN transport — the `WalletChainReader` bound is the §7.4
-    //    structural pin; decode enforces the settled/height invariant at
-    //    the untrusted boundary) and read the tree's ingested tip — two
+    // 1+2a. Fetch the claim source (single-field query over the wallet's
+    //    daemon, re-bounded for the read. The `WalletChainReader` bound is
+    //    the §7.4 pin: it keeps the plaintext view reader out. Decode
+    //    enforces the settled/height invariant at the untrusted boundary.)
+    //    and read the tree's ingested tip — two
     //    independent awaits, joined.
     //    The sync witness rides the same join: `R-B` forbids signing on an
     //    unsynchronized view, and the claim is signed inside the stake actor
@@ -484,7 +486,7 @@ async fn build_claim(
     // The operands copy each path; the batch stays for
     // [`super::signing_assembly::map_path_fault`] if the sign fails, and for
     // the cause-blind backing check's log.
-    let membership_paths: Vec<MembershipPath> = paths
+    let membership_paths: Vec<WidePath> = paths
         .paths()
         .map(|(_, path)| membership_path_from(path))
         .collect();

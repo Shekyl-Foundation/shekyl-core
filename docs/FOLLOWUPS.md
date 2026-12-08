@@ -22,6 +22,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: the GUI sync lane, in `shekyl-gui-wallet` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`: a toolchain move re-checks every shipped build of the crypto crates)
   - Target: pre-genesis
 
+- **The GUI wallet's checks on core block a merge again at beta.** Until beta, `gui-drift.yml`'s wallet build and pin checks (manifest pin, shared lock, crypto closure) are advisory on pull requests and pushes: a failure warns and the job succeeds (Rick, 2026-12-07: while the daemon settles, the two repositories keep landing out of step, and a red there held every core merge). The nightly still fails and opens its tracking issue, and the wallet's own CI still fails on a break. At beta, `advisory: true` and the pin steps' `continue-on-error` come out, together.
+  - Owner: the CI lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md) (`CF-R26`: the shipped crate set includes the GUI's pinned edges)
+  - Target: pre-genesis (trigger: the beta release cut)
+
 - **The release gate's Memcheck step has never reached valgrind in CI, so it must before the next release cut.** `depends.yml`'s step "ct-gate: the Memcheck probe over the divisor path", in a `workflow_dispatch` run with `ct_gate`, runs in the `ubuntu:22.04` container on Python 3.10. Its first line, `check_crypto_closure.py --lock docs/formal/checkct/ctprobe/Cargo.lock`, imports `tomllib` (3.11) and stops the step (dispatch run 47561505077). That line duplicates `ct-gate.yml:104`, which checks the same lock on every PR. The 1.97.1 pin's Memcheck evidence is the Crypto Audit lane's own runs (Rick, 2026-12-05). Falsify by: a `ct_gate` dispatch whose Memcheck step runs the divisor path under valgrind and passes.
   - Owner: the CI lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (the probe's release and toolchain-bump run)
   - Target: pre-genesis (due: before the next release cut; the step is part of the release gate)

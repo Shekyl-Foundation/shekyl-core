@@ -478,14 +478,10 @@ async fn a_non_staker_reads_not_staker_never_nothing_staked() {
     );
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    // The daemon address is never dialed — the gate returns before transport.
-    let err = StakeFacade::unstake(
-        arc.clone(),
-        &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
-            .daemon(),
-    )
-    .await
-    .expect_err("a non-staker cannot unstake");
+    // The daemon is never dialed — the gate returns before transport.
+    let err = StakeFacade::unstake(arc.clone())
+        .await
+        .expect_err("a non-staker cannot unstake");
     assert!(
         matches!(err, UnstakeError::NotStaker),
         "no stake engine is NotStaker (-29513), not NothingStaked: {err:?}"
@@ -531,13 +527,9 @@ async fn a_staker_with_nothing_bonded_is_not_collapsed_to_not_staker() {
     );
     let arc = StdArc::new(TokioRwLock::new(opened));
 
-    let err = StakeFacade::unstake(
-        arc.clone(),
-        &shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
-            .daemon(),
-    )
-    .await
-    .expect_err("nothing is bonded to exit");
+    let err = StakeFacade::unstake(arc.clone())
+        .await
+        .expect_err("nothing is bonded to exit");
     assert!(
         matches!(err, UnstakeError::NothingStaked),
         "actor present, nothing bonded is NothingStaked, not NotStaker: {err:?}"

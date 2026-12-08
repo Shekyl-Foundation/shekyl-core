@@ -639,10 +639,14 @@ pub(crate) fn top_hash_from_daemon_status(status: &DaemonStatus) -> BlockHash {
 /// One `daemon_status` read, yielding [`SyncedChainFacts`] only if the daemon says
 /// it is synchronized.
 ///
-/// Bound on bare [`Rpc`] rather than on the engine's richer daemon trait so a
-/// caller holding only a persona-isolated transport can use it — the serve-set
-/// pinner is exactly that caller, and routing its sync read anywhere but over
-/// `P`'s own transport would break the §7.4 transport pin.
+/// Bound on [`Rpc`] because the witness is one reply, and the callers that
+/// need it are not all wallet daemons: the proof view, the pscan clock, and
+/// the one-reply test stand-ins. A persona read reaches it through the
+/// wallet's daemon (`WalletChainReader: Rpc`), re-bounded for that read
+/// (RT-W12, `EMISSION_CLAIM_BUILDER.md` §7.4). The earlier sentence — that
+/// this bound exists so a persona-isolated transport can use it, and that
+/// the read must stay off the principal's session — is refuted: that
+/// session is the connection.
 ///
 /// `Ok(None)` is *"the daemon is syncing"*. An `Err` is *"the daemon did not
 /// answer, or answered off-contract"* — two further facts the error itself

@@ -660,7 +660,34 @@ info:
   # address on another computer, and the plaintext target is deleted: the
   # wallet's node is this computer or an enrolled channel, whose failures
   # keep their own codes. api_version stays 1.
-  version: 0.31.0
+  # 0.32.0: -29227 CHANNEL_RUNTIME_GONE (Rick, 2026-12-06): the runtime the
+  # wallet's channel pool was made in has shut down, so no call on it can
+  # be carried and connecting again does not help. Distinct from -29224
+  # CHANNEL_LOCAL, after which the channel is intact. api_version stays 1.
+  # 0.33.0: -29119 SIGNER_FAILED's data.fault loses empty-leaf-chunk and
+  # leaf-chunk-too-large (CA-7). The spend's membership path reaches the
+  # signer at the circuit's width, its leaf chunk counting at least one leaf
+  # and at most the width, so neither state can be built and nothing emits
+  # either keyword. Both are retired, not freed. get_balance gains syncing,
+  # always present and in the balance (balance = spendable + syncing +
+  # incoming): spendable money whose membership data the wallet is still
+  # syncing, which a send leaves out (-29111 if it needs it). A client of
+  # 0.32.0 that sums the legs itself must add it. api_version stays 1.
+  # 0.34.0: the browser boundary's refusals (HTTP 415 and 421) carry a
+  # JSON-RPC error body, code -32600, whose data is the diagnostic
+  # rpc.request.media-type or rpc.request.host, in place of a line of text.
+  # The daemon's view listener and the tunnel's TCP listener refuse the
+  # same requests with the same bodies (shekyl_rpc_types::endpoint).
+  # api_version stays 1.
+  # 0.35.0 (follows 0.34.0's browser boundary): close_wallet and stake
+  # refuse for two expected reasons under their own codes, where both were
+  # -32603 INTERNAL_ERROR (Rick, 2026-12-07). -29020 WALLET_IN_USE: a
+  # request in progress is using the wallet, so this one did nothing and
+  # the wallet stays open; wait for that request to finish, then send this
+  # one again. -29021 WALLET_CHANGED: the open wallet changed while stake
+  # was in flight, so it did nothing. A client that matched either text
+  # under -32603 must read the code instead. api_version stays 1.
+  version: 0.35.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -798,7 +825,12 @@ paths:
           a browser send cross-origin without a preflight. Where the server
           runs without authentication, the `Host` must be an IP literal or
           `localhost` (421 otherwise): a hostname can be rebound to the
-          machine by a web page.
+          machine by a web page. Each refusal's body is a JSON-RPC error
+          object: `id` null, `code` -32600, and `data` the diagnostic
+          `rpc.request.media-type` (415, with the parameter `accepted`,
+          `application/json`) or `rpc.request.host` (421). The daemon's
+          view listener and the tunnel's TCP listener keep the same
+          boundary, with the same answers.
         content:
           application/json:
             schema:
@@ -963,6 +995,8 @@ components:
         - -29017   # RANDOM_SOURCE_CHECK_FAILED
         - -29018   # DERIVATION_SELF_CHECK_FAILED
         - -29019   # SPEND_KEY_DERIVATION_FAILED
+        - -29020   # WALLET_IN_USE
+        - -29021   # WALLET_CHANGED
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
@@ -1028,6 +1062,7 @@ components:
         - -29224   # CHANNEL_LOCAL
         - -29225   # CHANNEL_BUDGET
         - -29226   # CHANNEL_REVOKED
+        - -29227   # CHANNEL_RUNTIME_GONE
         - -29300   # PROOF_MALFORMED
         - -29301   # PROOF_TX_SECRET_UNAVAILABLE
         - -29302   # PROOF_NO_PROVABLE_OUTPUTS
@@ -1200,6 +1235,17 @@ components:
                                           wallet and its seed are not at
                                           fault. Install the release again;
                                           if it repeats, report it
+          -29020 WALLET_IN_USE            close_wallet, stake: a request in
+                                          progress is using the wallet, so
+                                          this one did nothing and the wallet
+                                          stays open. Wait for that request
+                                          to finish, then send this one
+                                          again. Not a fault: nothing needs
+                                          a restart
+          -29021 WALLET_CHANGED           stake: the open wallet changed
+                                          while the request was in flight, so
+                                          it did nothing. Open the wallet
+                                          meant, then stake again
 
           -29100 INVALID_RECIPIENT        build/proofs: the address is not
                                           one this wallet can pay, including
@@ -1266,7 +1312,12 @@ components:
                                           the membership-data rebuild (CT-5
                                           §3.2.1); retry when it finishes.
                                           Distinct from -29101. Amounts stay
-                                          off the wire
+                                          off the wire. Also a drain whose
+                                          persona output the curve tree has
+                                          not registered yet (the window
+                                          before the first refresh after
+                                          the wallet opens, CA-7): sync and
+                                          retry
           -29112 OUTPUT_NOT_YET_SPENDABLE build: an output is too fresh for the
                                           reference block (data:
                                           {"wait_blocks"}); spendable as the
@@ -1307,9 +1358,7 @@ components:
                                           input-amount-overflow,
                                           output-amount-overflow,
                                           insufficient-funds,
-                                          empty-leaf-chunk,
                                           pqc-leaf-derivation,
-                                          leaf-chunk-too-large,
                                           zero-tree-depth, tree-too-shallow,
                                           tree-depth-too-large,
                                           branch-layer-mismatch,
@@ -1604,6 +1653,7 @@ components:
           -29224 CHANNEL_LOCAL  The wallet could not open the channel. Check its key and daemon bundle files and the local log.
           -29225 CHANNEL_BUDGET  The call exceeded its time limit. The node may still be working. Check its status before repeating a submission.
           -29226 CHANNEL_REVOKED  The node revoked this client's enrollment. Enroll it again with: shekyl-cli rpc client add <fingerprint> wallet. data: {"fingerprint"}
+          -29227 CHANNEL_RUNTIME_GONE  This program's connection to the node has stopped working and cannot be opened again. Restart the program.
           -29214 DAEMON_IS_A_SERVICE      any daemon operation: this
                                           computer's node runs as a
                                           service. data: {"view": address
@@ -2378,17 +2428,18 @@ components:
 
     GetBalanceResult:
       type: object
-      required: [balance, spendable, incoming, outgoing, unspendable]
+      required: [balance, spendable, syncing, incoming, outgoing, unspendable]
       description: >
         The balance and each of its legs once (A17; Rick, 2026-11-15).
-        balance = spendable + incoming; no other field is a sum
+        balance = spendable + syncing + incoming; no other field is a sum
         of others. outgoing and unspendable are beside the balance, never
         in it, and so are the staking fields. An in-flight send's inputs
         are in no leg: their value is that send's outgoing plus its
-        change. The tree rebuild is the wallet's state, not the money's:
-        money spendable by the rule stays in spendable while the wallet's
-        membership data catches up, and a send in that window is refused
-        -29111. Staking is first-class: `staked` and `claimable_rewards`
+        change. Money spendable by the rule whose membership data the
+        wallet is still syncing is in syncing, not spendable: a send leaves
+        it out, and one that needs it is refused -29111, so spendable
+        never shrinks without the difference showing (CA-7; Rick,
+        2026-12-05). Staking is first-class: `staked` and `claimable_rewards`
         carry live values projected from the same staking view
         `get_staked_balance` reads, genuinely "0" for a non-staker, and
         ABSENT (never "0") when the wallet's sealed staking state cannot
@@ -2398,15 +2449,24 @@ components:
       properties:
         balance:
           $ref: "#/components/schemas/AtomicUnits"
-          description: spendable + incoming.
+          description: spendable + syncing + incoming.
         spendable:
           $ref: "#/components/schemas/AtomicUnits"
           description: >
             What a send could use at the wallet's synced tip: outputs not
             spent, not unspendable, not under an in-flight
             send, and in the tree of the reference block the wallet
-            anchors to. The balance says spendable exactly when a build
-            can select the money.
+            anchors to, and whose membership path the wallet's curve tree
+            can serve. The balance says spendable exactly when a build can
+            select the money.
+        syncing:
+          $ref: "#/components/schemas/AtomicUnits"
+          description: >
+            Spendable by that rule and not yet: the wallet is still syncing
+            the output's membership data (after it opens, until its first
+            refresh registers what it holds, or while it catches up). A send
+            leaves it out; one that needs it is refused -29111. In the
+            balance. Always present; "0" is a true zero.
         incoming:
           $ref: "#/components/schemas/AtomicUnits"
           description: >

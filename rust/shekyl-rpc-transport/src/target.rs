@@ -7,14 +7,13 @@
 //!
 //! [`DaemonTarget`] is the configuration. [`DaemonTarget::resolve`] reads the
 //! bundle, the account key, and a local service record, and produces a
-//! [`ResolvedDaemon`] that no longer carries a clock. Two jobs open it, and
-//! each has its own call. [`ResolvedDaemon::open`] is a wallet session's
-//! transport and dials nothing, so a wallet is created and opened while its
-//! node is down, on every transport. [`ResolvedDaemon::admit`] is a chain
-//! read's transport: an enrolled channel is admitted before it returns, so a
-//! key the node does not admit fails as that read. Both apply the caller's
-//! [`std::time::Duration`] to the owner socket and the enrolled channel
-//! alike. A caller that names no bound uses [`local::CALL_WITHIN`]. There is
+//! [`ResolvedDaemon`] that no longer carries a clock.
+//! [`ResolvedDaemon::open`] is a wallet session's transport, the one
+//! connection every read the wallet makes goes through (RT-W12), and dials
+//! nothing, so a wallet is created and opened while its node is down, on
+//! every transport. It applies the caller's [`std::time::Duration`] to the
+//! owner socket and the enrolled channel alike; a read that needs another
+//! bound takes [`DaemonTransport::bounded`]. A caller that names no bound uses [`local::CALL_WITHIN`]. There is
 //! no plaintext target: no wallet sends plaintext HTTP to a daemon (RT-W12
 //! D1); a test's stand-in node is on the owner's leg
 //! (`crate::fake_owner`, under `test-override`).
@@ -89,6 +88,33 @@ impl std::fmt::Debug for DaemonTarget {
     }
 }
 
+/// Why a target did not resolve to a door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolveFault {
+    /// The channel's own parts: the account key, the bundle, or a service
+    /// record that cannot be used.
+    Channel(channel::ChannelFault),
+    /// This computer's node runs as a service and publishes no channel, so
+    /// a wallet has no door to it: the fact [`local::LocalFault::Service`]
+    /// says on the owner's leg, with the record's `view` as it names it.
+    Service(Option<std::net::SocketAddr>),
+}
+
+impl From<channel::ChannelFault> for ResolveFault {
+    fn from(fault: channel::ChannelFault) -> Self {
+        Self::Channel(fault)
+    }
+}
+
+impl From<ResolveFault> for RpcError {
+    fn from(fault: ResolveFault) -> Self {
+        match fault {
+            ResolveFault::Channel(fault) => fault.into(),
+            ResolveFault::Service(view) => Self::Service(view),
+        }
+    }
+}
+
 /// The enrolled channel for a local service, or `None` when the owner
 /// rendezvous is the door.
 ///
@@ -99,13 +125,15 @@ impl std::fmt::Debug for DaemonTarget {
 ///
 /// # Errors
 ///
-/// A malformed or unreadable service record, a channel that is not loopback,
-/// an unusable bundle, or an account identity that needs enrollment.
+/// [`ResolveFault::Service`] for a service that publishes no channel;
+/// otherwise [`ResolveFault::Channel`]: a malformed or unreadable service
+/// record, a channel that is not loopback, an unusable bundle, or an
+/// account identity that needs enrollment.
 pub fn service_channel(
     local: &local::LocalTarget,
     network: shekyl_network::Network,
     key_file: Option<&std::path::Path>,
-) -> Result<Option<channel::ChannelTarget>, channel::ChannelFault> {
+) -> Result<Option<channel::ChannelTarget>, ResolveFault> {
     if let Some(owner) = local.path() {
         match std::fs::symlink_metadata(owner) {
             Ok(_) => return Ok(None),
@@ -114,31 +142,32 @@ pub fn service_channel(
                 return Err(channel::ChannelFault::Local(format!(
                     "cannot inspect the owner rendezvous {}: {error}",
                     owner.display()
-                )))
+                ))
+                .into())
             }
         }
     }
     let Some(record) = local.service()? else {
         return Ok(None);
     };
-    let service = record.channel.ok_or_else(|| {
-        channel::ChannelFault::Local(
-            "the local service has no channel listener. Set rpc-listen on the node to a loopback address"
-                .into(),
-        )
-    })?;
+    let Some(service) = record.channel else {
+        return Err(ResolveFault::Service(record.view));
+    };
     // The record names an address and no proxy. The leg is what "this
     // computer" means, the same predicate a configured channel uses.
     let leg = channel::Leg::ip(service.address, None);
     if !leg.on_this_computer() {
         return Err(channel::ChannelFault::Local(
             "the service record must name a loopback channel".into(),
-        ));
+        )
+        .into());
     }
     let bundle = channel::bundle_from_bytes(&service.bundle).ok_or_else(|| {
         channel::ChannelFault::Local("the local service published an invalid channel bundle".into())
     })?;
-    channel::account_target(network, leg, bundle, key_file).map(Some)
+    Ok(Some(channel::account_target(
+        network, leg, bundle, key_file,
+    )?))
 }
 
 impl DaemonTarget {
@@ -158,9 +187,9 @@ impl DaemonTarget {
     ///
     /// # Errors
     ///
-    /// [`channel::ChannelFault`]: the account key, the bundle, or the local
-    /// service record.
-    pub fn resolve(&self) -> Result<ResolvedDaemon, channel::ChannelFault> {
+    /// [`ResolveFault`]: the account key, the bundle, or the local service
+    /// record; or a service that publishes no channel.
+    pub fn resolve(&self) -> Result<ResolvedDaemon, ResolveFault> {
         match self {
             Self::Channel {
                 network,
@@ -192,12 +221,21 @@ impl DaemonTarget {
     /// and a key the node has not enrolled are the first call's error, with
     /// that fault's own remedy.
     ///
+    /// `runtime` is where a channel's connections live
+    /// ([`ResolvedDaemon::open`]).
+    ///
     /// # Errors
     ///
     /// A target that does not resolve: an unusable bundle or key, or a
     /// service record that cannot be read.
-    pub fn connect(&self, timeout: Option<Duration>) -> Result<DaemonTransport, RpcError> {
-        Ok(self.resolve()?.open(timeout.unwrap_or(local::CALL_WITHIN)))
+    pub fn connect(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        timeout: Option<Duration>,
+    ) -> Result<DaemonTransport, RpcError> {
+        Ok(self
+            .resolve()?
+            .open(runtime, timeout.unwrap_or(local::CALL_WITHIN)))
     }
 }
 
@@ -209,31 +247,24 @@ impl ResolvedDaemon {
     /// the first call ([`WalletChannel::new`]), as the owner socket dials on
     /// its. So a wallet is created, opened, and restored while its node is
     /// down, and a fault reaches the call that needed the node.
+    ///
+    /// A channel's connections live on `runtime` for as long as the
+    /// transport is held ([`WalletChannel::new`]): the program's own
+    /// runtime, never one made for a single call. The owner socket dials
+    /// anew at each call and does not use it.
     #[must_use]
-    pub fn open(self, within: Duration) -> DaemonTransport {
+    pub fn open(self, runtime: &tokio::runtime::Handle, within: Duration) -> DaemonTransport {
         match self {
-            Self::Channel(target) => DaemonTransport::Channel(WalletChannel::new(*target, within)),
-            Self::Owner(target) => DaemonTransport::ThisComputer(LocalRpc::within(target, within)),
+            Self::Channel(target) => {
+                DaemonTransport::Channel(WalletChannel::new(runtime.clone(), *target, within))
+            }
+            Self::Owner(target) => Self::owner(target, within),
         }
     }
 
-    /// A chain read's transport. As [`Self::open`], except that an enrolled
-    /// channel is admitted before this returns ([`WalletChannel::admit`]),
-    /// under `within`: the read is the call, so a key that is not enrolled, a
-    /// bundle that is not this node, and a leg that does not answer fail as
-    /// this read, with the channel fault's own remedy. The owner socket has
-    /// no admission and opens as [`Self::open`] does.
-    ///
-    /// # Errors
-    ///
-    /// The [`channel::ChannelFault`] from the admission.
-    pub async fn admit(self, within: Duration) -> Result<DaemonTransport, channel::ChannelFault> {
-        match self {
-            Self::Channel(target) => Ok(DaemonTransport::Channel(
-                WalletChannel::admit(*target, within).await?,
-            )),
-            session => Ok(session.open(within)),
-        }
+    /// The owner socket's transport, which holds no connection.
+    fn owner(target: local::LocalTarget, within: Duration) -> DaemonTransport {
+        DaemonTransport::ThisComputer(LocalRpc::within(target, within))
     }
 }
 
@@ -243,13 +274,48 @@ mod tests {
     use shekyl_network::Network;
     use shekyl_rpc_rendezvous::Instance;
 
+    /// **A service that publishes no channel is said as the service it is**,
+    /// not as an unreadable key or bundle: `service_channel` refuses it as
+    /// [`ResolveFault::Service`], which every client says in the service's
+    /// own words ([`RpcError::Service`], as the owner's leg says it). Red
+    /// edit: refuse it as `ChannelFault::Local` again.
+    #[test]
+    fn a_service_with_no_channel_is_the_service_s_refusal() {
+        let owner = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        let local = local::LocalTarget::test_override(
+            Network::Regtest,
+            &Instance::Default,
+            Some(owner.path()),
+            Some(service.path()),
+        );
+        std::fs::write(
+            shekyl_rpc_rendezvous::service_record_path(
+                service.path(),
+                &Network::Regtest.network_id(),
+                &Instance::Default,
+            ),
+            shekyl_rpc_rendezvous::ServiceRecord {
+                channel: None,
+                view: None,
+            }
+            .bytes(),
+        )
+        .unwrap();
+        let Err(fault) = service_channel(&local, Network::Regtest, None) else {
+            panic!("a service with no channel is no door");
+        };
+        assert_eq!(fault, ResolveFault::Service(None));
+        assert!(matches!(RpcError::from(fault), RpcError::Service(None)));
+    }
+
     /// A wallet session opens while its node is down, on the channel as on
-    /// the owner socket; a chain read admits the channel first,
-    /// so the leg that does not answer is that read's fault. Red edit: admit
-    /// in [`ResolvedDaemon::open`], and a wallet with a channel endpoint can
-    /// no longer be created or opened while its node is down.
+    /// the owner socket; the leg that does not answer is the first call's
+    /// fault. Red edit: admit in [`ResolvedDaemon::open`], and a wallet with
+    /// a channel endpoint can no longer be created or opened while its node
+    /// is down.
     #[tokio::test]
-    async fn a_session_opens_without_its_node_and_a_chain_read_admits() {
+    async fn a_session_opens_without_its_node() {
         use shekyl_rpc_channel::handshake::StaticKeypair;
         // A loopback port nothing listens on once the listener is dropped.
         let silent = std::net::TcpListener::bind("127.0.0.1:0")
@@ -266,25 +332,23 @@ mod tests {
         );
         let within = Duration::from_secs(5);
 
-        let session = ResolvedDaemon::Channel(Box::new(target.clone())).open(within);
+        let runtime = tokio::runtime::Handle::current();
+        let session = ResolvedDaemon::Channel(Box::new(target)).open(&runtime, within);
+        let DaemonTransport::Channel(channel) = session else {
+            panic!("an enrolled channel opens the channel");
+        };
+        let call = channel.post(shekyl_rpc_client::json_rpc_route(), b"{}".to_vec());
         assert!(
-            matches!(session, DaemonTransport::Channel(_)),
-            "a session does not dial"
-        );
-
-        let read = ResolvedDaemon::Channel(Box::new(target))
-            .admit(within)
-            .await;
-        assert!(
-            read.is_err(),
-            "a chain read admits, and the silent leg is its fault"
+            call.await.is_err(),
+            "the silent leg is the first call's fault"
         );
     }
 
     /// The caller's bound is the owner socket's bound. `None` is
     /// [`local::CALL_WITHIN`], the same default the channel uses.
-    #[test]
-    fn the_owner_socket_opens_under_the_callers_bound() {
+    #[tokio::test]
+    async fn the_owner_socket_opens_under_the_callers_bound() {
+        let runtime = tokio::runtime::Handle::current();
         let dir = tempfile::tempdir().unwrap();
         let target = DaemonTarget::Owner(local::LocalTarget::test_override(
             Network::Regtest,
@@ -293,13 +357,13 @@ mod tests {
             None,
         ));
         let asked = Duration::from_secs(10);
-        let rpc = target.connect(Some(asked)).expect("no dial");
+        let rpc = target.connect(&runtime, Some(asked)).expect("no dial");
         let DaemonTransport::ThisComputer(local) = rpc else {
             panic!("an owner target opens the owner socket");
         };
         assert_eq!(local.bound(), asked);
 
-        let rpc = target.connect(None).expect("no dial");
+        let rpc = target.connect(&runtime, None).expect("no dial");
         let DaemonTransport::ThisComputer(local) = rpc else {
             panic!("an owner target opens the owner socket");
         };

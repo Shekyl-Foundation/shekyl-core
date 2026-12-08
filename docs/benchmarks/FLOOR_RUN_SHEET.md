@@ -26,8 +26,7 @@ are the ledger's `forge` rows, which name the event they wait on.
 `block_connect_verify` bench (criterion, 10 samples a point), including the
 depth sweep (ruled 2026-11-08: the admission pair's depth cells measured,
 not projected). The input-count cells are `shekyl-wire`'s
-`tests/input_cap_cost.rs` (`#[ignore]`d, run with `--ignored`). The door's
-cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
+`tests/input_cap_cost.rs` (`#[ignore]`d, run with `--ignored`).
 
 **Preconditions.** None beyond the device: the fixtures are in the tree.
 
@@ -37,11 +36,6 @@ cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
-| `spec_verify_cost_modal_cell` | the door's masks-and-proof term at depth 2, the modal cell, after CA-2's field masks |
-| `pi4_hybrid_sig_1in_ms` | the door's hybrid signature verify per input at the 1-input 2-output shape, at the pinned compiler |
-| `pi4_hybrid_sig_22in_ms` | the same at the tail shape (22 inputs at the derived cap), at the pinned compiler |
-| `pi4_range_proof_lone_1in_2out_ms` | the door's lone range-proof verify at the 1-input 2-output shape, at the pinned compiler |
-| `pi4_range_proof_lone_8in_2out_ms` | the same at 8 inputs, 2 outputs, at the pinned compiler |
 
 ## 2. The serve path (`BA-T5`)
 

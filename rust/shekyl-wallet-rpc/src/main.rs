@@ -51,12 +51,13 @@ fn refuse(faults: &[Diagnostic]) -> ExitCode {
     exit(EXIT_REFUSED)
 }
 
-/// The first statement is the process hardening (rule 35, DC-Q21), as in
-/// `shekyld`: no core and no same-account tracer, before an argument is
-/// read, the runtime started, or a wallet opened. A process that cannot
-/// apply it reports the step and exits 1 without starting.
+/// The first statement is [`shekyl_process::start`] (rule 35, DC-Q21), as
+/// in `shekyld`: no core, no same-account tracer, and the panic hook, before
+/// an argument is read, the runtime started, or a wallet opened. A process
+/// that cannot apply the hardening reports the step and exits 1 without
+/// starting.
 fn main() -> ExitCode {
-    if let Err(e) = shekyl_process::harden::harden_process() {
+    if let Err(e) = shekyl_process::start(PROGRAM) {
         complain(format!("process hardening {e}; not starting"));
         return exit(EXIT_FAILED);
     }

@@ -16,7 +16,7 @@ This library is usable under `no_std`.
 - **Origin.** serai's `crypto/dalek-ff-group` (upstream: `serai-dex/serai`), by Luke Parker, MIT (`LICENSE`,
   unchanged), published on crates.io as `dalek-ff-group` 0.5.0 (2025-09-03). Shekyl took it from crates.io: the
   `.crate` whose SHA-256 is `26103554e8f7857b6015a4a9ef551c6ce0669f6caa040785d4394bf52041ccaf`, the checksum the lockfile pinned.
-- **Its serai commit.** **Not established.** The packaging record names commit `54d13f750136d29cc278cbfcbe98ffb061f38be8`, dirty, at a repository's root; no public serai history holds it, and no commit in serai's branches or pull-request refs holds these sources. The nearest serai state before publication, `9dddfd91` (2025-08-25), has the same `src/field.rs` and `LICENSE`; `src/lib.rs` differs in 280 lines (the Ed25519 and Ristretto groups are wrapped differently), `src/ciphersuite.rs` in 11 and `README.md` in 6. Those differences have no public origin and no audit. The changes below run to `9dddfd91`.
+- **Its serai commit.** **Not established.** The packaging record names commit `54d13f750136d29cc278cbfcbe98ffb061f38be8`, dirty, at a repository's root; no public serai history holds it, and no commit in serai's branches or pull-request refs holds these sources. The nearest serai state before publication, `9dddfd91` (2025-08-25), has the same `src/field.rs` and `LICENSE`; `src/lib.rs` differs in 280 lines (the Ed25519 and Ristretto groups are wrapped differently), `src/ciphersuite.rs` in 11 and `README.md` in 6. Those differences have no public origin and no audit. Since 2026-12-06 they are Shekyl code: the point wrapper in `src/lib.rs` was reviewed line by line and its decoders' refusals are tested (the 2026-12-06 entry below). The changes below run to `9dddfd91`.
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-ed25519` as the workspace crate `shekyl-ed25519`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
@@ -33,6 +33,40 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 ### Every change since the audited commit
 
 In Shekyl, newest first:
+
+- **2026-12-07, `from_bytes` refuses every non-canonical encoding (Rick's ruling of that date):** of the forty
+  non-canonical encodings, three passed dalek's decode and the torsion test, each to the identity: `y = p + 1`
+  under either sign bit, and `y = 1` under a set one. `from_bytes` now takes the identity only from its
+  canonical encoding, so `EdwardsPoint` means a prime-order point read from its canonical encoding, and a path
+  that decodes through it inherits no gap. The test is one more `Choice` in the `CtOption`: the decoded point
+  against the identity (dalek's projective comparison, four field multiplications) and the bytes against the
+  identity's encoding (32 bytes), beside a decode that takes a square root and a torsion test that multiplies
+  by the group order. `tests::every_non_canonical_encoding_is_refused` asserts all forty are refused, and
+  `tests::three_non_canonical_encodings_pass_the_decode_and_the_torsion_test` pins the three only this test
+  refuses.
+  - Consensus behaviour does not change: every consensus path that reads untrusted bytes refused these three
+    already. `Ciphersuite::read_G` re-encodes proof points, and keeps doing so because it is generic over every
+    group; output keys, key images and commitments decode through `shekyl-ct-balance`, and the PQC leaf
+    commitment through `pqc_leaf_point_valid`.
+  - Two wallet decodes read bytes with dalek directly, because a padding slot holds a point outside the
+    subgroup on purpose (CA-7): a daemon's chunk slots (`shekyl-fcmp`'s `slot_point_to_selene_scalar`) and the
+    prover's inputs (`decompress_leaf_point`). On a real slot neither takes a non-canonical encoding: the three
+    that pass the torsion test decode to the identity, which `to_xy` and `Output::new` refuse. On a padding slot
+    the point is read, never its encoding.
+- **2026-12-06, the point wrapper reviewed (Rick's ruling of that date):** `src/lib.rs`, whose differences from
+  serai have no public origin, was reviewed line by line and is treated as unaudited Shekyl code. `EdwardsPoint`'s
+  field is private: a value is decoded and tested (`GroupEncoding::from_bytes`), taken from a dalek point and
+  tested (`EdwardsPoint::from_dalek`), or taken untested (`EdwardsPoint::from_dalek_unchecked`), which every
+  caller justifies. The FCMP++ generators are `shekyl_curve_generators::ed25519`'s statics. The one-use
+  `dalek_group!`, `deref_borrow!`, `constant_time!` and `math_neg!` macros are written out, which drops two
+  parameters that were never read. The crate-level `allow(deprecated)` and `allow(clippy::redundant_closure_call)`,
+  and `Hash`'s two lint allows, guarded nothing and are gone. `from_bytes`'s comment pointing at a note that no
+  longer exists now says what the line does. No behaviour changes.
+  - `src/tests/` tests the decoders' refusals. A point with a torsion component is refused by `from_bytes` and
+    `from_dalek`: the eight-torsion points, alone and added to prime-order points. The identity decodes from
+    its canonical encoding, as a group's encoding must; refusing it is the caller's rule (an output key, a key
+    image). The non-canonical encodings are enumerated whole, against a re-encoding oracle: `y = p + k` for
+    `k` up to 18 under either sign bit, and a set sign bit over `x = 0`, forty in all.
 
 - **2026-12-05:** the Ed25519 and Ristretto suites' `hash_to_F` stream the dst and the data into
   SHA-512 in place of hashing `[dst, data].concat()`. FROST's `random_nonce` hashes the secret share

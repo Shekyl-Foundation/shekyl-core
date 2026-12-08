@@ -8,8 +8,8 @@
 //!
 //! `hop`'s dominant measurable term is the FCMP++ verification a relay
 //! performs before forwarding (§71), and that cost is **sorted by transaction
-//! shape**: at the spec machine the pool door's sequence spans 148.0 ms
-//! (1 input, genesis tree) to 2 456.4 ms (20 inputs, depth-7 tree) — the
+//! shape**: at the spec machine the pool door's sequence spans 141.7 ms
+//! (1 input, genesis tree) to 2 330.8 ms (20 inputs, depth-7 tree) — the
 //! floor session's membership-proof cells plus the door's signature and
 //! range-proof terms (§72.2, BA-Q9; `CEN_I4_INPUT_CAP_DERIVATION.md`
 //! `ICD-R5`). A scalar provisioned anywhere
@@ -50,8 +50,8 @@
 //! cells). Each row's length *is* its depth's legal count, so a count past it
 //! is refused by name ([`VerifyCostRefusal::NoLegalShapeAtDepth`]), never
 //! answered. All 128 were measured on the floor device in one session on one
-//! binary (`CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`, 2026-11-27;
-//! `docs/benchmarks/relay_admission_verify_pi4_rust_20261127T144430Z.txt`).
+//! binary (`CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`, 2026-12-07;
+//! `docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt`).
 //! `tests/spec_decision_matrix.rs` pins each row's length to the wire's
 //! legal-shape function and each operand to that capture.
 
@@ -307,7 +307,7 @@ const PI4_AES_BYTES_PER_SEC: f64 = 138_998_050.0;
 /// A populated cell must be a plausible per-hop verification cost: positive,
 /// finite, and under ten seconds. `millis > 0.0` is `false` for NaN, and the
 /// upper bound excludes `+inf` along with any figure that could not be a
-/// verification measurement (the costliest cell is 2 456.4 ms; ten
+/// verification measurement (the costliest cell is 2 330.8 ms; ten
 /// seconds is four times that, not a tuning bound).
 const fn cell_is_plausible(millis: f64) -> bool {
     millis > 0.0 && millis < 10_000.0
@@ -548,7 +548,7 @@ pub const fn transit_ms_for_connector(connector: MeasuredConnector) -> Derivatio
 /// anonymity path to *"ten times clearnet latency"*, `hop = 1750 ms`, as its
 /// worst case. This constant is that hop less the membership-proof cell it
 /// was swept beside (1750 − 124.5 = 1625.5 → 1625); paired with the door's
-/// whole sequence (§72.2, BA-Q9) the Tor hop is 1774 ms.
+/// whole sequence (§72.2, BA-Q9) the Tor hop is 1768 ms.
 ///
 /// **§63.2's conclusion is retired and its sweep is not, and the distinction is
 /// the whole reason this citation is usable.** What §63.2 concluded — that the
@@ -769,10 +769,10 @@ mod tests {
     }
 
     /// The adopted modal hop is the priced value: the modal cell's door
-    /// sequence (147.99 ms: 128.06 membership proof and masks, 1.01 one hybrid
-    /// signature, 18.92 the lone range proof), plus 0.96 ms of node crypto
+    /// sequence (141.67 ms: 121.7 membership proof and masks, 0.99 one hybrid
+    /// signature, 18.98 the lone range proof), plus 0.96 ms of node crypto
     /// over its 13,311 B message, plus the 50 ms transit assumption, is
-    /// 198.95 ms, 199. If a table cell or the transit assumption moves, this
+    /// 192.63 ms, 193. If a table cell or the transit assumption moves, this
     /// pin moves with the §80.2 price list, deliberately.
     ///
     /// The inherited `175` it replaced was ~80 ms of Monero-era verification
@@ -780,17 +780,17 @@ mod tests {
     /// the same crossing comes close to it, and the door's two further terms
     /// (§72.2) are the 20 ms between them.
     #[test]
-    fn the_adopted_modal_hop_is_the_priced_199() {
+    fn the_adopted_modal_hop_is_the_priced_193() {
         assert_eq!(
             adopted_hop_ms(1, GENESIS_TREE_DEPTH).map(DerivationMs::ms),
-            Ok(199)
+            Ok(193)
         );
-        // And the consensus tail at genesis, 22 inputs: 1 332.34 ms door
-        // sequence (1 291.1 + 22 × 1.0145 + 18.919) + 10.26 ms node crypto
-        // over that shape's 142,642 B message + 50 ms transit = 1 392.60.
+        // And the consensus tail at genesis, 22 inputs: 1 267.36 ms door
+        // sequence (1 226.5 + 22 × 0.99491 + 18.976) + 10.26 ms node crypto
+        // over that shape's 142,642 B message + 50 ms transit = 1 327.63.
         assert_eq!(
             adopted_hop_ms(MAX_TABLE_INPUTS, GENESIS_TREE_DEPTH).map(DerivationMs::ms),
-            Ok(1393)
+            Ok(1328)
         );
     }
 
@@ -856,13 +856,13 @@ mod tests {
     /// per-shape from that shape's own message — so the numbers below cannot
     /// drift silently even though no bar guards them.
     ///
-    /// For the record, like-for-like: 0.65 % (1-in, genesis), 0.53 % (1-in,
-    /// depth 7), **0.96 %** (4-in at genesis depth, the worst), 0.96 % (8-in,
-    /// genesis), 0.77 % (22-in, genesis), 0.42 % (20-in, depth 7). The worst
+    /// For the record, like-for-like: 0.68 % (1-in, genesis), 0.56 % (1-in,
+    /// depth 7), 1.00 % (4-in, genesis), **1.00 %** (8-in at genesis depth,
+    /// the worst), 0.81 % (22-in, genesis), 0.44 % (20-in, depth 7). The worst
     /// cell is at genesis depth because verification grows faster with depth
     /// than message size does. Along the input axis the proof's cost moves in
     /// padding steps while the message grows by every input, so the worst
-    /// fraction sits on a shape just below a step (4 inputs) — and it is a
+    /// fraction sits on a shape just below a step (8 inputs) — and it is a
     /// shape that exists today.
     ///
     /// What edit reds this: changing `NODE_CRYPTO_PASSES`,
@@ -879,13 +879,13 @@ mod tests {
         }
         assert_eq!(
             (worst.0, worst.1),
-            (4, GENESIS_TREE_DEPTH),
-            "the worst crypto fraction should be 4 inputs at genesis depth"
+            (8, GENESIS_TREE_DEPTH),
+            "the worst crypto fraction should be 8 inputs at genesis depth"
         );
         assert!(
-            (0.0095..0.0098).contains(&worst.2),
+            (0.0099..0.0102).contains(&worst.2),
             "worst-cell crypto fraction is {:.4} — outside the recorded \
-             0.96 % band, so the arithmetic moved",
+             1.00 % band, so the arithmetic moved",
             worst.2
         );
     }

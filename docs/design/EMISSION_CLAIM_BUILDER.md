@@ -213,10 +213,9 @@ long-term payout rail):
 - **(a) New daemon RPC** exposing the as-of-`E` snapshot per `(P, E)`
   (the same gather `shekyl_archival_emission_epoch_work` (deleted, `DEL-008`) marshals for
   verify). Pro: single source of truth, byte-identical operands. Con: a
-  new public RPC surface; persona-side calls must ride the `P`-isolated
-  transport (`PTorClient`/`PRpc`) under the 2d-2 posture rules — under
-  the **local-daemon posture** (WI-4's graded assumption) this collapses
-  to loopback and is clean.
+  new public RPC surface; persona-side calls ride the wallet's own daemon
+  (§7.4's transport pin) — under the **local-daemon posture** (WI-4's
+  graded assumption) this is loopback and is clean.
 - **(b) Extend the `P`-scan pipeline** to accrue serve-credit/work state
   wallet-side (as `pscan/accrual.rs` does for funding inflows). Pro: no
   new RPC; offline-capable. Con: it adds a **fourth evaluator** of the
@@ -744,11 +743,16 @@ The query names `P`. `P` is public by role (WI-4 §18.8: only the
 `P`→user/principal link is protected, not `P` itself) — so the reviewed
 surface is the *transport* and the *timing*, not the query content:
 
-- **Transport pin.** Persona-side reads ride the persona's transport
-  (`PTorClient`/`PRpc`, `engine/prpc.rs`) under the 2d-2 posture rules —
-  **never** the principal's daemon session. Under the recommended
-  local-daemon posture (WI-4's graded assumption) this collapses to
-  loopback and is clean. A remote daemon sees `(P, claim-check, time)`;
+- **Transport pin.** Persona-side reads ride the wallet's own daemon —
+  this computer, or an enrolled channel (RT-W12 D1) — through the
+  wallet's one connection, re-bounded for the read
+  (`DaemonEngine::bounded`; Rick, 2026-12-06, RT-W12). The node already
+  knows the persona's reads and the principal's as one client key's, so
+  a second connection separated nothing but sessions, and it competed for
+  the key's sessions and dialed a key the wallet's pool had stopped on.
+  The `WalletChainReader` marker (`engine/prpc.rs`) keeps the plaintext
+  view reader out of persona reads. Under the recommended local-daemon
+  posture (WI-4's graded assumption) this is loopback and is clean. A remote daemon sees `(P, claim-check, time)`;
   that observation joins the **2d-2 remote/untrusted-daemon reopen
   family** alongside CB-1's lying-daemon liveness bound (round 1) and the
   WI-3 tip clock — same posture, same reopen, no new class.
@@ -771,8 +775,8 @@ surface is the *transport* and the *timing*, not the query content:
   privacy-sensitive *content*, only privacy-sensitive *linkage*, which
   the transport pin owns.
 
-**Disposition: RATIFIED (2026-07-09).** PRpc-never-principal-session is
-the held persona-transport pin; remote posture joins the existing 2d-2
+**Disposition: RATIFIED (2026-07-09).** The persona-transport pin is the
+wallet's own daemon, never a drawn peer (RT-W12); remote posture joins the existing 2d-2
 reopen family (no new class). Routing query timing into CB-3's GF-4
 joint-grading obligation rather than opening a fourth independent axis
 is the correct shape — the RPC query is another per-epoch-cadenced
@@ -961,10 +965,9 @@ set including the report-cap remainder):
 4. **§7.4 transport pin made structural.** PR-1's "the handler is the
    call site that enforces this" had regressed to caller-discipline
    prose; `orchestrate_emission_claim` is now bounded on the
-   `PersonaIsolatedTransport` marker (`prpc.rs`; `PRpc` implements it,
-   the local-posture transport implements it at DQ-T2.3 as a
-   documented choice site) — a principal-session fetch is a compile
-   error.
+   `WalletChainReader` marker (`prpc.rs`; the wallet's daemon client
+   implements it, the plaintext view reader does not) — a plaintext
+   fetch is a compile error.
 5. **Q11 runtime half at the handler.** The operand-driven handler
    re-verified same-tip but trusted the backing∉fee-set pairing; a
    mispaired message would sign a consensus-valid double-use no daemon

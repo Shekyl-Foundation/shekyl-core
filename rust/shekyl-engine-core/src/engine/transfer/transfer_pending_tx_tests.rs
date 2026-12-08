@@ -46,6 +46,7 @@ use crate::engine::pending::{
     TxDestination, TxRecipient, TxRequest,
 };
 use crate::engine::signer::LocalSigner;
+use crate::engine::spend_readiness::SpendReadiness;
 use crate::engine::traits::FeeEstimates;
 use crate::engine::traits::PendingTxEngine;
 use crate::engine::transaction_submitter::{
@@ -674,8 +675,9 @@ fn fresh_tree_handle() -> (TempDir, CurveTreeHandle) {
 /// A curve-tree handle whose resume cursor has been advanced to `cap` by
 /// ingesting empty leaves for every block `0..=cap`. Empty-leaf ingest
 /// advances `ingested_tip_height` without contributing leaves (the
-/// merge-driven ingest KATs rely on the same property), which is all the
-/// spend gate reads — it compares `eligible_height <= covered_through`.
+/// merge-driven ingest KATs rely on the same property), and each block
+/// writes its snapshot ring row, which is what the spend gate's coverage
+/// reads.
 async fn tree_handle_ingested_through(cap: u64) -> (TempDir, CurveTreeHandle) {
     let (dir, handle) = fresh_tree_handle();
     for h in 0..=cap {
@@ -703,7 +705,45 @@ async fn tree_handle_ingested_through(cap: u64) -> (TempDir, CurveTreeHandle) {
 /// blocks advance the cursor to `synced`. Pick `owned_block` so the leaves
 /// are drained at the reference height: `owned_block + SPENDABLE_AGE <
 /// synced - REF_ANCHOR_AGE` (`in_tree_at_reference`).
+///
+/// Ends as a refresh ends: the ledger's outputs registered with the tree
+/// ([`funded_ledger_and_unregistered_tree`] stops short of it), since the
+/// spend path neither registers nor rebuilds (`CA-7`).
 async fn funded_ledger_and_tree(
+    specs: &[(u8, u64)],
+    owned_block: u64,
+    synced: u64,
+) -> (Arc<LocalLedger>, TempDir, CurveTreeHandle) {
+    let (ledger, dir, tree) = funded_ledger_and_unregistered_tree(specs, owned_block, synced).await;
+    register_ledger_outputs(&ledger, &tree, None).await;
+    (ledger, dir, tree)
+}
+
+/// The refresh's registration pass over the ledger's outputs, all of them,
+/// or all but the one at `except`'s gindex.
+async fn register_ledger_outputs(
+    ledger: &LocalLedger,
+    tree: &CurveTreeHandle,
+    except: Option<u64>,
+) {
+    let pairs: Vec<_> = {
+        let g = ledger.read();
+        g.ledger
+            .ledger
+            .transfers()
+            .iter()
+            .map(crate::engine::ownership::owned_output)
+            .filter(|(gindex, _)| Some(gindex.to_raw()) != except)
+            .collect()
+    };
+    crate::engine::ownership::curve_tree_sync_owned(tree, &pairs)
+        .await
+        .expect("the registration pass runs");
+}
+
+/// [`funded_ledger_and_tree`] before the refresh registers anything: the
+/// tree holds the outputs' leaves and serves none of them.
+async fn funded_ledger_and_unregistered_tree(
     specs: &[(u8, u64)],
     owned_block: u64,
     synced: u64,
@@ -873,7 +913,8 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
     use crate::engine::ownership::{curve_tree_sync_owned, owned_output};
     use crate::engine::traits::LedgerEngine as _;
 
-    let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    let (ledger, _dir, tree) =
+        funded_ledger_and_unregistered_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
     let pairs: Vec<_> = {
         let g = ledger.read();
         g.ledger
@@ -905,9 +946,9 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
     assert_eq!(second.already_held, 2, "a re-offer is held and served");
     assert_eq!(second.reconciliation, None, "and reconciles nothing");
 
-    // The spend path: assembly through the actor over exactly these inputs.
-    // The handler syncs them first and finds them held, then assembles from
-    // their captures — there is no rebuild for it to fall back to.
+    // The spend path: assembly through the actor over exactly these inputs,
+    // from their captures. The handler registers nothing and has no rebuild
+    // to fall back to (`CA-7`).
     let height = ledger.synced_height() - shekyl_curve_tree::REF_ANCHOR_AGE;
     let (root, _) = tree
         .reference_root_and_depth(height)
@@ -935,22 +976,22 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
 }
 
 /// `TreeSpendGate::covers` boundary: the inert (no-tree) gate covers
-/// everything; a fresh tree covers nothing; a cursor at `H` covers
-/// eligibility `<= H` and excludes `H + 1`.
+/// everything; a tree with an empty snapshot ring covers nothing; a ring
+/// holding `[L, H]` covers exactly those heights.
 #[test]
 fn tree_spend_gate_covers_boundary() {
-    assert!(TreeSpendGate::Unenforced.covers(shekyl_types::BlockHeight::from_raw(0)));
-    assert!(TreeSpendGate::Unenforced.covers(shekyl_types::BlockHeight::from_raw(u64::MAX)));
-    assert!(!TreeSpendGate::Enforced {
-        covered_through: None,
-    }
-    .covers(shekyl_types::BlockHeight::from_raw(0)));
-    let gate = TreeSpendGate::Enforced {
-        covered_through: Some(shekyl_types::BlockHeight::from_raw(11)),
-    };
-    assert!(gate.covers(shekyl_types::BlockHeight::from_raw(0)));
-    assert!(gate.covers(shekyl_types::BlockHeight::from_raw(11)));
-    assert!(!gate.covers(shekyl_types::BlockHeight::from_raw(12)));
+    let at = shekyl_types::BlockHeight::from_raw;
+    assert!(TreeSpendGate::Unenforced.covers(at(0)));
+    assert!(TreeSpendGate::Unenforced.covers(at(u64::MAX)));
+    assert!(!TreeSpendGate::Enforced(Arc::default()).covers(at(0)));
+    let gate = TreeSpendGate::Enforced(Arc::new(SpendReadiness {
+        anchors: Some((at(3), at(11))),
+        ready: Arc::default(),
+    }));
+    assert!(!gate.covers(at(2)), "evicted from the ring");
+    assert!(gate.covers(at(3)));
+    assert!(gate.covers(at(11)));
+    assert!(!gate.covers(at(12)), "beyond the ingested tip");
 }
 
 /// D1/D3 core KAT — the adopting / first-run wallet. Matured balance is in
@@ -982,6 +1023,106 @@ async fn adopting_wallet_spend_unavailable_during_rebuild() {
                 "the whole matured balance awaits the rebuild"
             );
         }
+        other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
+    }
+}
+
+/// The tree serves one output and not the other (`CA-7`): the refresh has
+/// registered the first and not yet the second. The selection leaves the
+/// second out, so a send the first covers builds, and one that needs both
+/// is refused as not ready to spend yet, still syncing, with the second
+/// counted as waiting, not as missing.
+#[tokio::test]
+async fn an_output_the_tree_does_not_serve_is_left_out_and_counted_as_syncing() {
+    let (ledger, _dir, tree) =
+        funded_ledger_and_unregistered_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    // gindex = position: the 30_000 output, at 1, is not registered.
+    register_ledger_outputs(&ledger, &tree, Some(1)).await;
+    let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
+
+    match pending
+        .build(standard_request(60_000))
+        .await
+        .expect_err("only the served 50_000 is selectable")
+    {
+        SendError::SpendUnavailableRebuilding {
+            needed,
+            spendable_now,
+            pending_rebuild,
+        } => {
+            assert!(needed >= 60_000, "needed covers the request plus fee");
+            assert_eq!(spendable_now, 50_000, "the served output");
+            assert_eq!(pending_rebuild, 30_000, "the output still syncing");
+        }
+        other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
+    }
+
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("the served output covers a small send");
+    assert!(!built.tx_bytes.is_empty());
+}
+
+/// The backstop's refusal moves the declined input from spendable to
+/// waiting and keeps every other figure the selection counted; a reference
+/// the ring has dropped moves every candidate, the unselected ones too; a
+/// hole in the ring and a failure that is neither are not read as either.
+#[test]
+fn the_backstop_counts_the_declined_input_as_syncing() {
+    use shekyl_curve_tree::Gindex;
+    let funds = super::candidates::SelectionFunds {
+        needed: 60_000,
+        spendable_now: 120_000,
+        pending_rebuild: 5_000,
+        selected: vec![(Gindex::from_raw(0), 50_000), (Gindex::from_raw(1), 30_000)],
+    };
+    match funds.not_ready(Gindex::from_raw(1)) {
+        SendError::SpendUnavailableRebuilding {
+            needed,
+            spendable_now,
+            pending_rebuild,
+        } => assert_eq!(
+            (needed, spendable_now, pending_rebuild),
+            (60_000, 90_000, 35_000)
+        ),
+        other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
+    }
+    use crate::engine::curve_tree_actor::CurveTreeHandleError;
+    use shekyl_curve_tree::ClientError;
+    let declined = CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
+        gindex: Gindex::from_raw(1),
+        output_key: shekyl_curve_tree::OneTimePubkey::from_bytes([0x22; 32]),
+    });
+    use crate::engine::spend_readiness::{unserved, Unserved};
+    assert_eq!(
+        unserved(&declined),
+        Some(Unserved::Input(Gindex::from_raw(1)))
+    );
+    assert_eq!(unserved(&CurveTreeHandleError::Unavailable), None);
+
+    // A reference the ring has dropped since the selection read it: no
+    // candidate can be served there, selected or not, so all of them wait.
+    let evicted = CurveTreeHandleError::Client(ClientError::ReferenceBelowSnapshotRing {
+        height: shekyl_curve_tree::BlockHeight::from_raw(14),
+        oldest: shekyl_curve_tree::BlockHeight::from_raw(15),
+    });
+    assert_eq!(unserved(&evicted), Some(Unserved::Reference));
+    // A ring missing a row it should hold is a hole, which syncing does not
+    // write: a fault, not a wait.
+    let hole = CurveTreeHandleError::Client(ClientError::SnapshotRingHole {
+        height: shekyl_curve_tree::BlockHeight::from_raw(14),
+    });
+    assert_eq!(unserved(&hole), None);
+    match funds.none_ready() {
+        SendError::SpendUnavailableRebuilding {
+            needed,
+            spendable_now,
+            pending_rebuild,
+        } => assert_eq!(
+            (needed, spendable_now, pending_rebuild),
+            (60_000, 0, 125_000)
+        ),
         other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
     }
 }
@@ -2827,7 +2968,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::output::construct_output;
     use shekyl_tx_builder::types::OutputInfo;
-    use shekyl_tx_builder::{sign_transaction_with_terms, LeafEntry, SpendInput, TreeContext};
+    use shekyl_tx_builder::{sign_transaction_with_terms, SpendInput, TreeContext};
 
     // ── Bond persona `P` + holdings → bond floor ─────────────────────
     let p_keys = derive_archival_p_keys(&[0x33u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
@@ -2923,21 +3064,10 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         "the two-leaf consistent fixture yields a real depth-2 tree"
     );
     assert!(
-        !path.c1_layers().is_empty() || !path.c2_layers().is_empty(),
+        !path.wide().c1.is_empty() || !path.wide().c2.is_empty(),
         "a real depth-2 path carries genuine branch layers, not a synthetic leaf chunk"
     );
 
-    // Map curve-tree path → tx-builder signing inputs (mirror types).
-    let leaf_chunk: Vec<LeafEntry> = path
-        .leaf_chunk()
-        .iter()
-        .map(|cl| LeafEntry {
-            output_key: cl.output_key.to_bytes(),
-            key_image_gen: cl.key_image_gen,
-            commitment: cl.commitment.to_bytes(),
-            cm_x: cl.cm_x,
-        })
-        .collect();
     let tree_ctx = TreeContext {
         reference_block: tree.reference_block,
         tree_root: tree.tree_root,
@@ -2953,9 +3083,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         commitment_mask: *bundle.commitment_mask,
         combined_ss: bundle.combined_ss.to_vec(),
         output_index,
-        leaf_chunk,
-        c1_layers: path.c1_layers().to_vec(),
-        c2_layers: path.c2_layers().to_vec(),
+        path: path.wide().clone(),
     }];
 
     // ── Build the bond vin + the two change outputs ──────────────────
@@ -3909,8 +4037,8 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
     use crate::engine::signing_assembly::assemble_tx_to_sign;
     use crate::engine::tx_fee_model::build_fee_directive;
     use shekyl_curve_tree::{
-        AssembleInput, AssembledPaths, BlockHash, BlockHeight, CurveTreeRoot, Gindex, PathParts,
-        ReferenceBlock,
+        AssembleInput, AssembledPaths, BlockHash, BlockHeight, CurveTreeRoot, Gindex,
+        ReferenceBlock, WidePath, PADDING_LEAF,
     };
     use shekyl_rpc_client::FeeRate;
 
@@ -3950,11 +4078,7 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
         1,
         vec![(
             asked,
-            PathParts {
-                leaf_chunk: Vec::new(),
-                c1_layers: Vec::new(),
-                c2_layers: Vec::new(),
-            },
+            WidePath::from_narrow(&[PADDING_LEAF], &[], &[]).expect("one leaf fits a chunk"),
         )],
     );
     let err = ledger.with_ledger_block(|block| {
@@ -4431,4 +4555,134 @@ fn a_group_payment_the_wallet_cannot_make_is_refused_at_the_request() {
             reason: "a payment to a group cannot answer a payment request"
         })
     ));
+}
+
+/// What the balance shows and what a send would select, read off one
+/// ledger: the balance from the readiness `tree` last published, the
+/// selection from a fresh read, as a build reads it. The balance is read
+/// first, since the fresh read publishes too.
+async fn balance_and_selection(
+    ledger: &LocalLedger,
+    tree: &CurveTreeHandle,
+) -> (
+    shekyl_scanner::BalanceSummary,
+    super::candidates::CandidatePartition,
+    Arc<SpendReadiness>,
+) {
+    use shekyl_scanner::WalletLedgerExt;
+
+    let published = tree.published_readiness();
+    let balance = ledger.with_wallet_ledger(|wallet| {
+        wallet.balance_served(|horizon, td| {
+            published
+                .as_deref()
+                .is_some_and(|readiness| readiness.serves(horizon, td))
+        })
+    });
+    let fresh = tree.spend_readiness().await.expect("a live tree answers");
+    let gate = TreeSpendGate::Enforced(Arc::clone(&fresh));
+    let partition = ledger.with_wallet_ledger(|wallet| {
+        let horizon = shekyl_engine_state::SpendHorizon::at_tip(wallet.ledger.height());
+        super::candidates::CandidatePartition::of(wallet, horizon, &gate, &HashSet::new())
+    });
+    (balance, partition, fresh)
+}
+
+/// A rollback publishes the readiness it leaves (`CA-7`), so a refresh that
+/// rolls the tree back below the spend's reference block and then fails
+/// leaves no balance a send would refuse: the balance shows as still
+/// syncing exactly the money selection holds back as the rebuild's.
+///
+/// The outputs stay registered and resolved below the fork, so it is the
+/// tree's coverage, not its registry, that refuses them: a balance reading
+/// only the registry would still call them spendable.
+#[tokio::test]
+async fn a_rollback_the_refresh_does_not_finish_leaves_the_balance_agreeing_with_selection() {
+    let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    tree.spend_readiness()
+        .await
+        .expect("the refresh publishes as it ends");
+    let (balance, partition, _) = balance_and_selection(&ledger, &tree).await;
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (80_000, 0),
+        "the fixture's outputs are spendable before the rollback"
+    );
+    assert_eq!(balance.spendable.to_raw(), partition.spendable_now);
+
+    // Kept: the outputs' block has drained, and the reference block
+    // (20 - REF_ANCHOR_AGE) is above what survives.
+    let keep = BlockHeight::from_raw(12);
+    let reference = select_reference_height(BlockHeight::from_raw(20)).expect("old enough");
+    assert!(
+        keep < reference,
+        "the rollback takes the tree below the reference"
+    );
+    tree.rollback_to_fork(keep)
+        .await
+        .expect("the rollback lands; the refresh fails after it, publishing nothing");
+
+    let (balance, partition, fresh) = balance_and_selection(&ledger, &tree).await;
+    assert_eq!(
+        fresh.ready.len(),
+        2,
+        "both outputs are still registered and resolved below the fork"
+    );
+    assert_eq!(
+        fresh.anchors.map(|(_, tip)| tip),
+        Some(keep),
+        "the ring ends at the fork"
+    );
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (0, 80_000),
+        "selection holds both back until the tree reaches the reference again"
+    );
+    assert_eq!(
+        (balance.spendable.to_raw(), balance.syncing.to_raw()),
+        (partition.spendable_now, partition.pending_rebuild),
+        "and the balance says so"
+    );
+}
+
+/// An ingest publishes the readiness it leaves, including the ring's span
+/// (`CA-7`): during a long refresh the tree ingests far past the ledger
+/// before the merge, and its snapshot ring drops the ledger's reference
+/// block, which assembly then refuses (`ReferenceBelowSnapshotRing`). The
+/// balance must say so with selection, though nothing but ingests ran since
+/// the last publication.
+#[tokio::test]
+async fn a_reference_the_ring_has_evicted_leaves_the_balance_agreeing_with_selection() {
+    let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    tree.spend_readiness()
+        .await
+        .expect("the refresh publishes as it ends");
+
+    // The ledger stays at 20 while the tree runs on until its ring no longer
+    // holds the ledger's reference block.
+    let reference = select_reference_height(BlockHeight::from_raw(20)).expect("old enough");
+    let past = reference.to_raw() + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS + 1;
+    for height in 21..=past {
+        tree.ingest(BlockHeight::from_raw(height), Arc::new(Vec::new()))
+            .await
+            .expect("an empty block ingests");
+    }
+
+    let (balance, partition, fresh) = balance_and_selection(&ledger, &tree).await;
+    assert!(
+        fresh.anchors.is_some_and(|(oldest, _)| reference < oldest),
+        "the ring has evicted the reference: {:?}",
+        fresh.anchors
+    );
+    assert_eq!(fresh.ready.len(), 2, "both outputs are still resolved");
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (0, 80_000),
+        "selection holds both back until the ledger catches up"
+    );
+    assert_eq!(
+        (balance.spendable.to_raw(), balance.syncing.to_raw()),
+        (partition.spendable_now, partition.pending_rebuild),
+        "and the balance says so"
+    );
 }

@@ -17,7 +17,6 @@ use shekyl_engine_state::pending_post_block::{
     PendingBondPost, PendingPostState, PlanWait, PlannedPosture, SignAdmission,
 };
 use shekyl_engine_state::StakeStage;
-use shekyl_rpc_transport::DaemonTarget;
 use shekyl_tx_builder::TreeContext;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 use tokio::sync::RwLock;
@@ -113,9 +112,10 @@ impl DueBlock {
             StakeEngineError::Assembly(BondAssemblyError::InsufficientFunding { .. }) => {
                 Self::Wait(PlanWait::FeeAboveFunding)
             }
-            StakeEngineError::Assembly(BondAssemblyError::OutputNotYetDrained { .. }) => {
-                Self::Wait(PlanWait::WalletBehind)
-            }
+            StakeEngineError::Assembly(
+                BondAssemblyError::OutputNotYetDrained { .. }
+                | BondAssemblyError::OutputNotYetRegistered { .. },
+            ) => Self::Wait(PlanWait::WalletBehind),
             // A node fault is named and temporary: it never ends a plan.
             StakeEngineError::Daemon(_) => Self::Wait(PlanWait::NodeUnreachable),
             other => Self::assembly("bond assembly", other),
@@ -175,11 +175,10 @@ where
     /// proved wins, and the signed bytes are dropped unsent.
     pub(crate) async fn sign_bond_at_due(
         self_arc: Arc<RwLock<Self>>,
-        node: &DaemonTarget,
         persona: PCanonicalId,
         tip: ChainCount,
     ) -> PlanAttempt {
-        match Self::try_sign_bond_at_due(self_arc, node, persona, tip).await {
+        match Self::try_sign_bond_at_due(self_arc, persona, tip).await {
             Ok(attempt) => attempt,
             Err(blocked) => blocked.into_attempt(),
         }
@@ -187,7 +186,6 @@ where
 
     async fn try_sign_bond_at_due(
         self_arc: Arc<RwLock<Self>>,
-        node: &DaemonTarget,
         persona: PCanonicalId,
         tip: ChainCount,
     ) -> Result<PlanAttempt, DueBlock> {
@@ -256,15 +254,13 @@ where
             .map_err(|e| DueBlock::assembly("planned holdings", format!("{e:?}")))?;
         let filled = match &posture {
             PlannedPosture::SupportCompleteTree => {
-                Self::fill_complete_tree(self_arc.clone(), node, holdings.clone())
+                Self::fill_complete_tree(self_arc.clone(), holdings.clone())
                     .await
                     .map_err(DueBlock::from_fill)?
             }
-            PlannedPosture::Market { .. } => {
-                Self::fill_market(self_arc.clone(), node, holdings.clone())
-                    .await
-                    .map_err(DueBlock::from_market_fill)?
-            }
+            PlannedPosture::Market { .. } => Self::fill_market(self_arc.clone(), holdings.clone())
+                .await
+                .map_err(DueBlock::from_market_fill)?,
         };
 
         // The chain as it stands after the fill.
@@ -490,13 +486,18 @@ where
             .assemble_tx(reference, assemble_inputs)
             .await
             .map_err(|e| match e {
-                // The one retryable path-assembly refusal, kept typed across
+                // The two retryable path-assembly refusals, kept typed across
                 // the boundary.
                 CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
                     BondAssemblyError::OutputNotYetDrained {
                         gindex: gindex.to_raw(),
                     }
                 }
+                CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
+                    gindex, ..
+                }) => BondAssemblyError::OutputNotYetRegistered {
+                    gindex: gindex.to_raw(),
+                },
                 other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
             })?;
         // One path per input asked for, in that order, all to one tree: the
@@ -513,12 +514,7 @@ where
             .records
             .into_iter()
             .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
-            .map(|(record, path)| FundingInputContext {
-                record,
-                leaf_chunk: path.leaf_chunk,
-                c1_layers: path.c1_layers,
-                c2_layers: path.c2_layers,
-            })
+            .map(|(record, path)| FundingInputContext { record, path })
             .collect();
         stake
             .assemble_bond(handle, ticket, holdings, funding, tree_ctx, post)
@@ -549,7 +545,6 @@ where
     P: PendingTxEngine,
 {
     engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-    node: DaemonTarget,
 }
 
 impl<S, D, L, E, R, P> LocalBondSigner<S, D, L, E, R, P>
@@ -566,11 +561,8 @@ where
     // CLIPPY: the parameter is the engine arc the scan already threads; a
     // type alias would only rename that one shape.
     #[allow(clippy::type_complexity)]
-    pub(crate) fn new(
-        engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-        node: DaemonTarget,
-    ) -> Self {
-        Self { engine, node }
+    pub(crate) fn new(engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>) -> Self {
+        Self { engine }
     }
 }
 
@@ -590,8 +582,7 @@ where
         tip: ChainCount,
     ) -> impl std::future::Future<Output = PlanAttempt> + Send {
         let engine = self.engine.clone();
-        let node = self.node.clone();
-        async move { Engine::sign_bond_at_due(engine, &node, persona, tip).await }
+        async move { Engine::sign_bond_at_due(engine, persona, tip).await }
     }
 
     fn drain_ended(

@@ -26,21 +26,25 @@ pub mod verify;
 
 pub use run::{EXIT_FAILED, EXIT_REFUSED};
 
+/// The program's name: the panic hook's line and the lines the start says
+/// about its stops begin with it.
+const PROGRAM: &str = "shekyld";
+
 /// The entry with the real platform: the account's roots from the
 /// operating system, and `args`, the argument vector Rust's process entry
 /// resolved (IG-Q2). Returns the exit status; the binary exits with it.
 ///
-/// The first statement is the process hardening (DC-Q21): no core, no
-/// same-account tracer, before an argument is read. A process that cannot
-/// apply it does not go on to hold anything worth protecting; it says so
-/// on standard error and exits [`EXIT_FAILED`].
+/// The first statement is [`shekyl_process::start`] (DC-Q21): no core, no
+/// same-account tracer, and the panic hook, before an argument is read. A
+/// process that cannot apply the hardening does not go on to hold anything
+/// worth protecting; it says so on standard error and exits
+/// [`EXIT_FAILED`].
 #[must_use]
 pub fn main(args: &[std::ffi::OsString]) -> i32 {
-    if let Err(e) = shekyl_process::harden::harden_process() {
+    if let Err(e) = shekyl_process::start(PROGRAM) {
         // Before an argument is read: no log file is named yet.
         return run::StartEnd::Stderr.fail(format!("process hardening {e}; not starting"));
     }
-    shekyl_process::panic_hook::install();
     run::main(args, &shekyl_process::platform::current())
 }
 

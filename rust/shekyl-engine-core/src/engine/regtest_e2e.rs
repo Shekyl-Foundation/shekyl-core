@@ -202,6 +202,25 @@ impl RegtestSchedule {
     }
 }
 
+/// A wallet binary's channel to a node: the endpoint it dials, the bundle
+/// it holds for the node, and its own key file.
+pub(super) struct ChannelClient {
+    pub(super) endpoint: std::net::SocketAddr,
+    pub(super) bundle_file: PathBuf,
+    pub(super) key_file: PathBuf,
+}
+
+impl ChannelClient {
+    /// The flags that point a wallet binary at this channel.
+    pub(super) fn configure(&self, cmd: &mut Command) {
+        cmd.args(["--daemon-endpoint", &self.endpoint.to_string()])
+            .arg("--daemon-bundle-file")
+            .arg(&self.bundle_file)
+            .arg("--rpc-key-file")
+            .arg(&self.key_file);
+    }
+}
+
 pub(super) struct RegtestDaemon {
     child: Child,
     /// The daemon's `data-dir`. The full-disk gate, Linux only, names
@@ -212,7 +231,9 @@ pub(super) struct RegtestDaemon {
     /// The private directory that holds this daemon's empty configuration
     /// file (`private_config_dir`). Removed with the daemon.
     config_dir: PathBuf,
-    rpc_port: u16,
+    /// Released after this daemon's `Drop` has emptied the directories the
+    /// number names: a field drops after its owner's `drop` body.
+    rpc_number: RpcNumber,
     channel_port: Option<u16>,
     rpc: ControlRpc,
     owner: LocalTarget,
@@ -276,6 +297,72 @@ pub(super) struct RegtestDaemon {
 /// How many times a port probe may draw `:0` before the reserved set is
 /// treated as exhausted. The kernel can hand back a number already reserved.
 const PORT_DRAW_LIMIT: u32 = 64;
+
+/// The RPC numbers of the daemons alive in this process, each held by its
+/// daemon's [`RpcNumber`].
+static LIVE_RPC_NUMBERS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+/// A daemon's RPC number, held for the daemon's life. The number names
+/// the daemon's data and configuration directories, and a spawn empties
+/// the directories its number names. Most daemons never bind the port, so
+/// the kernel would hand the number to a second spawn, which would empty a
+/// live daemon's directories. No draw returns a number a live daemon holds.
+struct RpcNumber(u16);
+
+impl RpcNumber {
+    /// A free port that is none of `reserved` and no live daemon's.
+    fn draw(reserved: &[u16]) -> Self {
+        Self::draw_from(reserved, RegtestDaemon::free_port)
+    }
+
+    /// The first of `probe`'s ports that is none of `reserved` and no live
+    /// daemon's.
+    fn draw_from(reserved: &[u16], probe: impl FnMut() -> u16) -> Self {
+        let mut live = LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut taken = reserved.to_vec();
+        taken.extend(live.iter().copied());
+        let port = RegtestDaemon::first_excluding(&taken, probe);
+        live.push(port);
+        Self(port)
+    }
+}
+
+impl Drop for RpcNumber {
+    fn drop(&mut self) {
+        LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|held| *held != self.0);
+    }
+}
+
+/// A held number is in the live list, and a draw offered it takes the next
+/// probe instead; once dropped it is gone from the list, and the other
+/// holder's stays.
+#[test]
+fn a_held_rpc_number_is_never_drawn_again_and_is_released_on_drop() {
+    let live = || {
+        LIVE_RPC_NUMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    };
+    let first = RpcNumber::draw(&[]);
+    assert!(live().contains(&first.0), "a drawn number is held");
+    // Port 1 is privileged: no free-port probe ever returns it.
+    let mut offered = [first.0, first.0, 1].into_iter();
+    let second = RpcNumber::draw_from(&[], || offered.next().expect("a probe"));
+    assert_eq!(second.0, 1, "a draw returned a number a live daemon holds");
+    let released = first.0;
+    drop(first);
+    assert!(!live().contains(&released), "a dropped number is released");
+    assert!(
+        live().contains(&second.0),
+        "the other holder keeps its number"
+    );
+}
 
 /// A loopback TCP port this harness bound and never accepts.
 ///
@@ -863,11 +950,6 @@ impl RegtestDaemon {
         LocalRpc::new(self.owner.clone()).into()
     }
 
-    /// This instance’s owner rendezvous, including for staking chain operations.
-    fn target(&self) -> shekyl_rpc_transport::DaemonTarget {
-        shekyl_rpc_transport::DaemonTarget::Owner(self.owner.clone())
-    }
-
     /// Resolve the daemon binary from `SHEKYLD_BIN`. Panics with a clear message
     /// if unset — these tests are `#[ignore]`d and only run when explicitly
     /// invoked, so requiring the env var is the contract, not a surprise.
@@ -895,8 +977,13 @@ impl RegtestDaemon {
     /// daemon binding is unchanged; this only removes the self-collision,
     /// which is the part we create.)
     fn free_port_excluding(taken: &[u16]) -> u16 {
+        Self::first_excluding(taken, Self::free_port)
+    }
+
+    /// The first of `probe`'s ports that is none of `taken`.
+    fn first_excluding(taken: &[u16], mut probe: impl FnMut() -> u16) -> u16 {
         for _ in 0..PORT_DRAW_LIMIT {
-            let port = Self::free_port();
+            let port = probe();
             if !taken.contains(&port) {
                 return port;
             }
@@ -1093,7 +1180,8 @@ impl RegtestDaemon {
             reserved.push(held.port());
         }
         let closed_peer = unanswered.as_ref().map(UnansweredPort::peer);
-        let rpc_port = Self::free_port_excluding(&reserved);
+        let rpc_number = RpcNumber::draw(&reserved);
+        let rpc_port = rpc_number.0;
         reserved.push(rpc_port);
         let channel_port = (!released).then(|| Self::free_port_excluding(&reserved));
         reserved.extend(channel_port);
@@ -1317,7 +1405,7 @@ impl RegtestDaemon {
             chain_dir,
             data_dir,
             config_dir,
-            rpc_port,
+            rpc_number,
             channel_port,
             rpc,
             owner,
@@ -1607,7 +1695,7 @@ impl RegtestDaemon {
     /// their own independent per-persona clients against it (each a distinct
     /// TCP connection), rather than sharing this instance's `rpc` client.
     pub(super) fn rpc_port(&self) -> u16 {
-        self.rpc_port
+        self.rpc_number.0
     }
 
     /// Last lines of the daemon's log, for inlining into a test's own
@@ -1624,22 +1712,31 @@ impl RegtestDaemon {
         panic!("{context}: {err}; daemon log tail:\n{}", self.log_tail());
     }
 
-    /// Create a private client identity and enroll it through this instance's owner leg.
-    fn enrolled_client(
-        &self,
-        dir: &Path,
-        ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
-    ) -> (std::net::SocketAddr, std::path::PathBuf, std::path::PathBuf) {
-        use shekyl_rpc_client::wire::{RpcBundleShow, RpcClientAdd};
-        use shekyl_rpc_transport::channel::{bundle_text, create_client_key};
-        use shekyl_rpc_types::{hash::HashHex, kinds::NoParams, wire::rpc::ClientCeiling};
-        let port = self.channel_port.expect("current daemon channel");
+    /// This node's public bundle, exported through its owner leg and written
+    /// to `daemon.bundle` in `dir`, as an operator hands it to a client.
+    pub(super) fn bundle_file(&self, dir: &Path) -> PathBuf {
+        use shekyl_rpc_client::wire::RpcBundleShow;
+        use shekyl_rpc_transport::channel::bundle_text;
         let bundle = self
             .owner
             .call::<RpcBundleShow>(&NoParams, shekyl_rpc_transport::local::CALL_WITHIN)
             .expect("owner exports the bundle");
         let bundle_file = dir.join("daemon.bundle");
         std::fs::write(&bundle_file, bundle_text(&bundle.bundle.0)).unwrap();
+        bundle_file
+    }
+
+    /// Create a private client identity and enroll it through this instance's owner leg.
+    fn enrolled_client(
+        &self,
+        dir: &Path,
+        ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
+    ) -> ChannelClient {
+        use shekyl_rpc_client::wire::RpcClientAdd;
+        use shekyl_rpc_transport::channel::create_client_key;
+        use shekyl_rpc_types::wire::rpc::ClientCeiling;
+        let port = self.channel_port.expect("current daemon channel");
+        let bundle_file = self.bundle_file(dir);
         let key_file = dir.join("client.key");
         let key = create_client_key(&key_file).unwrap();
         self.owner
@@ -1651,11 +1748,11 @@ impl RegtestDaemon {
                 shekyl_rpc_transport::local::CALL_WITHIN,
             )
             .expect("owner enrolls the subprocess");
-        (
-            std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        ChannelClient {
+            endpoint: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             bundle_file,
             key_file,
-        )
+        }
     }
 
     pub(super) fn configure_channel(
@@ -1664,12 +1761,7 @@ impl RegtestDaemon {
         dir: &Path,
         ceiling: shekyl_rpc_types::wire::rpc::CeilingWord,
     ) {
-        let (endpoint, bundle_file, key_file) = self.enrolled_client(dir, ceiling);
-        cmd.args(["--daemon-endpoint", &endpoint.to_string()])
-            .arg("--daemon-bundle-file")
-            .arg(bundle_file)
-            .arg("--rpc-key-file")
-            .arg(key_file);
+        self.enrolled_client(dir, ceiling).configure(cmd);
     }
 
     /// Run one §13 word through `shekyl-cli` against this daemon.
@@ -4650,7 +4742,6 @@ async fn pscan_until(
 
     let handle = super::Engine::start_pscan_with(
         arc.clone(),
-        &super::test_support::node_never_reached(),
         PScanConfig {
             reorg_depth: BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH),
             batch_blocks: PSCAN_SEAL_BATCH,
@@ -5117,7 +5208,6 @@ async fn plan_persona_stake(
                 // here.
                 match super::Engine::first_stake(
                     arc.clone(),
-                    &daemon.target(),
                     slot_raw,
                     super::StakePosture::SupportCompleteTree,
                 )
@@ -5181,13 +5271,7 @@ async fn plan_persona_stake(
                 // named shard before anything durable is written, and the
                 // assembly takes only what a completed fill returns. A scan
                 // that has not reached a named shard's close runs on.
-                let filled = match super::Engine::fill_market(
-                    arc.clone(),
-                    &daemon.target(),
-                    holdings.clone(),
-                )
-                .await
-                {
+                let filled = match super::Engine::fill_market(arc.clone(), holdings.clone()).await {
                     Ok(filled) => filled,
                     Err(MarketFillError::ScanBehind { shard }) => {
                         eprintln!("persona scan has not reached shard {shard}'s close; scanning");
@@ -5259,6 +5343,12 @@ async fn plan_persona_stake(
                         daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
                         refresh(&arc).await;
                     }
+                    Err(StakeEngineError::Assembly(
+                        BondAssemblyError::OutputNotYetRegistered { gindex },
+                    )) => {
+                        eprintln!("funding output {gindex} not registered yet; refreshing");
+                        refresh(&arc).await;
+                    }
                     Err(e) => daemon.panic_with_log("assemble market bond post", format!("{e:?}")),
                 }
             }
@@ -5327,9 +5417,7 @@ async fn stake_persona_and_submit_bond(
         let tip = super::pscan::block_source::daemon_claimed_tip(&daemon_client)
             .await
             .expect("claimed tip");
-        match super::Engine::sign_bond_at_due(arc.clone(), &daemon.target(), plan_persona, tip)
-            .await
-        {
+        match super::Engine::sign_bond_at_due(arc.clone(), plan_persona, tip).await {
             super::bond_plan::PlanAttempt::Signed => {
                 signed = true;
                 break;
@@ -5434,12 +5522,10 @@ async fn pending_block(
 /// production; only the horizon and the cadence are the test's.
 async fn start_driving_pscan(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
-    daemon: &RegtestDaemon,
 ) -> super::pscan::start::PScanHandle {
     use super::pscan::task::PScanConfig;
     super::Engine::start_pscan_with(
         arc.clone(),
-        &daemon.target(),
         PScanConfig {
             reorg_depth: BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH),
             batch_blocks: PSCAN_SEAL_BATCH,
@@ -5497,7 +5583,7 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
             .expect("the plan is sealed before the driver starts");
         plan.requested_at.to_raw() + plan.draw.to_raw()
     };
-    let pscan = start_driving_pscan(&arc, &daemon).await;
+    let pscan = start_driving_pscan(&arc).await;
 
     // Mine toward the due block a few blocks at a time, letting the wallet
     // catch up and the driver tick between batches, until the driver has
@@ -5523,7 +5609,7 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     }
     let (at, reference) = first_send.expect("the driver signs and sends the plan at its due block");
     // A signed post refuses withdrawal (ruled 2026-11-26).
-    match super::stake_facade::StakeFacade::unstake(arc.clone(), &daemon.target()).await {
+    match super::stake_facade::StakeFacade::unstake(arc.clone()).await {
         Err(super::unstake_facade::UnstakeError::BondConfirming) => {}
         other => panic!("a signed stake must refuse withdrawal as confirming, got {other:?}"),
     }
@@ -5686,7 +5772,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         ..
     } = planned;
 
-    let outcome = StakeFacade::unstake(arc.clone(), &daemon.target())
+    let outcome = StakeFacade::unstake(arc.clone())
         .await
         .expect("a planned stake is withdrawn");
     assert_eq!(outcome, UnstakeOutcome::Withdrawn);
@@ -5703,7 +5789,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         "the drain owed survives the reopen"
     );
 
-    let pscan = start_driving_pscan(&arc, &daemon).await;
+    let pscan = start_driving_pscan(&arc).await;
     let mut retired = false;
     let mut drains_seen = 0usize;
     for _ in 0..120 {
@@ -5748,14 +5834,8 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         staking.monotone_current_slot_from_record()
     };
     assert!(next > SLOT, "the cursor is past the retired slot");
-    let target = daemon.target();
-    match super::Engine::first_stake(
-        arc.clone(),
-        &target,
-        next,
-        super::StakePosture::SupportCompleteTree,
-    )
-    .await
+    match super::Engine::first_stake(arc.clone(), next, super::StakePosture::SupportCompleteTree)
+        .await
     {
         Err(super::bond_orchestrator::FirstStakeError::Funding(_)) => {}
         other => panic!("a new stake in this session refuses only for funding, got {other:?}"),
@@ -5772,13 +5852,8 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         );
     }
     let arc = reopen_staker(arc, &daemon, Some(next)).await;
-    match super::Engine::first_stake(
-        arc.clone(),
-        &target,
-        next,
-        super::StakePosture::SupportCompleteTree,
-    )
-    .await
+    match super::Engine::first_stake(arc.clone(), next, super::StakePosture::SupportCompleteTree)
+        .await
     {
         Err(super::bond_orchestrator::FirstStakeError::Funding(_)) => {}
         other => panic!("a new stake after a reopen refuses only for funding, got {other:?}"),
@@ -5885,7 +5960,6 @@ async fn e2e_emission_claim_accepted_and_applied() {
     use super::claim_dispatch::EmissionClaimRequestError;
     use super::claim_orchestrator::ClaimOrchestrationError;
     use super::emission_source::fetch_emission_claim_source;
-    use super::prpc::open_chain_reader;
     use super::stake_engine::PSlot;
     use super::traits::DaemonEngine;
     use shekyl_curve_tree::reference::REF_ANCHOR_AGE;
@@ -6078,11 +6152,10 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // `tor-file` option, resolved once, handed to the start.
     let tor_file =
         crate::TorFile::from_option(Some(tor.clone())).expect("the pinned Tor is a file");
-    let serving =
-        super::Engine::start_serving_if_staker(fixture.arc.clone(), &daemon.target(), &tor_file)
-            .await
-            .unwrap_or_else(|e| daemon.panic_with_log("start_serving_if_staker", format!("{e:?}")))
-            .expect("a staker with a confirmed bond starts a serving host");
+    let serving = super::Engine::start_serving_if_staker(fixture.arc.clone(), &tor_file)
+        .await
+        .unwrap_or_else(|e| daemon.panic_with_log("start_serving_if_staker", format!("{e:?}")))
+        .expect("a staker with a confirmed bond starts a serving host");
     let serving_up = Instant::now() + SERVING_PINNED;
     while serving.posture().is_none() {
         assert!(
@@ -6313,9 +6386,12 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // fee snapshot, read fresh each attempt (a retry mines a block, which can
     // move the rate); the fee rides swept `ToKey` inputs.
     refresh(&fixture.arc).await;
-    let claim_rpc = open_chain_reader(&daemon.target(), Duration::from_secs(10))
+    let claim_rpc = fixture
+        .arc
+        .read()
         .await
-        .expect("loopback claim transport");
+        .daemon()
+        .bounded(Duration::from_secs(10));
     let pruning_landed = SpentRecordsDurablyPruned::for_test();
     let mut receipt = None;
     let mut tip_before_claim = 0;
@@ -6820,7 +6896,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
 ///
 /// The walk drives the **production dispatch seam**
 /// ([`Engine::submit_release`]) — never a test shim: record fetch over the
-/// persona-isolated transport, readiness via consensus's own predicates,
+/// wallet's daemon, re-bounded for the read, readiness via consensus's own predicates,
 /// sweep-all funding, `AssembleRelease` in the actor, the `PendingRelease`
 /// persist-before-dispatch seal, and the posture→submitter choke point —
 /// against a real daemon over real RPC. Two assertions ARE the proposition:
@@ -6868,9 +6944,9 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
 async fn e2e_release_accepted_and_connected() {
     use super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
     use super::emission_source::fetch_claim_source_for;
-    use super::prpc::open_chain_reader;
     use super::release_dispatch::ReleaseRequestError;
     use super::stake_engine::{PSlot, StakeEngineError};
+    use super::traits::DaemonEngine;
     use shekyl_archival_retention::bond_floor;
 
     const SLOT: u32 = 0;
@@ -6954,13 +7030,16 @@ async fn e2e_release_accepted_and_connected() {
     )
     .await;
 
-    // Pre-read: the daemon's bond-record row over the persona-isolated
-    // transport — the SAME fetch the seam rides. The positive balance here
+    // Pre-read: the daemon's bond-record row over that same re-bounded
+    // client — the SAME fetch the seam rides. The positive balance here
     // is what makes the post-connect zero an observed *transition* rather
     // than a state that could have held all along.
-    let release_rpc = open_chain_reader(&daemon.target(), Duration::from_secs(10))
+    let release_rpc = fixture
+        .arc
+        .read()
         .await
-        .expect("loopback exit transport");
+        .daemon()
+        .bounded(Duration::from_secs(10));
     let before = fetch_claim_source_for(&release_rpc, fixture.persona_id)
         .await
         .expect("pre-submit record fetch");
@@ -6997,6 +7076,7 @@ async fn e2e_release_accepted_and_connected() {
                 e @ (BondAssemblyError::ReferenceResyncing { .. }
                 | BondAssemblyError::NoSpendableFunding
                 | BondAssemblyError::OutputNotYetDrained { .. }
+                | BondAssemblyError::OutputNotYetRegistered { .. }
                 | BondAssemblyError::InsufficientFunding { .. }),
             ))) => {
                 eprintln!("release attempt {attempt}: {e}; mining more");
@@ -7116,8 +7196,8 @@ async fn e2e_release_accepted_and_connected() {
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a market-bond walk (close and price the shard, fund, stake, unstake, collect, retire)"]
 async fn e2e_unstake_collect_retire_composed_arc() {
     use super::emission_source::fetch_claim_source_for;
-    use super::prpc::open_chain_reader;
     use super::stake_engine::PSlot;
+    use super::traits::DaemonEngine;
     use super::unstake_facade::{
         CollectOutcome, CollectUnstakedError, UnstakeError, UnstakeOutcome,
     };
@@ -7196,13 +7276,15 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         Some(wallet),
     )
     .await;
-    let daemon_address = daemon.target();
 
     // Pre-read: the positive balance that makes the post-connect zero a
     // transition (the PR-B walk's discipline).
-    let record_rpc = open_chain_reader(&daemon_address, Duration::from_secs(10))
+    let record_rpc = fixture
+        .arc
+        .read()
         .await
-        .expect("loopback record transport");
+        .daemon()
+        .bounded(Duration::from_secs(10));
     let before = fetch_claim_source_for(&record_rpc, fixture.persona_id)
         .await
         .expect("pre-unstake record fetch");
@@ -7222,7 +7304,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     //    reference view can prove the funding).
     let mut posted = None;
     for attempt in 0..24 {
-        match StakeFacade::unstake(fixture.arc.clone(), &daemon_address).await {
+        match StakeFacade::unstake(fixture.arc.clone()).await {
             Ok(outcome) => {
                 posted = Some(outcome);
                 break;
@@ -7247,7 +7329,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
 
     // The one-live-exit lane, observed through the public verb: a second
     // unstake refuses with guidance, never a second irreversible post.
-    match StakeFacade::unstake(fixture.arc.clone(), &daemon_address).await {
+    match StakeFacade::unstake(fixture.arc.clone()).await {
         Err(UnstakeError::ExitInProgress) => {}
         other => panic!("a second unstake must refuse ExitInProgress, got {other:?}"),
     }
@@ -8145,8 +8227,11 @@ async fn handlers_apply_their_own_request_caps() {
     // The production wallet must handle a reserve larger than a single bounded
     // request. Exercise its real reader on an enrolled wallet channel.
     let dir = shekyl_os_account::test_fixture::tempdir().unwrap();
-    let (endpoint, bundle_file, key_file) =
-        daemon.enrolled_client(dir.path(), wire::rpc::CeilingWord::Wallet);
+    let ChannelClient {
+        endpoint,
+        bundle_file,
+        key_file,
+    } = daemon.enrolled_client(dir.path(), wire::rpc::CeilingWord::Wallet);
     let wallet = shekyl_rpc_transport::DaemonTarget::Channel {
         network: shekyl_network::Network::Regtest,
         node: shekyl_rpc_transport::channel::RemoteNode {
@@ -8155,7 +8240,7 @@ async fn handlers_apply_their_own_request_caps() {
         },
         key_file: Some(key_file),
     }
-    .connect(None)
+    .connect(&tokio::runtime::Handle::current(), None)
     .unwrap();
     let over = wallet
         .call_or_refusal::<wire::ChainSpent>(wire::chain::SpentQuery {
@@ -8281,6 +8366,9 @@ mod send_durable;
 
 #[path = "regtest_e2e_wallet_server.rs"]
 mod wallet_server;
+
+#[path = "regtest_e2e_channel_identity.rs"]
+mod channel_identity;
 
 #[path = "regtest_e2e_balance.rs"]
 mod balance;

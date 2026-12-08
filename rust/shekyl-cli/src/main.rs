@@ -112,12 +112,13 @@ fn stop_session(
     std::process::exit(1);
 }
 
-/// The first statement is the process hardening (rule 35, DC-Q21), as in
-/// `shekyld`: no core and no same-account tracer, before an argument is
-/// read, a wallet opened, or a password asked for. A process that cannot
-/// apply it says so on standard error and exits 1 without starting.
+/// The first statement is [`shekyl_process::start`] (rule 35, DC-Q21), as
+/// in `shekyld`: no core, no same-account tracer, and the panic hook, before
+/// an argument is read, a wallet opened, or a password asked for. A process
+/// that cannot apply the hardening says so on standard error and exits 1
+/// without starting.
 fn main() {
-    if let Err(e) = shekyl_process::harden::harden_process() {
+    if let Err(e) = shekyl_process::start(PROGRAM) {
         // A closed standard error must not turn the refusal into a panic.
         drop(writeln!(
             std::io::stderr(),
