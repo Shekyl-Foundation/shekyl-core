@@ -668,6 +668,32 @@ mod tests {
     use crate::reward::{evaluate, RewardParams};
 
     #[test]
+    fn table_preserves_the_writers_decimal_income_exactly() {
+        // Parse the decimal printed in the fixture independently of serde_json's
+        // floating-point deserializer. This value differs by one ULP with its
+        // approximate parser. Read the text so a future re-fold can move it.
+        let raw = std::str::from_utf8(TABLE).unwrap();
+        let amounts: Vec<_> = raw
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("\"emission_skl_per_epoch\": ")
+                    .map(|v| v.trim_end_matches(',').parse::<f64>().unwrap().to_bits())
+            })
+            .collect();
+        assert_eq!(amounts.len(), 108);
+        assert_eq!(
+            table()
+                .series
+                .iter()
+                .flat_map(|s| &s.snapshots)
+                .map(|row| row.emission_skl_per_epoch.to_bits())
+                .collect::<Vec<_>>(),
+            amounts
+        );
+    }
+
+    #[test]
     fn selected_cell_reports_the_requested_capital_cost_and_paired_seeds() {
         let args = ["A-honest", "inherited", "as-built", "1", "2", "0"].map(String::from);
         let json: serde_json::Value =

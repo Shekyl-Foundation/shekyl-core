@@ -17,7 +17,9 @@ description = "Agent-based staker-archival coverage simulation (docs/design/STAK
 [dependencies]
 sha2.workspace = true
 serde = { workspace = true }
-serde_json = "1"
+# The handoff is a decimal rendering of the writer's f64 epoch means.
+# Preserve each source bit before the population makes a price comparison.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # `--budget-throttle` (F-B1c-c2 reopen evidence, budget_throttle.rs): the
 # release-multiplier floor is read from `EconomicParams::default()` — the
 # build-generated view of `config/economics_params.json` — instead of
