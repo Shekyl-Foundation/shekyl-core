@@ -414,11 +414,7 @@ async fn take_and_close_tenant(
         if let Some(expected) = expected_name {
             // Same mutex hold as `take_open`: check-then-take is atomic.
             if state.tenant.open_name() != Some(expected) {
-                return Err(WalletRpcError::InternalError(
-                    "the open wallet changed while the request was in flight; \
-                     nothing was closed — retry"
-                        .into(),
-                ));
+                return Err(WalletRpcError::WalletChanged);
             }
         }
         let (name, shared, tasks) = state
@@ -437,9 +433,7 @@ async fn take_and_close_tenant(
                 .await
                 .tenant
                 .restore_open(name, shared, tasks);
-            return Err(WalletRpcError::InternalError(
-                "cannot close: wallet engine still in use by another task".into(),
-            ));
+            return Err(WalletRpcError::WalletInUse);
         }
     };
     let engine = lock.into_inner();
@@ -1275,7 +1269,10 @@ async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
 
 #[cfg(test)]
 mod tests {
-    use super::{close_wallet, create_wallet, open_wallet, restore_wallet, stake};
+    use super::{
+        close_wallet, create_wallet, open_wallet, restore_wallet, stake, take_and_close_tenant,
+    };
+    use crate::error::WalletRpcErrorCode;
     use crate::tenant::TenantState;
 
     use serde_json::json;
@@ -1343,13 +1340,116 @@ mod tests {
             .expect("close after reopen");
     }
 
+    /// **A close during a slow request is `-29020 WALLET_IN_USE`, and
+    /// closing again once it ends succeeds** (Rick, 2026-12-07; wallet RPC
+    /// 0.35.0). A request holds the engine as every handler does, a clone
+    /// of the tenant's engine and a read guard on it, and is still running
+    /// when the close comes. The close refuses with its own code, not
+    /// `-32603`, and its remedy is to wait and send the close again, never to
+    /// restart: the wallet stays open, and once the request ends the same
+    /// close succeeds. Red edit: in `take_and_close_tenant`, refuse with
+    /// `InternalError` again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_close_during_a_slow_request_is_wallet_in_use_and_closing_again_succeeds() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tenants = tenants_in(dir.path());
+        create_wallet(
+            &tenants,
+            &json!({"name": "busy", "password": "pw"}),
+            fast_kdf(),
+        )
+        .await
+        .expect("create");
+
+        let shared = tenants
+            .lock()
+            .await
+            .tenant
+            .engine()
+            .expect("engine open after create");
+        let (running, started) = tokio::sync::oneshot::channel::<()>();
+        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+        let request = tokio::spawn(async move {
+            let _engine = shared.read().await;
+            running.send(()).expect("the test waits for the request");
+            finished.await.expect("the test ends the request");
+        });
+        started.await.expect("the request runs");
+
+        let err = close_wallet(&tenants, &json!({}))
+            .await
+            .expect_err("a close while a request holds the wallet refuses");
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletInUse, "got {err:?}");
+        assert_eq!(err.code() as i32, -29020);
+        assert_eq!(err.code().name(), "WALLET_IN_USE");
+        let said = err.message();
+        assert!(said.contains("send this one again"), "the remedy: {said}");
+        assert!(!said.contains("restart"), "no restart: {said}");
+        // `stake` refuses with the same code before it has done anything,
+        // and its caller asked for no close.
+        assert!(!said.contains("close"), "names no close: {said}");
+        assert_eq!(
+            tenants.lock().await.tenant.open_name(),
+            Some("busy"),
+            "the wallet stays open"
+        );
+
+        finish.send(()).expect("the request is waiting");
+        request.await.expect("the request ends");
+        close_wallet(&tenants, &json!({}))
+            .await
+            .expect("closing again once the request ends succeeds");
+        assert_eq!(tenants.lock().await.tenant.open_name(), None);
+    }
+
+    /// **A close bound to a wallet that is no longer the open one is
+    /// `-29021 WALLET_CHANGED`, and closes nothing** (Rick, 2026-12-07;
+    /// wallet RPC 0.35.0). `stake` closes the wallet it named before it
+    /// reopens it; if another wallet is open by then, the close refuses
+    /// with its own code, not `-32603`, and the open wallet stays open.
+    /// Red edit: in `take_and_close_tenant`, refuse with `InternalError`
+    /// again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_close_bound_to_another_wallet_is_wallet_changed_and_closes_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tenants = tenants_in(dir.path());
+        create_wallet(
+            &tenants,
+            &json!({"name": "open-one", "password": "pw"}),
+            fast_kdf(),
+        )
+        .await
+        .expect("create");
+
+        let err = take_and_close_tenant(&tenants, Some("named-one"))
+            .await
+            .expect_err("a close bound to another wallet refuses");
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletChanged, "got {err:?}");
+        assert_eq!(err.code() as i32, -29021);
+        assert_eq!(err.code().name(), "WALLET_CHANGED");
+        let said = err.message();
+        assert!(
+            said.contains("open the wallet you meant"),
+            "the remedy: {said}"
+        );
+        assert!(!said.contains("close"), "names no close: {said}");
+        assert_eq!(
+            tenants.lock().await.tenant.open_name(),
+            Some("open-one"),
+            "nothing was closed"
+        );
+        close_wallet(&tenants, &json!({}))
+            .await
+            .expect("the open wallet still closes");
+    }
+
     /// Staker lifecycle — **the check that survives `pub`.** Once the wallet is a
     /// staker, `open_wallet` spawns the StakeEngine and the embedder auto-starts
     /// the P-scan task (a parked handle), and `close_wallet` shuts that task down
     /// before reclaiming the engine arc. Deleting the start wiring makes the
     /// staker reopen park no handle (first assert fails); deleting the
     /// shutdown-before-`try_unwrap` wiring makes the final close fail-loud as
-    /// "still in use" (last step fails). A `pub` fn in a lib crate cannot be
+    /// `-29020 WALLET_IN_USE` (last step fails). A `pub` fn in a lib crate cannot be
     /// caught by `dead_code`, so this behavioral gate is what keeps the call
     /// site live.
     #[tokio::test(flavor = "multi_thread")]
@@ -1401,7 +1501,7 @@ mod tests {
         .await;
 
         // shutdown-before-try_unwrap: a live task's clone of the engine arc would
-        // make `Arc::try_unwrap` fail and surface as the "still in use" error.
+        // make `Arc::try_unwrap` fail and surface as `-29020 WALLET_IN_USE`.
         close_wallet(&tenants, &json!({}))
             .await
             .expect("close shuts the P-scan task down and succeeds (shutdown wiring)");
