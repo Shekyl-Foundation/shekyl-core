@@ -6241,6 +6241,12 @@ The committed digest begins `24f9550b193a`. Generation took 266 seconds
 inside the test. The fast `whole_economy::purse` tests check the complete
 matrix, digest and byte partition.
 
+The year-one A-honest test independently accumulates each priced block's
+staker emission, fee-pool payment, penalty mint and actual destruction.
+It checks all three epoch means and the year-end circulating balance
+against the inherited-zone as-built row. The held-share experiment sets
+both its initial 15% share and its decay multiplier of one explicitly.
+
 ```sh
 SHEKYL_PINNED_REGEN_DECISION='2026-12-07 EUP-3 Round 0 C-3 and A-3' cargo test --locked --release -p shekyl-economics-sim --bin shekyl-economics-sim whole_economy::purse::regenerate_eup3_purse -- --exact --ignored --nocapture
 ```
