@@ -18,15 +18,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{regtest_expectation, regtest_params, RegtestDaemon};
+use super::{regtest_expectation, regtest_params, ChannelClient, RegtestDaemon};
 
 /// A JSON-RPC refusal from the wallet server.
 #[derive(Debug)]
 pub(super) struct RpcRefusal {
     pub(super) code: i64,
-    // Read through `Debug` in every failure message.
-    #[allow(dead_code)]
-    message: String,
+    pub(super) message: String,
     pub(super) data: Option<Value>,
 }
 
@@ -49,6 +47,33 @@ impl WalletServer {
         log_dir: &Path,
         tag: &str,
     ) -> Self {
+        let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        let channel = daemon.enrolled_client(
+            config_dir.path(),
+            shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
+        );
+        Self::spawn_with(wallet_dir, &channel, config_dir, log_dir, tag)
+    }
+
+    /// A server on `channel`, which a test points where it likes: another
+    /// node's bundle, or an endpoint in front of the node.
+    pub(super) fn spawn_on(
+        wallet_dir: &Path,
+        channel: &ChannelClient,
+        log_dir: &Path,
+        tag: &str,
+    ) -> Self {
+        let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag)
+    }
+
+    fn spawn_with(
+        wallet_dir: &Path,
+        channel: &ChannelClient,
+        config_dir: shekyl_os_account::test_fixture::FixtureDir,
+        log_dir: &Path,
+        tag: &str,
+    ) -> Self {
         let bin = std::env::var_os("SHEKYL_WALLET_RPC_BIN").unwrap_or_else(|| {
             panic!(
                 "SHEKYL_WALLET_RPC_BIN not set. Build the wallet server \
@@ -62,15 +87,10 @@ impl WalletServer {
         let log = log_dir.join(format!("wallet-rpc-{tag}.log"));
         let out = std::fs::File::create(log_dir.join(format!("wallet-rpc-{tag}.out")))
             .expect("stdout file");
-        let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
         let config = config_dir.path().join("wallet-rpc.toml");
         shekyl_os_account::private_file::write_private(&config, b"").expect("the config file");
         let mut cmd = Command::new(bin);
-        daemon.configure_channel(
-            &mut cmd,
-            config_dir.path(),
-            shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
-        );
+        channel.configure(&mut cmd);
         cmd.arg("--config-file")
             .arg(&config)
             .arg("--wallet-dir")

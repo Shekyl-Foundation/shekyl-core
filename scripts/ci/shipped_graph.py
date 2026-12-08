@@ -112,6 +112,8 @@ HEADED_FOR_PRODUCTION: dict[str, str] = {
     "shekyl-multisig",
     "shekyl-dkg-dealer": "serai's trusted-dealer key split, which shekyl-fcmp's "
     "frost_sal::dealer_split runs for a new group; ships with shekyl-multisig",
+    "shekyl-link": "the link layer's cell codec (WSZ-0); shekyld links it when the session "
+    "moves onto cells and request ids (WSZ-8 step 3, LINK_LAYER_SLICE_1_BRIEF)",
 }
 
 # Members no release builds, and why (CF-R26).

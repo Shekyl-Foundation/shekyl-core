@@ -3947,6 +3947,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-link"
+version = "3.1.0"
+dependencies = [
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
 name = "shekyl-logging"
 version = "3.1.0"
 dependencies = [
@@ -5103,6 +5111,7 @@ dependencies = [
  "shekyl-os-account",
  "shekyl-p-host",
  "shekyl-process",
+ "shekyl-rpc-channel",
  "shekyl-rpc-client",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
