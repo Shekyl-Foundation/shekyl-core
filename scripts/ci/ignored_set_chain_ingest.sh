@@ -6,9 +6,9 @@
 #
 # The chain-ingest crate's `#[ignore]`d set, run by nightly.yml's
 # chain-ingest-ignored job. The set lives here, in the tree under test, for
-# the reason ignored_set_chain_store.sh gives: a scheduled workflow runs the
-# default branch's copy of nightly.yml over every branch in its matrix, so a
-# list written there would judge `dev` by `main`'s.
+# the reason ignored_set_chain_store.sh gives: the copy of nightly.yml that
+# runs a leg need not be the tested tree's own, so a list written there
+# would judge one branch by another's.
 #
 # The crate's docs call this set "the live lane": this job is it, and each
 # ignore string names the job. The set: the scenarios that fill shards

@@ -26,6 +26,11 @@
 #   pages (on UFS the page cache is in the inactive queue and reclaimable),
 #   sampled every 30 s. A run that dips under it is red even if every test
 #   passed, and swap use is reported beside it.
+# - Scheduled by schedule-freebsd-nightly.yml, which calls this file on
+#   `dev` at `dev`'s own ref, so dev's HEAD is tested under dev's copy of
+#   this file (a schedule here would run main's copy). Inside a call the `github`
+#   context is the caller's, so the checkout names the call's own commit,
+#   `job.workflow_sha`; a dispatch tests `dev`'s head, as before.
 # - Scheduled at 09:37 UTC, off the hour and clear of the 03:00 to 07:00
 #   UTC nightly block and of the 15:17 UTC fuzz run. A red or timed-out run reaches
 #   `report-dev-red`, which opens or threads `dev RED: FreeBSD nightly /
@@ -43,8 +48,16 @@
 name: FreeBSD nightly
 
 on:
-  schedule:
-    - cron: "37 9 * * *"
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: daily."
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -58,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: dev
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || 'dev' }}
           submodules: recursive
           persist-credentials: false
 
@@ -217,3 +230,6 @@ jobs:
       issues: write
       pull-requests: read
     uses: ./.github/workflows/report-dev-red.yml
+    with:
+      subject: FreeBSD nightly
+      caller_job: ${{ inputs.branch }}

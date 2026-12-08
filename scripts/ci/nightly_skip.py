@@ -34,6 +34,18 @@ in full at least once a week whatever its key (the ruled weekly run). Late
 starts (six to eight hours here, 2026-11) are why it is an age and not a
 weekday.
 
+Each workflow is a reusable body its scheduled caller calls once per
+branch (`schedule-<workflow>.yml`: one job per branch, named for it, each
+calling the body at that branch's own ref), so a branch's legs run under
+that branch's own file. A called planner plans its branch's legs only, at
+the commit the body was read from (`job.workflow_sha`); its keys go to
+`nightly-keys-<branch>`, and the jobs of that call are named
+`<branch> / <leg>` in the run. An earlier run is the caller's: each keys
+artifact is read with the jobs of its own call (`nightly-keys-<branch>`
+with `<branch> / ...`), so one call's pass never stands for the other's
+leg. A dispatched body, called by no one, plans as before: `main` and
+`dev`, or the `ref` it names.
+
 Everything fails toward running: a dispatched run runs every leg it selects;
 a leg whose key cannot be computed runs; a job this file does not name fails
 `--check`; and if the planner itself does not succeed, the workflow falls
@@ -100,12 +112,20 @@ FOLLOWS = {
 PLANNER = "plan"
 REPORTER = "report-red"
 KEYS_ARTIFACT = "nightly-keys"
+# A called planner: the branch it plans, and the keys artifact it uploads,
+# one per call (two calls share the run, and an artifact name is once).
+INPUT_BRANCH = "${{ inputs.branch }}"
+KEYS_NAME = "${{ inputs.branch && format('%s-{0}', inputs.branch) || '%s' }}" % (KEYS_ARTIFACT, KEYS_ARTIFACT)
 TOOLCHAIN = "rust/rust-toolchain.toml"
 CHAINS = "rust/shekyl-chain-forge/chains/hosted.toml"
 # A planned job's matrix: the planner's output, or when the planner did
-# not succeed, the full matrix written here.
+# not succeed, the legs written here: a call's own branch's (the template,
+# `format`'s `{0}` the called branch and its braces doubled), or with no
+# call, the full matrix.
 MATRIX = re.compile(
-    r"^\$\{\{ fromJSON\(needs\.plan\.outputs\['([a-z0-9-]+)'\] \|\| '(\{.*\})'\) \}\}$"
+    r"^\$\{\{ fromJSON\(needs\.plan\.outputs\['([a-z0-9-]+)'\] "
+    r"\|\| inputs\.branch && format\('(\{\{.*\}\})', inputs\.branch\) "
+    r"\|\| '(\{.*\})'\) \}\}$"
 )
 
 # Under a week, with room for a start that drifts later night to night, so
@@ -213,14 +233,23 @@ def gh_pages(path: str, field: str) -> list:
         page += 1
 
 
-def planned_jobs(doc: dict) -> dict[str, tuple[str, list[dict]]]:
-    """Each planned job: (its output name, its full matrix's entries)."""
+def called_legs(template: str, branch: str) -> list[dict]:
+    """A call's fallback legs: `format`'s template with `{0}` the branch."""
+    text = template.replace("{{", "\x00").replace("}}", "\x01")
+    if re.search(r"[{}]", text.replace("{0}", "")):
+        raise ValueError(f"a brace in {template!r} is neither doubled nor `{{0}}`")
+    return json.loads(text.replace("{0}", branch).replace("\x00", "{").replace("\x01", "}"))["include"]
+
+
+def planned_jobs(doc: dict) -> dict[str, tuple[str, list[dict], str]]:
+    """Each planned job: (its output name, its full matrix's entries, the
+    template of a call's own legs)."""
     out = {}
     for name, job in doc["jobs"].items():
         matrix = ((job.get("strategy") or {}).get("matrix")) if isinstance(job, dict) else None
         m = MATRIX.match(matrix) if isinstance(matrix, str) else None
         if m:
-            out[name] = (m.group(1), json.loads(m.group(2))["include"])
+            out[name] = (m.group(1), json.loads(m.group(3))["include"], m.group(2))
     return out
 
 
@@ -257,6 +286,42 @@ def image_digest(image: str) -> str:
         return ""
 
 
+def keys_artifact(branch: str) -> str:
+    """The keys artifact of a call for `branch`, or of a run nobody called."""
+    return f"{KEYS_ARTIFACT}-{branch}" if branch else KEYS_ARTIFACT
+
+
+def paired(artifacts: dict[str, dict], conclusions: dict[str, str]) -> tuple[dict, dict]:
+    """An earlier run's keys and conclusions, by leg name.
+
+    `artifacts`: each keys artifact's name and contents. `conclusions`: each
+    job's conclusion, by its name in the run. The keys of a call's artifact
+    (`nightly-keys-<branch>`) are read with that call's jobs
+    (`<branch> / <leg>`); `nightly-keys`, of a run nobody called, with the
+    jobs as named. A leg two artifacts both name is in neither: the run
+    stands for it ambiguously, so the leg runs.
+    """
+    keys: dict = {}
+    seen: dict[str, str] = {}
+    twice = set()
+    for name, held in artifacts.items():
+        if name == KEYS_ARTIFACT:
+            prefix = ""
+        elif name.startswith(f"{KEYS_ARTIFACT}-"):
+            prefix = f"{name[len(KEYS_ARTIFACT) + 1:]} / "
+        else:
+            continue
+        for leg, kept in (held or {}).items():
+            if leg in keys:
+                twice.add(leg)
+            keys[leg] = kept
+            seen[leg] = conclusions.get(prefix + leg)
+    for leg in twice:
+        keys.pop(leg)
+        seen.pop(leg)
+    return keys, {leg: c for leg, c in seen.items() if c is not None}
+
+
 def candidates(repo: str, workflow_file: str, default_branch: str, now: datetime) -> list[dict]:
     """Earlier scheduled runs in reach, newest first, with their jobs and keys."""
     runs = gh(f"repos/{repo}/actions/workflows/{workflow_file}/runs"
@@ -266,16 +331,18 @@ def candidates(repo: str, workflow_file: str, default_branch: str, now: datetime
         if now - stamp(run["created_at"]) >= MAX_AGE + timedelta(days=1):
             continue
         jobs = gh_pages(f"repos/{repo}/actions/runs/{run['id']}/jobs", "jobs")
-        keys = None
-        for art in gh(f"repos/{repo}/actions/runs/{run['id']}/artifacts")["artifacts"]:
-            if art["name"] == KEYS_ARTIFACT and not art.get("expired"):
+        artifacts = {}
+        for art in gh_pages(f"repos/{repo}/actions/runs/{run['id']}/artifacts", "artifacts"):
+            name = art["name"]
+            if (name == KEYS_ARTIFACT or name.startswith(f"{KEYS_ARTIFACT}-")) and not art.get("expired"):
                 raw = subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{art['id']}/zip"],
                                      check=True, capture_output=True).stdout
                 with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                    keys = json.loads(z.read(f"{KEYS_ARTIFACT}.json"))
+                    artifacts[name] = json.loads(z.read(f"{KEYS_ARTIFACT}.json"))
+        keys, conclusions = paired(artifacts, {j["name"]: j["conclusion"] for j in jobs})
         out.append({"id": run["id"], "url": run["html_url"], "event": run["event"],
                     "branch": run["head_branch"], "created_at": run["created_at"],
-                    "keys": keys, "conclusions": {j["name"]: j["conclusion"] for j in jobs}})
+                    "keys": keys or None, "conclusions": conclusions})
     return out
 
 
@@ -285,6 +352,9 @@ def plan(workflow_file: str) -> int:
     event = env["GITHUB_EVENT_NAME"]
     default_branch = env["DEFAULT_BRANCH"]
     ref_input = env.get("INPUT_REF", "")
+    # The branch this call tests, when a caller called it; with a `ref`
+    # dispatched, that ref wins (a called body has no `ref` input).
+    called = "" if ref_input else env.get("INPUT_BRANCH", "")
     # The file the run uses. The `job` context names the workflow this job
     # is defined in, which for a called workflow is its own file and commit,
     # not the caller's (`github.workflow_sha` is the caller's; there is no
@@ -302,9 +372,15 @@ def plan(workflow_file: str) -> int:
         image = ""
     commits: dict[str, str] = {}
     legs, entries = [], {}
-    for job, (output, full) in planned_jobs(doc).items():
+    if called:
+        # The call tests the commit its body was read from: the branch's
+        # head when the run started, the same tree as the file in use.
+        commits[called] = wf_sha if job_ctx.get("workflow_sha") else ""
+    for job, (output, full, template) in planned_jobs(doc).items():
         if output != job:
             continue  # a follower: it runs where its leader's legs run
+        if called:
+            full = called_legs(template, called)
         container = (doc["jobs"][job].get("container") or {})
         container = container.get("image", "") if isinstance(container, dict) else container
         digest = image_digest(container) if container else "none"
@@ -336,7 +412,7 @@ def plan(workflow_file: str) -> int:
     run_file = os.path.basename(env.get("GITHUB_WORKFLOW_REF", workflow_file).split("@", 1)[0])
     prior = candidates(repo, run_file, default_branch, now) if event == "schedule" else []
     decisions = decide(legs, prior, now, event, default_branch)
-    matrices: dict[str, list[dict]] = {job: [] for job, (output, _) in planned_jobs(doc).items()
+    matrices: dict[str, list[dict]] = {job: [] for job, (output, _, _) in planned_jobs(doc).items()
                                        if output == job}
     for d in decisions:
         job, output, entry = entries[d["name"]]
@@ -345,10 +421,11 @@ def plan(workflow_file: str) -> int:
     with open(env["GITHUB_OUTPUT"], "a") as out:
         for output, include in matrices.items():
             out.write(f"{output}={json.dumps({'include': include}, separators=(',', ':'))}\n")
+    # Uploaded as keys_artifact(called): the file's name is the same in each.
     with open(f"{KEYS_ARTIFACT}.json", "w") as f:
         json.dump({d["name"]: {"key": d["key"], "components": d["components"]} for d in decisions},
                   f, indent=1, sort_keys=True)
-    lines = [f"### Nightly legs planned ({event})", "",
+    lines = [f"### Nightly legs planned ({event}{f', the call for {called}' if called else ''})", "",
              "| Leg | Runs | Why |", "|---|---|---|"]
     for d in decisions:
         lines.append(f"| {d['name']} | {'yes' if d['run'] else 'skipped'} | {d['reason']} |")
@@ -376,6 +453,17 @@ def wiring_problems(filename: str, doc: object, never: dict[str, str],
     if PLANNER not in jobs:
         return [f"{filename}: no `{PLANNER}` job: every leg runs every night"]
     problems = []
+    trigger = doc.get("on") if isinstance(doc.get("on"), dict) else {}
+    if isinstance(trigger.get("workflow_call"), dict) and isinstance(jobs[PLANNER], dict):
+        steps = [st for st in jobs[PLANNER].get("steps") or [] if isinstance(st, dict)]
+        if not any("nightly_skip.py --plan" in str(st.get("run", ""))
+                   and (st.get("env") or {}).get("INPUT_BRANCH") == INPUT_BRANCH for st in steps):
+            problems.append(f"{filename}: is called once per branch and `{PLANNER}` does not hand "
+                            f"the planner INPUT_BRANCH `{INPUT_BRANCH}`: a call would plan both branches")
+        if not any("actions/upload-artifact" in str(st.get("uses", ""))
+                   and (st.get("with") or {}).get("name") == KEYS_NAME for st in steps):
+            problems.append(f"{filename}: is called once per branch and `{PLANNER}` does not upload "
+                            f"its keys as `{KEYS_NAME}`: the two calls' uploads would collide")
     outputs = (jobs[PLANNER].get("outputs") or {}) if isinstance(jobs[PLANNER], dict) else {}
     planned = planned_jobs(doc)
     follows = follows or {}
@@ -388,10 +476,11 @@ def wiring_problems(filename: str, doc: object, never: dict[str, str],
             continue
         if name not in planned:
             problems.append(f"{filename}: `{name}` is neither planned (its matrix from "
-                            f"needs.plan.outputs, with the full matrix as the fallback) nor "
+                            f"needs.plan.outputs, with a call's own legs and the full matrix as "
+                            f"the fallbacks) nor "
                             f"listed as never skipped, with why")
             continue
-        output, full = planned[name]
+        output, full, template = planned[name]
         leader = follows.get(name, name)
         needs = job.get("needs", [])
         needs = [needs] if isinstance(needs, str) else needs
@@ -409,6 +498,15 @@ def wiring_problems(filename: str, doc: object, never: dict[str, str],
                             f"`{leader}`'s, or `{PLANNER}` does not pass `{leader}` on")
         if {e.get("branch") for e in full} != {"main", "dev"}:
             problems.append(f"{filename}: `{name}`'s fallback matrix does not cover main and dev")
+        try:
+            for branch in ("main", "dev"):
+                own = [e for e in full if e.get("branch") == branch]
+                if called_legs(template, branch) != own:
+                    problems.append(f"{filename}: `{name}`'s fallback for a call on {branch} is not "
+                                    f"the full matrix's {branch} legs")
+                    break
+        except (ValueError, KeyError, TypeError) as exc:
+            problems.append(f"{filename}: `{name}`'s fallback for a call does not read as legs: {exc}")
         refs = [st.get("with", {}).get("ref") for st in job.get("steps", [])
                 if isinstance(st, dict) and "actions/checkout" in str(st.get("uses", ""))]
         if refs != ["${{ matrix.sha || matrix.branch }}"]:
@@ -438,8 +536,9 @@ def check() -> int:
         return 1
     print(f"nightly skip: {', '.join(SUBJECTS)} plan every job but the never-skipped "
           f"({sum(len(n) for n in SUBJECTS.values())}, each with why), each follower where its "
-          f"leader runs; a failed planner runs every leg; each planned leg checks out the "
-          f"commit its key names")
+          f"leader runs; a failed planner runs every leg (a call's, its own branch's); each "
+          f"planned leg checks out the commit its key names; a called planner plans its own "
+          f"branch and uploads its own keys")
     return 0
 
 
@@ -510,11 +609,17 @@ def selftest() -> int:
         failures.append("the key depends on the components' order")
 
     full = '{"include":[{"branch":"main"},{"branch":"dev"}]}'
+    own = '{{"include":[{{"branch":"{0}"}}]}}'
+
+    def fallback(output="a", template=own, matrix=full):
+        return ("${{ fromJSON(needs.plan.outputs['%s'] || inputs.branch && format('%s', inputs.branch) "
+                "|| '%s') }}" % (output, template, matrix))
+
     good = {"jobs": {
         "plan": {"outputs": {"a": "${{ steps.plan.outputs['a'] }}"}},
         "a": {"name": "a (${{ matrix.branch }})", "needs": ["plan"],
               "if": "${{ !cancelled() && needs.plan.outputs['a'] != '{\"include\":[]}' }}",
-              "strategy": {"matrix": "${{ fromJSON(needs.plan.outputs['a'] || '%s') }}" % full},
+              "strategy": {"matrix": fallback()},
               "steps": [{"uses": "actions/checkout@v5",
                          "with": {"ref": "${{ matrix.sha || matrix.branch }}"}}]},
         "fuzz": {"steps": []},
@@ -552,6 +657,69 @@ def selftest() -> int:
                d["jobs"]["a"]["strategy"]["matrix"].replace(',{"branch":"dev"}', "")), nv, True)
     wiring("a leg renamed fails", lambda d: d["jobs"]["a"].__setitem__("name", "a"), nv, True)
 
+    def callable_plan(d, branch_env=INPUT_BRANCH, name=KEYS_NAME):
+        d["on"] = {"workflow_call": {"inputs": {"branch": {"type": "string", "required": True}}}}
+        d["jobs"]["plan"]["steps"] = [
+            {"run": "python3 scripts/ci/nightly_skip.py --plan --workflow w.yml",
+             "env": {"INPUT_BRANCH": branch_env}},
+            {"uses": "actions/upload-artifact@v6", "with": {"name": name}}]
+
+    wiring("a called planner handed its branch, uploading its own keys, holds",
+           lambda d: callable_plan(d), nv, False)
+    wiring("a called planner not handed its branch fails (it would plan both)",
+           lambda d: callable_plan(d, branch_env=""), nv, True)
+    wiring("a called planner uploading `nightly-keys` in each call fails (the uploads collide)",
+           lambda d: callable_plan(d, name=KEYS_ARTIFACT), nv, True)
+    wiring("a fallback with no call's own legs is not planned, and fails",
+           lambda d: d["jobs"]["a"]["strategy"].__setitem__(
+               "matrix", "${{ fromJSON(needs.plan.outputs['a'] || '%s') }}" % full), nv, True)
+    wiring("a call's fallback naming a fixed branch fails (a call on main would run dev)",
+           lambda d: d["jobs"]["a"]["strategy"].__setitem__(
+               "matrix", fallback(template='{{"include":[{{"branch":"dev"}}]}}')), nv, True)
+    wiring("a call's fallback that keeps both branches fails",
+           lambda d: d["jobs"]["a"]["strategy"].__setitem__(
+               "matrix", fallback(template='{{"include":[{{"branch":"main"}},{{"branch":"dev"}}]}}')),
+           nv, True)
+    wiring("a call's fallback with a brace not doubled fails, without a crash",
+           lambda d: d["jobs"]["a"]["strategy"].__setitem__(
+               "matrix", fallback(template='{{"include":[{"branch":"{0}"}]}}')), nv, True)
+    two = '{"include":[{"branch":"main","lane":"x"},{"branch":"main","lane":"y"},' \
+          '{"branch":"dev","lane":"x"},{"branch":"dev","lane":"y"}]}'
+    two_own = '{{"include":[{{"branch":"{0}","lane":"x"}},{{"branch":"{0}","lane":"y"}}]}}'
+
+    def two_dims(d, template):
+        d["jobs"]["a"]["strategy"]["matrix"] = fallback(template=template, matrix=two)
+        d["jobs"]["a"]["name"] = "a (${{ matrix.branch }}, ${{ matrix.lane }})"
+
+    wiring("a two-dimension call's fallback with every lane holds", lambda d: two_dims(d, two_own), nv,
+           False)
+    wiring("a two-dimension call's fallback short of a lane fails",
+           lambda d: two_dims(d, '{{"include":[{{"branch":"{0}","lane":"x"}}]}}'), nv, True)
+    if called_legs(own, "dev") != [{"branch": "dev"}]:
+        failures.append(f"a call's legs on dev: {called_legs(own, 'dev')}")
+
+    # An earlier run of the caller: each call's keys with that call's jobs.
+    k = {"key": "k", "components": {}}
+    keys, concl = paired({"nightly-keys-main": {"a (main)": k}, "nightly-keys-dev": {"a (dev)": k}},
+                         {"main / a (main)": "success", "dev / a (dev)": "failure",
+                          "a (dev)": "success"})
+    if set(keys) != {"a (main)", "a (dev)"} or concl != {"a (main)": "success", "a (dev)": "failure"}:
+        failures.append(f"each call's keys read with its own jobs: {keys}, {concl}")
+    else:
+        print("selftest ok: each call's keys are read with its own call's jobs, never another's")
+    keys, concl = paired({"nightly-keys-main": {"a (dev)": k}}, {"dev / a (dev)": "success"})
+    if concl:
+        failures.append(f"a leg in main's keys took dev's call's conclusion: {concl}")
+    keys, concl = paired({"nightly-keys-main": {"a (x)": k}, "nightly-keys-dev": {"a (x)": k}},
+                         {"main / a (x)": "success", "dev / a (x)": "success"})
+    if keys or concl:
+        failures.append(f"a leg two calls both name was relied on: {keys}, {concl}")
+    keys, concl = paired({"nightly-keys": {"a (main)": k}}, {"a (main)": "success"})
+    if concl != {"a (main)": "success"}:
+        failures.append(f"a run nobody called reads its jobs as named: {concl}")
+    expect("a leg whose call's job is missing from the run is not relied on", leg,
+           [{**prior(same), "conclusions": paired({"nightly-keys-main": {leg_name: k}}, {})[1]}], True)
+
     def with_follower(d, own_output=False, needs_leader=True):
         import copy
         f = copy.deepcopy(d["jobs"]["a"])
@@ -587,7 +755,9 @@ def selftest() -> int:
           "never-skipped job run every time; an unknown component runs the leg; a job neither "
           "planned nor never-skipped, a planner missing or not passed on, a planned job a failed "
           "planner would skip or that checks out the branch, a fallback short of a branch, a "
-          "renamed leg, and a follower off its leader's legs each fail the wiring check")
+          "renamed leg, and a follower off its leader's legs each fail the wiring check; a call's "
+          "fallback is exactly its own branch's legs; an earlier run's keys are read with the jobs "
+          "of their own call, and a leg named twice or with no job of its call is not relied on")
     return 0
 
 
