@@ -161,8 +161,9 @@ where
     /// Nothing is saved here: the next save writes the lock, and a crash
     /// before it leaves a row the open sweep locks the same way.
     pub(super) fn lock_unverdicted_in_memory(&self, txid: &TxHash) {
+        let send_end = self.ledger.send_end_rule();
         self.ledger.with_wallet_ledger_mut(|wallet| {
-            lock_unverdicted_send(wallet, &txid.to_bytes());
+            lock_unverdicted_send(wallet, &txid.to_bytes(), send_end);
         });
     }
 

@@ -1335,9 +1335,10 @@ where
         unverdicted.disarm();
 
         let applied = if let Some(edit) = edit {
+            let send_end = self.ledger.send_end_rule();
             let applied = self
                 .ledger
-                .with_wallet_ledger_mut(|wallet| commit_verdict(wallet, commit, edit));
+                .with_wallet_ledger_mut(|wallet| commit_verdict(wallet, commit, edit, send_end));
             // The journal holds the inputs now (the edit stays in memory
             // even when its save failed), so the reservation lets them go.
             if edit.places_lock() {

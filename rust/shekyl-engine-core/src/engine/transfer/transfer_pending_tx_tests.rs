@@ -4862,6 +4862,75 @@ async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
     }
 }
 
+/// A submit whose round trip outlasts its send's end date: the merges in it
+/// pass over the row, which has no lock yet, and when the answer is lost (or
+/// the submit is dropped) the lock it places is read by the end step in the
+/// same write, as at every merge. The send ends there, its inputs free.
+/// Red edit: drop the end step from the lost-answer stamp, and the send is
+/// held past its end until a later merge or the next open.
+#[tokio::test]
+async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
+    for lost_answer in [false, true] {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (ledger, _tree_dir, tree) =
+            funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+        let pending = LocalPendingTx::new(
+            Arc::new(LocalSigner::new(test_signer_handle())),
+            WalletGreedyOutputSelector,
+            DaemonFeeEstimator,
+            test_fee_snapshot_source(),
+            Arc::new(LosesTheAnswerWhenTold(Arc::clone(&gate))),
+            Arc::clone(&ledger),
+            Some(tree),
+            Arc::new(TracingDiagnosticSink),
+            ReservationTTLConfig::default(),
+            Network::Mainnet,
+        );
+        let built = pending
+            .build(standard_request(7_000))
+            .await
+            .expect("build ok");
+        let txid = canonical_tx_id(&built.tx_bytes);
+
+        let mut submit = Box::pin(pending.submit(built.id, built.content_gen, &NoSaveCommit));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut submit)
+                .await
+                .is_err(),
+            "the submit waits in the round trip"
+        );
+        let row = ledger.read().ledger.send_journal.rows[&txid.to_bytes()].clone();
+        merge_blocks_to(&ledger, ends_at(&ledger, &row), Vec::new());
+        assert_eq!(
+            ledger.read().ledger.send_journal.rows[&txid.to_bytes()].lock_baseline,
+            None,
+            "the merges passed over a row with no lock"
+        );
+
+        if lost_answer {
+            gate.notify_one();
+            assert!(
+                matches!(submit.await, Err(SubmitError::DaemonAmbiguous { .. })),
+                "the answer was lost"
+            );
+        } else {
+            drop(submit);
+        }
+
+        assert_eq!(pending.outstanding(), 0, "the reservation let go");
+        assert_eq!(
+            held_and_locked(&ledger, &txid),
+            (false, false),
+            "lost answer {lost_answer}: the send ended and its inputs are free"
+        );
+        assert_eq!(
+            ledger.read().ledger.send_journal.rows[&txid.to_bytes()].state,
+            shekyl_engine_state::SendState::PresumedDead,
+            "lost answer {lost_answer}"
+        );
+    }
+}
+
 /// A19, the crash between the dispatch save and the send. The submitter
 /// never answers and the submit is dropped (the process died with the
 /// bytes in hand); the wallet reopens from what the dispatch save wrote.

@@ -54,7 +54,9 @@
 use std::collections::HashSet;
 
 use shekyl_engine_file::Durability;
-use shekyl_engine_state::{JournalRecipient, SendInputRef, SendRecord, TxSecretKey, WalletLedger};
+use shekyl_engine_state::{
+    JournalRecipient, SendEndRule, SendInputRef, SendRecord, TxSecretKey, WalletLedger,
+};
 use shekyl_types::TxHash;
 
 use super::bond_assembly::{LoadedSeal, PBoundBytes};
@@ -310,6 +312,11 @@ pub(crate) struct AppliedVerdict {
 
 /// Apply `edit` and save it, keeping the edit if the save fails.
 ///
+/// An edit that places a lock runs the session's end step
+/// ([`WalletLedger::end_final_sends`] under `send_end`) in the same write,
+/// as every merge does: a round trip can outlast the send's end date, and
+/// the merges in it passed over the row while it had no lock.
+///
 /// The bytes have already left, or the daemon has already refused them.
 /// A pre-rename failure is logged and reported through
 /// [`AppliedVerdict::saved`]; the in-memory edit stays so this process
@@ -318,8 +325,11 @@ pub(crate) fn commit_verdict<C: LedgerCommit + ?Sized>(
     wallet: &mut WalletLedger,
     commit: &C,
     edit: VerdictEdit,
+    send_end: SendEndRule,
 ) -> AppliedVerdict {
-    let saved = match commit_keeping(wallet, commit, |wallet| apply_verdict(wallet, edit)) {
+    let saved = match commit_keeping(wallet, commit, |wallet| {
+        apply_verdict(wallet, edit, send_end);
+    }) {
         Ok(Durability::Confirmed) => true,
         Ok(Durability::Unconfirmed(why)) => {
             tracing::warn!(
@@ -347,11 +357,12 @@ pub(crate) fn commit_verdict<C: LedgerCommit + ?Sized>(
     AppliedVerdict { saved, rescan }
 }
 
-fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit) {
+fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit, send_end: SendEndRule) {
     match edit {
         VerdictEdit::LockAtSyncedHeight { txid } => {
             let height = wallet.ledger.height().to_raw();
             wallet.stamp_send_lock_baseline(&txid, height);
+            wallet.end_final_sends(send_end);
         }
         VerdictEdit::LockAtClaimedHeight {
             txid,
@@ -359,8 +370,11 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit) {
         } => {
             let synced = wallet.ledger.height().to_raw();
             wallet.stamp_send_lock_baseline(&txid, claimed_height.min(synced));
+            wallet.end_final_sends(send_end);
         }
-        VerdictEdit::LockAtDispatchHeight { txid } => lock_unverdicted_send(wallet, &txid),
+        VerdictEdit::LockAtDispatchHeight { txid } => {
+            lock_unverdicted_send(wallet, &txid, send_end);
+        }
         VerdictEdit::TerminalRefusal { txid } => {
             wallet.retire_retained_tx_key(&txid);
             wallet.send_journal.mark_terminal_rejected(&txid);
@@ -375,11 +389,19 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit) {
 /// Lock a dispatch this session sent whose verdict was lost, at the row's
 /// dispatch height ([`shekyl_engine_state::SendJournalBlock::lock_unverdicted_dispatch`]).
 /// The spend can already have been observed during the lost round trip, so
-/// the reconcile settles it now, as the accept's stamp does. One body for
-/// the named edit and for the submit dropped before it named one.
-pub(crate) fn lock_unverdicted_send(wallet: &mut WalletLedger, txid: &[u8; 32]) {
+/// the reconcile settles it now, as the accept's stamp does; then the end
+/// step reads the lock, since the round trip can have outlasted the send's
+/// end date while the merges passed over a row with no lock. The same order
+/// as the merge's post-pass. One body for the named edit and for the submit
+/// dropped before it named one.
+pub(crate) fn lock_unverdicted_send(
+    wallet: &mut WalletLedger,
+    txid: &[u8; 32],
+    send_end: SendEndRule,
+) {
     if wallet.send_journal.lock_unverdicted_dispatch(txid) {
         wallet.reconcile_send_journal(None);
+        wallet.end_final_sends(send_end);
     }
 }
 
@@ -674,6 +696,9 @@ mod tests {
             &mut wallet,
             &fail,
             VerdictEdit::TerminalRefusal { txid: [4; 32] },
+            crate::engine::pscan::end_date::send_end_rule(
+                shekyl_engine_state::WalletSafetyConstants::DEFAULTS.max_reorg_depth,
+            ),
         );
         assert!(!applied.saved);
         let row = wallet.send_journal.rows.get(&[4; 32]).unwrap();

@@ -404,7 +404,9 @@ privacy. Binding invariant, enforced by PR-4 and tested in §10 item 8:
      (`SendRecord::reference_height`), and the merge that reaches the
      height ends the send (`WalletLedger::end_final_sends`), after the
      scan's confirm edge, so a send whose key image landed is spent, not
-     ended. A send no daemon ever answered ends at the same height.
+     ended. A send no daemon ever answered ends at the same height. A
+     verdict that places a lock runs the same end step in the write that
+     places it, so a round trip that outlasted the end date ends there.
      No path strands silently: every exit is release-by-verdict,
      release-by-confirmation, release-by-end-date, or operator alarm.
 3. **Release is not rebuild authorization.** Releasing outputs makes them
