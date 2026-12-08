@@ -129,7 +129,13 @@ pub struct DaemonClient {
     /// Handshake verdict, shared by every clone and every re-bounded reader
     /// ([`DaemonEngine::bounded`]): `Ok` / confirmed mismatch are stored, the
     /// first stored is every clone's; transport failures are not stored.
-    checked: std::sync::Arc<tokio::sync::OnceCell<Result<(), shekyl_rpc_types::IdentityMismatch>>>,
+    ///
+    /// A `std` cell, not tokio's: storing a verdict is a plain write, and
+    /// `get_or_init` returns the stored verdict whichever clone won, so two
+    /// clones storing at once cannot leave a store that both failed and
+    /// found nothing (tokio's `set` refuses while another `set` holds the
+    /// cell, before anything is stored).
+    checked: std::sync::Arc<std::sync::OnceLock<Result<(), shekyl_rpc_types::IdentityMismatch>>>,
 }
 
 impl DaemonClient {
@@ -144,7 +150,7 @@ impl DaemonClient {
         Self {
             inner: inner.into(),
             expectation: None,
-            checked: std::sync::Arc::new(tokio::sync::OnceCell::new()),
+            checked: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -157,7 +163,7 @@ impl DaemonClient {
         Self {
             inner: inner.into(),
             expectation: Some(expectation),
-            checked: std::sync::Arc::new(tokio::sync::OnceCell::new()),
+            checked: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -199,19 +205,9 @@ impl DaemonClient {
                 };
             }
         };
-        // `set` returns the value it refused. That value is the one this
-        // call just computed, so the answer is the verdict already in the
-        // cell. A missing read would be a cell that refused a value it
-        // does not hold.
-        match self.checked.set(verdict) {
-            Ok(()) => reply(verdict),
-            Err(_) => reply(
-                self.checked
-                    .get()
-                    .copied()
-                    .expect("a failed set means a verdict is already stored"),
-            ),
-        }
+        // The first verdict stored is every clone's: this call's own when
+        // it stored first, a clone's when that clone did.
+        reply(*self.checked.get_or_init(|| verdict))
     }
 
     async fn run_identity_handshake(
@@ -618,6 +614,52 @@ mod tests {
             2,
             "a stored verdict asks nothing"
         );
+    }
+
+    /// Clones whose handshakes finish together all store at once, and each
+    /// is told the one stored verdict; none panics. The daemon holds every
+    /// `version` reply until all the clones have asked, then answers them
+    /// together, and the race is run [`RACE_ROUNDS`] times. Red edit: store
+    /// with tokio's `OnceCell::set` and read the refused store with
+    /// `expect`, as before this fix: `set` refuses while another clone's
+    /// `set` holds the cell and nothing is stored yet, and the `expect`
+    /// panics on a clone's task.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn clones_storing_their_verdicts_at_once_all_get_the_stored_one() {
+        const CLONES: usize = 16;
+        const RACE_ROUNDS: usize = 25;
+        for round in 0..RACE_ROUNDS {
+            let reply = version_reply(|_| {});
+            let all_asked = std::sync::Arc::new(std::sync::Barrier::new(CLONES));
+            let node = {
+                let all_asked = std::sync::Arc::clone(&all_asked);
+                FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                    all_asked.wait();
+                    fake_owner::ok_json(reply.as_bytes())
+                })
+            };
+            let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+            let asks: Vec<_> = (0..CLONES)
+                .map(|_| {
+                    let clone = wallet.clone();
+                    tokio::spawn(async move { clone.ensure_identity().await })
+                })
+                .collect();
+            for ask in asks {
+                let told = ask
+                    .await
+                    .unwrap_or_else(|e| panic!("round {round}: a clone's task failed: {e}"));
+                assert!(
+                    told.is_ok(),
+                    "round {round}: an agreeing daemon, told {told:?}"
+                );
+            }
+            assert_eq!(
+                wallet.checked.get().copied(),
+                Some(Ok(())),
+                "round {round}: the verdict is stored"
+            );
+        }
     }
 
     /// A clone whose own handshake fails on the transport takes a verdict
