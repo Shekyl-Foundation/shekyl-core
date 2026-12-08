@@ -149,6 +149,9 @@ struct ScriptedSigner {
     drains: Mutex<Vec<(PSlot, PCanonicalId)>>,
     ended: Mutex<Vec<PSlot>>,
     retired: Mutex<Vec<PSlot>>,
+    /// Every attempt answers this, as production's signer answers for a
+    /// post it cannot fund (the gf7 sealing run's synthetic posts).
+    cannot_sign: Option<PlanAttempt>,
 }
 
 impl ScriptedSigner {
@@ -179,6 +182,9 @@ impl ScriptedSigner {
 impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
     async fn sign_at_due(&self, persona: PCanonicalId, tip: ChainCount) -> PlanAttempt {
         self.signed.lock().expect("signed").push(persona);
+        if let Some(refused) = self.cannot_sign {
+            return refused;
+        }
         if let Some(scripted) = self.script.lock().expect("script").pop_front() {
             if scripted != PlanAttempt::Signed {
                 return scripted;
@@ -316,6 +322,20 @@ fn driver_with_posts(
     std::sync::Arc<MemStore>,
     std::sync::Arc<ScriptedBroadcast>,
 ) {
+    driver_signing(posts, outcomes, None)
+}
+
+/// [`driver_with_posts`], with a signer whose every attempt answers
+/// `cannot_sign` when it is `Some`.
+fn driver_signing(
+    posts: Vec<PendingBondPost>,
+    outcomes: Vec<Verdict>,
+    cannot_sign: Option<PlanAttempt>,
+) -> (
+    TestDriver,
+    std::sync::Arc<MemStore>,
+    std::sync::Arc<ScriptedBroadcast>,
+) {
     let store = std::sync::Arc::new(MemStore::default());
     // Seeded through the shared admission, like production — a fixture that
     // could insert past it would be able to stage states production cannot.
@@ -330,7 +350,10 @@ fn driver_with_posts(
     }
     *store.block.lock().expect("mem store") = Some(block);
     let broadcast = std::sync::Arc::new(ScriptedBroadcast::scripted(outcomes));
-    let signer = std::sync::Arc::new(ScriptedSigner::over(store.clone()));
+    let signer = std::sync::Arc::new(ScriptedSigner {
+        cannot_sign,
+        ..ScriptedSigner::over(store.clone())
+    });
     let driver = DispatchDriver::new(
         store.clone(),
         broadcast.clone(),
@@ -1539,7 +1562,8 @@ async fn gf7_emits_bond_post_dispatched_per_submit() {
 /// a seed and the tick that sends it. A synthetic post cannot be re-signed:
 /// sealed against a count the tick no longer reads, it is never selected.
 /// The run's own seams ([`crate::engine::gf7_sealing_run::one_wallet_seams`])
-/// drive the driver here; every tick reads a tip two blocks past the last.
+/// drive the driver here, and its signer cannot sign, as production's cannot
+/// fund a synthetic post; every tick reads a tip two blocks past the last.
 /// The first send is ambiguous, so the second tick resends it, and the
 /// second slot's post is sealed only on the tick after, once every live post
 /// has a terminal verdict. Red edits: seal at the count one block below the
@@ -1562,9 +1586,10 @@ async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
             },
         ))
     };
-    let (mut driver, _store, broadcast) = driver_with_posts(
+    let (mut driver, _store, broadcast) = driver_signing(
         Vec::new(),
         vec![ambiguous(), terminal(), terminal(), terminal()],
+        Some(PlanAttempt::Wait(PlanWait::AssemblyFailed)),
     );
     let (observer, seeder) = crate::engine::gf7_sealing_run::one_wallet_seams();
     driver.set_observer(observer);
