@@ -1534,6 +1534,66 @@ async fn gf7_emits_bond_post_dispatched_per_submit() {
     );
 }
 
+/// The sealing run seeds its synthetic posts inside each dispatch tick, at
+/// the tip that tick reads (Rick, 2026-12-08), so no block can land between
+/// a seed and the tick that sends it. A synthetic post cannot be re-signed:
+/// sealed against a count the tick no longer reads, it is never selected.
+/// The run's own seams ([`crate::engine::gf7_sealing_run::one_wallet_seams`])
+/// drive the driver here; every tick reads a tip two blocks past the last.
+/// The first send is ambiguous, so the second tick resends it, and the
+/// second slot's post is sealed only on the tick after, once every live post
+/// has a terminal verdict. Red edits: seal at the count one block below the
+/// tick's tip (a block between the seed and the tick, the loop before), and
+/// the first tick sends nothing; seal beside a post still selectable, and
+/// the second slot's post loses the second tick to the resend and is never
+/// sent.
+#[cfg(feature = "gf7-hooks")]
+#[tokio::test]
+async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
+    let terminal = || {
+        Err(BroadcastSubmitError::Submit(
+            SubmitterError::RejectedTerminal {
+                kind: crate::engine::error::TerminalErrorKind::Malformed,
+            },
+        ))
+    };
+    let (mut driver, _store, broadcast) =
+        driver_with_posts(Vec::new(), vec![ambiguous(), terminal(), terminal()]);
+    let (observer, seeder) = crate::engine::gf7_sealing_run::one_wallet_seams();
+    driver.set_observer(observer);
+    driver.set_seeder(seeder);
+    let sent = |broadcast: &std::sync::Arc<ScriptedBroadcast>| -> Vec<String> {
+        broadcast
+            .sent()
+            .into_iter()
+            .map(|(_, bytes)| String::from_utf8(bytes).expect("synthetic bytes are text"))
+            .collect()
+    };
+    let first = "gf7-sealing-run synthetic post slot=0 round=0";
+    let second = "gf7-sealing-run synthetic post slot=1 round=0";
+
+    tick(&mut driver, 1_001).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first],
+        "the post sealed at this tick's tip goes out in this tick"
+    );
+
+    tick(&mut driver, 1_003).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first],
+        "the ambiguous send is resent; nothing is sealed beside it"
+    );
+
+    tick(&mut driver, 1_005).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first, second],
+        "with every live post terminal, the next slot is sealed and sent at this tip"
+    );
+}
+
 // -- Coverage: a loaded record is sent only under a confirmed save ----------
 
 /// A volume where Windows cannot confirm a save survives a power loss.

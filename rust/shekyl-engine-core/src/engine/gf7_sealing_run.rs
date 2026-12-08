@@ -25,12 +25,16 @@
 //! Geometry, controls, and grading are **pre-committed** in §19.8.2–§19.8.4;
 //! this file implements them and adds nothing. Notably:
 //!
-//! - Posts are synthetic bytes seeded directly into `.wallet.pending` through
-//!   the engine-held `pending_gate` (the WI-2 two-writer discipline).
-//!   The receipt emit precedes the send (dispatch phase 3), so the receipt
-//!   instant is outcome-independent; the daemon's terminal rejection of the
-//!   synthetic bytes retires the record, which is what permits re-seeding
-//!   round `j+1` under the one-live-post-per-persona rule.
+//! - Posts are synthetic bytes. Each wallet's own dispatch tick seeds them
+//!   ([`RoundSeeder`], the sealing seam's `SealingSeeder`), inside the
+//!   tick's select seal and at the tip that tick reads, so no block can land
+//!   between a seed and the tick that sends it (Rick, 2026-12-08). A
+//!   synthetic post cannot be re-signed: one seeded at a count the tick no
+//!   longer reads would never be sent. The receipt emit precedes the send
+//!   (dispatch phase 3), so the receipt instant is outcome-independent. The
+//!   daemon refuses the synthetic bytes terminally, and the record is held
+//!   to its end date (BD-Q3 Rule 2) before the persona's next round can be
+//!   sealed under the one-live-post-per-persona rule.
 //! - Runs are sequential (scheduler contention across concurrent runs would
 //!   be an unmodeled timing input) and multi-hour by design (§19.8.2
 //!   wall-clock budget names ≈ 4–5 h).
@@ -67,10 +71,8 @@ use shekyl_types::{ChainCount, PCanonicalId, PSlot};
 use tokio::sync::RwLock;
 
 use super::bond_plan::canonical_reference;
-use super::pscan::dispatch::{DispatchConfig, PendingPostStore, PendingSealStore};
-use super::pscan::start::{
-    pending_post_store_for_engine, PScanHandle, SealingRunOverrides, DEFAULT_PSCAN_CADENCE,
-};
+use super::pscan::dispatch::{DispatchConfig, SealingSeeder};
+use super::pscan::start::{PScanHandle, SealingRunOverrides, DEFAULT_PSCAN_CADENCE};
 use super::regtest_e2e::{staker_wallet, try_generate_blocks, RegtestDaemon};
 use super::{Engine, SoloSigner};
 
@@ -117,7 +119,11 @@ const CADENCE_MS: u64 =
 /// Per-run receipt deadline. A round costs `K` ticks (60 s each) plus a
 /// dispersal draw; `m = 4` rounds ≈ 8–12 min. Past 30 min something is wedged
 /// and the run must fail loudly (an incomplete run is ungradeable, and a
-/// silent partial artifact would corrupt the pooled statistic).
+/// silent partial artifact would corrupt the pooled statistic). The figure
+/// predates BD-Q3 Rule 2, which holds each round's terminally refused record
+/// to its end date (`REFERENCE_MAX_AGE` blocks, ≈ 50 min at
+/// [`BACKGROUND_MINE_INTERVAL`]) before the persona's next round can be
+/// sealed (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8.2, wall-clock budget).
 const RUN_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// Poll interval for the receipt-driven re-seeding loop.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -266,9 +272,9 @@ fn wallet_seed(
 
 /// The synthetic persona id for one (arm, run, wallet, slot). Stable across
 /// the wallet's `m` rounds: the one-live-post-per-persona rule then serializes
-/// re-seeding naturally (round `j+1`'s push is refused until round `j`'s
-/// record was terminally rejected and removed), which is exactly the §19.8.2
-/// "appended after round `j`'s receipts arrive" discipline.
+/// re-seeding naturally (round `j+1`'s seal is refused until round `j`'s
+/// record has left the block), with the §19.8.2 "appended after round `j`'s
+/// receipts arrive" discipline on top ([`RoundSeeder`]).
 fn synthetic_persona(arm_tag: u64, run: usize, wallet: usize, slot: usize) -> PCanonicalId {
     let mut state = 0x7063_616e_5f69_6421
         ^ (arm_tag << 56)
@@ -283,10 +289,9 @@ fn synthetic_persona(arm_tag: u64, run: usize, wallet: usize, slot: usize) -> PC
 }
 
 /// One synthetic pending bond post, as a wallet holds it between its sign
-/// and its first send: due at `due`, the chain's count when seeded, and
+/// and its first send: due at `due`, the count the seeding tick reads, and
 /// proved against that count's canonical reference (BD-Q2, BD-Q3 Rule 1).
-/// A dispatch tick at that count sends it; a tick past it re-signs it
-/// first, as any post never sent. The bytes are deliberately garbage: the
+/// The tick that seeds it sends it ([`RoundSeeder`]). The bytes are deliberately garbage: the
 /// channel under grade ends at the emit (§19.8.5 rejects the full WI-2
 /// funding path).
 fn synthetic_post(
@@ -341,44 +346,90 @@ struct WalletTask {
     arc: Arc<RwLock<Engine<SoloSigner>>>,
     _tmp: tempfile::TempDir,
     handle: PScanHandle,
-    /// Rounds seeded so far, per slot (index = slot ordinal).
-    seeded_rounds: [usize; PERSONAS_PER_WALLET],
+    /// Rounds sealed so far, per slot (index = slot ordinal), as the wallet's
+    /// [`RoundSeeder`] counts them.
+    seeded: Arc<Mutex<[usize; PERSONAS_PER_WALLET]>>,
 }
 
-/// Seed one round's post for `(wallet, slot)` through the wallet's
-/// [`PendingPostStore`] (built once per wallet — the store is two `Arc`s over
-/// engine + write lock, invariant for the wallet's lifetime, so the 500 ms
-/// retry poll must not rebuild it per call). Returns whether the push was
-/// accepted (refused while the previous round's record is still live — the
-/// caller retries on the next poll).
-async fn try_seed<S>(
-    daemon: &RegtestDaemon,
-    store: &PendingPostStore<S>,
+/// One wallet's seeder (the sealing seam's `SealingSeeder`): called inside
+/// each of the wallet's dispatch ticks, at the tip that tick reads, it seals
+/// the next synthetic post for the first slot whose previous round's receipt
+/// has arrived, through the block's own admission (refused while the slot's
+/// previous record is still live). It seals only when nothing else in the
+/// block can be selected, every live post having a terminal verdict (the
+/// synthetic bytes always end there): a tick sends one post, the lowest
+/// reference first, so a post sealed beside a never-sent post or a resend
+/// would wait for a later tick, whose tip it would no longer match.
+pub(crate) struct RoundSeeder {
     arm_tag: u64,
     run: usize,
     wallet: usize,
-    slot: usize,
-    round: usize,
-) -> bool
-where
-    S: PendingSealStore,
-{
-    let persona = synthetic_persona(arm_tag, run, wallet, slot);
-    // Signed at its due, the chain's count now, at that count's canonical
-    // reference: the post a wallet holds between its sign and its first
-    // send (BD-Q2, BD-Q3 Rule 1).
-    let due = ChainCount::from_raw(daemon.height().await);
-    let post = synthetic_post(persona, slot, round, due);
-    store
-        .mutate(|block| {
-            // Through the shared admission, like production: the harness must
-            // not be the one caller able to seed an overlapping reservation.
-            let g = block.generation();
-            let pushed = block.seal_post(post, g) == SealAdmission::Admit;
-            (pushed, pushed)
-        })
-        .await
-        .expect("seed pending post")
+    sink: Arc<Mutex<Vec<Receipt>>>,
+    seeded: Arc<Mutex<[usize; PERSONAS_PER_WALLET]>>,
+}
+
+impl SealingSeeder for RoundSeeder {
+    fn seed(
+        &mut self,
+        block: &mut shekyl_engine_state::pending_post_block::PendingPostBlock,
+        tip: ChainCount,
+    ) -> bool {
+        if block.posts().iter().any(|post| post.terminal.is_none()) {
+            return false;
+        }
+        let mut seeded = self.seeded.lock().expect("seeded rounds poisoned");
+        for (slot, round) in seeded.iter_mut().enumerate() {
+            if *round >= POSTS_PER_PERSONA || receipt_count(&self.sink, self.wallet, slot) < *round
+            {
+                continue;
+            }
+            let persona = synthetic_persona(self.arm_tag, self.run, self.wallet, slot);
+            let generation = block.generation();
+            if block.seal_post(synthetic_post(persona, slot, *round, tip), generation)
+                == SealAdmission::Admit
+            {
+                *round += 1;
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// One wallet's two sealing seams: the recorder that stamps its receipts
+/// into the run's sink, and the seeder that reads them.
+fn wallet_seams(
+    arm: Arm,
+    run: usize,
+    wallet: usize,
+    epoch: Instant,
+    sink: &Arc<Mutex<Vec<Receipt>>>,
+) -> (ReceiptRecorder, RoundSeeder) {
+    (
+        ReceiptRecorder {
+            arm: arm.label(),
+            run,
+            wallet,
+            epoch,
+            sink: sink.clone(),
+        },
+        RoundSeeder {
+            arm_tag: arm.tag(),
+            run,
+            wallet,
+            sink: sink.clone(),
+            seeded: Arc::new(Mutex::new([0; PERSONAS_PER_WALLET])),
+        },
+    )
+}
+
+/// The production arm's seams for one wallet of run 0, for the driver test
+/// that pins the seeding (`pscan::dispatch_tests`): the same recorder and
+/// seeder the run installs.
+pub(crate) fn one_wallet_seams() -> (Box<dyn BroadcastTimelineObserver>, Box<dyn SealingSeeder>) {
+    let sink = Arc::new(Mutex::new(Vec::new()));
+    let (recorder, seeder) = wallet_seams(Arm::Production, 0, 0, Instant::now(), &sink);
+    (Box::new(recorder), Box::new(seeder))
 }
 
 /// Count receipts per (wallet, slot) in the sink.
@@ -409,40 +460,27 @@ async fn one_run(
     let epoch = Instant::now();
     let mut stagger_state = 0x7068_695f_6472_6177 ^ (arm_tag << 40) ^ ordinal(run);
 
-    // Fresh wallets, created sequentially (KDF-bound), each seeded with round
-    // 0 for both personas before its task starts — the first sweep's dispatch
-    // tick then has work immediately. The wallet's `PendingPostStore` is
-    // built here, once, and reused by every retry poll.
+    // Fresh wallets, created sequentially (KDF-bound). Each wallet's posts
+    // are sealed by its own dispatch ticks ([`RoundSeeder`]), so its first
+    // sweep's tick seals and sends round 0.
     let mut wallets: Vec<(Arc<RwLock<Engine<SoloSigner>>>, tempfile::TempDir)> =
         Vec::with_capacity(WALLETS);
-    let mut stores = Vec::with_capacity(WALLETS);
     for wallet in 0..WALLETS {
         let seed = wallet_seed(arm_tag, run, wallet);
         let (arc, tmp, _principal) =
             staker_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(0)).await;
-        let write_lock = arc.read().await.pending_gate.clone();
-        let store = pending_post_store_for_engine(arc.clone(), write_lock);
-        for slot in 0..PERSONAS_PER_WALLET {
-            let pushed = try_seed(daemon, &store, arm_tag, run, wallet, slot, 0).await;
-            assert!(pushed, "round-0 seed must land on a fresh wallet");
-        }
         wallets.push((arc, tmp));
-        stores.push(store);
     }
 
     // φ ~ U[0, T): the task start instant is the phase (§19.8.2). Every
     // stagger sleep runs inside its own spawn so the draws are relative to
     // the run epoch, not cumulative.
     let mut starts = Vec::with_capacity(WALLETS);
+    let mut seeded = Vec::with_capacity(WALLETS);
     for (wallet, (arc, _)) in wallets.iter().enumerate() {
         let stagger_ms = splitmix64(&mut stagger_state) % CADENCE_MS;
-        let observer = ReceiptRecorder {
-            arm: arm.label(),
-            run,
-            wallet,
-            epoch,
-            sink: sink.clone(),
-        };
+        let (observer, seeder) = wallet_seams(arm, run, wallet, epoch, &sink);
+        seeded.push(seeder.seeded.clone());
         let arc_for_start = arc.clone();
         let dispatch_override = arm.dispatch_override();
         starts.push(tokio::spawn(async move {
@@ -452,6 +490,7 @@ async fn one_run(
                 SealingRunOverrides {
                     observer: Box::new(observer),
                     dispatch_config: dispatch_override,
+                    seeder: Box::new(seeder),
                 },
             )
             .await
@@ -459,19 +498,19 @@ async fn one_run(
         }));
     }
     let mut tasks: Vec<WalletTask> = Vec::with_capacity(WALLETS);
-    for ((arc, tmp), start) in wallets.into_iter().zip(starts) {
+    for (((arc, tmp), start), seeded) in wallets.into_iter().zip(starts).zip(seeded) {
         let handle = start.await.expect("staggered start task");
         tasks.push(WalletTask {
             arc,
             _tmp: tmp,
             handle,
-            seeded_rounds: [1; PERSONAS_PER_WALLET],
+            seeded,
         });
     }
 
-    // Receipt-driven re-seeding (§19.8.2 posts row): round `j+1` is appended
-    // after round `j`'s receipt arrives; the push is refused while round
-    // `j`'s record is still live (terminal rejection pending), so we retry.
+    // Receipt-driven rounds (§19.8.2 posts row): each wallet's seeder seals
+    // round `j+1` in a dispatch tick once round `j`'s receipt has arrived
+    // and its record has left the block. The loop only watches.
     let deadline = Instant::now() + RUN_DEADLINE;
     loop {
         // Miner health first: a dead generator freezes the chain, and every
@@ -485,10 +524,10 @@ async fn one_run(
             arm.label()
         );
         let mut all_done = true;
-        for (wallet, (task, store)) in tasks.iter_mut().zip(&stores).enumerate() {
-            for slot in 0..PERSONAS_PER_WALLET {
+        for (wallet, task) in tasks.iter().enumerate() {
+            let seeded_rounds = *task.seeded.lock().expect("seeded rounds poisoned");
+            for (slot, &seeded) in seeded_rounds.iter().enumerate() {
                 let got = receipt_count(&sink, wallet, slot);
-                let seeded = task.seeded_rounds[slot];
                 assert!(
                     got <= seeded,
                     "wallet {wallet} slot {slot}: {got} receipts for {seeded} seeded posts — \
@@ -497,12 +536,6 @@ async fn one_run(
                 );
                 if got < POSTS_PER_PERSONA {
                     all_done = false;
-                }
-                if got == seeded && seeded < POSTS_PER_PERSONA {
-                    let round = seeded;
-                    if try_seed(daemon, store, arm_tag, run, wallet, slot, round).await {
-                        task.seeded_rounds[slot] += 1;
-                    }
                 }
             }
         }

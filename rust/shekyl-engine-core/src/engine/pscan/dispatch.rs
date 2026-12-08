@@ -47,6 +47,24 @@ use crate::engine::stake_timing::OsRngGapAdapter;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::{BroadcastTimelineObserver, TimelineEvent};
 
+/// The WI-4 §19.8.1 sealing run's seeding seam: the harness adds its
+/// synthetic posts inside the tick's select seal, at the tip that tick
+/// reads, so no block can land between a seed and the tick that sends it
+/// (Rick, 2026-12-08). A synthetic post cannot be re-signed, so one seeded
+/// against a count the tick no longer reads would never be selected.
+/// `test` and `gf7-hooks` only, like the rest of the sealing seam: a
+/// production build carries no seeder and no call to one.
+#[cfg(all(test, feature = "gf7-hooks"))]
+pub(crate) trait SealingSeeder: Send {
+    /// Seal the harness's next posts into `block` at `tip`, through the
+    /// block's own admission. Returns whether the block changed.
+    fn seed(
+        &mut self,
+        block: &mut shekyl_engine_state::pending_post_block::PendingPostBlock,
+        tip: ChainCount,
+    ) -> bool;
+}
+
 use crate::engine::bond_assembly::PBoundBytes;
 use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitSuccess, SubmitterError};
 
@@ -368,6 +386,9 @@ pub(crate) struct DispatchDriver<S, T, G> {
     /// wires a recording observer.
     #[cfg(feature = "gf7-hooks")]
     observer: Box<dyn BroadcastTimelineObserver>,
+    /// The sealing run's seeder ([`SealingSeeder`]); `None` everywhere else.
+    #[cfg(all(test, feature = "gf7-hooks"))]
+    seeder: Option<Box<dyn SealingSeeder>>,
 }
 
 impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchDriver<S, T, G> {
@@ -392,7 +413,15 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchDriver<S,
             alarmed_reservations: BTreeSet::new(),
             #[cfg(feature = "gf7-hooks")]
             observer: Box::new(shekyl_standoff::gf7::NoOpObserver),
+            #[cfg(all(test, feature = "gf7-hooks"))]
+            seeder: None,
         }
+    }
+
+    /// Install the sealing run's seeder (WI-4 §19.8.1 seam only).
+    #[cfg(all(test, feature = "gf7-hooks"))]
+    pub(crate) fn set_seeder(&mut self, seeder: Box<dyn SealingSeeder>) {
+        self.seeder = Some(seeder);
     }
 
     /// Replace the GF-7 observer (sim wiring only; hooks-spec §4).
@@ -667,9 +696,18 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
         // seal's records are neither marked nor sent. A post signed in phase 3
         // is selected here, so it goes out in the tick it was signed in.
         let held = &self.held_this_session;
+        #[cfg(all(test, feature = "gf7-hooks"))]
+        let seeder = &mut self.seeder;
         let (mark, covered) = self
             .store
             .mutate_covering(|block, coverage| {
+                // The sealing run seeds here, at this tick's tip, from a
+                // covered seal, so what it seeds is selectable below.
+                #[cfg(all(test, feature = "gf7-hooks"))]
+                let seeded = coverage == Coverage::Covered
+                    && seeder.as_mut().is_some_and(|s| s.seed(block, tip));
+                #[cfg(not(all(test, feature = "gf7-hooks")))]
+                let seeded = false;
                 let candidate = (coverage == Coverage::Covered)
                     .then(|| select_dispatch_candidate(block.posts(), tip, held))
                     .flatten()
@@ -682,7 +720,7 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
                         .expect("selected candidate is a live post by construction");
                     (post.clone(), attempts)
                 });
-                (dispatched.is_some(), MarkPlan { dispatched })
+                (dispatched.is_some() || seeded, MarkPlan { dispatched })
             })
             .await
             .map_err(|e| DispatchError::Store(Box::new(e)))?;
