@@ -61,6 +61,22 @@ where
     de_n(deserializer)
 }
 
+/// Three JSON numbers.
+pub(crate) fn de_f64_3<'de, D>(deserializer: D) -> Result<[f64; 3], D::Error>
+where
+    D: Deserializer<'de>,
+{
+    de_n(deserializer)
+}
+
+/// Four JSON numbers.
+pub(crate) fn de_f64_4<'de, D>(deserializer: D) -> Result<[f64; 4], D::Error>
+where
+    D: Deserializer<'de>,
+{
+    de_n(deserializer)
+}
+
 /// A JSON number or null.
 pub(crate) fn de_opt_f64<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
 where
@@ -125,22 +141,6 @@ where
     }
 
     deserializer.deserialize_option(V::<N>)
-}
-
-/// Three JSON numbers or null.
-pub(crate) fn de_opt_f64_3<'de, D>(deserializer: D) -> Result<Option<[f64; 3]>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    de_opt_n(deserializer)
-}
-
-/// Four JSON numbers or null.
-pub(crate) fn de_opt_f64_4<'de, D>(deserializer: D) -> Result<Option<[f64; 4]>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    de_opt_n(deserializer)
 }
 
 /// Nine JSON numbers or null.
