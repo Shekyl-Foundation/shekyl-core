@@ -679,7 +679,16 @@ info:
   # The daemon's view listener and the tunnel's TCP listener refuse the
   # same requests with the same bodies (shekyl_rpc_types::endpoint).
   # api_version stays 1.
-  # 0.35.0: -29014 WALLET_CLOSE_BLOCKED's data gains unsubmitted (the built
+  # 0.35.0 (follows 0.34.0's browser boundary): close_wallet and stake
+  # refuse for two expected reasons under their own codes, where both were
+  # -32603 INTERNAL_ERROR (Rick, 2026-12-07). -29020 WALLET_IN_USE: a
+  # request in progress is using the wallet, so this one did nothing and
+  # the wallet stays open; wait for that request to finish, then send this
+  # one again. -29021 WALLET_CHANGED: the open wallet changed while stake
+  # was in flight, so it did nothing. A client that matched either text
+  # under -32603 must read the code instead. api_version stays 1.
+  # 0.36.0 (follows 0.35.0's close and stake codes): -29014
+  # WALLET_CLOSE_BLOCKED's data gains unsubmitted (the built
   # transactions' pending_tx_ids) and submitting (submits still running),
   # and its message names what to do with each; count stays, their sum. A
   # -29107 SUBMIT_AMBIGUOUS send no longer blocks a close: the wallet holds
@@ -694,7 +703,7 @@ info:
   # gains ended, which says whether the send has ended (alpha.12 stressnet
   # issues 03, 3a and 04).
   # api_version stays 1.
-  version: 0.35.0
+  version: 0.36.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1002,6 +1011,8 @@ components:
         - -29017   # RANDOM_SOURCE_CHECK_FAILED
         - -29018   # DERIVATION_SELF_CHECK_FAILED
         - -29019   # SPEND_KEY_DERIVATION_FAILED
+        - -29020   # WALLET_IN_USE
+        - -29021   # WALLET_CHANGED
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
@@ -1247,6 +1258,17 @@ components:
                                           wallet and its seed are not at
                                           fault. Install the release again;
                                           if it repeats, report it
+          -29020 WALLET_IN_USE            close_wallet, stake: a request in
+                                          progress is using the wallet, so
+                                          this one did nothing and the wallet
+                                          stays open. Wait for that request
+                                          to finish, then send this one
+                                          again. Not a fault: nothing needs
+                                          a restart
+          -29021 WALLET_CHANGED           stake: the open wallet changed
+                                          while the request was in flight, so
+                                          it did nothing. Open the wallet
+                                          meant, then stake again
 
           -29100 INVALID_RECIPIENT        build/proofs: the address is not
                                           one this wallet can pay, including

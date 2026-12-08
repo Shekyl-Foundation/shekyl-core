@@ -17,7 +17,7 @@ use curve25519_dalek::{
 use group::{Group, GroupEncoding};
 use rand_core::OsRng;
 
-use crate::{EdwardsPoint, RistrettoPoint, Scalar};
+use crate::{EdwardsPoint, RistrettoPoint, Scalar, IDENTITY_ENCODING};
 
 /// How many random points a test draws.
 const SAMPLES: usize = 64;
@@ -37,13 +37,6 @@ const UNREDUCED_SPAN: u8 = 18;
 
 /// The sign bit of an encoding: the top bit of its last byte.
 const SIGN_BIT: u8 = 0x80;
-
-/// The canonical encoding of the identity, `y = 1`.
-const IDENTITY_ENCODING: [u8; 32] = {
-    let mut bytes = [0; 32];
-    bytes[0] = 1;
-    bytes
-};
 
 /// Every non-canonical encoding there is: `y = p + k` for `k` in
 /// `0..=UNREDUCED_SPAN` under either sign bit (38), and a set sign bit over
@@ -90,8 +83,7 @@ fn test_ristretto_group() {
     ff_group_tests::group::test_prime_group_bits::<_, RistrettoPoint>(&mut OsRng);
 }
 
-/// The list is the whole set, by the oracle: forty encodings, none canonical,
-/// and some of them decoding in dalek, so the test below has a subject.
+/// The list is the whole set, by the oracle: forty encodings, none canonical.
 #[test]
 fn the_non_canonical_list_is_the_oracles() {
     let encodings = non_canonical_encodings();
@@ -100,34 +92,56 @@ fn the_non_canonical_list_is_the_oracles() {
     for bytes in &encodings {
         assert!(!is_canonical(bytes), "{} is canonical", hex::encode(bytes));
     }
-    assert!(
-        encodings
-            .iter()
-            .any(|bytes| CompressedEdwardsY(*bytes).decompress().is_some()),
-        "no non-canonical encoding decodes in dalek: the subject is missing"
+}
+
+/// Three non-canonical encodings pass dalek's decode and the torsion test, each
+/// to the identity: `y = p + 1` under either sign bit and `y = 1` under a set
+/// one. Only the canonicity test refuses them, so the test below has a subject.
+#[test]
+fn three_non_canonical_encodings_pass_the_decode_and_the_torsion_test() {
+    let mut passing = Vec::new();
+    for bytes in non_canonical_encodings() {
+        if let Some(point) = CompressedEdwardsY(bytes).decompress() {
+            if point.is_torsion_free() {
+                assert_eq!(point, DEdwardsPoint::default(), "{}", hex::encode(bytes));
+                passing.push(bytes);
+            }
+        }
+    }
+    let mut unreduced_one = FIELD_PRIME;
+    unreduced_one[0] += 1;
+    let mut signed_unreduced_one = unreduced_one;
+    signed_unreduced_one[31] |= SIGN_BIT;
+    let mut signed_one = IDENTITY_ENCODING;
+    signed_one[31] |= SIGN_BIT;
+    assert_eq!(
+        passing.into_iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from([unreduced_one, signed_unreduced_one, signed_one])
     );
 }
 
-/// Every non-canonical encoding the wrapper decodes is the identity: none is a
-/// second encoding of a point a caller would take, and a caller that refuses
-/// the identity refuses them all.
+/// Every non-canonical encoding is refused, the identity's three included: a
+/// decoded point was read from its canonical encoding.
 #[test]
-fn a_non_canonical_encoding_decodes_to_the_identity_or_not_at_all() {
+fn every_non_canonical_encoding_is_refused() {
     for bytes in non_canonical_encodings() {
-        if let Some(point) = Option::<EdwardsPoint>::from(EdwardsPoint::from_bytes(&bytes)) {
-            assert!(
-                bool::from(point.is_identity()),
-                "{} decodes to a point other than the identity",
-                hex::encode(bytes)
-            );
-        }
+        assert!(
+            bool::from(EdwardsPoint::from_bytes(&bytes).is_none()),
+            "{} decodes",
+            hex::encode(bytes)
+        );
     }
 }
 
 /// The identity decodes from its canonical encoding, as the group's encoding
-/// must; refusing it is a caller's rule (an output key, a key image).
+/// must; refusing it is a caller's rule (an output key, a key image). The
+/// constant is dalek's encoding of it.
 #[test]
 fn the_identity_decodes_from_its_encoding() {
+    assert_eq!(
+        DEdwardsPoint::default().compress().to_bytes(),
+        IDENTITY_ENCODING
+    );
     let identity = Option::<EdwardsPoint>::from(EdwardsPoint::from_bytes(&IDENTITY_ENCODING))
         .expect("the identity's canonical encoding decodes");
     assert!(bool::from(identity.is_identity()));

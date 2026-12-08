@@ -1,0 +1,18 @@
+[package]
+name = "shekyl-link"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The link layer below messages, shared by every connector (WSZ-0): the cell codec. See docs/design/LINK_LAYER_LAYOUT.md."
+
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# Round trips over the u32 fields' range (LINK_LAYER_SLICE_1_BRIEF.md §3).
+proptest = "1"
+
+[lints]
+workspace = true
