@@ -37,7 +37,7 @@
 //! what carries the limit; the sim embodies it rather than assuming it.
 
 use crate::curve::curve_banded;
-use crate::model::{g_age, World};
+use crate::model::{g_age, Shard, World};
 use shekyl_archival_retention::{
     credited_work_milli, curve_milli, reward_share_floor, scarcity_micro, shard_work_micro,
     sigma_work_milli, work_milli_from_micro, BandedCurveParams, WORK_MICRO_SCALE, WORK_MILLI_SCALE,
@@ -121,13 +121,23 @@ pub fn purse_atomic(budget: f64) -> u64 {
 /// pays on, times the price. Production's term is `scarcity_micro`; the
 /// registered arm's is the float `g/r`.
 #[must_use]
-pub fn shard_value(arm: RewardArm, price: f64, r_eff: usize, age: f64, age_weight: f64) -> f64 {
+pub fn shard_value(
+    arm: RewardArm,
+    price: f64,
+    r_eff: usize,
+    shard: &Shard,
+    age_weight: f64,
+) -> f64 {
     match arm {
         RewardArm::Production => {
-            let micro = scarcity_micro(r_eff as u64, age_milli(age), age_weight_milli(age_weight));
+            let micro = scarcity_micro(
+                r_eff as u64,
+                shard.reward_age_milli(),
+                age_weight_milli(age_weight),
+            );
             price * micro as f64 / WORK_MICRO_SCALE as f64
         }
-        RewardArm::RegisteredPlateau => price * (1.0 / r_eff as f64) * g_age(age, age_weight),
+        RewardArm::RegisteredPlateau => price * (1.0 / r_eff as f64) * g_age(shard.age, age_weight),
     }
 }
 
@@ -275,7 +285,7 @@ fn evaluate_production(world: &World, p: &RewardParams) -> RewardEval {
                 .map(|(s, _)| {
                     shard_work_micro(
                         seated[s] as u64,
-                        age_milli(world.shards[s].age),
+                        world.shards[s].reward_age_milli(),
                         weight_milli,
                         true,
                     )
@@ -427,7 +437,7 @@ mod tests {
 
     fn world(holdings: Vec<Vec<bool>>, ages: &[f64]) -> World {
         use crate::model::{Actor, Shard};
-        let shards = ages.iter().map(|&age| Shard { age }).collect();
+        let shards = ages.iter().map(|&age| Shard::new(age)).collect();
         let actors = holdings
             .iter()
             .map(|_| Actor {
@@ -478,6 +488,20 @@ mod tests {
         assert!(eval.pseudonyms.iter().all(|&m| m == 1));
     }
 
+    #[test]
+    fn settlement_and_actor_quotes_use_the_same_consensus_age() {
+        let mut w = world(vec![vec![true, false], vec![false, true]], &[0.75; 2]);
+        w.shards[0].consensus_age_milli = Some(0);
+        w.shards[1].consensus_age_milli = Some(WORK_MILLI_SCALE);
+        let p = production(120.);
+        let eval = evaluate(&w, &p, 1.);
+        for (shard, payment) in w.shards.iter().zip(eval.rewards) {
+            let quote = shard_value(p.arm, eval.price, 1, shard, p.age_weight);
+            assert!((payment - quote).abs() <= 1. / ATOMIC_PER_UNIT);
+        }
+        assert_eq!(evaluate(&w, &p, 1.).rewards, [30., 90.]);
+    }
+
     /// Credit is linear in work: an actor holding two copies' worth of the
     /// same shards earns twice the other's share, where the plateau arm would
     /// cap it.
@@ -500,7 +524,13 @@ mod tests {
     #[test]
     fn production_shard_value_is_scarcity_times_price() {
         for (r, age) in [(1usize, 0.0), (3, 0.5), (6, 0.999), (11, 0.25)] {
-            let v = shard_value(RewardArm::Production, 2.0, r, age, crate::model::AGE_WEIGHT);
+            let v = shard_value(
+                RewardArm::Production,
+                2.0,
+                r,
+                &Shard::new(age),
+                crate::model::AGE_WEIGHT,
+            );
             let float = 2.0 * g_age(age, crate::model::AGE_WEIGHT) / r as f64;
             assert!(
                 (v - float).abs() < 2.0 * 2e-6,

@@ -289,7 +289,7 @@ mod tests {
             is_whale: false,
             reservation: 0.,
         };
-        let mut w = World::new(vec![Shard { age: 0.5 }], vec![a; 4]);
+        let mut w = World::new(vec![Shard::new(0.5)], vec![a; 4]);
         for h in &mut w.holdings {
             h[0] = true;
         }

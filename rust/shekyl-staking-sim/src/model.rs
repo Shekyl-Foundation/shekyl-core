@@ -26,10 +26,25 @@
 /// the spec's resolved open-question 4). It is reported only as context.
 #[derive(Debug, Clone)]
 pub struct Shard {
+    /// Relative position in the sampled archive, used for coverage and turnover.
     pub age: f64,
+    /// Coupled snapshots supply consensus reward age in integer milli.
+    /// Abstract scenarios derive their reward age from the simulated depth.
+    pub consensus_age_milli: Option<u64>,
 }
 
 impl Shard {
+    pub fn new(age: f64) -> Self {
+        Self {
+            age,
+            consensus_age_milli: None,
+        }
+    }
+    pub fn reward_age_milli(&self) -> u64 {
+        self.consensus_age_milli
+            .unwrap_or_else(|| crate::reward::age_milli(self.age))
+    }
+
     /// Deep-history shards require a per-shard retention bond. Hot shards do not.
     pub fn is_deep(&self, deep_threshold: f64) -> bool {
         self.age >= deep_threshold
@@ -225,7 +240,7 @@ impl World {
     /// shard is consistently indexable. No-op on legacy scenarios (never called when
     /// `!bootstrap`).
     pub fn append_shard(&mut self, age: f64) {
-        self.shards.push(Shard { age });
+        self.shards.push(Shard::new(age));
         for a in 0..self.actors.len() {
             self.holdings[a].push(false);
             self.locks[a].push(0);
@@ -476,7 +491,7 @@ mod tests {
     /// Two deep shards, one actor with capacity 2. `s = 0` is the under-target shard
     /// the predicate is asked about.
     fn one_actor_world(capacity: usize) -> World {
-        let shards = vec![Shard { age: 1.0 }, Shard { age: 1.0 }];
+        let shards = vec![Shard::new(1.0), Shard::new(1.0)];
         let actors = vec![Actor {
             storage_capacity: capacity,
             capital: 100.0,

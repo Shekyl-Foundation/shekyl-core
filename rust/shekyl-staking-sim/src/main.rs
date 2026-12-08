@@ -1175,7 +1175,7 @@ mod tests {
 
     #[test]
     fn advance_epoch_retires_oldest_and_decrements_locks() {
-        let shards = vec![Shard { age: 0.98 }, Shard { age: 0.2 }];
+        let shards = vec![Shard::new(0.98), Shard::new(0.2)];
         let actors = vec![Actor {
             storage_capacity: 4,
             capital: 10.0,

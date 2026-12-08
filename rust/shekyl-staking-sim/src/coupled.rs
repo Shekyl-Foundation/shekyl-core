@@ -13,8 +13,8 @@ use crate::rng::SplitMix64;
 use crate::scenarios::{baseline, run_observed, SimConfig, BASELINE_CAPITAL_CARRY_RATE};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shekyl_archival_retention::archival_params;
-use shekyl_types::{archival::COUNTED_DRAWS, SHARD_LENGTH};
+use shekyl_archival_retention::{archival_params, shard_age_milli};
+use shekyl_types::{archival::COUNTED_DRAWS, BlockHeight, SHARD_LENGTH};
 use std::sync::OnceLock;
 
 #[path = "coupled_domains.rs"]
@@ -47,6 +47,8 @@ pub(crate) struct Snapshot {
     circulating_atomic: u64,
     closed_shards: u64,
     closed_shards_by_age: [u64; 3],
+    #[serde(skip_serializing)]
+    closed_at_least_epochs_ago: Vec<u64>,
     closures_per_epoch: f64,
 }
 
@@ -62,6 +64,17 @@ impl Snapshot {
     }
     fn emis_frac(&self) -> f64 {
         self.emission_skl_per_epoch / self.purse()
+    }
+    fn reward_age(&self, depth: f64, height: BlockHeight, epoch_blocks: u64) -> u64 {
+        // Depth zero selects the newest shard. Counts include the closing block.
+        let from_newest = (depth * self.closed_shards as f64) as u64;
+        let ordinal = self.closed_shards - 1 - from_newest;
+        let boundaries = self
+            .closed_at_least_epochs_ago
+            .partition_point(|&closed| closed > ordinal);
+        let whole_epochs = boundaries as u64 - 1;
+        let bucket_end = BlockHeight::from_raw(height.to_raw() - whole_epochs * epoch_blocks);
+        shard_age_milli(height, bucket_end, epoch_blocks)
     }
     fn band(&self, depth: f64) -> usize {
         let offset = (depth * self.closed_shards as f64) as u64;
@@ -135,7 +148,7 @@ pub(crate) fn entry_price(
     let best = world
         .shards
         .iter()
-        .map(|s| crate::reward::shard_value(rp.arm, 1., 1, s.age, rp.age_weight))
+        .map(|s| crate::reward::shard_value(rp.arm, 1., 1, s, rp.age_weight))
         .fold(0.0_f64, f64::max);
     assert!(best > 0.);
     rp.budget / best
@@ -203,10 +216,13 @@ impl<'a> Observer<'a> {
         }
     }
     pub(crate) fn restore_sample_depth(&self, world: &mut World, cfg: &SimConfig, epoch: usize) {
+        let clock = table();
+        let height = BlockHeight::from_raw(self.y.year * clock.blocks_per_year - 1);
         for (i, s) in world.shards.iter_mut().enumerate() {
             s.age = ((i as f64 + self.offset) / cfg.n_shard as f64
                 + epoch as f64 * cfg.epoch_aging)
                 .fract();
+            s.consensus_age_milli = Some(self.y.reward_age(s.age, height, clock.epoch_blocks));
         }
     }
     pub(crate) fn observe(&mut self, ep: usize, cfg: &SimConfig, world: &World, eval: &RewardEval) {
@@ -718,8 +734,41 @@ mod tests {
     }
 
     #[test]
+    fn reward_age_matches_production_at_every_shard_in_a_bursty_archive() {
+        let heights = [0, 6, 6, 7, 14, 15, 16, 16, 16, 17, 25, 26];
+        let height = BlockHeight::from_raw(26);
+        let epoch = 10;
+        let y = Snapshot {
+            year: 1,
+            emission_skl_per_epoch: 1.,
+            fee_pool_skl_per_epoch: 0.,
+            penalty_skl_per_epoch: 0.,
+            circulating_atomic: 1,
+            closed_shards: 12,
+            closed_shards_by_age: [12, 0, 0],
+            closures_per_epoch: 1.,
+            closed_at_least_epochs_ago: vec![12, 9, 3],
+        };
+        for (i, close) in heights.into_iter().rev().enumerate() {
+            let depth = (i as f64 + 0.5) / y.closed_shards as f64;
+            let actual = y.reward_age(depth, height, epoch);
+            assert_eq!(
+                actual,
+                shard_age_milli(height, BlockHeight::from_raw(close), epoch)
+            );
+        }
+        let mut shard = Shard::new(0.9);
+        shard.consensus_age_milli = Some(0);
+        assert!(shard.is_deep(0.5));
+        assert_eq!(
+            crate::reward::shard_value(crate::reward::RewardArm::Production, 1., 1, &shard, 2.),
+            1.
+        );
+    }
+
+    #[test]
     fn the_first_seat_can_claim_the_purse_at_both_scales() {
-        let w = World::new(vec![Shard { age: 0.125 }, Shard { age: 0.875 }], vec![]);
+        let w = World::new(vec![Shard::new(0.125), Shard::new(0.875)], vec![]);
         let c = baseline();
         for budget in [0.01, 12000.] {
             let rp = RewardParams {
@@ -731,7 +780,7 @@ mod tests {
                 arm: c.reward_arm,
             };
             let price = entry_price(&w, &rp, &evaluate(&w, &rp, 1.));
-            let best = crate::reward::shard_value(rp.arm, price, 1, 0.875, rp.age_weight);
+            let best = crate::reward::shard_value(rp.arm, price, 1, &w.shards[1], rp.age_weight);
             assert!((best - budget).abs() <= budget * 1e-12);
         }
     }

@@ -678,15 +678,13 @@ fn build_world(cfg: &SimConfig, rng: &mut SplitMix64) -> World {
     // there is no deep history at t=0; it accrues as these age and `run_sim` appends new
     // shards. The full-window draw below is the steady-state (every prior scenario).
     let shards: Vec<Shard> = if cfg.bootstrap {
-        (0..cfg.n_shard_genesis)
-            .map(|_| Shard { age: 0.0 })
-            .collect()
+        (0..cfg.n_shard_genesis).map(|_| Shard::new(0.0)).collect()
     } else {
         (0..cfg.n_shard)
             .map(|_| {
                 let u = rng.unit();
                 let age = u.powf(cfg.age_skew);
-                Shard { age }
+                Shard::new(age)
             })
             .collect()
     };

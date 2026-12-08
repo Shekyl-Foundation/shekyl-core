@@ -269,7 +269,7 @@ fn best_response(
         let age = world.shards[s].age;
         let deep = world.shards[s].is_deep(ap.deep_threshold);
         let bonds = ap.bonds(&world.shards[s]);
-        let value = shard_value(ap.reward_arm, price, r_eff, age, age_weight);
+        let value = shard_value(ap.reward_arm, price, r_eff, &world.shards[s], age_weight);
         let mut cost = ap.storage_unit_cost + ap.carry.per_shard(bonds, bond_cost(age));
         // Anticipatory lock cost: acquiring a deep shard commits storage for its
         // (age-scaled) duration, foregone if value later drops. Charged only on a

@@ -6268,6 +6268,17 @@ reading. The writer's three income legs, supply and byte counts should
 reproduce. The abstract controls should retain both five-seed vectors.
 The original §6.3 predictions and cost grid also apply to the rerun.
 
+#### Production-age predictions recorded 2026-12-08 before the rerun
+
+Rick clarified C-1 after the first review run. The sample remains uniform in
+byte depth. Each agent quote and payment now uses the normalized elapsed
+settlement epochs since its sampled shard closed. I expect this correction
+to change at least one inherited year-10 oldest-churn reading and the
+year-30 held-share population at N = 90. At 32 floors and cost 1/16, I
+expect both as-built zones to remain covered at year 10 and to lose deep
+coverage at year 30. I expect all original purse and circulation fields and
+both five-seed abstract controls to reproduce.
+
 #### Results of 2026-12-08
 
 The reader at `8850f9526b` consumed the §6.4 purse. The December 7 grades at `8dbbd191b0` used the proposed retention term in every run. The following grades use the corrected primary arm.
