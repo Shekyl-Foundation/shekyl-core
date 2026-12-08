@@ -65,7 +65,7 @@ Checks run in the order listed. "Close" means close the session and release ever
 3. The id is Open: close.
 4. The command is unknown, or is a reply command: close.
 5. `declared` exceeds the command's cap (chain-state caps supplied by the session layer): close.
-6. The cell lacks `LAST` and a message of the same command is already Open: close. K, the most peer-started entries one session holds at once, is the number of peer-started commands whose cap exceeds what one cell carries (`WSZ-6`, amended 2026-12-07).
+6. A message of the same command is already Open: close, whether or not this cell carries `LAST`. A one-cell message does not stay Open, and it still closes the session while one of its command is unfinished (`WSZ-6`, amended 2026-12-07). K, the most peer-started entries one session holds at once, is the number of peer-started commands whose cap exceeds what one cell carries.
 7. The session's share cannot cover `declared`: close.
 8. Otherwise charge `declared`, set the total deadline and the second-cell deadline, enter Open.
 
