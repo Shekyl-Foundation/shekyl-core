@@ -1024,7 +1024,14 @@ async fn close_with_outstanding_reservation_returns_outstanding_pending_tx() {
         .await
         .expect_err("close must refuse with outstanding reservation");
     match err {
-        OpenError::OutstandingPendingTx { count } => assert_eq!(count, count_before),
+        OpenError::OutstandingPendingTx { outstanding } => assert_eq!(
+            outstanding,
+            super::super::pending::OutstandingReservations {
+                unsubmitted: vec![id],
+                submitting: 0,
+            },
+            "the refusal names the built handle the caller can submit or discard"
+        ),
         other => panic!("expected OutstandingPendingTx, got {other:?}"),
     }
 }
@@ -1058,7 +1065,14 @@ async fn persist_for_close_keeps_engine_on_outstanding_reservation() {
         .persist_for_close()
         .expect_err("persist_for_close must refuse with outstanding reservation");
     match err {
-        OpenError::OutstandingPendingTx { count } => assert_eq!(count, count_before),
+        OpenError::OutstandingPendingTx { outstanding } => assert_eq!(
+            outstanding,
+            super::super::pending::OutstandingReservations {
+                unsubmitted: vec![id],
+                submitting: 0,
+            },
+            "the refusal names the built handle the caller can submit or discard"
+        ),
         other => panic!("expected OutstandingPendingTx, got {other:?}"),
     }
     assert_eq!(wallet.outstanding_pending_txs(), count_before);

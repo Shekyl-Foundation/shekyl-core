@@ -434,6 +434,7 @@ mod tests {
                 [seed; 32],
                 SendRecord {
                     dispatched_at_height: shekyl_types::BlockHeight::from_raw(100),
+                    reference_height: shekyl_types::BlockHeight::from_raw(100),
                     fee: 700,
                     recipients: vec![SendRecipient {
                         destination: shekyl_engine_state::SendDestination::Address(

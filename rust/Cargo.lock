@@ -3624,6 +3624,7 @@ dependencies = [
  "shekyl-process",
  "shekyl-proofs",
  "shekyl-relay",
+ "shekyl-rpc-channel",
  "shekyl-rpc-client",
  "shekyl-rpc-rendezvous",
  "shekyl-rpc-transport",

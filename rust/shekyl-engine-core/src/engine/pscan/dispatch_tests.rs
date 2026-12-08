@@ -28,7 +28,7 @@ use std::sync::Mutex;
 use shekyl_types::{BlockCount, ChainCount, PSlot, TxHash};
 
 use super::*;
-use crate::engine::bond_plan::PlanAttempt;
+use crate::engine::bond_plan::{canonical_reference, PlanAttempt};
 use crate::engine::transaction_submitter::BroadcastKind;
 use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding, PlanWait};
 use shekyl_engine_state::PendingPostBlock;
@@ -149,6 +149,9 @@ struct ScriptedSigner {
     drains: Mutex<Vec<(PSlot, PCanonicalId)>>,
     ended: Mutex<Vec<PSlot>>,
     retired: Mutex<Vec<PSlot>>,
+    /// Every attempt answers this, as production's signer answers for a
+    /// post it cannot fund (the gf7 sealing run's synthetic posts).
+    cannot_sign: Option<PlanAttempt>,
 }
 
 impl ScriptedSigner {
@@ -179,6 +182,9 @@ impl ScriptedSigner {
 impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
     async fn sign_at_due(&self, persona: PCanonicalId, tip: ChainCount) -> PlanAttempt {
         self.signed.lock().expect("signed").push(persona);
+        if let Some(refused) = self.cannot_sign {
+            return refused;
+        }
         if let Some(scripted) = self.script.lock().expect("script").pop_front() {
             if scripted != PlanAttempt::Signed {
                 return scripted;
@@ -316,6 +322,20 @@ fn driver_with_posts(
     std::sync::Arc<MemStore>,
     std::sync::Arc<ScriptedBroadcast>,
 ) {
+    driver_signing(posts, outcomes, None)
+}
+
+/// [`driver_with_posts`], with a signer whose every attempt answers
+/// `cannot_sign` when it is `Some`.
+fn driver_signing(
+    posts: Vec<PendingBondPost>,
+    outcomes: Vec<Verdict>,
+    cannot_sign: Option<PlanAttempt>,
+) -> (
+    TestDriver,
+    std::sync::Arc<MemStore>,
+    std::sync::Arc<ScriptedBroadcast>,
+) {
     let store = std::sync::Arc::new(MemStore::default());
     // Seeded through the shared admission, like production — a fixture that
     // could insert past it would be able to stage states production cannot.
@@ -330,7 +350,10 @@ fn driver_with_posts(
     }
     *store.block.lock().expect("mem store") = Some(block);
     let broadcast = std::sync::Arc::new(ScriptedBroadcast::scripted(outcomes));
-    let signer = std::sync::Arc::new(ScriptedSigner::over(store.clone()));
+    let signer = std::sync::Arc::new(ScriptedSigner {
+        cannot_sign,
+        ..ScriptedSigner::over(store.clone())
+    });
     let driver = DispatchDriver::new(
         store.clone(),
         broadcast.clone(),
@@ -1531,6 +1554,109 @@ async fn gf7_emits_bond_post_dispatched_per_submit() {
         ],
         "one emission per submit — slot ordinal + the tick's tip, and nothing besides \
          the submit call site emits"
+    );
+}
+
+/// The sealing run seeds its synthetic posts inside each dispatch tick, at
+/// the tip that tick reads (Rick, 2026-12-08), so no block can land between
+/// a seed and the tick that sends it. A synthetic post cannot be re-signed:
+/// sealed against a count the tick no longer reads, it is never selected.
+/// The run's own seams ([`crate::engine::gf7_sealing_run::one_wallet_seams`])
+/// drive the driver here, and its signer cannot sign, as production's cannot
+/// fund a synthetic post; every tick reads a tip two blocks past the last.
+/// The first send is ambiguous, so the second tick resends it, and the
+/// second slot's post is sealed only on the tick after, once every live post
+/// has a terminal verdict. Red edits: seal at the count one block below the
+/// tick's tip (a block between the seed and the tick, the loop before), and
+/// the first tick sends nothing; seal beside a post still selectable, and
+/// the second slot's post loses the second tick to the resend and is never
+/// sent. Then the persona's next round: its terminal record holds the slot
+/// to its end date (BD-Q3 Rule 2), so nothing is sealed while the scan is one
+/// block short of it, and the tick whose scan covers it releases the record
+/// and seals and sends round 1. Red edits: release a terminal record before
+/// its end date (round 1 goes out a tick early), or only past it (round 1
+/// never goes out at the end).
+#[cfg(feature = "gf7-hooks")]
+#[tokio::test]
+async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
+    let terminal = || {
+        Err(BroadcastSubmitError::Submit(
+            SubmitterError::RejectedTerminal {
+                kind: crate::engine::error::TerminalErrorKind::Malformed,
+            },
+        ))
+    };
+    let (mut driver, _store, broadcast) = driver_signing(
+        Vec::new(),
+        vec![ambiguous(), terminal(), terminal(), terminal()],
+        Some(PlanAttempt::Wait(PlanWait::AssemblyFailed)),
+    );
+    let (observer, seeder) = crate::engine::gf7_sealing_run::one_wallet_seams();
+    driver.set_observer(observer);
+    driver.set_seeder(seeder);
+    let sent = |broadcast: &std::sync::Arc<ScriptedBroadcast>| -> Vec<String> {
+        broadcast
+            .sent()
+            .into_iter()
+            .map(|(_, bytes)| String::from_utf8(bytes).expect("synthetic bytes are text"))
+            .collect()
+    };
+    let first = "gf7-sealing-run synthetic post slot=0 round=0";
+    let second = "gf7-sealing-run synthetic post slot=1 round=0";
+
+    tick(&mut driver, 1_001).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first],
+        "the post sealed at this tick's tip goes out in this tick"
+    );
+
+    tick(&mut driver, 1_003).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first],
+        "the ambiguous send is resent; nothing is sealed beside it"
+    );
+
+    tick(&mut driver, 1_005).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first, second],
+        "with every live post terminal, the next slot is sealed and sent at this tip"
+    );
+
+    // Slot 0's end date, from its sealed reference and the consensus limit.
+    let reference = driver
+        .store()
+        .read(|block| {
+            block
+                .posts()
+                .iter()
+                .find(|post| post.tx_bytes == first.as_bytes())
+                .map(|post| post.reference_height)
+        })
+        .await
+        .expect("read the seal")
+        .expect("slot 0's round-0 record is held");
+    let end = reference.to_raw() + crate::consensus_constants::FCMP_REFERENCE_BLOCK_MAX_AGE;
+
+    tick_with(&mut driver, end, &[], &[], end - 1).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first, second],
+        "one block short of its end date, the terminal record still holds the slot"
+    );
+
+    tick_with(&mut driver, end + 2, &[], &[], end).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![
+            first,
+            first,
+            second,
+            "gf7-sealing-run synthetic post slot=0 round=1"
+        ],
+        "the scan covers the end date: the record is released and round 1 goes out"
     );
 }
 

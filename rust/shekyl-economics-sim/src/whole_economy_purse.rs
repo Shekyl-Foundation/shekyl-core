@@ -6,6 +6,8 @@
 //! The EUP-3 handoff (§6.3). Regeneration folds only the twelve approved
 //! series. The staking reader consumes the committed JSON and SHA-256.
 
+#![cfg(test)]
+
 use super::*;
 use crate::burden::closed_shards;
 use crate::engine::net_supply;
@@ -133,10 +135,10 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
 fn table() -> Table {
     let base = SimParams::default();
     let held = base
-        .with_more(vec![Override::parse(
-            "economic.staker_emission_decay=1000000",
-        )
-        .unwrap()])
+        .with_more(vec![
+            Override::parse("economic.staker_emission_share=150000").unwrap(),
+            Override::parse("economic.staker_emission_decay=1000000").unwrap(),
+        ])
         .unwrap();
     let n90 = spend_zone_bytes(reference_spend_weight(&base), SPENDS[0]);
     let locations: Vec<_> = places(&base)
@@ -199,6 +201,68 @@ fn age_boundaries_assign_every_closed_shard_once() {
 }
 
 #[test]
+#[allow(clippy::cast_precision_loss)]
+fn first_production_year_matches_block_payments_and_circulating_supply() {
+    #[derive(Default)]
+    struct Ledger {
+        generated: u128,
+        destroyed: u128,
+        income: [u128; 3],
+    }
+    impl FoldProbe for Ledger {
+        fn seen(&mut self, block: &BlockSeen<'_, '_>) {
+            let p = block.priced;
+            self.generated = block.already_generated;
+            self.destroyed += u128::from(p.paid.burned().to_raw());
+            self.income[0] += u128::from(p.paid.split.staker_emission);
+            self.income[1] += u128::from(p.paid.fee_burn.staker_pool_amount);
+            self.income[2] += u128::from(p.penalty_minted);
+        }
+    }
+    let fixture: Table =
+        serde_json::from_str(include_str!("../tests/fixtures/eup3_purse.json")).unwrap();
+    let series = fixture
+        .series
+        .iter()
+        .find(|s| {
+            s.zone == "inherited" && s.economy == "A-honest" && s.emission_share_arm == "as-built"
+        })
+        .unwrap();
+    let row = &series.snapshots[0];
+    let base = SimParams::default();
+    let place = Place {
+        zone: series.zone.clone(),
+        zone_bytes: INHERITED_ZONE,
+        w_ref: fixture.w_ref,
+    };
+    let params = Economy::AHonest.params(
+        &at_place(&base, &place, fixture.economy_seed),
+        TemplateRule::Gross,
+    );
+    let mut scenario = scenario(&params, BASELINE_STEADY_STATE);
+    scenario.sim_years = 1;
+    let mut ledger = Ledger::default();
+    let years = a1_year_aggs_probed(&params, &scenario, &mut ledger);
+    assert_eq!(years.len(), 1);
+    assert_eq!(row.closed_shards_in_year, years[0].n);
+    assert_eq!(
+        u128::from(row.circulating_atomic),
+        ledger.generated - ledger.destroyed
+    );
+    for (reported, paid) in [
+        row.emission_skl_per_epoch,
+        row.fee_pool_skl_per_epoch,
+        row.penalty_skl_per_epoch,
+    ]
+    .into_iter()
+    .zip(ledger.income)
+    {
+        let expected = skl(paid) / epochs_per_year(&params);
+        assert!((expected - reported).abs() <= 4. * f64::EPSILON * expected);
+    }
+}
+
+#[test]
 fn committed_purse_covers_every_arm_and_conserves_the_byte_partition() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let bytes = std::fs::read(dir.join(TABLE)).unwrap();
@@ -236,6 +300,7 @@ fn committed_purse_covers_every_arm_and_conserves_the_byte_partition() {
                     s.snapshots.iter().map(|y| y.year).collect::<Vec<_>>(),
                     YEARS
                 );
+                let mut previous = None;
                 for y in &s.snapshots {
                     assert_eq!(y.bytes_by_age.iter().sum::<u64>(), y.archival_bytes);
                     assert_eq!(y.closed_shards, closed_shards(y.archival_bytes));
@@ -251,6 +316,14 @@ fn committed_purse_covers_every_arm_and_conserves_the_byte_partition() {
                     if y.year == 1 {
                         assert_eq!(y.closed_shards_in_year, y.closed_shards);
                     }
+                    if let Some((year, count)) = previous {
+                        let growth = y.closed_shards - count;
+                        assert!(y.closed_shards_in_year <= growth);
+                        if y.year == year + 1 {
+                            assert_eq!(y.closed_shards_in_year, growth);
+                        }
+                    }
+                    previous = Some((y.year, y.closed_shards));
                     assert!(
                         (y.closures_per_epoch
                             - y.closed_shards_in_year as f64 / epochs_per_year(&base))

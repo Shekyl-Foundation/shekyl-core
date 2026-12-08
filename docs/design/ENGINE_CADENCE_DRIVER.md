@@ -262,9 +262,8 @@ Calls `run_submit_lifecycle_tick` (F40 targeted re-scan + escape
 ladder over every held tx, resubmit-same-bytes, release on
 confirmed-absent). Runs for **every wallet**, staker or not — this is
 why the driver cannot ride pscan's end-of-sweep (pscan starts only
-for stakers). `signal_mempool_evicted` is **not** this leg's job —
-its consumer of record is the Stage-4 `MempoolMonitorActor` (§6); the
-escape ladder's terminal probe already handles confirmed-absent.
+for stakers). No leg acts on a mempool eviction: one pool's eviction
+ends no send, and `signal_mempool_evicted` is REJECTED (§6).
 
 ### Leg 2 — serving liveness (predicate, every tick)
 
@@ -566,16 +565,13 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
   WI-3 dispatch tick (bond-post due-check, reservation settle). The
   cadence driver does not duplicate WI-3's legs; they compose through
   the shared pending file + `pending_write_lock`, same as today.
-- **Mempool monitoring.** The driver does not poll the mempool.
-  `signal_mempool_evicted`'s consumer of record is the Stage-4
-  `MempoolMonitorActor`
-  (`docs/completed/STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.10 G1;
-  FOLLOWUPS row "`MempoolMonitorActor` consumer actor", pre-genesis,
-  blocked on the Stage 4 actor migration) — cited concretely because
-  "a mempool monitor" without the citation is the R-1 shape this
-  workstream exists to close. The trait method's `V3.x` allow-comment
-  fossil is retagged to this record in this design round (rule 15:
-  `V3.x` is not a target).
+- **Mempool monitoring.** REJECTED (2026-12-07). The driver does not
+  poll the mempool, and nothing else does: `signal_mempool_evicted` and
+  its `MempoolMonitorActor` consumer are deleted. One pool evicting a
+  transaction says nothing of another pool or a miner holding the
+  bytes, so an eviction cannot end a send; a dispatched send ends at
+  its end date (`V3_WALLET_DECISION_LOG.md`, "Mempool eviction ends no
+  send", which carries the reopening criterion).
 - **Release scheduling.** `release_dispatch` is a request path
   (immediate submit) and stays one.
 

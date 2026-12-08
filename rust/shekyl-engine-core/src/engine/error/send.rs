@@ -278,8 +278,8 @@ pub enum PendingTxError {
     /// is outstanding). Per the F2 ownership-boundary adjudication
     /// (`STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.5 F2) the consumer
     /// does not own discard authority on `in_flight` reservations —
-    /// the daemon does. The R8 TTL safety-net is the eventual
-    /// release path when the daemon never resolves.
+    /// the daemon does. The round-trip's end, a verdict or none, hands
+    /// the send to the send journal and ends the reservation.
     #[error("discard blocked: reservation {reservation_id:?} is in_flight pending daemon ack")]
     DiscardBlockedPendingDaemonAck {
         /// The reservation whose discard was refused.
@@ -295,7 +295,7 @@ pub enum PendingTxError {
         reservation_id: ReservationId,
     },
 
-    /// Submit / discard / `signal_mempool_evicted`: the rid is in
+    /// Submit / discard: the rid is in
     /// neither `consumer_held` nor `in_flight`. P3 disposition per
     /// `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.6 — discriminates
     /// "never existed or already resolved" from the unit
@@ -303,8 +303,7 @@ pub enum PendingTxError {
     /// `discard_pending_tx`'s idempotent-and-silent contract is
     /// preserved at the trait surface: the engine maps the
     /// `ReservationNotFound` outcome to `Ok(())` on the discard
-    /// path, surfacing it as an error only on `submit` and
-    /// `signal_mempool_evicted`.
+    /// path, surfacing it as an error only on `submit`.
     #[error("reservation {reservation_id:?} not found")]
     ReservationNotFound {
         /// The rid the caller passed to the operation.

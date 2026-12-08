@@ -89,6 +89,14 @@ pub(crate) fn plan_due(
     Some(anchored.max(plan.requested_at))
 }
 
+/// Whether a stake due at `due` may be signed or first sent at `tip`: never
+/// before its due (BD-Q2). The one gate for a plan's sign, a never-sent
+/// post's re-sign and its first send, so a tip that a reorg took below the
+/// due holds all three until the chain is back at it.
+pub(crate) fn is_due(due: ChainCount, tip: ChainCount) -> bool {
+    due <= tip
+}
+
 /// Whether a plan due at `due` has waited past its maximum at `tip`.
 pub(crate) fn past_max_wait(due: ChainCount, tip: ChainCount) -> bool {
     tip >= due.saturating_add(PLAN_MAX_WAIT)

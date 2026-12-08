@@ -207,7 +207,8 @@ impl Drop for PScanHandle {
 }
 
 /// GF-7 sealing-run injection (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8.1):
-/// the recording observer that stamps receipt instants, plus — for the
+/// the recording observer that stamps receipt instants, the seeder that adds
+/// the run's synthetic posts at the tip each tick reads, plus — for the
 /// §19.8.3 **positive control only** — a [`DispatchConfig`] override
 /// (`dispersal_bound = 0`). Every graded row runs with
 /// `dispatch_config: None`, i.e. the untouched production config.
@@ -224,6 +225,9 @@ pub(crate) struct SealingRunOverrides {
     /// `None` on every graded row — the §19.1 "non-production config does
     /// not satisfy" clause binds the graded rows.
     pub(crate) dispatch_config: Option<DispatchConfig>,
+    /// The harness's seeder, called inside each tick's select seal
+    /// ([`super::dispatch::SealingSeeder`]).
+    pub(crate) seeder: Box<dyn super::dispatch::SealingSeeder>,
 }
 
 /// The production [`PScanStore`]: reaches the **live** `WalletFile` — held by value
@@ -827,10 +831,10 @@ where
         // production start and every graded sealing row — leaves both exactly
         // as constructed above.
         #[cfg(all(test, feature = "gf7-hooks"))]
-        let (dispatch_config, sealing_observer) = match sealing {
+        let (dispatch_config, sealing_seams) = match sealing {
             Some(o) => (
                 o.dispatch_config.unwrap_or(dispatch_config),
-                Some(o.observer),
+                Some((o.observer, o.seeder)),
             ),
             None => (dispatch_config, None),
         };
@@ -844,10 +848,11 @@ where
             pending_gate,
         );
         #[cfg(all(test, feature = "gf7-hooks"))]
-        let dispatch = match sealing_observer {
-            Some(observer) => {
+        let dispatch = match sealing_seams {
+            Some((observer, seeder)) => {
                 let mut d = dispatch;
                 d.set_observer(observer);
+                d.set_seeder(seeder);
                 d
             }
             None => dispatch,

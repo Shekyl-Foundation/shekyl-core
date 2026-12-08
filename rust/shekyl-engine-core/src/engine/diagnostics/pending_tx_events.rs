@@ -170,12 +170,11 @@ pub struct BuildRequestSummary {
 ///   budget. R8 segment-2e variant; V3.x emitter is the
 ///   `ReservationTTLActor` (no V3.0 emitter — variant pre-pinned
 ///   so the V3.x consumer-actor PR lands additively).
-/// - `MempoolEvicted` — the daemon's mempool observation surface
-///   confirmed the in-flight tx has been evicted; segment-2i G1
-///   addition. V3.0 has no in-process emitter (the V3.x
-///   `MempoolMonitorActor` consumer-actor PR introduces the
-///   emitter); pre-V3.x test fixtures exercise the call site
-///   directly.
+///
+/// No reason names a mempool eviction. One pool evicting a transaction
+/// says nothing of another pool or a miner holding the bytes, so an
+/// eviction ends no send (`V3_WALLET_DECISION_LOG.md`, "Mempool eviction
+/// ends no send").
 ///
 /// Segment-2h pinning **REMOVED**
 /// `DiscardReason::SnapshotRotationAutoDiscard`. Snapshot
@@ -204,12 +203,6 @@ pub enum DiscardReason {
     /// budget (R8 segment-2e; V3.x `ReservationTTLActor`
     /// emitter; no V3.0 in-process emitter).
     TTLAutoDiscard,
-
-    /// The daemon's mempool observation surface confirmed the
-    /// in-flight tx has been evicted (segment-2i G1; V3.x
-    /// `MempoolMonitorActor` emitter; no V3.0 in-process
-    /// emitter).
-    MempoolEvicted,
 }
 
 /// Why the §5.3 submit watchdog raised an operator alarm
@@ -275,13 +268,13 @@ pub enum WatchdogAlarmReason {
     /// send or waits for refresh to settle it.
     HeldBytesMissing,
 
-    /// The probe was rejected with a **retryable** cause
-    /// ([`RetryableRejectCause`]: stale root / reference too recent /
-    /// reference not found). The bytes are neither admitted nor
-    /// terminally dead: recovery needs a fresh reference, which is a
-    /// human-authorized rebuild (§7.1), not an automatic one. The
-    /// driver alarms directly (the kernel's [`ProbeOutcome`](crate::engine::submit_watchdog::ProbeOutcome)
-    /// has no retryable arm by construction).
+    /// The probe was rejected with a stale root. The bytes need a fresh
+    /// reference, a human-authorized rebuild (§7.1), so the driver stops
+    /// re-offering them. A reference too recent or unknown to the daemon
+    /// is not this alarm: the watchdog keeps offering those bytes and
+    /// raises nothing. The kernel's
+    /// [`ProbeOutcome`](crate::engine::submit_watchdog::ProbeOutcome) has
+    /// no retryable arm by construction.
     ReferenceStaleNeedsRebuild,
 }
 
@@ -313,8 +306,9 @@ pub enum WatchdogProbeOutcome {
     /// chain (§7.1), so the confirmed-absent release fires.
     RejectedTerminal,
 
-    /// `Rejected{retryable}`: reference stale — the driver raises the
-    /// [`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`] alarm.
+    /// `Rejected{retryable}`: a stale root, or a reference the daemon has
+    /// not reached. Only a stale root raises
+    /// [`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`].
     RejectedRetryable,
 
     /// The daemon round-trip failed (timeout / connection drop). Not a
@@ -328,8 +322,8 @@ pub enum WatchdogProbeOutcome {
 /// Parallel to PR 4's [`RefreshDiagnostic`](super::RefreshDiagnostic); the variant set is
 /// pinned in §5.0.2 of `STAGE_1_PR_5_PENDING_TX_ENGINE.md` per
 /// the segment-2h reshape (lazy R5 preservation + P4 collection-
-/// moves table) and the segment-2i G1 amendments (mempool
-/// eviction + `tx_hash` projection on success/pending variants).
+/// moves table) and the segment-2i G1 `tx_hash` projection on the
+/// success/pending variants.
 ///
 /// # Per-variant emission sites (segment-2h §5.6.4 P4 table)
 ///
@@ -339,11 +333,11 @@ pub enum WatchdogProbeOutcome {
 /// | `BuildSucceeded` | C5 `LocalPendingTx::build` exit, after `Reservation` + `output_locks` inserted (P7-atomic). |
 /// | `BuildFailed` | C5 `LocalPendingTx::build` error paths; mapped from [`SendError`](crate::engine::error::SendError) via [`BuildErrorKind`]. |
 /// | `SubmitAttempted` | C5 `LocalPendingTx::submit`, once the dispatch record is saved and before the bytes leave. |
-/// | `SubmitNotSaved` | `LocalPendingTx::submit`, when the dispatch save failed and nothing was sent (A19). |
+/// | `SubmitNotSaved` | `LocalPendingTx::submit`, when the dispatch was not saved (the save failed, or the ledger rolled back below the bytes' reference) and nothing was sent (A19). |
 /// | `SubmitSucceeded` | C5 `LocalPendingTx::submit` happy-path exit; paired with daemon-`Accepted` outcome. |
-/// | `SubmitPendingResolution` | C5 `LocalPendingTx::submit` ambiguous-daemon-outcome exit; reservation stays in `in_flight` per F2 ownership-boundary. |
+/// | `SubmitPendingResolution` | C5 `LocalPendingTx::submit` ambiguous-daemon-outcome exit; the send journal takes the send over and the reservation lets go. |
 /// | `SubmitSnapshotInvalidated` | C5 `LocalPendingTx::submit` lazy-R5 staleness-check exit before daemon dispatch. |
-/// | `Discarded` | C5 `LocalPendingTx::discard` exit; C5 daemon-terminal-error path; C5β `signal_mempool_evicted` (segment-2i G1). |
+/// | `Discarded` | C5 `LocalPendingTx::discard` exit; C5 daemon-terminal-error path. |
 /// | `ReservationOutstanding` | V3.x `ReservationTTLActor` emitter only; no V3.0 in-process emitter (variant pre-pinned for the V3.x consumer-actor PR). |
 ///
 /// **No `SubmitFailed` variant.** Segment-2h removed the variant —
@@ -415,8 +409,9 @@ pub enum PendingTxDiagnostic {
         reservation_id: ReservationId,
     },
 
-    /// A19: the dispatch record could not be saved, so the submit sent
-    /// nothing; the reservation is back in `consumer_held`.
+    /// A19: the dispatch record was not saved (the save failed, or the
+    /// ledger rolled back below the bytes' reference block), so the submit
+    /// sent nothing; the reservation is back in `consumer_held`.
     SubmitNotSaved {
         /// The reservation whose submit was refused.
         reservation_id: ReservationId,
@@ -428,38 +423,32 @@ pub enum PendingTxDiagnostic {
         /// The reservation that succeeded.
         reservation_id: ReservationId,
 
-        /// The accepted tx's hash. Segment-2i G1 projection —
-        /// required by the V3.x `MempoolMonitorActor` consumer
-        /// to correlate mempool observation results back to
-        /// rids. On-chain by construction (admissible at the
-        /// recursive-trust-boundary).
+        /// The accepted tx's hash (segment-2i G1 projection), so a
+        /// reader can tie the reservation to the transaction. On-chain
+        /// by construction (admissible at the recursive-trust-boundary).
         tx_hash: TxHash,
     },
 
     /// Daemon round-trip completed with an
-    /// [`AmbiguousErrorKind`] outcome; reservation stays in
-    /// `in_flight` per F2 ownership-boundary. Consumer learns
-    /// terminal resolution via `SubmitSucceeded` /
-    /// `Discarded { DaemonRejectedTerminal }` /
-    /// `Discarded { MempoolEvicted }` arriving later, or via R8
-    /// TTL safety-net.
+    /// [`AmbiguousErrorKind`] outcome; the send is handed to the send
+    /// journal, whose row's F14 lock holds the inputs, and the reservation
+    /// lets go. The submit watchdog re-offers the same bytes, and its
+    /// verdict settles the send.
     SubmitPendingResolution {
         /// The reservation whose submit ended in an ambiguous
         /// state.
         reservation_id: ReservationId,
 
         /// The submitted tx's hash, when the engine still holds the
-        /// bytes to compute it — segment-2i G1 projection; V3.x
-        /// `MempoolMonitorActor` observes mempool-presence-disappears
-        /// as one resolution path even when the daemon's eventual
-        /// response is the other.
+        /// bytes to compute it (segment-2i G1 projection).
         ///
         /// `None` when the reservation is no longer in flight, so
         /// there is nothing to hash. Optional rather than synthesized:
         /// a manufactured value here is a *plausible, nonexistent*
-        /// txid, and the monitor above would read "never in the
-        /// mempool" as "disappeared from it" — a confident wrong
-        /// verdict, where `None` is a correct absent one. Correlate
+        /// txid, and a reader looking it up would read "never in the
+        /// pool or the chain" as a fact about a transaction that does
+        /// exist — a confident wrong answer, where `None` is a correct
+        /// absent one. Correlate
         /// through `reservation_id`, which is always present.
         tx_hash: Option<TxHash>,
 
@@ -473,8 +462,10 @@ pub enum PendingTxDiagnostic {
     /// returned to `consumer_held` with its re-anchor substrate and
     /// `output_locks` intact. The consumer resubmits via
     /// `submit(rid, seen_gen)` after the per-cause wait (`StaleRoot`:
-    /// reprove against a fresh root; `ReferenceTooRecent`: timed
-    /// backoff; `ReferenceNotFound`: sync-gated).
+    /// re-anchor the same inputs; `ReferenceTooRecent` and
+    /// `ReferenceNotFound`: offer the same bytes again). A probe of a
+    /// send the journal already holds asks the cause's `held_probe`
+    /// instead, and does not rebuild.
     SubmitRetryablyRejected {
         /// The reservation returned to `consumer_held`.
         reservation_id: ReservationId,

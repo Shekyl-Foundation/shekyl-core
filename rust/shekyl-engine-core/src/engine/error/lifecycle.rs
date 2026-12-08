@@ -8,6 +8,7 @@
 use shekyl_address::Network;
 
 use super::{IoError, KeyError};
+use crate::engine::pending::OutstandingReservations;
 
 // --- Open / lifecycle ------------------------------------------------------
 
@@ -55,17 +56,22 @@ pub enum OpenError {
     },
 
     /// `Engine::close` was called while at least one [`PendingTx`] was
-    /// still in the reservation ledger. Caller must
-    /// [`Engine::submit_pending_tx`](crate::engine::Engine::submit_pending_tx) or
-    /// [`Engine::discard_pending_tx`](crate::engine::Engine::discard_pending_tx)
-    /// each handle before close. See
-    /// cross-cutting lock 4.
+    /// still in the reservation ledger. The caller
+    /// [`Engine::submit_pending_tx`](crate::engine::Engine::submit_pending_tx)s or
+    /// [`Engine::discard_pending_tx`](crate::engine::Engine::discard_pending_tx)s
+    /// each unsubmitted handle, which the refusal names, and waits for each
+    /// running submit to return. See cross-cutting lock 4.
     ///
     /// [`PendingTx`]: crate::engine::Engine
-    #[error("close refused: {count} PendingTx in flight; submit or discard first")]
+    #[error(
+        "close refused: {} built transaction(s) not submitted, {} still submitting; \
+         submit or discard each built one and wait for the rest",
+        .outstanding.unsubmitted.len(),
+        .outstanding.submitting
+    )]
     OutstandingPendingTx {
-        /// How many in-flight reservations the close call observed.
-        count: usize,
+        /// The reservations the close call observed.
+        outstanding: OutstandingReservations,
     },
 
     /// Final ledger flush during [`crate::engine::Engine::close`] failed.

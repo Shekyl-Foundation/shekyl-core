@@ -28,9 +28,15 @@ name: nightly/live-daemon-slow-gates
 # 2026-12-05, #1639). On 2026-11-21 the CompleteTree walk passed in 7,214 s.
 # On L their two legs took 19.0 and 21.3 minutes (2026-12-03, a dispatch on
 # dev), each paying its own container, apt set and build, so they rejoined
-# the slow leg and the job ended. The schedule runs main's copy of this
-# file, which predates that job, so it only ever ran in dispatches like
-# that one; it would have run every night once main carried dev's file.
+# the slow leg and the job ended.
+#
+# The schedule is in schedule-nightly-live-daemon-slow.yml, which calls
+# this file once per branch, each at that branch's own ref: a branch's legs
+# run under its own copy of this file. A scheduled workflow runs from the
+# default branch only, so a schedule here would run main's copy over dev's
+# tree.
+# Inside a call the `github` context is the caller's, so every checkout
+# names its ref; this file's own commit is `job.workflow_sha`.
 #
 # A leg runs a lane only where the CHECKED-OUT revision has it. The matrix
 # is this file's, but each leg checks out matrix.branch and runs that
@@ -85,8 +91,16 @@ name: nightly/live-daemon-slow-gates
 # and `report` sends its reds to the tracking issues as the schedule's do.
 
 on:
-  schedule:
-    - cron: "43 3 * * *"
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: daily."
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       lane:
@@ -127,8 +141,8 @@ jobs:
     # property tests with no fixed seed and anything whose verdict is about
     # an outside host are never skipped; a dispatch runs
     # every leg it selects. If this job does not succeed, every planned job
-    # falls back to its full matrix (its `matrix` expression): the failure
-    # runs more, never less.
+    # falls back to its full matrix (its `matrix` expression), a call's to
+    # its own branch's legs: the failure runs more, never less.
     runs-on: ubuntu-latest
     timeout-minutes: 10  # API reads only: the last week's scheduled runs, their jobs and keys
     permissions:
@@ -137,8 +151,10 @@ jobs:
     outputs:
       slow-gates: ${{ steps.plan.outputs['slow-gates'] }}
     steps:
+      # A call's own commit (this file's), never the caller's `github.sha`.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           sparse-checkout: |
             scripts/ci/nightly_skip.py
             scripts/ci/check_workflows_parse.py
@@ -151,12 +167,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           INPUT_REF: ${{ inputs.ref }}
+          INPUT_BRANCH: ${{ inputs.branch }}
           JOB_CONTEXT: ${{ toJSON(job) }}
         run: python3 scripts/ci/nightly_skip.py --plan --workflow .github/workflows/nightly-live-daemon-slow.yml
       - name: the keys, for the nights after
         uses: actions/upload-artifact@v6
         with:
-          name: nightly-keys
+          # One per call: two calls share the run, and a name once.
+          name: ${{ inputs.branch && format('nightly-keys-{0}', inputs.branch) || 'nightly-keys' }}
           path: nightly-keys.json
           retention-days: 8
 
@@ -164,10 +182,9 @@ jobs:
     name: slow-gates (${{ matrix.branch }}, ${{ matrix.lane }})
     needs: [plan]
     if: ${{ !cancelled() && needs.plan.outputs['slow-gates'] != '{"include":[]}' }}
-    # Scheduled workflows execute from the default branch (main); the branch
-    # matrix makes each run cover both active branches, the nightly.yml
-    # house pattern. workflow_dispatch with ref=dev exercises a newer config
-    # before it lands on main.
+    # A call (the schedule) runs its own branch's legs under that branch's
+    # copy of this file; a dispatch runs main and dev, the nightly.yml house
+    # pattern, or with `ref` that one ref in their place.
     runs-on: ubuntu-latest
     # One number for both legs (the timeout gate takes a whole number), set
     # generously below the hosted maximum for the first nightly runs and
@@ -180,7 +197,7 @@ jobs:
     timeout-minutes: 330
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['slow-gates'] || '{"include":[{"branch":"main","lane":"slow"},{"branch":"main","lane":"embargo"},{"branch":"dev","lane":"slow"},{"branch":"dev","lane":"embargo"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['slow-gates'] || inputs.branch && format('{{"include":[{{"branch":"{0}","lane":"slow"}},{{"branch":"{0}","lane":"embargo"}}]}}', inputs.branch) || '{"include":[{"branch":"main","lane":"slow"},{"branch":"main","lane":"embargo"},{"branch":"dev","lane":"slow"},{"branch":"dev","lane":"embargo"}]}') }}
     container:
       image: ubuntu:24.04
       env:
@@ -266,6 +283,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           sparse-checkout: |
             scripts/ci/nightly_red.py
             scripts/ci/check_workflows_parse.py
@@ -274,8 +292,11 @@ jobs:
       - name: the red legs, a timeout among them
         env:
           GH_TOKEN: ${{ github.token }}
+          # A call reads its own legs only: the run holds both calls' jobs,
+          # each named `<branch> / <job>`.
+          CALLER_JOB: ${{ inputs.branch }}
         run: |
-          python3 scripts/ci/nightly_red.py --run "${{ github.run_id }}" > "$RUNNER_TEMP/red.json"
+          python3 scripts/ci/nightly_red.py --run "${{ github.run_id }}" ${CALLER_JOB:+--caller-job "$CALLER_JOB"} > "$RUNNER_TEMP/red.json"
           cat "$RUNNER_TEMP/red.json"
       - uses: actions/github-script@v8
         env:
@@ -319,7 +340,7 @@ jobs:
               if (leg.key === 'plan') {
                 title = 'nightly slow-lane planner RED';
                 how = {
-                  'failed': 'The `plan` job (`nightly_skip.py --plan`) failed. Every lane job ran its full fallback matrix, `main` and `dev`, so no leg was skipped tonight; a dispatched run with `ref` ran `main` and `dev` in place of that ref. The run uploaded no keys, so the next scheduled run relies on none of tonight\'s passes. The job\'s log names the step that failed.',
+                  'failed': 'The `plan` job (`nightly_skip.py --plan`) failed. Every lane job ran its fallback matrix, so no leg was skipped tonight: a scheduled call ran its own branch\'s legs, and a dispatched run `main` and `dev`, with `ref` too in place of that ref. The call uploaded no keys, so the next scheduled run relies on none of tonight\'s passes. The job\'s log names the step that failed.',
                   'timed out': `The \`plan\` job ran out of time${ran}${said}. Every lane job ran its full fallback matrix; read the log for the API call it was in.`,
                   'cancelled': `The \`plan\` job was cancelled${ran}${said}. Every lane job ran its full fallback matrix; read the log for what stopped it.`,
                 }[leg.kind];

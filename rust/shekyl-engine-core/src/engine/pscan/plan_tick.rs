@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use super::dispatch::{DispatchError, PendingPostStore, PendingSealStore, TickEvidence};
 pub(crate) use crate::engine::bond_plan::PlanAttempt;
 use crate::engine::bond_plan::{
-    canonical_reference, past_max_wait, plan_due, FundingPlace, SignSubject,
+    canonical_reference, is_due, past_max_wait, plan_due, FundingPlace, SignSubject,
 };
 
 /// The driver's signing seam: the engine assembles, proves and signs a due
@@ -63,8 +63,9 @@ pub(crate) trait BondPlanSigner: Send + Sync + 'static {
 
 /// A post never sent whose reference is no longer the canonical one for
 /// `tip`: it is signed again before its first send (BD-Q3 Rule 1), never
-/// sent at an older age. Lowest persona first. The maximum wait is measured
-/// from the count the post was signed at.
+/// sent at an older age. Only once it is due ([`is_due`]): a tip a reorg
+/// took below the due signs nothing. Lowest persona first. The maximum wait
+/// is measured from the count the post was signed at.
 pub(super) fn resign_candidate(block: &PendingPostBlock, tip: ChainCount) -> Option<SignSubject> {
     let canonical = canonical_reference(tip)?;
     block
@@ -73,7 +74,8 @@ pub(super) fn resign_candidate(block: &PendingPostBlock, tip: ChainCount) -> Opt
             let WaitingStake::Unsent(post) = waiting else {
                 return None;
             };
-            (post.reference_height != canonical).then_some(SignSubject::at(post.persona, post.due))
+            (post.reference_height != canonical && is_due(post.due, tip))
+                .then_some(SignSubject::at(post.persona, post.due))
         })
         .min_by_key(|subject| subject.persona())
 }
@@ -95,7 +97,7 @@ pub(super) fn sign_candidate(
             };
             plan_due(plan, funding, reorg_depth).map(|due| SignSubject::at(plan.persona, due))
         })
-        .filter(|subject| subject.due() <= tip)
+        .filter(|subject| is_due(subject.due(), tip))
         .min_by_key(|subject| (subject.due(), subject.persona()))
 }
 

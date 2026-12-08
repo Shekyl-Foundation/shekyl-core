@@ -129,7 +129,13 @@ pub struct DaemonClient {
     /// Handshake verdict, shared by every clone and every re-bounded reader
     /// ([`DaemonEngine::bounded`]): `Ok` / confirmed mismatch are stored, the
     /// first stored is every clone's; transport failures are not stored.
-    checked: std::sync::Arc<tokio::sync::OnceCell<Result<(), shekyl_rpc_types::IdentityMismatch>>>,
+    ///
+    /// A `std` cell, not tokio's: storing a verdict is a plain write, and
+    /// `get_or_init` returns the stored verdict whichever clone won, so two
+    /// clones storing at once cannot leave a store that both failed and
+    /// found nothing (tokio's `set` refuses while another `set` holds the
+    /// cell, before anything is stored).
+    checked: std::sync::Arc<std::sync::OnceLock<Result<(), shekyl_rpc_types::IdentityMismatch>>>,
 }
 
 impl DaemonClient {
@@ -144,7 +150,7 @@ impl DaemonClient {
         Self {
             inner: inner.into(),
             expectation: None,
-            checked: std::sync::Arc::new(tokio::sync::OnceCell::new()),
+            checked: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -157,7 +163,7 @@ impl DaemonClient {
         Self {
             inner: inner.into(),
             expectation: Some(expectation),
-            checked: std::sync::Arc::new(tokio::sync::OnceCell::new()),
+            checked: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -199,19 +205,9 @@ impl DaemonClient {
                 };
             }
         };
-        // `set` returns the value it refused. That value is the one this
-        // call just computed, so the answer is the verdict already in the
-        // cell. A missing read would be a cell that refused a value it
-        // does not hold.
-        match self.checked.set(verdict) {
-            Ok(()) => reply(verdict),
-            Err(_) => reply(
-                self.checked
-                    .get()
-                    .copied()
-                    .expect("a failed set means a verdict is already stored"),
-            ),
-        }
+        // The first verdict stored is every clone's: this call's own when
+        // it stored first, a clone's when that clone did.
+        reply(*self.checked.get_or_init(|| verdict))
     }
 
     async fn run_identity_handshake(
@@ -617,6 +613,121 @@ mod tests {
             asked.load(Ordering::SeqCst),
             2,
             "a stored verdict asks nothing"
+        );
+    }
+
+    /// Clones whose handshakes finish together all store at once, and each
+    /// is told the one stored verdict; none panics. The daemon holds every
+    /// `version` reply until all the clones have asked, then answers them
+    /// together, and the race is run [`RACE_ROUNDS`] times. The runtime has
+    /// one worker per clone, so the clones' stores run in parallel rather
+    /// than taking turns on fewer threads. This is the whole path under
+    /// load. Whether two stores overlap here is left to scheduling, so the
+    /// overlap itself is pinned by
+    /// `a_clone_storing_while_another_store_holds_the_cell_is_told_that_store`,
+    /// which carries the red edit.
+    // One worker per clone: `worker_threads` takes a literal, so it is
+    // `CLONES` written out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
+    async fn clones_storing_their_verdicts_at_once_all_get_the_stored_one() {
+        const CLONES: usize = 16;
+        const RACE_ROUNDS: usize = 100;
+        // One daemon for every round; the barrier is reused, each round's
+        // CLONES asks passing it once.
+        let reply = version_reply(|_| {});
+        let all_asked = std::sync::Arc::new(std::sync::Barrier::new(CLONES));
+        let node = {
+            let all_asked = std::sync::Arc::clone(&all_asked);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                all_asked.wait();
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        for round in 0..RACE_ROUNDS {
+            let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+            let asks: Vec<_> = (0..CLONES)
+                .map(|_| {
+                    let clone = wallet.clone();
+                    tokio::spawn(async move { clone.ensure_identity().await })
+                })
+                .collect();
+            for ask in asks {
+                let told = ask
+                    .await
+                    .unwrap_or_else(|e| panic!("round {round}: a clone's task failed: {e}"));
+                assert!(
+                    told.is_ok(),
+                    "round {round}: an agreeing daemon, told {told:?}"
+                );
+            }
+            assert_eq!(
+                wallet.checked.get().copied(),
+                Some(Ok(())),
+                "round {round}: the verdict is stored"
+            );
+        }
+    }
+
+    /// A clone that finishes its handshake while another clone's store holds
+    /// the cell is told the verdict that store makes, not its own, and does
+    /// not panic. The holder takes the cell's initialisation and keeps it.
+    /// The clone's daemon is on another wire version, so its own verdict is
+    /// a mismatch. The clone must not finish while the holder holds the
+    /// cell; then the holder stores `Ok`, and the clone is told `Ok`. Red
+    /// edit: the old store (tokio's `OnceCell::set`, the refused store read
+    /// back with `expect`), with the holder taking the cell through tokio's
+    /// `get_or_init`. The clone's `set` is refused while the holder holds
+    /// the cell, nothing is stored yet, and the `expect` panics the clone's
+    /// task, every run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_clone_storing_while_another_store_holds_the_cell_is_told_that_store() {
+        // How long the clone is given to finish while the cell is held. It
+        // has its daemon's answer before this starts, so a store that does
+        // not wait for the holder finishes well inside it.
+        const HELD: std::time::Duration = std::time::Duration::from_secs(2);
+        let reply = version_reply(|r| r.version.0 -= 1);
+        let answered = std::sync::Arc::new(AtomicUsize::new(0));
+        let node = {
+            let answered = std::sync::Arc::clone(&answered);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                answered.fetch_add(1, Ordering::SeqCst);
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+        let (holding, held) = std::sync::mpsc::channel::<()>();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = {
+            let cell = std::sync::Arc::clone(&wallet.checked);
+            std::thread::spawn(move || {
+                *cell.get_or_init(|| {
+                    holding.send(()).expect("the test waits for the hold");
+                    released.recv().expect("the test releases the hold");
+                    Ok(())
+                })
+            })
+        };
+        held.recv().expect("the holder holds the cell");
+        let mut asked = {
+            let clone = wallet.clone();
+            tokio::spawn(async move { clone.ensure_identity().await })
+        };
+        while answered.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        if let Ok(done) = tokio::time::timeout(HELD, &mut asked).await {
+            panic!("the clone finished while another store held the cell: {done:?}");
+        }
+        release.send(()).expect("the holder waits for the release");
+        assert_eq!(
+            holder.join().expect("the holder"),
+            Ok(()),
+            "the holder stored its verdict"
+        );
+        let told = asked.await.expect("the clone's task");
+        assert!(
+            told.is_ok(),
+            "the clone is told the stored verdict, not its own mismatch: {told:?}"
         );
     }
 

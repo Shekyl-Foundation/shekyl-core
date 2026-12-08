@@ -834,10 +834,13 @@ impl Relay {
         self.contexts.remove(id);
         self.note_hidden_class();
         // F-8 (§39): dropping the tally is the intentional answer to §33.6's
-        // persistence question under a per-connection key — "no". In-flight
-        // observations go too (a disconnected peer was not given its deadline).
-        // Retention across reconnect needs a durable peer key from p2p, not a
-        // quiet keep of connection-scoped state here.
+        // persistence question under a per-connection key — "no". Retention
+        // across reconnect needs a durable peer key from p2p, not a quiet
+        // keep of connection-scoped state here. In-flight observations
+        // charged to this peer are released, untallied (it was not given its
+        // deadline): each fires its embargo at its own drawn deadline, so a
+        // transaction this peer was the stem successor for is re-stemmed or
+        // fluffed, not left held, and the close does not choose the moment.
         self.stem_watch.forget(id);
         // The scheduler holds its own pending-deadline map; leaving the peer
         // there would keep waking the driver for a connection that is gone.

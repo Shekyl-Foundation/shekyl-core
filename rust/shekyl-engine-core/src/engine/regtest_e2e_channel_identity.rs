@@ -58,9 +58,15 @@ async fn counted_in_front_of(node: SocketAddr) -> (SocketAddr, Arc<AtomicUsize>)
 
 /// A wallet server whose key node A enrolled, dialling A through a
 /// counting listener, holding node B's bundle: each refresh is `-29217`
-/// with its advice, and A was reached once. The control is the same key
-/// and the same listener with A's own bundle: the refresh succeeds, so the
-/// bundle alone made the difference.
+/// with its advice, and once the refusal is said A is not dialled again
+/// (the first refresh's overlapping first calls, its readers' and the
+/// cadence driver's tip poll, may each reach it; one allowed before the
+/// refusal latched may reach it after the refresh returns, so the baseline
+/// is read once the handshake deadline, the bound on every open, has
+/// passed). The
+/// control is the same key and the same listener with A's own bundle: the
+/// refresh succeeds through the listener, so the bundle alone made the
+/// difference.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SHEKYLD_BIN and SHEKYL_WALLET_RPC_BIN; spawns two live daemons"]
 async fn another_nodes_bundle_is_not_recognised_and_is_not_retried() {
@@ -94,6 +100,7 @@ async fn another_nodes_bundle_is_not_recognised_and_is_not_retried() {
         "create_wallet",
         json!({"name": "wrong", "password": PASSWORD}),
     ));
+    let mut dialled = Vec::new();
     for attempt in ["first", "second"] {
         let refused = wrong.call("refresh", json!({})).err().unwrap_or_else(|| {
             panic!(
@@ -107,10 +114,14 @@ async fn another_nodes_bundle_is_not_recognised_and_is_not_retried() {
             "{attempt} refresh: the advice says what to check"
         );
         assert!(refused.data.is_none(), "{attempt} refresh: {refused:?}");
+        if attempt == "first" {
+            tokio::time::sleep(shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE).await;
+        }
+        dialled.push(accepted.load(Ordering::SeqCst));
     }
+    assert!(dialled[0] >= 1, "the first refresh reached node A");
     assert_eq!(
-        accepted.load(Ordering::SeqCst),
-        1,
+        dialled[1], dialled[0],
         "the wallet dialled the node that did not recognise it again"
     );
 
@@ -131,7 +142,7 @@ async fn another_nodes_bundle_is_not_recognised_and_is_not_retried() {
     ));
     right.ok("refresh", json!({}));
     assert!(
-        accepted.load(Ordering::SeqCst) > 1,
+        accepted.load(Ordering::SeqCst) > dialled[1],
         "the control's refresh went through the counting listener"
     );
 }
