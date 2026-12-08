@@ -7,7 +7,7 @@
 //! through the same epoch loop as the abstract-purse pin tests.
 use crate::agent::CarryShape;
 use crate::budget_throttle::COVERED_BAR;
-use crate::model::{bond_duration, World, BOND_FLOOR};
+use crate::model::{World, BOND_FLOOR};
 use crate::reward::RewardEval;
 use crate::rng::SplitMix64;
 use crate::scenarios::{baseline, run_observed, SimConfig, BASELINE_CAPITAL_CARRY_RATE};
@@ -47,6 +47,7 @@ pub(crate) struct Snapshot {
     circulating_atomic: u64,
     closed_shards: u64,
     closed_shards_by_age: [u64; 3],
+    reward_close_height: u64,
     #[serde(skip_serializing)]
     closed_at_least_epochs_ago: Vec<u64>,
     closures_per_epoch: f64,
@@ -65,7 +66,7 @@ impl Snapshot {
     fn emis_frac(&self) -> f64 {
         self.emission_skl_per_epoch / self.purse()
     }
-    fn reward_age(&self, depth: f64, height: BlockHeight, epoch_blocks: u64) -> u64 {
+    fn reward_age(&self, depth: f64, epoch_blocks: u64) -> u64 {
         // Depth zero selects the newest shard. Counts include the closing block.
         let from_newest = (depth * self.closed_shards as f64) as u64;
         let ordinal = self.closed_shards - 1 - from_newest;
@@ -73,8 +74,13 @@ impl Snapshot {
             .closed_at_least_epochs_ago
             .partition_point(|&closed| closed > ordinal);
         let whole_epochs = boundaries as u64 - 1;
-        let bucket_end = BlockHeight::from_raw(height.to_raw() - whole_epochs * epoch_blocks);
-        shard_age_milli(height, bucket_end, epoch_blocks)
+        let bucket_end =
+            BlockHeight::from_raw(self.reward_close_height - whole_epochs * epoch_blocks);
+        shard_age_milli(
+            BlockHeight::from_raw(self.reward_close_height),
+            bucket_end,
+            epoch_blocks,
+        )
     }
     fn band(&self, depth: f64) -> usize {
         let offset = (depth * self.closed_shards as f64) as u64;
@@ -113,7 +119,18 @@ fn table() -> &'static Table {
         );
         let t: Table = serde_json::from_slice(TABLE).expect("committed EUP-3 table parses");
         assert_eq!(t.shard_length_bytes, SHARD_LENGTH.to_raw());
-        assert_eq!(t.epoch_blocks, archival_params().settlement_epoch_blocks);
+        let schedule = archival_params().schedule();
+        assert_eq!(t.epoch_blocks, schedule.blocks().get());
+        for row in t.series.iter().flat_map(|s| &s.snapshots) {
+            let snapshot = row.year * t.blocks_per_year - 1;
+            assert!(schedule
+                .close_due_at_height(row.reward_close_height)
+                .is_some());
+            assert!(
+                row.reward_close_height >= snapshot
+                    && row.reward_close_height - snapshot < t.epoch_blocks
+            );
+        }
         assert_eq!(
             t.series.iter().map(|s| s.snapshots.len()).sum::<usize>(),
             108
@@ -205,11 +222,8 @@ impl<'a> Observer<'a> {
                 for &s in slots.iter().take(n) {
                     world.holdings[a][s] = true;
                     if cfg.bond_dur_base > 0. && world.shards[s].is_deep(cfg.deep_threshold) {
-                        world.locks[a][s] = bond_duration(
-                            world.shards[s].age,
-                            cfg.bond_dur_base,
-                            cfg.bond_dur_age_scale,
-                        );
+                        world.locks[a][s] =
+                            world.shards[s].holding_term(cfg.bond_dur_base, cfg.bond_dur_age_scale);
                     }
                 }
             }
@@ -217,12 +231,11 @@ impl<'a> Observer<'a> {
     }
     pub(crate) fn restore_sample_depth(&self, world: &mut World, cfg: &SimConfig, epoch: usize) {
         let clock = table();
-        let height = BlockHeight::from_raw(self.y.year * clock.blocks_per_year - 1);
         for (i, s) in world.shards.iter_mut().enumerate() {
             s.age = ((i as f64 + self.offset) / cfg.n_shard as f64
                 + epoch as f64 * cfg.epoch_aging)
                 .fract();
-            s.consensus_age_milli = Some(self.y.reward_age(s.age, height, clock.epoch_blocks));
+            s.consensus_age_milli = Some(self.y.reward_age(s.age, clock.epoch_blocks));
         }
     }
     pub(crate) fn observe(&mut self, ep: usize, cfg: &SimConfig, world: &World, eval: &RewardEval) {
@@ -736,7 +749,7 @@ mod tests {
     #[test]
     fn reward_age_matches_production_at_every_shard_in_a_bursty_archive() {
         let heights = [0, 6, 6, 7, 14, 15, 16, 16, 16, 17, 25, 26];
-        let height = BlockHeight::from_raw(26);
+        let height = BlockHeight::from_raw(30);
         let epoch = 10;
         let y = Snapshot {
             year: 1,
@@ -747,11 +760,12 @@ mod tests {
             closed_shards: 12,
             closed_shards_by_age: [12, 0, 0],
             closures_per_epoch: 1.,
-            closed_at_least_epochs_ago: vec![12, 9, 3],
+            reward_close_height: 30,
+            closed_at_least_epochs_ago: vec![12, 10, 4, 1],
         };
         for (i, close) in heights.into_iter().rev().enumerate() {
             let depth = (i as f64 + 0.5) / y.closed_shards as f64;
-            let actual = y.reward_age(depth, height, epoch);
+            let actual = y.reward_age(depth, epoch);
             assert_eq!(
                 actual,
                 shard_age_milli(height, BlockHeight::from_raw(close), epoch)
@@ -760,6 +774,8 @@ mod tests {
         let mut shard = Shard::new(0.9);
         shard.consensus_age_milli = Some(0);
         assert!(shard.is_deep(0.5));
+        assert_eq!(shard.holding_term(4., 4.), 4);
+        assert_eq!(Shard::new(0.9).holding_term(4., 4.), 18);
         assert_eq!(
             crate::reward::shard_value(crate::reward::RewardArm::Production, 1., 1, &shard, 2.),
             1.

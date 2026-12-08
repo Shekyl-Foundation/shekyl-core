@@ -45,6 +45,15 @@ impl Shard {
             .unwrap_or_else(|| crate::reward::age_milli(self.age))
     }
 
+    /// The proposed term freezes the same age used for work at acquisition.
+    /// Preserve the unquantized float age of the historical abstract scenarios.
+    pub fn holding_term(&self, base: f64, scale: f64) -> u32 {
+        let age = self.consensus_age_milli.map_or(self.age, |milli| {
+            milli as f64 / shekyl_archival_retention::WORK_MILLI_SCALE as f64
+        });
+        bond_duration(age, base, scale)
+    }
+
     /// Deep-history shards require a per-shard retention bond. Hot shards do not.
     pub fn is_deep(&self, deep_threshold: f64) -> bool {
         self.age >= deep_threshold

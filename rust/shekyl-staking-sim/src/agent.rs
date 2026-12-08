@@ -19,7 +19,7 @@
 //! operating cost per held shard. `price` is the previous epoch's work→reward exchange
 //! rate, carrying the competitive-share servo's dilution into the marginal decision.
 
-use crate::model::{bond_age, bond_duration, fetch_latency, World};
+use crate::model::{bond_age, fetch_latency, World};
 use crate::reward::{shard_value, RewardArm};
 use crate::rng::SplitMix64;
 
@@ -276,7 +276,7 @@ fn best_response(
         // *fresh* acquisition (not already held), proportional to the horizon — so
         // it deters long-duration (old) shards specifically (the willingness ceiling).
         if deep && !held && ap.lock_anticipation > 0.0 {
-            let dur = bond_duration(age, ap.bond_dur_base, ap.bond_dur_age_scale) as f64;
+            let dur = world.shards[s].holding_term(ap.bond_dur_base, ap.bond_dur_age_scale) as f64;
             cost += ap.lock_anticipation * dur * ap.storage_unit_cost;
         }
         // L18 adversarial-dodge preference (bad-actor seal leg): a non-cooldown-aware
@@ -359,7 +359,7 @@ fn best_response(
         for s in 0..n_shard {
             if new_held[s] && !was_held[s] && world.shards[s].is_deep(ap.deep_threshold) {
                 world.locks[actor][s] =
-                    bond_duration(world.shards[s].age, ap.bond_dur_base, ap.bond_dur_age_scale);
+                    world.shards[s].holding_term(ap.bond_dur_base, ap.bond_dur_age_scale);
             }
         }
     }

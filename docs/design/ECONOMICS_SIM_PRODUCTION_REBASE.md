@@ -6286,6 +6286,16 @@ expect both as-built zones to remain covered at year 10 and to lose deep
 coverage at year 30. I expect all original purse and circulation fields and
 both five-seed abstract controls to reproduce.
 
+#### Settlement-close predictions recorded 2026-12-08 before the rerun
+
+The close that first pays on a frozen year-end archive can fall in the next
+calendar year. Production evaluates reward age at this settlement close.
+The proposed 4/4 term freezes that same normalized age at acquisition. I
+expect at least one inherited year-10 4/4 oldest-churn reading to change
+from the previous run. I expect both zones to retain year-10 reference
+coverage and lose it by year 30. The economic inputs, flat four-epoch
+duration rule and five-seed controls should retain their prior definitions.
+
 #### Results of 2026-12-08
 
 The reader at `312f4d994f` consumed the §6.4 purse. The December 8 clarification replaced the earlier byte-depth reward comparison at `8850f9526b`. The December 7 grades at `8dbbd191b0` used the proposed retention term in every run. The following grades use the corrected primary arm.
