@@ -29,10 +29,12 @@
 //! and the manifest records where it did (`CHAIN_FORGE.md` §7.1, §7.2).
 
 pub mod admission;
+mod ballast;
 mod built;
 mod checks;
 pub mod claim;
-pub mod max_bundle;
+mod joins;
+pub mod measured;
 pub mod produce;
 mod resume;
 pub mod seeds;
@@ -227,7 +229,21 @@ pub async fn forge(
 ) -> Result<Outcome, ForgeFault> {
     let hashers = options.hashers;
     let mut forge = Forge::open(plan, out, options).await?;
-    if let Some(difference) = forge.run(plan).await? {
+    let stopped = forge.run(plan).await?;
+    finish_or_stop(forge, stopped, plan, plan_ref, out, hashers).await
+}
+
+/// Write a forging that ran, or stop where it differed from the committed
+/// ledger. The one tail of [`forge`] and [`forge_resumed`].
+async fn finish_or_stop(
+    mut forge: Forge,
+    stopped: Option<Difference>,
+    plan: &Plan,
+    plan_ref: PlanRef,
+    out: &Path,
+    hashers: NonZeroUsize,
+) -> Result<Outcome, ForgeFault> {
+    if let Some(difference) = stopped {
         forge.scenario.take().expect("home").close().await;
         return Ok(Outcome::Differed {
             blocks: forge.ledger,
@@ -257,22 +273,12 @@ pub async fn forge_resumed(
     let hashers = options.hashers;
     let started = std::time::Instant::now();
     let (mut forge, first) = Forge::resume(plan, out, options, event).await?;
-    let outcome = forge.run_from(plan, first).await?;
+    let stopped = forge.run_from(plan, first).await?;
     eprintln!(
         "forge: the steps after `{event}` ran in {:.1} s",
         started.elapsed().as_secs_f64()
     );
-    if let Some(difference) = outcome {
-        forge.scenario.take().expect("home").close().await;
-        return Ok(Outcome::Differed {
-            blocks: forge.ledger,
-            difference,
-        });
-    }
-    forge
-        .finish(plan, plan_ref, out, hashers)
-        .await
-        .map(|forged| Outcome::Forged(Box::new(forged)))
+    finish_or_stop(forge, stopped, plan, plan_ref, out, hashers).await
 }
 
 /// A persona the plan joined.
@@ -417,7 +423,7 @@ pub struct Forge {
     built: Vec<Built>,
     producer: ProducerOptions,
     /// Chain M's ballast, once a fan-out step has started it.
-    ballast: Option<max_bundle::Ballast>,
+    ballast: Option<ballast::Ballast>,
     /// Each measured block's control not yet written: the same block
     /// without its section, offered right after the measured block's record
     /// ([`Self::write_new`]).
@@ -428,9 +434,26 @@ pub struct Forge {
     )>,
     /// Who chooses what a measured epoch's block admits.
     admission: admission::Admission,
-    /// The measured block being built: the design-load limit it fills to,
-    /// and one spend's weight.
-    measured_limit: Option<(u64, u64)>,
+}
+
+/// What a forging from genesis and a resumed forging each bring. Everything
+/// else starts the same, in [`Forge::start`], so a new field is set once.
+struct Started {
+    scenario: Scenario<FreeHash>,
+    prefix: Vec<PrefixBlock>,
+    chain: Vec<Mined>,
+    corpus: CorpusWriter<BufWriter<File>>,
+    ledger: BlocksTxt,
+    records: u64,
+    transactions: u64,
+    events: Vec<EventRecord>,
+    seeds: Arc<Seeds>,
+    first_kept: u64,
+    reorg_cap: u64,
+    record_at: Vec<(u64, Branch)>,
+    closed: Vec<ClosedShard>,
+    rules: ChainRules,
+    schedule: SettlementSchedule,
 }
 
 impl Forge {
@@ -457,48 +480,86 @@ impl Forge {
         let spacing = std::num::NonZeroU64::new(plan.block_seconds)
             .ok_or_else(|| ForgeFault::Plan("block_seconds is at least 1".into()))?;
         scenario.space_blocks(spacing);
-        let first_kept = plan.first_kept_coinbase.unwrap_or(1);
-        let mut forge = Self {
-            scenario: Some(scenario),
-            prefix: Vec::new(),
-            chain: vec![genesis],
+        let Options {
+            swapped,
+            stop_at_difference,
+            producer,
+            admission,
+            ..
+        } = options;
+        let mut forge = Self::start(
+            Started {
+                scenario,
+                prefix: Vec::new(),
+                chain: vec![genesis],
+                corpus,
+                ledger: BlocksTxt::new(),
+                records: 0,
+                transactions: 0,
+                events: Vec::new(),
+                seeds: Arc::new(Seeds::new(seed, swapped)),
+                first_kept: plan.first_kept_coinbase.unwrap_or(1),
+                reorg_cap: plan.schedule.reorg_cap_blocks,
+                record_at: Vec::new(),
+                closed: Vec::new(),
+                rules,
+                schedule: capped.settlement(),
+            },
+            stop_at_difference,
+            producer,
+            admission,
+        );
+        forge.write_new()?;
+        Ok(forge)
+    }
+
+    /// A forging at `started`, before any step. The fields every forging
+    /// begins with live here, once.
+    fn start(
+        started: Started,
+        stop: Option<BlocksTxt>,
+        producer: ProducerOptions,
+        admission: admission::Admission,
+    ) -> Self {
+        let first_kept = started.first_kept;
+        Self {
+            scenario: Some(started.scenario),
+            prefix: started.prefix,
+            chain: started.chain,
             written: 0,
-            corpus,
-            ledger: BlocksTxt::new(),
+            corpus: started.corpus,
+            ledger: started.ledger,
             branch: Branch::Main,
             alternatives: 0,
             expected: Vec::new(),
-            records: 0,
-            transactions: 0,
-            events: Vec::new(),
-            seeds: Arc::new(Seeds::new(seed, options.swapped)),
+            records: started.records,
+            transactions: started.transactions,
+            events: started.events,
+            seeds: started.seeds,
             spends: 0,
             claims: 0,
             reserved: first_kept.min(FILL_FROM_COINBASE),
             above_fill: first_kept.max(FILL_FROM_COINBASE),
             last_served: None,
             first_kept,
-            reorg_cap: plan.schedule.reorg_cap_blocks,
-            record_at: Vec::new(),
+            reorg_cap: started.reorg_cap,
+            record_at: started.record_at,
             event_at: None,
             last_reorg: None,
             harness_funding: None,
             join_eve: None,
-            closed: Vec::new(),
+            closed: started.closed,
             personas: BTreeMap::new(),
-            rules,
-            schedule: capped.settlement(),
-            stop: options.stop_at_difference,
+            rules: started.rules,
+            schedule: started.schedule,
+            stop,
             stopped: None,
             built: Vec::new(),
-            producer: options.producer,
+            producer,
             ballast: None,
-            measured_limit: None,
             controls: std::collections::VecDeque::new(),
-            admission: options.admission,
-        };
-        forge.write_new()?;
-        Ok(forge)
+            admission,
+        }
     }
 
     /// Run every step of `plan`, indexing each named event. `Some` is the
@@ -839,7 +900,6 @@ impl Forge {
     async fn step(&mut self, action: &Action) -> Result<Vec<EventRecord>, ForgeFault> {
         let mut closes = Vec::new();
         let mut measured = Vec::new();
-        let known = self.closed.len();
         match action {
             Action::Mine { blocks } => {
                 let mined = self.scenario().mine(*blocks).await;
@@ -890,18 +950,22 @@ impl Forge {
             Action::Release { persona } => self.release(*persona).await?,
             Action::Collect { persona } => self.collect(*persona).await?,
             Action::SpendDiscarded { shard } => self.spend_discarded(*shard).await?,
-            Action::FanOut { outputs } => self.fan_out(*outputs).await?,
-            Action::Ballast { shards } => self.ballast_to(*shards).await?,
-            Action::JoinAll { personas, shards } => self.join_all(*personas, shards).await?,
-            Action::BallastToDrawnEpoch => self.ballast_to_drawn_epoch().await?,
+            Action::FanOut { outputs } => closes = self.fan_out(*outputs).await?,
+            Action::Ballast { shards } => closes = self.ballast_to(*shards).await?,
+            Action::JoinAll { personas, shards } => {
+                closes = self.join_all(*personas, shards).await?;
+            }
+            Action::BallastToDrawnEpoch => closes = self.ballast_to_drawn_epoch().await?,
             Action::MaxBundle {
                 sections,
                 budget,
                 measured: shape,
             } => {
-                measured = self
+                let (named, recorded) = self
                     .max_bundle(*sections, *budget, shape, self.admission)
                     .await?;
+                measured = named;
+                closes = recorded;
             }
             Action::Produce {
                 persona,
@@ -913,17 +977,6 @@ impl Forge {
                     .unwrap_or(std::time::Duration::from_millis(*start_spread_ms));
                 produce::step(self, *persona, spread).await?;
             }
-        }
-        if matches!(
-            action,
-            Action::FanOut { .. }
-                | Action::Ballast { .. }
-                | Action::JoinAll { .. }
-                | Action::BallastToDrawnEpoch
-                | Action::MaxBundle { .. }
-        ) {
-            // Every block of a ballast step records its own closes.
-            closes = self.closed[known..].to_vec();
         }
         let written = self.write_new()?;
         let mut events = close_events(&closes, &written, self.stopped.is_some());

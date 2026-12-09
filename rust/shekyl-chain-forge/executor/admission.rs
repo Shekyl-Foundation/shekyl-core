@@ -22,12 +22,13 @@
 //! After each block it checks the sections left are still reachable, and
 //! names the block at which they are not ([`Unreachable`]). A block not yet
 //! mined has no count, so the check reads none for it: a later block's
-//! bundle could carry any charge. So what it can refuse is what no count
-//! changes: each section is admitted by a block of its own, so more
-//! sections left than blocks left in the drawn epoch is unreachable; and
-//! at the epoch's last block no bundle not yet drawn can join, so a
-//! section is unreachable there when no subset of the bundles held reaches
-//! the target.
+//! bundle could carry any charge. What it refuses is what no count changes.
+//! Each section is admitted by a block of its own, and a block never admits
+//! its own draw, so more sections left than blocks left is unreachable.
+//! When every remaining block must admit a section, the next one is
+//! formable only from the bundles already held. At the epoch's last block
+//! no bundle not yet drawn can join, so a section is unreachable there
+//! when no subset of the bundles held reaches the target.
 
 use std::fmt;
 
@@ -58,18 +59,18 @@ pub enum Admission {
     Everything,
 }
 
-/// What a block of the measured epoch admits.
+/// What a block of the measured epoch admits. Two shapes: a measured
+/// section, or ballast offering the bundles named here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Admit {
     /// A section at the target: the held bundles of these blocks, in
     /// height order.
     Section(Vec<BlockHeight>),
-    /// The held bundle whose window closes at the block, alone.
-    Closing(BlockHeight),
-    /// Every held bundle inside its window ([`Admission::Everything`]).
-    Every(Vec<BlockHeight>),
-    /// Nothing.
-    Nothing,
+    /// Ballast, offering the bundles of these blocks. Empty when nothing
+    /// is offered; one block when the bundle whose window closes here is
+    /// offered alone; every bundle still inside its window under
+    /// [`Admission::Everything`].
+    Ballast(Vec<BlockHeight>),
 }
 
 /// The block after which the next section can no longer be formed, and the
@@ -227,20 +228,33 @@ impl Controller {
         Ok(best)
     }
 
-    /// What a block at `at` admits from `held`.
+    /// What a block at `at` admits from `held`, under `mode`.
     ///
     /// # Errors
     ///
-    /// [`ControlFault::TooManyHeld`].
-    pub fn admit(&self, at: BlockHeight, held: &[Held]) -> Result<Admit, ControlFault> {
-        if let Some(section) = self.section(at, held)? {
-            return Ok(Admit::Section(section));
+    /// [`ControlFault::TooManyHeld`] for [`Admission::Controlled`], whose
+    /// section is an exact search. [`Admission::Everything`] offers every
+    /// bundle inside its window and does not search.
+    pub fn admit(
+        &self,
+        mode: Admission,
+        at: BlockHeight,
+        held: &[Held],
+    ) -> Result<Admit, ControlFault> {
+        match mode {
+            Admission::Everything => Ok(Admit::Ballast(self.inside_heights(at, held))),
+            Admission::Controlled => {
+                if let Some(section) = self.section(at, held)? {
+                    return Ok(Admit::Section(section));
+                }
+                let closing = self
+                    .inside(at, held)
+                    .into_iter()
+                    .find(|bundle| self.closes(bundle.h) == at)
+                    .map(|bundle| bundle.h);
+                Ok(Admit::Ballast(closing.into_iter().collect()))
+            }
         }
-        Ok(self
-            .inside(at, held)
-            .iter()
-            .find(|bundle| self.closes(bundle.h) == at)
-            .map_or(Admit::Nothing, |bundle| Admit::Closing(bundle.h)))
     }
 
     /// Whether the `left` sections not yet admitted can still be formed
@@ -267,14 +281,19 @@ impl Controller {
         let next = BlockHeight::from_raw(at.to_raw() + 1);
         let blocks_left = last.to_raw().saturating_sub(at.to_raw());
         let reachable = if u64::from(left) > blocks_left {
+            // Each section is admitted by a block of its own.
             false
-        } else if next < last {
-            // A block after the next one remains: the next block's bundle,
-            // whose charge is not known until it is mined, can still join
-            // a section admitted then.
-            true
-        } else {
+        } else if u64::from(left) == blocks_left || next >= last {
+            // The next block must admit a section from what is already
+            // held. Every remaining block admits one, so it cannot wait
+            // for its own draw; or it is the epoch's last block, and no
+            // bundle not yet drawn can join.
             self.section(next, held).map_err(Checked::Fault)?.is_some()
+        } else {
+            // A block after the next one remains, and a section can be
+            // admitted there. The next block's bundle, whose charge is
+            // not known until it is mined, can still join that section.
+            true
         };
         if reachable {
             return Ok(());
@@ -351,25 +370,54 @@ mod tests {
     }
 
     /// With no section the bundle whose window closes at the block is
-    /// admitted alone, and with none closing nothing is.
+    /// offered alone, and with none closing nothing is. Everything offers
+    /// every bundle still inside its window, with no search.
     #[test]
-    fn without_a_section_the_closing_bundle_is_admitted() {
+    fn ballast_offers_the_closing_bundle_or_every_one_inside() {
         let control = Controller::new(100, 3);
-        let bundles = held(&[(10, 5), (11, 4)]);
-        assert_eq!(control.admit(at(13), &bundles), Ok(Admit::Closing(at(10))));
-        assert_eq!(control.admit(at(12), &bundles), Ok(Admit::Nothing));
+        let bundles = held(&[(10, 5), (11, 4), (12, 1)]);
+        assert_eq!(
+            control.admit(Admission::Controlled, at(13), &bundles),
+            Ok(Admit::Ballast(vec![at(10)]))
+        );
+        assert_eq!(
+            control.admit(Admission::Controlled, at(12), &bundles),
+            Ok(Admit::Ballast(vec![]))
+        );
+        // 9 has lapsed: its window closes at 12.
+        let bundles = held(&[(9, 5), (10, 5), (11, 4)]);
+        assert_eq!(
+            control.admit(Admission::Everything, at(13), &bundles),
+            Ok(Admit::Ballast(vec![at(10), at(11)]))
+        );
     }
 
-    /// The check passes while a later block remains, fails at the last
-    /// block that leaves none, and names the state.
+    /// The check passes while a later block can still carry the section,
+    /// fails when the next block must form one from what is held and
+    /// cannot, and names the state.
     #[test]
-    fn the_check_fails_at_the_block_that_leaves_no_later_bundle() {
+    fn the_check_fails_when_the_next_block_cannot_form_its_section() {
         let control = Controller::new(100, 3);
         let bundles = held(&[(17, 30), (18, 31)]);
         let last = at(20);
+        // One section and two blocks: block 19 may pass, and block 20 can
+        // be block 19's draw.
         assert_eq!(control.check(at(18), 31, 900, &bundles, last, 1), Ok(()));
-        // Two sections left and two blocks: each admitted by its own.
-        assert_eq!(control.check(at(18), 31, 900, &bundles, last, 2), Ok(()));
+        // Two sections and two blocks, and nothing held reaches the
+        // target: block 19 must admit a section and cannot use its own draw.
+        let early = control
+            .check(at(18), 31, 900, &bundles, last, 2)
+            .expect_err("block 19 cannot form a section from what is held");
+        let Checked::Unreachable(state) = &early else {
+            panic!("{early}");
+        };
+        assert_eq!((state.at, state.left), (at(18), 2));
+        // The same two blocks, with a section already held: block 19
+        // admits it, and block 20 can still be block 19's draw.
+        assert_eq!(
+            control.check(at(18), 31, 900, &held(&[(17, 100), (18, 31)]), last, 2),
+            Ok(())
+        );
         let failed = control
             .check(
                 at(19),

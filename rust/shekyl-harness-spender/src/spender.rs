@@ -726,6 +726,27 @@ impl Spender {
         }
     }
 
+    /// The output keys `owner` holds in `tx` above [`CHANGE_SPLIT_SHARE`].
+    /// A change-split spend pays one, the change. An even split pays none
+    /// when every share is the share itself, and several when the last
+    /// output carries the remainder above it. A reader that walks a forged
+    /// prefix asks this rather than re-deriving the share
+    /// (`CHAIN_FORGE.md` `CF-7`).
+    #[must_use]
+    pub fn outputs_above_share(owner: &Owner<'_>, tx: &Transaction) -> Vec<[u8; 32]> {
+        tx.prefix
+            .outputs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, output)| {
+                let index = u64::try_from(index).expect("an output index fits");
+                let above = Self::scan_owned(owner, tx, index)
+                    .is_some_and(|(_, amount)| amount.to_raw() > CHANGE_SPLIT_SHARE);
+                above.then_some(output.key)
+            })
+            .collect()
+    }
+
     /// What output `index_in_tx` of `tx` carries for `owner`, as the
     /// scanner recovers it: its key image and its amount. `None` for an
     /// output `owner` does not own. No path is assembled: a reader that

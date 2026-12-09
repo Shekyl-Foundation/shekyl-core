@@ -240,13 +240,27 @@ def run_pass(pass_name, work, run, log, bench_bin):
             "seconds": round(ended - started, 3)}
 
 
+def storage_refusal(fstype):
+    """Why `fstype` cannot hold the capture, or None when it is the device's disk.
+
+    An unknown type is a refusal: a missing `findmnt` answer would otherwise
+    measure a commit whose flush cost nothing.
+    """
+    if not fstype:
+        return "its file system cannot be determined"
+    if fstype in MEMORY_FS:
+        return f"{fstype}, a memory file system"
+    return None
+
+
 def run(args):
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
     fstype = _sh(["findmnt", "-no", "FSTYPE", "-T", work])
-    if fstype in MEMORY_FS:
-        print(f"pb_d1_floor: {work} is on {fstype}, a memory file system: the commit's "
-              "flush would cost nothing", file=sys.stderr)
+    refusal = storage_refusal(fstype)
+    if refusal:
+        print(f"pb_d1_floor: {work} is refused ({refusal}): the commit's flush has to "
+              "cost what the device's storage costs", file=sys.stderr)
         return 2
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     log = os.path.join(work, f"pb_d1_{stamp}.log")
@@ -341,6 +355,12 @@ def _selftest():
     check("a pass command", bench_command("whole")[-2:], ["--", "whole"])
     check("a prebuilt binary's command", bench_command("section", "/b/pb_d1"),
           ["/b/pb_d1", "section"])
+    check("an unknown file system is refused", storage_refusal(None),
+          "its file system cannot be determined")
+    check("an empty file system is refused", storage_refusal(""),
+          "its file system cannot be determined")
+    check("tmpfs is refused", storage_refusal("tmpfs"), "tmpfs, a memory file system")
+    check("ext4 is the device's storage", storage_refusal("ext4"), None)
     if fails:
         print("pb_d1_floor selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1

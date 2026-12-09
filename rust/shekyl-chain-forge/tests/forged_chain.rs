@@ -83,7 +83,7 @@ fn plan(file: &str) -> Plan {
 /// plan holds no model of the count rule.
 #[test]
 fn chain_m_states_the_mature_networks_section_and_its_checkpoint() {
-    use executor::max_bundle::plan_section_budget;
+    use executor::measured::plan_section_budget;
     use shekyl_chain_forge::Action;
     let plan = plan("chain-m.toml");
     let (rules, capped) = executor::rules_for(&plan).expect("regtest admits the schedule");

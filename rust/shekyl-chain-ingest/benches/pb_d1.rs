@@ -131,20 +131,43 @@ fn shape(candidate: &Candidate) -> (usize, usize) {
     (candidate.transactions.len(), inputs)
 }
 
+/// The measured blocks the manifest names, each with its parent's event.
+/// The scan reads the manifest before opening a snapshot: the event after
+/// the last measured block is not in the manifest, and opening it panics.
+fn measured_on_main() -> Vec<(String, String)> {
+    let fetched =
+        shekyl_chain_forge::hosted::open(CHAIN_M).unwrap_or_else(|fault| panic!("{fault}"));
+    let manifest = fetched.manifest().unwrap_or_else(|fault| panic!("{fault}"));
+    let mut found = Vec::new();
+    let mut k = 1u32;
+    loop {
+        let name = max_bundle_event(k);
+        let named = manifest
+            .events
+            .iter()
+            .any(|event| event.name == name && event.branch == shekyl_chain_forge::MAIN_BRANCH);
+        if !named {
+            break;
+        }
+        found.push((name, max_bundle_eve_event(k)));
+        k += 1;
+    }
+    assert!(
+        !found.is_empty(),
+        "Chain M's manifest names no measured block"
+    );
+    found
+}
+
 fn main() {
     let pass = pass();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("a runtime for the snapshots' replays");
-    let mut k = 1u32;
-    loop {
-        let name = max_bundle_event(k);
-        let eve = max_bundle_eve_event(k);
+    for (name, eve) in measured_on_main() {
         let at = forged_snapshot::event(CHAIN_M, &eve);
-        let Some(measured) = at.find_main(&name) else {
-            break;
-        };
+        let measured = at.main(&name);
         assert_eq!(
             measured.record.to_raw(),
             at.record().to_raw() + 1,
@@ -216,7 +239,5 @@ fn main() {
                 );
             }
         }
-        k += 1;
     }
-    assert!(k > 1, "Chain M's manifest names no measured block");
 }
