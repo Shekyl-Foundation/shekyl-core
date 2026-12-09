@@ -6372,6 +6372,8 @@ At the same reference capital and cost, B as built went from zero deep undercove
 
 The close-height and lock-age correction changed all six inherited year-10 4/4 churn readings relative to `312f4d994f`. The flat four-epoch term still applies four epochs at every age.
 
+**Block-limit integration.** After #1724 merged into `dev` at `32603ffcaa`, all twelve 135-year economy runs reproduced the 108-row writer table byte for byte with the 4,000,000-byte limit from #1781. This includes all 36 A-stuffed snapshots. The reader reproduced the 216 published JSON lines byte for byte on that base. Both five-seed abstract-purse controls passed.
+
 **Reproduction and experiments.** From the Rust workspace, the no-argument reader and `--coupled` run the fixed production matrix. Selecting a row runs the same sampler, settlement and paired seeds. Supply a custom floor count and optionally a single cost fraction. Omitting the cost fraction keeps all eleven costs. The full 216-line JSONL SHA-256 is `ccfb70c74495168d49372b7be55b48e3ece4e16027723269911b7692d5461440`.
 
 ```sh
