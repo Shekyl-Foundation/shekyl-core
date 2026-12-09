@@ -47,9 +47,12 @@
 //! or the commit's flush costs nothing (the script sets it and records
 //! the mount).
 
+use std::collections::BTreeSet;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use shekyl_chain_forge::{max_bundle_eve_event, max_bundle_event};
+use shekyl_chain_forge::{
+    is_max_bundle_event, max_bundle_eve_event, max_bundle_event, Action, MAIN_BRANCH,
+};
 use shekyl_chain_ingest::bench_support::{extend_at, offer_at, BlockPath};
 use shekyl_chain_ingest::forged_snapshot::{self, CHAIN_M};
 use shekyl_chain_ingest::source::SequenceNo;
@@ -131,32 +134,53 @@ fn shape(candidate: &Candidate) -> (usize, usize) {
     (candidate.transactions.len(), inputs)
 }
 
-/// The measured blocks the manifest names, each with its parent's event.
-/// The scan reads the manifest before opening a snapshot: the event after
-/// the last measured block is not in the manifest, and opening it panics.
+/// The complete measured block set, checked before opening any snapshot.
 fn measured_on_main() -> Vec<(String, String)> {
     let fetched =
         shekyl_chain_forge::hosted::open(CHAIN_M).unwrap_or_else(|fault| panic!("{fault}"));
     let manifest = fetched.manifest().unwrap_or_else(|fault| panic!("{fault}"));
-    let mut found = Vec::new();
-    let mut k = 1u32;
-    loop {
-        let name = max_bundle_event(k);
-        let named = manifest
-            .events
-            .iter()
-            .any(|event| event.name == name && event.branch == shekyl_chain_forge::MAIN_BRANCH);
-        if !named {
-            break;
-        }
-        found.push((name, max_bundle_eve_event(k)));
-        k += 1;
-    }
+    let plan = manifest
+        .plan
+        .load()
+        .unwrap_or_else(|fault| panic!("{fault}"));
+    let mut targets = plan.steps.iter().filter_map(|step| match &step.action {
+        Action::MaxBundle { sections, .. } => Some(*sections),
+        _ => None,
+    });
+    let sections = targets
+        .next()
+        .expect("Chain M's plan has a measured block set");
     assert!(
-        !found.is_empty(),
-        "Chain M's manifest names no measured block"
+        sections > 0 && targets.next().is_none(),
+        "Chain M measures one nonempty set of blocks"
     );
-    found
+
+    let mut named = BTreeSet::new();
+    for event in manifest
+        .events
+        .iter()
+        .filter(|event| event.branch == MAIN_BRANCH && is_max_bundle_event(&event.name))
+    {
+        assert!(
+            named.insert(event.name.as_str()),
+            "Chain M repeats event {:?}",
+            event.name
+        );
+    }
+    let blocks = (1..=sections)
+        .map(|number| {
+            let name = max_bundle_event(number);
+            let eve = max_bundle_eve_event(number);
+            assert!(named.remove(name.as_str()), "Chain M is missing {name:?}");
+            assert!(named.remove(eve.as_str()), "Chain M is missing {eve:?}");
+            (name, eve)
+        })
+        .collect();
+    assert!(
+        named.is_empty(),
+        "Chain M has unplanned measured events: {named:?}"
+    );
+    blocks
 }
 
 fn main() {

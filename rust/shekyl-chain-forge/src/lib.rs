@@ -30,8 +30,8 @@ pub use hosted::{
 };
 pub use ledger::{BlocksTxt, Branch, Difference, LedgerFault, Line, MAIN_BRANCH};
 pub use manifest::{
-    sha256_hex, EventRecord, Manifest, ManifestFault, PlanRef, ScheduleRecord, SwitchRecord,
-    MANIFEST_FORMAT_VERSION,
+    sha256_hex, EventRecord, Manifest, ManifestFault, PlanRef, PlanRefFault, ScheduleRecord,
+    SwitchRecord, MANIFEST_FORMAT_VERSION,
 };
 pub use plan::{
     close_event, close_shard, is_close_event, is_max_bundle_event, max_bundle_eve_event,

@@ -27,9 +27,7 @@ use std::io::BufWriter;
 use std::path::Path;
 use std::sync::Arc;
 
-use shekyl_chain_forge::{
-    hosted, sha256_hex, Action, BlocksTxt, Branch, EpochBlocks, Line, Manifest, Plan,
-};
+use shekyl_chain_forge::{hosted, Action, BlocksTxt, Branch, EpochBlocks, Line, Plan};
 use shekyl_chain_ingest::forged_snapshot;
 use shekyl_chain_ingest::scenario::{FreeHash, Scenario};
 use shekyl_chain_ingest::scenario_shard::ClosedShard;
@@ -69,44 +67,6 @@ fn tip_counter(tip: &shekyl_wire::block::Block) -> Result<u64, ForgeFault> {
     ))
 }
 
-/// The plan the hosted chain names, read from the repository and held to
-/// the manifest's hash of it.
-fn pinned_plan(manifest: &Manifest) -> Result<Plan, ForgeFault> {
-    let path = plan_path(&manifest.plan.path)?;
-    let bytes = std::fs::read(&path).map_err(|fault| {
-        ForgeFault::Plan(format!("the hosted plan {}: {fault}", manifest.plan.path))
-    })?;
-    let hash = sha256_hex(&bytes);
-    if hash != manifest.plan.sha256 {
-        return Err(ForgeFault::Plan(format!(
-            "the plan at {} hashes to {hash}; the hosted chain was forged from {}",
-            manifest.plan.path, manifest.plan.sha256
-        )));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| {
-        ForgeFault::Plan(format!(
-            "the hosted plan {} is not utf-8",
-            manifest.plan.path
-        ))
-    })?;
-    Plan::parse(&text).map_err(|fault| ForgeFault::Plan(fault.to_string()))
-}
-
-/// `path` as a file under the repository root. A path that leaves the
-/// repository is refused: the manifest names a plan in this tree.
-fn plan_path(path: &str) -> Result<std::path::PathBuf, ForgeFault> {
-    let leaves =
-        path.starts_with('/') || path.split('/').any(|part| part.is_empty() || part == "..");
-    if leaves {
-        return Err(ForgeFault::Plan(format!(
-            "the hosted plan path `{path}` is not a repository path"
-        )));
-    }
-    Ok(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path))
-}
-
 /// The manifest's schedule is the pinned plan's. A manifest that records
 /// another spacing or difficulty is not the chain that plan forged.
 fn hosted_schedule(
@@ -140,29 +100,38 @@ fn prefix_agrees(pinned: &Plan, plan: &Plan, event: &str) -> Result<(), ForgeFau
              prefix and may change only the steps after `{event}`"
         ))
     };
-    if plan.chain != pinned.chain {
-        return Err(differ("chain"));
+    // A new plan field has to be classified as a header check or part of
+    // the independently compared step prefix.
+    let Plan {
+        chain,
+        seed,
+        network,
+        fixed_difficulty,
+        schedule,
+        block_seconds,
+        first_kept_coinbase,
+        steps,
+    } = pinned;
+    for (same, field) in [
+        (&plan.chain == chain, "chain"),
+        (&plan.seed == seed, "seed"),
+        (&plan.network == network, "network"),
+        (
+            &plan.fixed_difficulty == fixed_difficulty,
+            "fixed difficulty",
+        ),
+        (&plan.schedule == schedule, "schedule"),
+        (&plan.block_seconds == block_seconds, "block spacing"),
+        (
+            &plan.first_kept_coinbase == first_kept_coinbase,
+            "first kept coinbase",
+        ),
+    ] {
+        if !same {
+            return Err(differ(field));
+        }
     }
-    if plan.seed != pinned.seed {
-        return Err(differ("seed"));
-    }
-    if plan.network != pinned.network {
-        return Err(differ("network"));
-    }
-    if plan.fixed_difficulty != pinned.fixed_difficulty {
-        return Err(differ("fixed difficulty"));
-    }
-    if plan.schedule != pinned.schedule {
-        return Err(differ("schedule"));
-    }
-    if plan.block_seconds != pinned.block_seconds {
-        return Err(differ("block spacing"));
-    }
-    if plan.first_kept_coinbase != pinned.first_kept_coinbase {
-        return Err(differ("first kept coinbase"));
-    }
-    let pinned_at = pinned
-        .steps
+    let pinned_at = steps
         .iter()
         .position(|step| step.event.as_deref() == Some(event))
         .ok_or_else(|| {
@@ -173,7 +142,7 @@ fn prefix_agrees(pinned: &Plan, plan: &Plan, event: &str) -> Result<(), ForgeFau
         .iter()
         .position(|step| step.event.as_deref() == Some(event))
         .ok_or_else(|| ForgeFault::Plan(format!("no step completes `{event}`")))?;
-    if plan.steps[..=ours] != pinned.steps[..=pinned_at] {
+    if plan.steps[..=ours] != steps[..=pinned_at] {
         return Err(differ("steps through the checkpoint"));
     }
     Ok(())
@@ -238,7 +207,10 @@ impl Forge {
                 plan.chain, manifest.seed, plan.seed
             )));
         }
-        let pinned = pinned_plan(&manifest)?;
+        let pinned = manifest
+            .plan
+            .load()
+            .map_err(|fault| ForgeFault::Plan(fault.to_string()))?;
         hosted_schedule(&manifest.schedule, &pinned)?;
         prefix_agrees(&pinned, plan, event)?;
         let at = forged_snapshot::event(&plan.chain, event);
@@ -629,7 +601,7 @@ impl Forge {
 mod tests {
     use shekyl_chain_forge::{Action, EpochBlocks, Plan, Schedule, ScheduleRecord, Step};
 
-    use super::{hosted_schedule, plan_path, prefix_agrees};
+    use super::{hosted_schedule, prefix_agrees};
 
     fn plan(block_seconds: u64, outputs: u32, after: u64) -> Plan {
         Plan {
@@ -691,13 +663,5 @@ mod tests {
         let mut other = schedule;
         other.block_seconds = 2;
         assert!(hosted_schedule(&other, &pinned).is_err());
-    }
-
-    #[test]
-    fn a_hosted_plan_path_stays_in_the_repository() {
-        assert!(plan_path("rust/shekyl-chain-forge/plans/chain-m.toml").is_ok());
-        assert!(plan_path("../chain-m.toml").is_err());
-        assert!(plan_path("/tmp/chain-m.toml").is_err());
-        assert!(plan_path("rust//plans/chain-m.toml").is_err());
     }
 }

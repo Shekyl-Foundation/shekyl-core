@@ -60,6 +60,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -173,8 +174,8 @@ def text(events):
 
 def _sh(cmd):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False).stdout.strip()
-    except OSError:
+        return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
         return None
 
 
@@ -256,6 +257,9 @@ def storage_refusal(fstype):
 def run(args):
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
+    # Put the store and probe under a fresh run directory. An old tmp mount
+    # or symlink from another run cannot redirect either of them.
+    work = tempfile.mkdtemp(prefix="pb-d1-", dir=work)
     fstype = _sh(["findmnt", "-no", "FSTYPE", "-T", work])
     refusal = storage_refusal(fstype)
     if refusal:
@@ -355,6 +359,8 @@ def _selftest():
     check("a pass command", bench_command("whole")[-2:], ["--", "whole"])
     check("a prebuilt binary's command", bench_command("section", "/b/pb_d1"),
           ["/b/pb_d1", "section"])
+    check("output from a failed probe is refused",
+          _sh([sys.executable, "-c", "print('ext4'); raise SystemExit(1)"]), None)
     check("an unknown file system is refused", storage_refusal(None),
           "its file system cannot be determined")
     check("an empty file system is refused", storage_refusal(""),
