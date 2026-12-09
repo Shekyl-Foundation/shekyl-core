@@ -1,8 +1,26 @@
 name: nightly/proptest-exhaustive
 
+# The schedule is in schedule-nightly.yml, which calls this file once per
+# branch, each at that branch's own ref (`@main`, `@dev`): a branch's legs
+# run under its own copy of this file. A scheduled workflow runs from the
+# default branch only, so a schedule here would run main's copy over dev's
+# tree, and a lane changed on dev would run under main's steps until the
+# next release (#1523: the bench runner pin). Inside a call the `github` context
+# is the caller's: `github.sha` is main's head and `github.event_name` is
+# `schedule`, so every checkout here names its ref, and this file's own
+# commit is `job.workflow_sha`. scripts/ci/check_scheduled_callers.py holds
+# the caller to this file's inputs and permissions.
 on:
-  schedule:
-    - cron: "17 3 * * *"
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: daily."
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       job:
@@ -52,8 +70,8 @@ jobs:
     # property tests with no fixed seed and anything whose verdict is about
     # an outside host are never skipped; a dispatch runs
     # every leg it selects. If this job does not succeed, every planned job
-    # falls back to its full matrix (its `matrix` expression): the failure
-    # runs more, never less.
+    # falls back to its full matrix (its `matrix` expression), a call's to
+    # its own branch's legs: the failure runs more, never less.
     runs-on: ubuntu-latest
     timeout-minutes: 10  # API reads only: the last week's scheduled runs, their jobs and keys
     permissions:
@@ -70,8 +88,10 @@ jobs:
       trybuild-ignored: ${{ steps.plan.outputs['trybuild-ignored'] }}
       bench-full: ${{ steps.plan.outputs['bench-full'] }}
     steps:
+      # A call's own commit (this file's), never the caller's `github.sha`.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           sparse-checkout: |
             scripts/ci/nightly_skip.py
             scripts/ci/check_workflows_parse.py
@@ -84,35 +104,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           INPUT_REF: ${{ inputs.ref }}
+          INPUT_BRANCH: ${{ inputs.branch }}
           JOB_CONTEXT: ${{ toJSON(job) }}
         run: python3 scripts/ci/nightly_skip.py --plan --workflow .github/workflows/nightly.yml
       - name: the keys, for the nights after
         uses: actions/upload-artifact@v6
         with:
-          name: nightly-keys
+          # One per call: two calls share the run, and a name once.
+          name: ${{ inputs.branch && format('nightly-keys-{0}', inputs.branch) || 'nightly-keys' }}
           path: nightly-keys.json
           retention-days: 8
 
   proptest-exhaustive:
     if: ${{ !inputs.job || inputs.job == 'all' || inputs.job == 'proptest-exhaustive' }}
-    # Scheduled workflows always execute from the default branch (main), so the
-    # schedule picks up whichever version of this file is on main. The matrix
-    # below makes each scheduled run cover both active branches in parallel.
-    # A dispatch that names the `ref` input runs one leg over that ref in
-    # their place, in every job the dispatch runs, which is how a lane is
-    # shown red on a branch before it merges.
-    # While tuning this job we may be ahead on dev, and workflow_dispatch with
-    # ref=dev can exercise the newer config before it lands on main.
+    # A call (the schedule) runs one leg, over the branch it was called for,
+    # under that branch's copy of this file. A dispatch runs main and dev,
+    # or with the `ref` input one leg over that ref in their place, in every
+    # job the dispatch runs, which is how a lane is shown red on a branch
+    # before it merges.
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        branch: ${{ fromJSON(inputs.ref && format('[{0}]', toJSON(inputs.ref)) || '["main","dev"]') }}
+        branch: ${{ fromJSON(inputs.ref && format('[{0}]', toJSON(inputs.ref)) || inputs.branch && format('[{0}]', toJSON(inputs.branch)) || '["main","dev"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.branch }}
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || matrix.branch }}
           submodules: recursive
           # The steps below run the checked-out ref's code. It gets no
           # credential to find in .git/config.
@@ -182,8 +201,7 @@ jobs:
     # default is about half an hour in release on a workstation, the slash
     # bench 25 s, plus the release build.
     #
-    # Same matrix as above. The schedule runs main's copy of this file over
-    # both branches, but the set is read from the checked-out ref's
+    # Same matrix as above. The set is read from the checked-out ref's
     # scripts/ci/ignored_set_chain_store.sh, so each leg is judged by its
     # own tree; `workflow_dispatch` with `ref` proves one branch's set.
     # The per-PR Rust job runs this script with `--check` and stops after
@@ -192,7 +210,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['store-ignored'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['store-ignored'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -242,7 +260,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['producer-gate'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['producer-gate'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -330,8 +348,7 @@ jobs:
     # The crate's regeneration helpers WRITE the committed fixtures and are
     # never run here; the script names them so the set is exact.
     #
-    # Same matrix as above, crossed with the lanes. The schedule runs
-    # main's copy of this file over both branches, but the set is read from
+    # Same matrix as above, crossed with the lanes. The set is read from
     # the checked-out ref's scripts/ci/ignored_set_economics_sim.sh, so each
     # leg is judged by its own tree; `workflow_dispatch` with `ref` proves
     # one branch's set. The per-PR Rust job runs this script with `--check`
@@ -358,7 +375,7 @@ jobs:
       fail-fast: false
       # One line: the lane probe below reads `"sim_lane":"<lane>"` from the
       # checked-out copy of this file.
-      matrix: ${{ fromJSON(needs.plan.outputs['economics-sim-ignored'] || '{"include":[{"branch":"main","sim_lane":"pins"},{"branch":"main","sim_lane":"reader"},{"branch":"main","sim_lane":"economies"},{"branch":"dev","sim_lane":"pins"},{"branch":"dev","sim_lane":"reader"},{"branch":"dev","sim_lane":"economies"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['economics-sim-ignored'] || inputs.branch && format('{{"include":[{{"branch":"{0}","sim_lane":"pins"}},{{"branch":"{0}","sim_lane":"reader"}},{{"branch":"{0}","sim_lane":"economies"}}]}}', inputs.branch) || '{"include":[{"branch":"main","sim_lane":"pins"},{"branch":"main","sim_lane":"reader"},{"branch":"main","sim_lane":"economies"},{"branch":"dev","sim_lane":"pins"},{"branch":"dev","sim_lane":"reader"},{"branch":"dev","sim_lane":"economies"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -425,7 +442,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['staking-sim-ignored'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['staking-sim-ignored'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -473,7 +490,7 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['chain-ingest-ignored'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['chain-ingest-ignored'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -523,7 +540,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['hasher-ignored'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['hasher-ignored'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -565,7 +582,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['wire-ignored'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['wire-ignored'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -611,7 +628,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['trybuild-ignored'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['trybuild-ignored'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -647,8 +664,8 @@ jobs:
     # compares the counts with the night before. The set also holds the
     # emission claim's block (`benches/emission_claim_iai.rs`), connected on
     # Chain L's first-settled-epoch snapshot, which the capture script
-    # fetches and builds before its gungraun runs (in the tree, so a night
-    # on main's copy of this file still builds it).
+    # fetches and builds before its gungraun runs (in the tree, so the
+    # fetch is the tested commit's own).
     #
     # Same matrix as above; the set is read from the checked-out ref's
     # scripts/bench/capture_rust_baseline.sh, so each leg is judged by its
@@ -661,7 +678,7 @@ jobs:
     timeout-minutes: 100
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['bench-full'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['bench-full'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -736,7 +753,7 @@ jobs:
       actions: read
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['bench-full'] || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['bench-full'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -814,6 +831,7 @@ jobs:
       # so the job that can write runs nothing a review has not passed.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           sparse-checkout: |
             scripts/ci/nightly_red.py
             scripts/ci/check_workflows_parse.py
@@ -822,8 +840,11 @@ jobs:
       - name: the red legs, a timeout among them
         env:
           GH_TOKEN: ${{ github.token }}
+          # A call reads its own legs only: the run holds both calls' jobs,
+          # each named `<branch> / <job>`.
+          CALLER_JOB: ${{ inputs.branch }}
         run: |
-          python3 scripts/ci/nightly_red.py --run "${{ github.run_id }}" > "$RUNNER_TEMP/red.json"
+          python3 scripts/ci/nightly_red.py --run "${{ github.run_id }}" ${CALLER_JOB:+--caller-job "$CALLER_JOB"} > "$RUNNER_TEMP/red.json"
           cat "$RUNNER_TEMP/red.json"
       - uses: actions/github-script@v8
         env:
@@ -834,8 +855,8 @@ jobs:
               'plan': {
                 title: 'nightly planner RED',
                 lines: [
-                  'The `plan` job (`nightly_skip.py --plan`) failed. Every planned job ran its full fallback matrix, `main` and `dev`, so no leg was skipped tonight; a dispatched run with `ref` ran `main` and `dev` in place of that ref.',
-                  'The run uploaded no keys, so the next scheduled run relies on none of tonight\'s passes. The job\'s log names the step that failed.',
+                  'The `plan` job (`nightly_skip.py --plan`) failed. Every planned job ran its fallback matrix, so no leg was skipped tonight: a scheduled call ran its own branch\'s legs, and a dispatched run `main` and `dev`, with `ref` too in place of that ref.',
+                  'The call uploaded no keys, so the next scheduled run relies on none of tonight\'s passes. The job\'s log names the step that failed.',
                 ],
               },
               'proptest-exhaustive': {

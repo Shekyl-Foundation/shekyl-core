@@ -185,6 +185,7 @@ fn tx_key_referenced_by_abandoned_journal_row_is_accepted() {
     );
     let row = |state| SendRecord {
         dispatched_at_height: BlockHeight::from_raw(20),
+        reference_height: BlockHeight::from_raw(20),
         fee: 5,
         recipients: Vec::new(),
         change_amount: 0,
@@ -300,6 +301,7 @@ fn tx_key_referenced_by_dispatched_journal_row_is_accepted() {
             txid,
             SendRecord {
                 dispatched_at_height: BlockHeight::from_raw(20),
+                reference_height: BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -533,7 +535,10 @@ fn paying_a_group(fingerprint: crate::GroupFingerprint) -> WalletLedger {
     let mut w = WalletLedger::empty();
     w.send_journal.record_dispatched(
         [0x71; 32],
-        BlockHeight::from_raw(0),
+        crate::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(0),
+            reference: BlockHeight::from_raw(0),
+        },
         1,
         vec![crate::SendRecipient {
             destination: crate::SendDestination::Group(fingerprint),

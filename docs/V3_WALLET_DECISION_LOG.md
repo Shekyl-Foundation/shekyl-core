@@ -4132,7 +4132,9 @@ FOLLOWUPS dispositions defer to subsequent PRs. Discipline-
 citation matrix per design doc §5.6.9; G1–G5 V3.0 dispositions
 per §5.6.10; G6–G8 V3.x FOLLOWUPS per §5.6.11.
 
-- **G1 — Mempool eviction.** Diagnostic-stream variant
+- **G1 — Mempool eviction.** (REJECTED 2026-12-07: the variant, the
+  method and the actor are deleted; "Mempool eviction ends no send"
+  below. The `tx_hash` projection stays.) Diagnostic-stream variant
   (`DiscardReason::MempoolEvicted`) + projection field
   (`tx_hash: TxHash` on `PendingTxDiagnostic::SubmitSucceeded`
   and `SubmitPendingResolution`) + new narrow
@@ -4225,7 +4227,7 @@ variant stub — deferred to V3.x consumer-actor PR), Phase 0h
 (`FeeEstimator` trait), Phase 0k (`SubmissionStrategyActor`
 topology slot — V3.0-reserved), Phase 0l (`ReservationTTLConfig`
 per-collection TTL), Phase 0m (`signal_mempool_evicted` trait
-method). Phase 0c is **removed** (R12 (a) closure).
+method; REJECTED 2026-12-07, "Mempool eviction ends no send"). Phase 0c is **removed** (R12 (a) closure).
 
 **Cross-references.**
 
@@ -7698,3 +7700,63 @@ forfeits while the real fee was a small fraction of it.
 only while the fee floor follows the block reward; when the floor is
 decoupled (EUP-5 G, FL-R13's round), the claim rule is re-checked
 (`FOLLOWUPS.md`).
+
+
+## 2026-12-07 — A dispatched send ends at its end date
+
+**Decision** (Rick, 2026-12-07, on #1721). A dispatched send ends when its
+WR-Q3 end date, `end_date(reference_height, FCMP_REFERENCE_BLOCK_MAX_AGE)`,
+is final on the wallet's own chain: synced at or past the end date plus
+`max_reorg_depth`, the session's depth, including a session override that
+raises it. The rule is keyed on the reference height of the bytes that
+left, which the send's journal row now carries (`SendRecord::reference_height`;
+`SEND_JOURNAL_BLOCK_VERSION` 8, `WALLET_LEDGER_FORMAT_VERSION` 28). The
+merge applies it after the scan's confirm edge, so a send whose key image
+landed is spent, not ended, and the wallet applies it again when it opens.
+A daemon's stale verdict only stops the watchdog's resubmits and raises the
+alarm; it is neither a precondition for ending nor evidence for it. Stale
+is a `StaleRoot` refusal. A reference too recent or unknown to the daemon
+is a daemon behind the bytes: it raises no alarm, and the watchdog keeps
+re-offering the same bytes (`RetryableRejectCause`'s dispositions). A send
+no daemon ever answered ends at the same height. `tx_resend`'s `ended` is
+true only when the refusal itself released the inputs, which a retryable
+refusal never does. A resend of an id the end step has already released is
+not held. The message says the funds are free when those outputs are
+still unspent, and that they are not available when the ledger shows
+them spent or gone.
+
+**Why.** The first fix for stressnet issue 3a released a send on a stale
+refusal once the wallet had synced past the dispatch height plus the proof's
+age limit and the reorg margin. That made a daemon's word the trigger and
+keyed the date on the wrong height. It also needed a guard that refused a
+dispatch whose reference was above its recorded height; that guard is
+deleted with it, since nothing else relied on the bound. The end date is the
+one height past which no block on any chain the wallet tolerates can
+include the transaction, and the wallet can read it from its own records.
+
+**Not changed here.** A terminal refusal of re-offered bytes still releases
+the send (§2.6 release path 2).
+
+## 2026-12-07 — Mempool eviction ends no send
+
+**Decision** (Rick, 2026-12-07, on #1721). REJECTED: a signal that a
+submitted transaction was evicted from a pool, and the reservation release
+it drove. `PendingTxEngine::signal_mempool_evicted`,
+`DiscardReason::MempoolEvicted` and the Stage-4 `MempoolMonitorActor` that
+was to call them are deleted. They had no production caller. The
+`MempoolMonitorActor` FOLLOWUPS row that the method's STAGED comment cited
+did not exist.
+
+**Why.** Evicting a send gave its inputs back, which is a second way for a
+send to end. One pool evicting a transaction says nothing about other pools
+or a miner holding the same bytes. Freeing the inputs would let the user pay
+again while the first payment can still land, so the recipient is paid
+twice. A dispatched send ends only when its end date is final on the
+wallet's own chain (the same #1721).
+
+**Reopen** only if a pool observation can prove that a transaction will
+never be mined.
+
+`scanned_pool_txs` (`TxMetaBlock`) was provisioned for the same actor. It
+stays, because the tx-key retention check and invariant I-2 read it, but
+nothing writes it.

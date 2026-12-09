@@ -36,7 +36,7 @@ use super::super::transaction_submitter::{
     canonical_tx_id, SubmitSuccess, SubmitterError, TransactionSubmitter,
 };
 use super::engine::LocalPendingTx;
-use super::support::release_output_locks_for;
+use super::support::{release_output_locks_for, with_pending_tx_state_mut};
 use super::types::{PendingTxState, Stage1LedgerSpendableAccess};
 
 /// `#[allow(private_bounds)]`: the where-bounds name crate-private traits
@@ -67,8 +67,9 @@ where
         tx_hash: TxHash,
     ) -> VerdictEdit {
         // The network-exposed bytes the watchdog's rung-1 probe re-offers
-        // were saved on the journal row at dispatch, so dropping the
-        // in-flight entry loses nothing.
+        // were saved on the journal row at dispatch, so the in-flight entry
+        // the caller drops once the lock is placed
+        // ([`Self::hand_over_to_journal`]) loses nothing.
         //
         // WI-RPC-3 retention: nothing to write here — the record was
         // saved at dispatch (pin 1, dispatch form), keyed by the
@@ -77,8 +78,7 @@ where
         // differs from the canonical txid would leave the record
         // pending under the canonical key — safe direction, the proof
         // stays servable for the tx actually broadcast.)
-        state.in_flight.remove(&id);
-        release_output_locks_for(state, id);
+        //
         // F28/F37: a definite accept ends any consecutive-rejection streak
         // (it does not clear a tripped breaker — see `SubmitLoopBreaker`).
         state.loop_breaker.record_accept();
@@ -125,13 +125,13 @@ where
         // The AlreadyInChain arm holds too, so a fruitless-re-scan
         // escalation can fall through to the F31 resubmit-as-status-query
         // with the original bytes — saved on the journal row at dispatch,
-        // so dropping the in-flight entry loses nothing.
+        // so the in-flight entry the caller drops once the lock is placed
+        // loses nothing.
         //
         // WI-RPC-3 retention: as on the accept path, the record was
         // saved at dispatch — an AlreadyInChain verdict changes the
         // lock baseline, not the retention record.
-        state.in_flight.remove(&id);
-        release_output_locks_for(state, id);
+        //
         // F28/F37: a definite identity-bearing verdict ends any
         // consecutive-rejection streak, same as a fresh accept.
         state.loop_breaker.record_accept();
@@ -202,7 +202,8 @@ where
     /// injected and production dispatch sites, as with
     /// [`Self::finalize_submit_success`].
     /// State half of one submit failure, plus the journal edit when the
-    /// refusal changed the dispatch record. An ambiguous verdict has no edit.
+    /// answer changes the dispatch record: a refusal records itself, and a
+    /// lost answer locks the inputs at the dispatch height.
     pub(super) fn finalize_submit_error(
         &self,
         state: &mut PendingTxState,
@@ -216,9 +217,7 @@ where
             SubmitterError::RejectedRetryable { cause } => {
                 self.finalize_submit_retryable(state, id, *cause)
             }
-            SubmitterError::Ambiguous { kind } => {
-                (self.finalize_submit_ambiguous(state, id, *kind), None)
-            }
+            SubmitterError::Ambiguous { kind } => self.finalize_submit_ambiguous(state, id, *kind),
         }
     }
 
@@ -319,12 +318,23 @@ where
         )
     }
 
+    /// State half of a lost answer (§2.5 `Err(RpcError)`): the bytes may
+    /// be out, so the send is held exactly as an accepted one is. The edit
+    /// locks the inputs at the row's dispatch height, and once it is applied
+    /// the caller hands the reservation over to the journal
+    /// ([`Self::hand_over_to_journal`]). From there the watchdog owns it:
+    /// this session dispatched it, so on the next chain advance it re-offers
+    /// the same bytes, whose answer settles the send. Leaving the
+    /// reservation in flight instead held its inputs for the rest of the
+    /// session with nothing to resolve it: the watchdog tracks only rows
+    /// with a baseline, a re-submit of an in-flight reservation is refused,
+    /// and so is its discard.
     pub(super) fn finalize_submit_ambiguous(
         &self,
         state: &PendingTxState,
         id: ReservationId,
         kind: AmbiguousErrorKind,
-    ) -> SubmitError {
+    ) -> (SubmitError, Option<VerdictEdit>) {
         // `None` when the reservation is no longer in flight: there
         // are no bytes left to hash, and the reservation_id below
         // already correlates the event. Manufacturing a TxHash from
@@ -344,9 +354,26 @@ where
             },
         );
 
-        SubmitError::DaemonAmbiguous {
-            kind,
-            reservation_id: id,
-        }
+        (
+            SubmitError::DaemonAmbiguous {
+                kind,
+                reservation_id: id,
+            },
+            tx_hash.map(|txid| VerdictEdit::LockAtDispatchHeight {
+                txid: txid.to_bytes(),
+            }),
+        )
+    }
+
+    /// Let the reservation `id` go once the journal holds its inputs: the
+    /// in-flight entry drops (its bytes and secret are saved on the row) and
+    /// its output locks release. Called only after an edit that
+    /// [places the lock](VerdictEdit::places_lock) is applied, so a build
+    /// between the two never finds the inputs free.
+    pub(super) fn hand_over_to_journal(&self, id: ReservationId) {
+        with_pending_tx_state_mut(&self.state, |state| {
+            state.in_flight.remove(&id);
+            release_output_locks_for(state, id);
+        });
     }
 }

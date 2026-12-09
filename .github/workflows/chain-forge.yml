@@ -91,8 +91,21 @@ on:
       - '.github/workflows/chain-forge.yml'
       - '.github/actions/install-rust/**'
       - 'scripts/ci/fetch_test_chain.py'
-  schedule:
-    - cron: "35 3 * * *"
+  # The nightly: schedule-chain-forge.yml calls this file on `dev`, at
+  # `dev`'s own ref, so dev's HEAD is forged under dev's copy of this file
+  # (a schedule here would run main's copy over dev's tree). Inside a call the
+  # `github` context is the caller's, so every checkout names its ref: the
+  # call's own commit, `job.workflow_sha`.
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: daily."
+        type: string
+        required: true
   workflow_dispatch:
 
 # A scheduled or dispatched run is its own group: a push landing mid-night
@@ -110,8 +123,6 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   CARGO_TERM_COLOR: never
-  # Nightly forges dev's HEAD (§9); every other event its own ref.
-  FORGE_REF: ${{ github.event_name == 'schedule' && 'dev' || '' }}
 
 jobs:
   scope:
@@ -121,8 +132,10 @@ jobs:
     outputs:
       crypto: ${{ steps.diff.outputs.crypto }}
     steps:
+      # A call's own commit; every other event its own ref.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           fetch-depth: 0
       - id: diff
         # A pull request's own diff against its base. Fails closed: a diff
@@ -159,7 +172,7 @@ jobs:
           test "$(uname -m)" = "x86_64"
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.FORGE_REF }}
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           submodules: recursive
       - name: install Rust
         uses: ./.github/actions/install-rust
@@ -260,7 +273,7 @@ jobs:
           test "$(uname -m)" = "aarch64"
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.FORGE_REF }}
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           submodules: recursive
       - name: install Rust
         uses: ./.github/actions/install-rust
@@ -285,7 +298,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.FORGE_REF }}
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
       - name: pull every pinned digest fresh, and check each layer against its pin
         run: python3 scripts/ci/fetch_test_chain.py --all --fresh
 
@@ -298,3 +311,6 @@ jobs:
       issues: write
       pull-requests: read
     uses: ./.github/workflows/report-dev-red.yml
+    with:
+      subject: chain-forge
+      caller_job: ${{ inputs.branch }}

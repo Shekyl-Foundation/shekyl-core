@@ -289,10 +289,7 @@ fn family_name(traffic: &[Traffic]) -> &'static str {
 /// A cell's parameters: the zone, `w_ref`, the arm's rails and signal, and
 /// the traffic.
 fn cell(base: &SimParams, signal: Signal, traffic: Traffic, zone: u64, w_ref: u64) -> SimParams {
-    let mut texts = vec![
-        format!("economic.full_reward_zone={zone}"),
-        format!("relay.ref_tx_weight={w_ref}"),
-    ];
+    let mut texts = vec![format!("relay.ref_tx_weight={w_ref}")];
     if signal == Signal::RailsOnly {
         texts.push(format!("economic.release_min={RAILS_AT_ONE}"));
         texts.push(format!("economic.release_max={RAILS_AT_ONE}"));
@@ -302,8 +299,9 @@ fn cell(base: &SimParams, signal: Signal, traffic: Traffic, zone: u64, w_ref: u6
         .map(|t| Override::parse(t).expect("well-formed"))
         .collect();
     let mut params = base
+        .at_zone(zone)
         .with_more(overrides)
-        .expect("a grid cell passes the validators");
+        .expect("a grid cell's reference weight and rails pass the validators");
     params.volume_signal = signal.volume_signal();
     params.traffic = traffic;
     params
@@ -825,6 +823,38 @@ mod tests {
             .find(|z| z.label == "N = 90")
             .expect("Rick's target");
         assert_eq!(target.bytes, 90 * reference_spend_weight(&base) + reserve);
+    }
+
+    /// A zone whose limit the shipped maximum cannot hold takes that limit
+    /// as its own maximum. A zone the shipped maximum holds keeps it. Both
+    /// are sets `validate` admits, so the full grid folds every point on
+    /// the axis.
+    #[test]
+    fn a_zone_past_the_shipped_maximum_raises_its_ceiling_to_its_limit() {
+        let base = SimParams::default();
+        let axis = zones(&base, &SPENDS);
+        let held = axis
+            .iter()
+            .find(|z| z.label == "N = 90")
+            .expect("the nightly zone");
+        let wide = axis
+            .iter()
+            .find(|z| z.label == "N = 150")
+            .expect("the widest zone");
+        let held_run = base.at_zone(held.bytes);
+        let wide_run = base.at_zone(wide.bytes);
+        let shipped = shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
+        assert_eq!(held_run.economic().block_weight_max_bytes, shipped);
+        let zone_limit = shekyl_economics::block_weight::BlockWeightGovernor::limit_at_zone(
+            wide.bytes,
+            base.economic().block_weight_limit_multiple,
+        );
+        assert!(zone_limit > u128::from(shipped));
+        assert_eq!(
+            u128::from(wide_run.economic().block_weight_max_bytes),
+            zone_limit
+        );
+        assert!(wide_run.economic().validate().is_ok());
     }
 
     /// The rails-only arm's rails hold `M_r` at 1.0 whatever the window

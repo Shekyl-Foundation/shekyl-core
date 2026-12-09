@@ -673,11 +673,21 @@ pub enum WalletRpcError {
     /// disk full, filesystem error. The cause stays in the server log.
     #[error("reading or writing the wallet's files failed — check the disk, then retry")]
     WalletFileIoFailed,
-    /// `-29014`: close refused while transactions are in flight.
-    #[error("{count} transaction(s) are in flight — submit or discard them, then close")]
+    /// `-29014`: close refused while transactions are unfinished. A built
+    /// one the caller has not submitted is named, to submit or discard; a
+    /// submit still running is counted, to wait for. A sent transaction
+    /// never blocks a close: once its submit returns, the wallet holds it
+    /// across the close.
+    #[error(
+        "{} built transaction(s) are not submitted and {submitting} are still submitting \
+         — submit or discard each built one, let the others finish, then close",
+        .unsubmitted.len()
+    )]
     WalletCloseBlocked {
-        /// Pending transactions still held.
-        count: usize,
+        /// The built transactions' `pending_tx_id`s, ascending.
+        unsubmitted: Vec<String>,
+        /// Submits still running.
+        submitting: usize,
     },
     /// `-29015`: the curve-tree membership data is unavailable for this
     /// session — its actor stopped, or its store would not rebuild.
@@ -1119,10 +1129,14 @@ pub enum WalletRpcError {
         /// What the save was of.
         of: SaveOf,
     },
-    /// `-29121`: `tx_resend` named a transaction that is not a held send:
-    /// it confirmed, was released, or was never this wallet's.
-    #[error("no held send with this id — tx_alarm lists the held sends")]
-    TxNotHeld,
+    /// `-29121`: `tx_resend` named a transaction that is not a held send.
+    /// `words` is [`shekyl_engine_core::engine::UnheldSend::words`]: what
+    /// the journal holds, and what to do.
+    #[error("{words}")]
+    TxNotHeld {
+        /// The sentence for this standing.
+        words: &'static str,
+    },
     /// `-29122`: the held send's record holds no bytes to resend.
     #[error(
         "this held send has no saved bytes to resend — abandon it, or wait for refresh to \
@@ -1703,7 +1717,7 @@ impl WalletRpcError {
             Self::SaveRenameUnconfirmed { .. } => WalletRpcErrorCode::SaveRenameUnconfirmed,
             Self::SaveInternalFault { .. } => WalletRpcErrorCode::SaveInternalFault,
             Self::SaveOnNetworkDrive { .. } => WalletRpcErrorCode::SaveOnNetworkDrive,
-            Self::TxNotHeld => WalletRpcErrorCode::TxNotHeld,
+            Self::TxNotHeld { .. } => WalletRpcErrorCode::TxNotHeld,
             Self::TxBytesMissing => WalletRpcErrorCode::TxBytesMissing,
             Self::ReservationNotFound => WalletRpcErrorCode::ReservationNotFound,
             Self::SnapshotInvalidated => WalletRpcErrorCode::SnapshotInvalidated,
@@ -1840,7 +1854,14 @@ impl WalletRpcError {
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
             }
-            Self::WalletCloseBlocked { count } => Some(json!({ "count": count })),
+            Self::WalletCloseBlocked {
+                unsubmitted,
+                submitting,
+            } => Some(json!({
+                "count": unsubmitted.len() + submitting,
+                "unsubmitted": unsubmitted,
+                "submitting": submitting,
+            })),
             Self::DerivationSelfCheckFailed { platform } => Some(json!({ "platform": platform })),
             Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause.as_str() })),
             Self::DaemonVersionMismatch {
@@ -1930,6 +1951,16 @@ impl WalletRpcError {
         Self::SubmitRejected { data }
     }
 
+    /// `tx_resend`'s `-29106`: the submit's data, plus `ended`, whether the
+    /// refusal ended the send and released its inputs.
+    fn resend_rejected(cause: RejectCause, row: Option<String>, ended: bool) -> Self {
+        let mut rejected = Self::submit_rejected(cause, row);
+        if let Self::SubmitRejected { data } = &mut rejected {
+            data["ended"] = json!(ended);
+        }
+        rejected
+    }
+
     /// Map a producer failure that arrives **after** `start_rescan` returned
     /// a handle — i.e. after the reset is durable.
     ///
@@ -1992,7 +2023,14 @@ impl From<OpenError> for WalletRpcError {
     fn from(err: OpenError) -> Self {
         match err {
             OpenError::IncorrectPassword => Self::InvalidPassword,
-            OpenError::OutstandingPendingTx { count } => Self::WalletCloseBlocked { count },
+            OpenError::OutstandingPendingTx { outstanding } => Self::WalletCloseBlocked {
+                unsubmitted: outstanding
+                    .unsubmitted
+                    .iter()
+                    .map(|id| id.raw().to_string())
+                    .collect(),
+                submitting: outstanding.submitting,
+            },
             OpenError::NetworkMismatch { wallet, expected } => Self::WalletNetworkMismatch {
                 wallet: wallet.to_string(),
                 expected: expected.to_string(),
@@ -3101,20 +3139,33 @@ impl From<SubmitError> for WalletRpcError {
 impl From<ResendError> for WalletRpcError {
     /// A resend's refusals speak the submit's vocabulary: a daemon refusal
     /// is `-29106` with the same `data` (`verdict`, `cause`, and `row` for
-    /// a consensus refusal), and no verdict is `-29107`.
+    /// a consensus refusal), and no verdict is `-29107`. A resend's refusal
+    /// data also always carries `ended`: whether that refusal released the
+    /// inputs. A terminal refusal does. A retryable refusal does not — a
+    /// stale root stops the wallet's resubmits and asks for a new payment,
+    /// and a reference the daemon has not reached is offered again. A send
+    /// the end step has already released is not held (`-29121`). The
+    /// message says the funds are free when those outputs are still
+    /// unspent.
     fn from(err: ResendError) -> Self {
         match err {
-            ResendError::NotHeld => Self::TxNotHeld,
+            ResendError::NotHeld(standing) => Self::TxNotHeld {
+                words: standing.words(),
+            },
             ResendError::BytesMissing => Self::TxBytesMissing,
-            ResendError::RejectedTerminal { kind, .. } => Self::submit_rejected(
+            ResendError::RejectedTerminal { kind, released } => Self::resend_rejected(
                 terminal_to_reject_cause(kind),
                 match kind {
                     TerminalErrorKind::ConsensusRule { row } => Some(row.as_str().to_owned()),
                     _ => None,
                 },
+                // Durable release only. A save that failed restored the
+                // lock; one whose durability was not confirmed has not
+                // freed the inputs across a crash.
+                released,
             ),
             ResendError::RejectedRetryable { cause } => {
-                Self::submit_rejected(retryable_to_reject_cause(cause), None)
+                Self::resend_rejected(retryable_to_reject_cause(cause), None, false)
             }
             ResendError::Ambiguous { .. } => Self::SubmitAmbiguous,
         }
@@ -3239,7 +3290,7 @@ fn internal_detail(category: &'static str, detail: impl std::fmt::Display) -> Wa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_engine_core::MAX_INPUTS;
+    use shekyl_engine_core::{OutstandingReservations, ReservationId, MAX_INPUTS};
 
     #[test]
     fn maps_incorrect_password() {
@@ -3685,6 +3736,63 @@ mod tests {
         assert_eq!(
             data["row"], "CEN-J15",
             "the row rides to the wallet's caller"
+        );
+    }
+
+    /// A resend's refusal says whether that refusal released the inputs.
+    /// A terminal refusal did. A stale refusal did not: the send ends at
+    /// its end date, and a resend of that id is not held.
+    #[test]
+    fn a_resend_refusal_says_whether_it_released_the_inputs() {
+        use shekyl_engine_core::engine::error::TerminalErrorKind;
+        use shekyl_engine_core::engine::{ResendError, UnheldSend};
+
+        let ended = |err: ResendError| {
+            let err: WalletRpcError = err.into();
+            assert_eq!(err.code(), WalletRpcErrorCode::SubmitRejected);
+            let data = err.data().expect("data");
+            (data["cause"].clone(), data["ended"].clone())
+        };
+        assert_eq!(
+            ended(ResendError::RejectedRetryable {
+                cause: RetryableRejectCause::StaleRoot,
+            }),
+            (json!("stale_root"), json!(false))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedRetryable {
+                cause: RetryableRejectCause::ReferenceTooRecent,
+            }),
+            (json!("reference_too_recent"), json!(false))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedTerminal {
+                kind: TerminalErrorKind::FeeTooLow,
+                released: true,
+            }),
+            (json!("fee_too_low"), json!(true))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedTerminal {
+                kind: TerminalErrorKind::FeeTooLow,
+                released: false,
+            }),
+            (json!("fee_too_low"), json!(false)),
+            "a release the save did not confirm does not say the inputs are free"
+        );
+
+        let released: WalletRpcError = ResendError::NotHeld(UnheldSend::Released).into();
+        assert_eq!(released.code(), WalletRpcErrorCode::TxNotHeld);
+        assert!(
+            released.message().contains("funds are free"),
+            "{}",
+            released.message()
+        );
+        let unknown: WalletRpcError = ResendError::NotHeld(UnheldSend::Unknown).into();
+        assert!(
+            unknown.message().contains("tx_alarm"),
+            "{}",
+            unknown.message()
         );
     }
 
@@ -4292,11 +4400,33 @@ mod tests {
         }
     }
 
+    /// Issue 04 (alpha.12 stressnet): the refusal told the caller to
+    /// "submit or discard" every reservation, and named none, so a caller
+    /// that had lost its handles, or whose reservations were mid-submit,
+    /// could not follow it. It names the built handles in the build's own
+    /// `pending_tx_id` form and counts the running submits apart.
     #[test]
-    fn a_blocked_close_counts_what_is_in_flight() {
-        let err: WalletRpcError = OpenError::OutstandingPendingTx { count: 2 }.into();
+    fn a_blocked_close_names_the_built_handles_and_counts_running_submits() {
+        let err: WalletRpcError = OpenError::OutstandingPendingTx {
+            outstanding: OutstandingReservations {
+                unsubmitted: vec![ReservationId::from_raw(3), ReservationId::from_raw(7)],
+                submitting: 1,
+            },
+        }
+        .into();
         assert_eq!(err.code().as_i32(), -29014);
-        assert_eq!(err.data().expect("data")["count"], 2);
+        assert_eq!(
+            err.data().expect("data"),
+            json!({ "count": 3, "unsubmitted": ["3", "7"], "submitting": 1 })
+        );
+        let message = err.message();
+        for part in [
+            "2 built",
+            "1 are still submitting",
+            "submit or discard each built one",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
     }
 
     /// The curve-tree store's classified fault reaches its code; the store's

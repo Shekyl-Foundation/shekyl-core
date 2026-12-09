@@ -61,16 +61,30 @@ on:
       - 'scripts/ci/check_p_fetch_dep_cut.py'
       - 'scripts/ci/check_gui_lock_shared.py'
       - 'scripts/ci/check_crypto_closure.py'
-  # The GUI pin's nightly (gui-pin-nightly below). A schedule runs main's
-  # copy of this file, so it starts once this reaches main.
-  schedule:
-    - cron: "23 4 * * *"
+  # The GUI pin's nightly (gui-pin-nightly below): schedule-gui-drift.yml
+  # calls this file once per branch, each at that branch's own ref, so a
+  # branch's pin is read under its own copy of this file. (A schedule here
+  # would run main's copy over both branches.) Inside a call the `github` context
+  # is the caller's (`github.event_name` is `schedule`, `github.sha` main's
+  # head), so the nightly's checkout names its ref.
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: daily."
+        type: string
+        required: true
 
 # A push run on `dev` is never cancelled once it runs (ruled 2026-11-19):
 # one runs and one waits, and a newer push replaces the waiting one, so the
 # run that finishes covers every merge since the last (06-branching.mdc).
+# A call is its own group: the two calls of a scheduled run share
+# `github.ref` (main's) with each other and with a push run on main.
 concurrency:
-  group: gui-drift-${{ github.ref }}
+  group: gui-drift-${{ inputs.branch && format('{0}-{1}', github.run_id, inputs.branch) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -244,7 +258,9 @@ jobs:
   # A GUI wallet change to its shekyl-core edges reaches gui-pin only on the
   # next shekyl-core change under its paths. The nightly closes most of that
   # gap: each branch's pin against the same branch of the GUI wallet, main
-  # (both repositories' default branch) and dev (where both integrate). A
+  # (both repositories' default branch) and dev (where both integrate), one
+  # leg per call, at the call's own commit. The matrix of one keeps the
+  # leg's name, `(<branch>)`, which titles its tracking issue. A
   # step in the GUI wallet's own CI would close the rest, failing the GUI
   # change itself.
   gui-pin-nightly:
@@ -255,11 +271,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [main, dev]
+        branch: ${{ fromJSON(format('[{0}]', toJSON(inputs.branch))) }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ matrix.branch }}
+          ref: ${{ job.workflow_sha || matrix.branch }}
       - name: Check out shekyl-gui-wallet
         uses: actions/checkout@v5
         with:
@@ -293,3 +309,6 @@ jobs:
       issues: write
       pull-requests: read
     uses: ./.github/workflows/report-dev-red.yml
+    with:
+      subject: ci/gh-actions/gui-drift
+      caller_job: ${{ inputs.branch }}

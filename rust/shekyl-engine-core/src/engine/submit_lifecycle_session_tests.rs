@@ -11,7 +11,7 @@
 //! The hermetic stubs stay in the parent; this module is its child.
 
 use super::*;
-use shekyl_rpc_client::Publication;
+use shekyl_rpc_client::{Publication, Rejection};
 
 /// Presence branching — absent leg: the probe returns `Submitted`
 /// (the tx was evicted / never landed, the resubmit *is* the remedy)
@@ -241,4 +241,28 @@ async fn a_reported_resend_replaces_the_overdue_sight() {
         vec![WatchdogAlarmReason::HeldOverdue],
         "the cleared overdue alarm is not raised again"
     );
+}
+
+/// The user's resend meets the same rule as the watchdog's probe: a stale
+/// refusal keeps the locks, stops the resubmits, and does not release.
+/// The end step ends a send; a refusal does not. Red edit: record a stale
+/// resend as a terminal release.
+#[tokio::test]
+async fn a_resend_refused_stale_keeps_the_locks_and_stops_resubmits() {
+    let tx = txid(1);
+    let host = StubHost::new(1_000)
+        .with_held(held(1, 1_000))
+        .with_bytes(tx, vec![0xAB; 8]);
+    let mut d = driver();
+    let recorded = d.apply_reported_verdict(
+        &host,
+        &NoSaveCommit,
+        held(1, 1_000),
+        TxSubmitOutcome::Rejected {
+            cause: Rejection::StaleRoot,
+        },
+    );
+    assert!(matches!(recorded, ReportedVerdict::Retryable));
+    assert!(host.released().is_empty());
+    assert!(host.resubmits_are_stopped(&tx));
 }

@@ -622,12 +622,12 @@ fn a_ratchet_past_the_maximum_is_not_a_block() {
         economy_tx: tx,
     };
     let under = adversaries(&[at(economic.full_reward_zone)], &[], &params);
-    assert!(under[0].ratchet_ratio.is_some(), "the zone's ratchet fits");
-    assert!(under[0].inducer_net.is_some());
+    assert!(
+        under[0].quarter_over.is_some(),
+        "the zone's quarter-over weight is a block"
+    );
     let over = adversaries(&[at(economic.block_weight_max_bytes)], &[], &params);
-    assert_eq!(over[0].ratchet_ratio, None);
-    assert_eq!(over[0].ratchet_cost, None);
-    assert_eq!(over[0].inducer_net, None);
+    assert!(over[0].quarter_over.is_none());
     assert!(over[0].shard_advance_cost.is_finite());
     assert!(over[0].shard_advance_gain.is_finite());
 }

@@ -302,10 +302,11 @@ impl<
         // OUTBOUND PREREQUISITE pins 2–3 + PR-SJ-1 P3-1: after the merge
         // and the post-passes, retire retention orphans the chain now
         // references and run the send-journal reorg / confirm /
-        // evidence-bound-release edges. Same write guard so I-2 and the
+        // evidence-bound-release edges, then end every send whose end date
+        // is final on this chain. Same write guard so I-2 and the
         // journal's lifecycle states hold atomically with the scan merge
         // (see `WalletLedger::reconcile_after_scan_merge`).
-        state.ledger.reconcile_after_scan_merge(reorg_fork_height);
+        state.reconcile_after_scan_merge(reorg_fork_height);
         Ok(())
     }
 

@@ -793,6 +793,7 @@ mod tests {
         use shekyl_engine_state::{SendInputRef, SendRecipient};
         SendRecord {
             dispatched_at_height: shekyl_types::BlockHeight::from_raw(100),
+            reference_height: shekyl_types::BlockHeight::from_raw(100),
             fee: 700,
             recipients: vec![
                 SendRecipient {

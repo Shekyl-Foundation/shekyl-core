@@ -687,7 +687,26 @@ info:
   # one again. -29021 WALLET_CHANGED: the open wallet changed while stake
   # was in flight, so it did nothing. A client that matched either text
   # under -32603 must read the code instead. api_version stays 1.
-  version: 0.35.0
+  # 0.36.0 (follows 0.35.0's close and stake codes): -29014
+  # WALLET_CLOSE_BLOCKED's data gains unsubmitted (the built
+  # transactions' pending_tx_ids) and submitting (submits still running),
+  # and its message names what to do with each; count stays, their sum. A
+  # -29107 SUBMIT_AMBIGUOUS send no longer blocks a close: the wallet holds
+  # its inputs, resubmits its bytes and alarms if they stay unanswered, and
+  # its handle is spent. A held send ends when its end date (its bytes'
+  # reference height plus the maximum reference age) is final on the
+  # wallet's own chain, the session's reorg depth past it, and its inputs
+  # are freed then, whether or not a daemon answered it; a stale refusal
+  # ends nothing, and only stops the wallet's resubmits and raises
+  # reference-stale. A reference too recent or unknown to the daemon raises
+  # no alarm, and the wallet keeps resubmitting. tx_resend's -29106 data
+  # carries ended, true only when that refusal released the inputs. A
+  # resend of a send the end step already released is -29121. The
+  # message says the funds are free when those outputs are still
+  # unspent, and that they are not available when the ledger shows them
+  # spent or gone (alpha.12 stressnet issues 03, 3a and 04).
+  # api_version stays 1.
+  version: 0.36.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1183,9 +1202,16 @@ components:
                                           error, a failed atomic rename, a
                                           rescan reset whose durable save
                                           failed). Paths stay in the server log
-          -29014 WALLET_CLOSE_BLOCKED     close: transactions are in flight
-                                          (data: {"count"}); submit or discard
-                                          them first
+          -29014 WALLET_CLOSE_BLOCKED     close: transactions are unfinished.
+                                          data: {"count", "unsubmitted",
+                                          "submitting"}: unsubmitted lists the
+                                          built transactions' pending_tx_ids,
+                                          ascending, to submit or discard;
+                                          submitting counts submits still
+                                          running, to wait for; count is both.
+                                          A sent transaction never blocks a
+                                          close: once its submit returns, the
+                                          wallet holds it across the close
           -29015 CURVE_TREE_UNAVAILABLE   build/refresh: the wallet's curve-tree
                                           membership data is unavailable for
                                           this session (its actor stopped, or
@@ -1264,9 +1290,14 @@ components:
                                           (data carries the SubmitVerdict
                                           projection per DAEMON_SUBMIT_VERDICT
                                           §2.5)
-          -29107 SUBMIT_AMBIGUOUS         submit: transport-level RpcError;
-                                          resubmit-of-held-bytes is the
-                                          status query
+          -29107 SUBMIT_AMBIGUOUS         submit: transport-level RpcError.
+                                          The send may be on the network:
+                                          the wallet holds its inputs,
+                                          resubmits the same bytes, and
+                                          raises a tx alarm if they stay
+                                          unanswered. The handle is spent (a
+                                          later submit or discard of it is
+                                          -29103). Never rebuild it
           -29108 ABANDON_STATE_FORBIDS    abandon_tx: the send's state
                                           forbids abandoning (CONFIRMED is
                                           on chain; FAILED never relayed).
@@ -1408,8 +1439,12 @@ components:
                                           removed, so the call is retried
                                           (Rick, 2026-11-18 and 2026-11-19)
           -29121 TX_NOT_HELD              tx_resend: no held send has this
-                                          id — it confirmed, was released,
-                                          or was never this wallet's
+                                          id. The message names the journal
+                                          row: unknown (tx_alarm lists the
+                                          held sends), confirmed, released
+                                          (the wait ended and the funds are
+                                          free), abandoned (given up, funds
+                                          free), or still being submitted.
           -29122 TX_BYTES_MISSING         tx_resend: the held send's record
                                           holds no bytes to resend; abandon
                                           it, or wait for refresh to settle
@@ -2725,8 +2760,15 @@ components:
             it. published-past-lookback: published and unmined past the fee
             ladder's lookback. peerless: the daemon has no peers. offline:
             the daemon was started offline. reference-stale: the daemon
-            refused the bytes for a stale reference; they cannot be offered
-            again as built, and rebuilding is the user's decision.
+            refused the bytes because their reference is stale. The wallet
+            stops offering them, and building the payment again is the
+            user's decision. A reference too recent or unknown to the
+            daemon is not this alarm: the wallet keeps offering those
+            bytes and the send stays off this list. A refusal does not end
+            the send. The send ends, its inputs are freed and it leaves
+            this list when its end date (its reference height plus the
+            maximum reference age) is final on the wallet's own chain, the
+            wallet's reorg depth past it.
             bytes-missing: the record holds no bytes to resend.
         sent_height:
           type: integer
@@ -3016,10 +3058,20 @@ components:
         status query. From here the session owns the send: the wallet's
         own same-bytes resubmission applies to it again. The result is
         SubmitPendingTxResult; a refusal is -29106 with the same data as
-        submit's — a terminal refusal also releases the send's input locks,
-        since a definite refusal proves the bytes are in neither pool nor
-        chain — and no verdict is -29107. -29121 TX_NOT_HELD, -29122
-        TX_BYTES_MISSING.
+        submit's, plus ended (boolean, always present): true when that
+        refusal released the inputs, false when the send stays held. A
+        terminal refusal releases them, since a definite refusal proves
+        the bytes are in neither pool nor chain. A retryable refusal
+        releases nothing. A stale root stops the wallet's resubmits and
+        raises reference-stale; a reference too recent or unknown to the
+        daemon is offered again and raises no alarm. The wallet ends a
+        send when its end date (its reference height plus the maximum
+        reference age) is final on the wallet's own chain, the wallet's
+        reorg depth past it, whatever any daemon says. A resend of that
+        id is -29121. The message says the funds are free when those
+        outputs are still unspent, and that they are not available when
+        the ledger shows them spent or gone. No verdict
+        is -29107. -29121 TX_NOT_HELD, -29122 TX_BYTES_MISSING.
       properties:
         id:
           $ref: "#/components/schemas/Hex32"

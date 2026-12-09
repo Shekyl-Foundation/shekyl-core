@@ -9,7 +9,8 @@
 //! [`Fill`] is the reward-aware policy, and the only fill the node runs.
 //! It admits a body only when listing it does not lower the gross
 //! coinbase, and keeps the block — bodies plus the coinbase weight it was
-//! given — within twice the effective median. It is not the inherited
+//! given — within the consensus block-weight limit
+//! ([`shekyl_economics::block_weight_limit`]). It is not the inherited
 //! scan, which listed bodies in fee order, let one body cross the median,
 //! refused a body that would pass 13/10 of the median less the coinbase
 //! reserve, and then stopped; that scan left with the C++ pool at the
@@ -39,8 +40,8 @@
 //!   mechanism and is not what the daemon runs.
 
 use shekyl_economics::{
-    block_weight_limit, penalty_free_weight, EconomicParams, EmissionError, PrePenaltyEmission,
-    TxVolume,
+    block_weight_limit, penalty_free_weight, BlockWithinLimit, EconomicParams, EmissionError,
+    PrePenaltyEmission, TxVolume,
 };
 
 /// A template priced so far, and what admitting one more body would do.
@@ -51,14 +52,12 @@ use shekyl_economics::{
 /// total with a checked add.
 #[derive(Clone, Copy, Debug)]
 pub struct Fill<'a> {
-    median_weight: u64,
+    /// Median and weight of the block so far, on the parameter set that
+    /// admitted them. The set travels with the weight.
+    block: BlockWithinLimit<'a>,
     /// The coinbase this block is priced at. Bodies sit on top of it.
     coinbase_weight: u64,
     emission: PrePenaltyEmission,
-    params: &'a EconomicParams,
-    /// Bodies plus [`Self::coinbase_weight`]. The weight [`Self::reward`]
-    /// was penalised at.
-    block_weight: u64,
     fees: u64,
     reward: u64,
 }
@@ -66,8 +65,8 @@ pub struct Fill<'a> {
 /// Why [`Fill::admit`] refuses a body. The variants are its checks, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// The body does not fit in the block: the weight overflows, it passes
-    /// twice the median, or the penalty's own bound refuses the weight.
+    /// The body does not fit in the block: the weight overflows, or the
+    /// block passes the consensus block-weight limit.
     Limit,
     /// The penalised reward cannot be priced at the weight the body would make.
     Unpriced,
@@ -91,9 +90,9 @@ pub struct Admission {
 }
 
 /// [`Fill::admit`]'s decision for one body.
-enum Decision {
+enum Decision<'a> {
     Place {
-        block_weight: u64,
+        block: BlockWithinLimit<'a>,
         fees: u64,
         reward: u64,
     },
@@ -119,13 +118,13 @@ impl<'a> Fill<'a> {
         // The emission does not depend on the bodies; it is priced once here
         // and penalised at each block weight an offer would make.
         let emission = PrePenaltyEmission::of(already_generated, tx_volume, params)?;
-        let reward = emission.penalised(median_weight, coinbase_weight, params)?;
+        let block = BlockWithinLimit::new(median_weight, coinbase_weight, params)
+            .ok_or(EmissionError::BlockTooBig)?;
+        let reward = emission.penalised(block)?;
         Ok(Self {
-            median_weight,
+            block,
             coinbase_weight,
             emission,
-            params,
-            block_weight: coinbase_weight,
             fees: 0,
             reward,
         })
@@ -138,7 +137,8 @@ impl<'a> Fill<'a> {
     ///
     /// # Errors
     ///
-    /// [`EmissionError::BlockTooBig`] above twice the median;
+    /// [`EmissionError::BlockTooBig`] above the consensus block-weight
+    /// limit;
     /// [`EmissionError::Overflow`] when the emission overflows or the
     /// reward and the fees do not fit in one coinbase.
     pub fn listed(
@@ -154,27 +154,27 @@ impl<'a> Fill<'a> {
         let Some(block_weight) = bodies_weight.checked_add(coinbase_weight) else {
             return Err(EmissionError::Overflow);
         };
-        let reward = emission.penalised(median_weight, block_weight, params)?;
+        let block = BlockWithinLimit::new(median_weight, block_weight, params)
+            .ok_or(EmissionError::BlockTooBig)?;
+        let reward = emission.penalised(block)?;
         if reward.checked_add(fees).is_none() {
             return Err(EmissionError::Overflow);
         }
         Ok(Self {
-            median_weight,
+            block,
             coinbase_weight,
             emission,
-            params,
-            block_weight,
             fees,
             reward,
         })
     }
 
-    /// The block limit this fill admits under: [`block_weight_limit`] of
-    /// the median. The penalty refuses a block past the same figure, so
-    /// [`Self::bodies_weight_bound`] and [`Self::penalty_free_bodies`]
-    /// report no room the validator refuses.
+    /// The consensus block-weight limit at this fill's median
+    /// ([`block_weight_limit`]): `min(k · max(median, zone), max_bytes)`.
+    /// [`BlockWithinLimit::new`] is that limit, so
+    /// [`Self::bodies_weight_bound`] never reports room the penalty refuses.
     fn block_limit(&self) -> u64 {
-        block_weight_limit(self.median_weight, self.params)
+        block_weight_limit(self.block.median_weight(), self.block.params())
     }
 
     /// The coinbase weight the block is priced at.
@@ -195,7 +195,7 @@ impl<'a> Fill<'a> {
     /// [`penalty_free_weight`], and not past [`Self::bodies_weight_bound`].
     #[must_use]
     pub fn penalty_free_bodies(&self) -> u64 {
-        let free_block = penalty_free_weight(self.median_weight, self.params);
+        let free_block = penalty_free_weight(self.block.median_weight(), self.block.params());
         let under_free = free_block.saturating_sub(self.coinbase_weight);
         under_free.min(self.bodies_weight_bound())
     }
@@ -211,21 +211,21 @@ impl<'a> Fill<'a> {
     /// The block weight: the bodies plus the coinbase.
     #[must_use]
     pub fn block_weight(&self) -> u64 {
-        self.block_weight
+        self.block.block_weight()
     }
 
     /// Offer a body of `weight` paying `fee`. Admitted — and counted — when
-    /// the block stays within [`block_weight_limit`] and the body does not
-    /// lower the gross coinbase; otherwise refused and nothing changes, so
-    /// a producer goes on to the next body.
+    /// the block stays within the consensus block-weight limit and the body
+    /// does not lower the gross coinbase; otherwise refused and nothing
+    /// changes, so a producer goes on to the next body.
     pub fn admit(&mut self, weight: u64, fee: u64) -> bool {
         match self.decide(weight, fee) {
             Decision::Place {
-                block_weight,
+                block,
                 fees,
                 reward,
             } => {
-                self.block_weight = block_weight;
+                self.block = block;
                 self.fees = fees;
                 self.reward = reward;
                 true
@@ -246,22 +246,19 @@ impl<'a> Fill<'a> {
     }
 
     /// [`Self::admit`]'s decision, without changing the fill.
-    fn decide(&self, weight: u64, fee: u64) -> Decision {
-        let Some(block_weight) = self.block_weight.checked_add(weight) else {
+    fn decide(&self, weight: u64, fee: u64) -> Decision<'a> {
+        let Some(block_weight) = self.block.block_weight().checked_add(weight) else {
             return Decision::Refuse(Refusal::Limit);
         };
-        if block_weight > self.block_limit() {
+        let params: &'a EconomicParams = self.block.params();
+        let Some(block) = BlockWithinLimit::new(self.block.median_weight(), block_weight, params)
+        else {
             return Decision::Refuse(Refusal::Limit);
-        }
-        let reward = match self
-            .emission
-            .penalised(self.median_weight, block_weight, self.params)
-        {
-            Ok(reward) => reward,
-            // [`block_weight_limit`] is the fill's limit and the penalty's
-            // refusal, so this arm is that same bound.
-            Err(EmissionError::BlockTooBig) => return Decision::Refuse(Refusal::Limit),
-            Err(EmissionError::Overflow) => return Decision::Refuse(Refusal::Unpriced),
+        };
+        // The weight is a [`BlockWithinLimit`]. The remaining error is the
+        // penalty product leaving `u128`.
+        let Ok(reward) = self.emission.penalised(block) else {
+            return Decision::Refuse(Refusal::Unpriced);
         };
         let Some(fees) = self.fees.checked_add(fee) else {
             return Decision::Refuse(Refusal::Overflow);
@@ -273,7 +270,7 @@ impl<'a> Fill<'a> {
             return Decision::Refuse(Refusal::Penalty);
         }
         Decision::Place {
-            block_weight,
+            block,
             fees,
             reward,
         }
@@ -300,9 +297,9 @@ impl<'a> Fill<'a> {
     ///    later in the run.
     /// 3. **The penalty zone.** `admit`'s exits that only depend on the
     ///    weight or the fees are monotone in the number of bodies, and each
-    ///    is a quotient: the fill's block limit, the penalty's own limit
-    ///    ([`block_weight_limit`], its `BlockTooBig`), the fees' overflow,
-    ///    and `count`. Within them, the bodies whose fee covers the
+    ///    is a quotient: the block-weight limit ([`BlockWithinLimit::new`]),
+    ///    the fees' overflow, and `count`. Within them, the bodies whose fee
+    ///    covers the
     ///    real-valued penalty are all admitted
     ///    ([`PrePenaltyEmission::bodies_the_fee_covers`] proves it), so the
     ///    first refusal is at or past that root. Past the root, write
@@ -339,8 +336,8 @@ impl<'a> Fill<'a> {
         let free = self.penalty_free_bodies();
         let mut taken = self.admit_unpenalised(weight, fee, count);
         if weight > 0 {
-            let free_weight = penalty_free_weight(self.median_weight, self.params);
-            while taken < count && self.block_weight <= free_weight {
+            let free_weight = penalty_free_weight(self.block.median_weight(), self.block.params());
+            while taken < count && self.block_weight() <= free_weight {
                 if !self.admit(weight, fee) {
                     return self.admission(start, free, weight, fee, count, taken);
                 }
@@ -394,12 +391,10 @@ impl<'a> Fill<'a> {
     /// [`Self::penalty_free_bodies`]. Both are refused only past the block
     /// limit, or where the fees would overflow the coinbase.
     fn admit_unpenalised(&mut self, weight: u64, fee: u64, count: u64) -> u64 {
+        // A fill's weight is a [`BlockWithinLimit`], so a body that does not
+        // move it stays inside the limit. The fees are the only refusal.
         let steady = if weight == 0 {
-            if self.block_weight <= self.block_limit() {
-                count
-            } else {
-                0
-            }
+            count
         } else {
             self.penalty_free_bodies()
                 .checked_sub(self.bodies_weight())
@@ -414,7 +409,9 @@ impl<'a> Fill<'a> {
         };
         // In range: `admitted·weight` is at most the room, and
         // `admitted·fee` at most the coinbase's headroom.
-        self.block_weight += admitted * weight;
+        let next = self.block.block_weight() + admitted * weight;
+        self.block = BlockWithinLimit::new(self.block.median_weight(), next, self.block.params())
+            .expect("the unpenalised prefix stays within the limit");
         self.fees += admitted * fee;
         admitted
     }
@@ -424,13 +421,13 @@ impl<'a> Fill<'a> {
     /// refusal, admitted together. Zero where the economics helper cannot
     /// count the root, and the caller walks.
     fn admit_penalised(&mut self, weight: u64, fee: u64, count: u64) -> u64 {
-        let params = self.params;
-        let median = self.median_weight;
-        let start_weight = self.block_weight;
+        let params = self.block.params();
+        let median = self.block.median_weight();
+        let start_weight = self.block.block_weight();
         let start_fees = self.fees;
-        // `admit`'s exits in its order: the weight's overflow, the fill's
-        // limit (the penalty's limit — one figure), the fees' overflow.
-        // Each is monotone in the bodies, so the run stops at the least.
+        // `admit`'s exits in its order: the weight's overflow and the
+        // block-weight limit, then the fees' overflow. Each is monotone in
+        // the bodies, so the run stops at the least of them.
         let limit = self.block_limit();
         let Some(room) = limit.checked_sub(start_weight) else {
             return 0;
@@ -449,7 +446,10 @@ impl<'a> Fill<'a> {
         // In range for every `j ≤ most`, by the caps above.
         let weight_at = |j: u64| start_weight + j * weight;
         let fees_at = |j: u64| start_fees + j * fee;
-        let reward_at = |j: u64| self.emission.penalised(median, weight_at(j), params).ok();
+        let reward_at = |j: u64| {
+            let block = BlockWithinLimit::new(median, weight_at(j), params)?;
+            self.emission.penalised(block).ok()
+        };
         let Some(root_reward) = reward_at(root) else {
             return 0;
         };
@@ -491,7 +491,8 @@ impl<'a> Fill<'a> {
                 }
             }
         };
-        self.block_weight = weight_at(low);
+        self.block = BlockWithinLimit::new(median, weight_at(low), params)
+            .expect("the admitted weight is within the limit");
         self.fees = fees_at(low);
         self.reward = reward;
         low
@@ -500,8 +501,8 @@ impl<'a> Fill<'a> {
     /// The admitted bodies' weight: the block weight less the coinbase.
     #[must_use]
     pub fn bodies_weight(&self) -> u64 {
-        debug_assert!(self.block_weight >= self.coinbase_weight);
-        self.block_weight - self.coinbase_weight
+        debug_assert!(self.block.block_weight() >= self.coinbase_weight);
+        self.block.block_weight() - self.coinbase_weight
     }
 
     /// The admitted bodies' fees.
@@ -521,8 +522,13 @@ impl<'a> Fill<'a> {
         let block_weight = bodies_weight
             .checked_add(self.coinbase_weight)
             .ok_or(EmissionError::Overflow)?;
-        self.emission
-            .penalised(self.median_weight, block_weight, self.params)
+        let block = BlockWithinLimit::new(
+            self.block.median_weight(),
+            block_weight,
+            self.block.params(),
+        )
+        .ok_or(EmissionError::BlockTooBig)?;
+        self.emission.penalised(block)
     }
 
     /// The penalised reward at the bodies' weight
@@ -686,13 +692,44 @@ mod tests {
         ));
     }
 
+    /// The fill's bound is the consensus limit at the set's multiple, not a
+    /// private two. [`params_at`] lifts the maximum, so the multiple is what
+    /// binds: 1.5, the shipped 2, 2.5 and the validator's maximum.
+    #[test]
+    fn the_fills_bound_is_the_consensus_limit_at_every_multiple() {
+        let cb = coinbase_weight();
+        for multiple in [
+            15 * SCALE / 10,
+            2 * SCALE,
+            25 * SCALE / 10,
+            MAX_BLOCK_WEIGHT_LIMIT_MULTIPLE,
+        ] {
+            let p = params_at(multiple);
+            let zone = p.full_reward_zone;
+            let empty = Fill::empty(zone, cb, 0, volume(&p), &p).expect("priced");
+            let limit = shekyl_economics::block_weight_limit(zone, &p);
+            assert_eq!(
+                empty.bodies_weight_bound(),
+                limit - cb,
+                "multiple {multiple}"
+            );
+            if multiple != 2 * SCALE {
+                assert_ne!(
+                    limit,
+                    zone.saturating_mul(2),
+                    "multiple {multiple} is not a private two"
+                );
+            }
+        }
+    }
+
     /// `admit_up_to` against the walk it stands for, `count` single offers
     /// stopping at the first refusal: the same count and the same fill
     /// after. The fills start below, at, across and past the penalty-free
     /// weight. Medians run from below the zone to past 8 GB. The reward is
     /// on the curve's start, its middle, and the tail. The limit multiple is
     /// the shipped 2, 1.5 and the validator's maximum, and the fill's bound
-    /// is the block-weight limit at each of them. Fees run from
+    /// is that multiple of the median. Fees run from
     /// nothing, through enough to buy the whole penalty zone, to an
     /// overflow within four bodies. Counts end inside and beyond the run.
     #[test]
@@ -804,10 +841,12 @@ mod tests {
     }
 
     /// Every case on a small block: a 64-byte zone, so a walk is at most
-    /// 128 bodies and every weight, fee and count can be enumerated. The
-    /// tail is small enough (6, 100 and 12 346 atomic) that the penalty's
-    /// floor moves by single units, which is where the integer walk and the
-    /// real curve part.
+    /// the consensus limit in bodies — 128 at the shipped multiple, 256 at
+    /// the validator's maximum — and every weight, fee and count can be
+    /// enumerated. The shipped maximum block weight does not bind at this
+    /// zone. The tail is small enough (6, 100 and 12 346 atomic) that the
+    /// penalty's floor moves by single units, which is where the integer
+    /// walk and the real curve part.
     #[test]
     fn admit_up_to_is_the_walk_on_every_small_case() {
         let counts = [0u64, 1, 2, 3, 5, 8, 13, 34, 63, 64, 65, 128, u64::MAX];
@@ -866,8 +905,8 @@ mod tests {
 
     /// The exits `admit` takes that a grid reaches rarely, each reached:
     /// fees at the edge of `u64` below and past the median, a body that
-    /// overflows the block's weight, the penalty's `BlockTooBig` inside the
-    /// fill's limit, and the penalty's product leaving `u128`.
+    /// overflows the block's weight, the block-weight limit, and the
+    /// penalty's product leaving `u128`.
     #[test]
     fn admit_up_to_takes_every_exit_admit_takes() {
         let counts = [0u64, 1, 2, 3, 1_000, 1 << 30, u64::MAX];
@@ -904,8 +943,9 @@ mod tests {
             assert!(parity(empty, weight, u64::MAX / 2, &counts, "overflow"));
         }
 
-        // At 1.5 the fill's limit is the penalty's, one and a half medians:
-        // the run stops there.
+        // At 1.5 the fill's limit is 1.5 medians. The run stops there on
+        // `Limit`, and the next body's reward is `BlockTooBig`: the penalty's
+        // name for that same bound.
         let p15 = params_at(15 * SCALE / 10);
         let empty = Fill::empty(zone, cb, 0, v, &p15).expect("priced");
         let mut run = empty;
@@ -1088,9 +1128,9 @@ mod tests {
     }
 
     /// Below the penalty-free weight the reward does not move, so a body
-    /// paying nothing is admitted. At the shipped multiple the limit is
-    /// twice the median, and a body crossing it is refused however much
-    /// it pays.
+    /// paying nothing is admitted. At the shipped set the bound is twice
+    /// the zone less the coinbase — the zone's double is under the maximum —
+    /// and a body crossing it is refused however much it pays.
     #[test]
     fn below_the_median_everything_fits_and_the_bound_refuses_regardless_of_fee() {
         let p = params();

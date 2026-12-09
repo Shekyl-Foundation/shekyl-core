@@ -324,10 +324,9 @@ macro_rules! stage2_common {
             read("economic.staker_emission_decay", 850_000),
             read("economic.block_weight_surge_factor", 6),
             read("economic.block_weight_limit_multiple", 3_000_000),
-            // The smallest maximum the zone's own limit allows. The baseline's
-            // median passes it, so a report that fills blocks moves. A lift
-            // above the shipped maximum does not, on a cell that never
-            // reaches that maximum.
+            // The smallest maximum the shipped zone and multiple accept, so
+            // a median above the zone is capped. The probe value, not the
+            // shipped 4 000 000.
             read("economic.block_weight_max_bytes", 600_000),
             read("archival.bond_floor_atomic", 800_000_000),
             read("archival.settlement_epoch_blocks", 8_000),
@@ -909,19 +908,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// The block-weight maximum is a field the fill reads, on both stage-2
-    /// arms. An override of it is a cell, not an unknown path.
-    #[test]
-    fn the_block_weight_maximum_is_a_stage2_reader() {
-        let shipped = Baseline::shipped();
-        let set = [set("economic.block_weight_max_bytes=8000000")];
-        for (mode, reads) in [stage2_reach(false), stage2_reach(true)] {
-            assert_eq!(check_reach(&set, &shipped, mode, reads), Ok(()), "{mode}");
-        }
-        let run = shipped.with(&set).expect("in band");
-        assert_eq!(run.economic.block_weight_max_bytes, 8_000_000);
     }
 
     /// The modes the reader test narrates.

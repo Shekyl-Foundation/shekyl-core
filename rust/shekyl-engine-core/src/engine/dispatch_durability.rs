@@ -54,7 +54,9 @@
 use std::collections::HashSet;
 
 use shekyl_engine_file::Durability;
-use shekyl_engine_state::{JournalRecipient, SendInputRef, SendRecord, TxSecretKey, WalletLedger};
+use shekyl_engine_state::{
+    JournalRecipient, SendEndRule, SendInputRef, SendRecord, TxSecretKey, WalletLedger,
+};
 use shekyl_types::TxHash;
 
 use super::bond_assembly::{LoadedSeal, PBoundBytes};
@@ -239,11 +241,13 @@ pub(crate) fn accept_applied(durability: &Durability) {
     }
 }
 
-/// What a definite daemon verdict writes on the send journal.
+/// What a daemon verdict writes on the send journal.
 ///
 /// The finalizer names the edit. [`commit_verdict`] applies it and saves
 /// it under one ledger write guard, after the pending-tx state lock has
-/// been released.
+/// been released. An edit that [places the lock](Self::places_lock) is
+/// applied before the reservation lets its inputs go, so no build sees them
+/// unlocked in between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VerdictEdit {
     /// Fresh accept or pool duplicate. Baseline the lock at the wallet's
@@ -260,6 +264,15 @@ pub(crate) enum VerdictEdit {
         /// clamped to a height this wallet has reached.
         claimed_height: u64,
     },
+    /// No verdict came back: the answer was lost, or the submit was dropped
+    /// before it arrived. The bytes may be out, so lock at the row's own
+    /// dispatch height, as the open-time sweep locks a dispatch a crash
+    /// left without a verdict. The watchdog then re-offers the same bytes
+    /// (§2.5 `Err(RpcError)`: hold the locks, resubmit the same bytes).
+    LockAtDispatchHeight {
+        /// Canonical transaction id.
+        txid: [u8; 32],
+    },
     /// Definite terminal refusal. The row stays as failed-send history.
     TerminalRefusal {
         /// Canonical transaction id.
@@ -270,6 +283,20 @@ pub(crate) enum VerdictEdit {
         /// Canonical transaction id.
         txid: [u8; 32],
     },
+}
+
+impl VerdictEdit {
+    /// Whether the edit places the F14 lock on the send's inputs. The
+    /// journal then holds them, and the reservation that held them until
+    /// now can let them go.
+    pub(crate) const fn places_lock(self) -> bool {
+        match self {
+            Self::LockAtSyncedHeight { .. }
+            | Self::LockAtClaimedHeight { .. }
+            | Self::LockAtDispatchHeight { .. } => true,
+            Self::TerminalRefusal { .. } | Self::RetryableRefusal { .. } => false,
+        }
+    }
 }
 
 /// What [`commit_verdict`] did with a [`VerdictEdit`].
@@ -285,6 +312,11 @@ pub(crate) struct AppliedVerdict {
 
 /// Apply `edit` and save it, keeping the edit if the save fails.
 ///
+/// An edit that places a lock runs the session's end step
+/// ([`WalletLedger::end_final_sends`] under `send_end`) in the same write,
+/// as every merge does: a round trip can outlast the send's end date, and
+/// the merges in it passed over the row while it had no lock.
+///
 /// The bytes have already left, or the daemon has already refused them.
 /// A pre-rename failure is logged and reported through
 /// [`AppliedVerdict::saved`]; the in-memory edit stays so this process
@@ -293,8 +325,11 @@ pub(crate) fn commit_verdict<C: LedgerCommit + ?Sized>(
     wallet: &mut WalletLedger,
     commit: &C,
     edit: VerdictEdit,
+    send_end: SendEndRule,
 ) -> AppliedVerdict {
-    let saved = match commit_keeping(wallet, commit, |wallet| apply_verdict(wallet, edit)) {
+    let saved = match commit_keeping(wallet, commit, |wallet| {
+        apply_verdict(wallet, edit, send_end);
+    }) {
         Ok(Durability::Confirmed) => true,
         Ok(Durability::Unconfirmed(why)) => {
             tracing::warn!(
@@ -322,7 +357,7 @@ pub(crate) fn commit_verdict<C: LedgerCommit + ?Sized>(
     AppliedVerdict { saved, rescan }
 }
 
-fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit) {
+fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit, send_end: SendEndRule) {
     match edit {
         VerdictEdit::LockAtSyncedHeight { txid } => {
             let height = wallet.ledger.height().to_raw();
@@ -335,6 +370,9 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit) {
             let synced = wallet.ledger.height().to_raw();
             wallet.stamp_send_lock_baseline(&txid, claimed_height.min(synced));
         }
+        VerdictEdit::LockAtDispatchHeight { txid } => {
+            place_unverdicted_lock(wallet, &txid);
+        }
         VerdictEdit::TerminalRefusal { txid } => {
             wallet.retire_retained_tx_key(&txid);
             wallet.send_journal.mark_terminal_rejected(&txid);
@@ -344,6 +382,38 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit) {
             wallet.send_journal.undo_dispatch(&txid);
         }
     }
+    // One site. `places_lock` is the predicate: a round trip can outlast
+    // the send's end date, and the merges in it passed over a row with no
+    // lock. A refusal does not end a send.
+    if edit.places_lock() {
+        wallet.end_final_sends(send_end);
+    }
+}
+
+/// Lock a dispatch with no verdict and reconcile, without the end step.
+/// The stamp is conditional. The reconcile is not: an abandon can have
+/// placed the baseline already, and a refresh can have confirmed the send
+/// during the round trip.
+fn place_unverdicted_lock(wallet: &mut WalletLedger, txid: &[u8; 32]) {
+    wallet.send_journal.lock_unverdicted_dispatch(txid);
+    wallet.reconcile_send_journal(None);
+}
+
+/// Lock a dispatch this session sent whose verdict was lost, at the row's
+/// dispatch height ([`shekyl_engine_state::SendJournalBlock::lock_unverdicted_dispatch`]).
+/// The spend can already have been observed during the lost round trip, so
+/// the reconcile settles it now, as the accept's stamp does; then the end
+/// step reads the lock, since the round trip can have outlasted the send's
+/// end date while the merges passed over a row with no lock. The same order
+/// as the merge's post-pass. One body for the named edit and for the submit
+/// dropped before it named one.
+pub(crate) fn lock_unverdicted_send(
+    wallet: &mut WalletLedger,
+    txid: &[u8; 32],
+    send_end: SendEndRule,
+) {
+    place_unverdicted_lock(wallet, txid);
+    wallet.end_final_sends(send_end);
 }
 
 /// What [`commit_release`] did with the confirmed-absent release.
@@ -446,6 +516,10 @@ pub(crate) struct DispatchRecord {
     pub inputs: Vec<SendInputRef>,
     /// Signed transaction bytes about to leave.
     pub tx_bytes: Vec<u8>,
+    /// The height of the reference block those bytes' proof is anchored
+    /// to. The send's end date is keyed on it
+    /// ([`SendRecord::reference_height`](shekyl_engine_state::SendRecord::reference_height)).
+    pub reference_height: shekyl_types::BlockHeight,
 }
 
 /// Record a plain send and save it, minting [`DurableTxBytes`] only when
@@ -475,13 +549,21 @@ pub(crate) fn commit_dispatch<C: LedgerCommit + ?Sized>(
         recipients,
         inputs,
         tx_bytes,
+        reference_height,
     } = record;
     let durability = commit_or_restore(
         wallet,
         commit,
         |wallet| {
             wallet.record_retained_tx_key(txid, retained);
-            wallet.record_dispatched_send(txid, fee, recipients, inputs, tx_bytes);
+            wallet.record_dispatched_send(
+                txid,
+                reference_height,
+                fee,
+                recipients,
+                inputs,
+                tx_bytes,
+            );
         },
         |wallet| wallet.undo_unsaved_dispatch(&txid),
     )?;
@@ -541,6 +623,7 @@ mod tests {
             recipients: Vec::new(),
             inputs: Vec::new(),
             tx_bytes: bytes,
+            reference_height: shekyl_types::BlockHeight::from_raw(0),
         }
     }
 
@@ -624,6 +707,9 @@ mod tests {
             &mut wallet,
             &fail,
             VerdictEdit::TerminalRefusal { txid: [4; 32] },
+            crate::engine::pscan::end_date::send_end_rule(
+                shekyl_engine_state::WalletSafetyConstants::DEFAULTS.max_reorg_depth,
+            ),
         );
         assert!(!applied.saved);
         let row = wallet.send_journal.rows.get(&[4; 32]).unwrap();

@@ -102,6 +102,18 @@ pub struct BlockWeightGovernor {
 }
 
 impl BlockWeightGovernor {
+    /// The block-weight limit at a penalty-free zone, in bytes:
+    /// `zone × limit_multiple / SCALE`.
+    ///
+    /// Wider than `u64`. A zone near `u64::MAX` does not wrap the product
+    /// into a value the maximum appears to hold. [`Self::try_new`] is the
+    /// check that the set's maximum holds this, and a sim cell whose zone
+    /// the shipped maximum cannot hold raises its maximum to it.
+    #[must_use]
+    pub const fn limit_at_zone(full_reward_zone: u64, limit_multiple: u64) -> u128 {
+        (full_reward_zone as u128) * (limit_multiple as u128) / (SCALE as u128)
+    }
+
     /// Check the numbers. `full_reward_zone` is the set's penalty-free zone,
     /// the smallest median the limit is taken of; `max_bytes` must hold the
     /// limit there.
@@ -128,8 +140,7 @@ impl BlockWeightGovernor {
         if long_term_clamp < SCALE || long_term_clamp > MAX_LONG_TERM_WEIGHT_CLAMP {
             return Err(BlockWeightShapeError::LongTermClamp(long_term_clamp));
         }
-        // In u128: both factors are u64, so the product cannot wrap.
-        let zone_limit = full_reward_zone as u128 * limit_multiple as u128 / SCALE as u128;
+        let zone_limit = Self::limit_at_zone(full_reward_zone, limit_multiple);
         if zone_limit > max_bytes as u128 {
             return Err(BlockWeightShapeError::MaxBelowZoneLimit {
                 zone_limit,
@@ -227,6 +238,91 @@ pub const fn blocks_to_surge_saturation(surge_factor: u64) -> u64 {
         crossings += 1;
     }
     crossings.saturating_mul(BLOCKS_PER_CROSSING)
+}
+
+/// The heaviest block weight the penalty pays in full: `median_weight`,
+/// raised to [`EconomicParams::full_reward_zone`] when the median sits
+/// below it. The paid amount does not enter. A caller that has not priced
+/// an emission yet asks this, not a method on one.
+#[must_use]
+pub fn penalty_free_weight(median_weight: u64, params: &EconomicParams) -> u64 {
+    median_weight.max(params.full_reward_zone)
+}
+
+/// The block-weight limit at an effective median:
+/// `min(k · max(median, zone), max_bytes)`. `k` is the set's
+/// [`EconomicParams::block_weight_limit_multiple`] in [`SCALE`] units and
+/// `max_bytes` is its [`EconomicParams::block_weight_max_bytes`]
+/// (`min(2 · max(median, zone), 4 000 000)` at the shipped set).
+///
+/// The one reader of the maximum. [`BlockWithinLimit::new`] is the refusal.
+/// The validator's limit, the pool's capacity and the template's fill take
+/// the limit from here, so a caller that reports the limit it rejected
+/// against reads the same number the rejection used. The multiple is taken
+/// in `u128` and the minimum is applied before narrowing, so the result is
+/// exact and at most `max_bytes`.
+#[must_use]
+pub fn block_weight_limit(median_weight: u64, params: &EconomicParams) -> u64 {
+    let median = u128::from(penalty_free_weight(median_weight, params));
+    let by_median = median * u128::from(params.block_weight_limit_multiple) / u128::from(SCALE);
+    let max = params.block_weight_max_bytes;
+    // The minimum is at most `max`, a u64, so it narrows without loss.
+    u64::try_from(by_median).map_or(max, |by_median| by_median.min(max))
+}
+
+/// A block weight at or under [`block_weight_limit`] for its median, on the
+/// parameter set that admitted it.
+///
+/// The set is part of the value. The penalty prices the weight on this set
+/// and cannot be given another: a weight a wider multiple admits is not a
+/// weight the shipped set can price. [`Self::new`] is the refusal.
+/// [`crate::paid_block_reward`] is the raw door; it maps `None` to
+/// [`crate::EmissionError::BlockTooBig`].
+///
+/// The constructor compares the weight with the limit. A median above the
+/// maximum is a value of this type when the weight is at or under the
+/// maximum, and that block is penalty-free: the weight is then at or under
+/// the median, so the penalty pays it in full. A weight above the limit is
+/// not a value, including one byte past the maximum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockWithinLimit<'a> {
+    median_weight: u64,
+    block_weight: u64,
+    params: &'a EconomicParams,
+}
+
+impl<'a> BlockWithinLimit<'a> {
+    /// `block_weight` when it is at or under [`block_weight_limit`] at
+    /// `median_weight` on `params`. `None` when it is past that limit.
+    #[must_use]
+    pub fn new(median_weight: u64, block_weight: u64, params: &'a EconomicParams) -> Option<Self> {
+        if block_weight > block_weight_limit(median_weight, params) {
+            return None;
+        }
+        Some(Self {
+            median_weight,
+            block_weight,
+            params,
+        })
+    }
+
+    /// The median [`Self::new`] checked the weight against.
+    #[must_use]
+    pub const fn median_weight(self) -> u64 {
+        self.median_weight
+    }
+
+    /// The block weight.
+    #[must_use]
+    pub const fn block_weight(self) -> u64 {
+        self.block_weight
+    }
+
+    /// The parameter set [`Self::new`] checked the weight against.
+    #[must_use]
+    pub const fn params(self) -> &'a EconomicParams {
+        self.params
+    }
 }
 
 #[cfg(test)]

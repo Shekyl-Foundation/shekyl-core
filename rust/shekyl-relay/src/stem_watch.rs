@@ -247,6 +247,27 @@ struct Pending {
     #[cfg_attr(not(test), allow(dead_code))]
     connector: crate::ConnectorId,
     deadline: Millis,
+    /// Whether the outcome is written to `successor`'s tally. [`Charge::Released`]
+    /// once the successor has disconnected ([`StemWatch::forget`]): it was
+    /// not given its deadline, so neither its silence nor a third peer's
+    /// arrival is its to count. The observation stays, at its drawn
+    /// deadline, because the embargo it drives still has to fire.
+    charge: Charge,
+}
+
+/// Whether a pending observation's outcome is written to its successor's tally.
+///
+/// The embargo clock is [`Pending::deadline`] either way. What this chooses
+/// is the tally alone: a successor that disconnected was not given its
+/// deadline, and a tally is not re-created for a closed connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Charge {
+    /// The successor was given the deadline. Silence and a third peer's
+    /// arrival both count on its tally.
+    Charged,
+    /// The successor disconnected before the deadline. The embargo still
+    /// fires then. The outcome counts for nobody.
+    Released,
 }
 
 impl StemWatch {
@@ -282,6 +303,7 @@ impl StemWatch {
                 source,
                 connector,
                 deadline,
+                charge: Charge::Charged,
             },
         );
     }
@@ -363,6 +385,10 @@ impl StemWatch {
     /// that fired: the successor it was charged to did not propagate it in
     /// time, and the zone's reshape acts on it (`Relay::fire_embargoes`). The
     /// length is also what a witness asserts to see the drive ran.
+    ///
+    /// An observation [`Self::forget`] released fires at its own drawn
+    /// deadline like any other, and is not tallied: its successor
+    /// disconnected and was not given that deadline.
     pub fn expire(&mut self, now: Millis) -> Vec<TxId> {
         let due: Vec<TxId> = self
             .pending
@@ -378,17 +404,28 @@ impl StemWatch {
         due
     }
 
+    /// Count `outcome` against the successor `p` was charged to.
+    ///
+    /// A [`Charge::Released`] observation writes nothing. Its successor is
+    /// gone, and entering the tally map here would re-create a row for a
+    /// closed connection. The match is the whole decision: a new charge
+    /// has to say, here, whether it writes.
     fn resolve(&mut self, p: Pending, outcome: StemOutcome) {
-        let tally = self.tallies.entry(p.successor).or_default();
-        // First observation wins. The successor is one session.
-        if tally.connector.is_none() {
-            tally.connector = Some(p.connector);
+        match p.charge {
+            Charge::Released => {}
+            Charge::Charged => {
+                let tally = self.tallies.entry(p.successor).or_default();
+                // First observation wins. The successor is one session.
+                if tally.connector.is_none() {
+                    tally.connector = Some(p.connector);
+                }
+                match outcome {
+                    StemOutcome::Propagated => tally.propagated += 1,
+                    StemOutcome::Silent => tally.silent += 1,
+                }
+                tally.sources.insert(p.source);
+            }
         }
-        match outcome {
-            StemOutcome::Propagated => tally.propagated += 1,
-            StemOutcome::Silent => tally.silent += 1,
-        }
-        tally.sources.insert(p.source);
     }
 
     /// The tally for one successor, if it has any resolved observations.
@@ -443,9 +480,21 @@ impl StemWatch {
     ///
     /// **Two different things happen here and only one of them is obvious.**
     ///
-    /// Dropping the **in-flight** observations is uncontroversial: a peer that
-    /// disconnected was not given its deadline, so charging it a silence would
-    /// be charging it for our own disconnect.
+    /// The **in-flight** observations charged to it are released, not
+    /// dropped. A peer that disconnected was not given its deadline, so
+    /// charging it a silence would be charging it for our own disconnect: a
+    /// released observation is never tallied. But the transaction it watched
+    /// is still held, and the only thing that moves a held transaction on is
+    /// its embargo firing. So the observation stays until its own drawn
+    /// deadline, and [`Self::expire`] returns it then: the zone re-stems it
+    /// to a live alternate or fluffs it (`Relay::fire_embargoes`). Dropped,
+    /// it would stay held, and unpublished, until the pool lost it.
+    ///
+    /// **The deadline is kept, not brought forward.** Firing at the close
+    /// would let the successor choose the moment the origin re-stems or
+    /// fluffs, by closing; at the drawn deadline a successor that closes is
+    /// indistinguishable from one that stays silent (W3, §102), and the
+    /// fire's time is the draw's, as it is for every other embargo.
     ///
     /// Dropping the **tally** is a decision, not cleanup — **it answers
     /// §33.6's persistence question, and the answer is "no"** (F-8, §39). An
@@ -464,7 +513,11 @@ impl StemWatch {
     /// its own right, not a change of one line.
     pub fn forget(&mut self, peer: &ConnectionId) {
         self.tallies.remove(peer);
-        self.pending.retain(|_, p| p.successor != *peer);
+        for p in self.pending.values_mut() {
+            if p.successor == *peer {
+                p.charge = Charge::Released;
+            }
+        }
     }
 
     /// Earliest in-flight observation deadline, if any.
@@ -789,7 +842,7 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_a_peer_drops_its_tally_and_its_in_flight_observations() {
+    fn forgetting_a_peer_drops_its_tally_and_releases_its_in_flight_observations() {
         let mut w = StemWatch::default();
         w.stemmed(
             tx(1),
@@ -813,9 +866,53 @@ mod tests {
         assert!(w.tally(&peer(9)).is_none(), "tally dropped, not retained");
         assert_eq!(
             w.in_flight(),
-            0,
+            1,
+            "the in-flight observation is released, not dropped"
+        );
+        assert_eq!(
+            w.next_deadline(),
+            Some(5_000),
+            "released keeps its drawn deadline"
+        );
+        assert!(w.expire(4_999).is_empty(), "not brought forward");
+        assert_eq!(
+            w.expire(5_000),
+            vec![tx(2)],
+            "the released transaction fires"
+        );
+        assert!(
+            w.tally(&peer(9)).is_none(),
             "a disconnected peer is not charged for a deadline it never had"
         );
+        assert_eq!(w.in_flight(), 0);
+    }
+
+    /// A third peer's arrival still resolves a released observation, so
+    /// its embargo is disarmed, but counts for nobody: the successor's
+    /// tally is gone and is not re-created for a closed connection.
+    ///
+    /// Red edit: tally from the [`Charge::Released`] arm the same way as
+    /// from [`Charge::Charged`]. Deleting the arm does not compile: the
+    /// match is what makes a new charge say whether it writes.
+    #[test]
+    fn a_released_observation_resolves_without_a_tally() {
+        let mut w = StemWatch::default();
+        w.stemmed(
+            tx(1),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            5_000,
+        );
+        w.forget(&peer(9));
+        assert!(w.seen(&tx(1), Some(peer(3))), "the arrival resolves it");
+        assert_eq!(w.in_flight(), 0);
+        assert!(
+            w.tally(&peer(9)).is_none(),
+            "no tally re-created for a closed connection"
+        );
+        assert!(w.snapshot().is_empty());
     }
 
     #[test]

@@ -1137,31 +1137,15 @@ fn flat_medians(median: u64) -> EffectiveMedian {
 /// is the first median at which production's fill refuses a body as
 /// unpriced. One byte of median below it, the same offer is priced all the
 /// way to the block's limit: at a median of terabytes one atomic unit
-/// covers each byte's share of the penalty. At genesis the edge lies between
-/// one and twenty terabytes, inside the bound `apply_weight_penalty` states
-/// (`e = 1` is safe below about 1.2·10¹³ bytes).
-///
-/// The shipped maximum refuses a block long before that product overflows,
-/// so this test lifts `block_weight_max_bytes` and checks the shipped cap
-/// as its own refusal.
+/// covers each byte's share of the penalty. On a set whose maximum is
+/// lifted, the edge lies between one and twenty terabytes, inside the bound
+/// `apply_weight_penalty` states (`e = 1` is safe below about 1.2·10¹³
+/// bytes). The shipped maximum binds before that edge.
 #[test]
 fn the_reward_domain_edge_is_where_the_fill_first_refuses_unpriced() {
-    let run = SimParams::default();
-    let shipped = run.economic();
-    let huge = flat_medians(1_u64 << 62);
-    let shipped_fill = super::empty_fill(
-        huge,
-        0,
-        TxVolume::per_block(shipped.tx_volume_baseline),
-        shipped,
-    );
-    assert_eq!(
-        shipped_fill.reward_at(shipped_fill.penalty_free_bodies().saturating_add(1)),
-        Err(EmissionError::BlockTooBig),
-        "the shipped maximum refuses the byte the arithmetic edge is about"
-    );
-    let mut params = shipped.clone();
+    let mut params = SimParams::default().economic().clone();
     params.block_weight_max_bytes = u64::MAX;
+    params.validate().expect("a lifted maximum holds the zone");
     let volume = TxVolume::per_block(params.tx_volume_baseline);
     let prices = |median: u64| penalty_zone_prices(flat_medians(median), 0, volume, &params);
     let (mut priced, mut unpriced) = (params.full_reward_zone, 1u64 << 62);
@@ -1187,4 +1171,20 @@ fn the_reward_domain_edge_is_where_the_fill_first_refuses_unpriced() {
     };
     assert_eq!(refusal(unpriced), Some(Refusal::Unpriced));
     assert_eq!(refusal(priced), Some(Refusal::Limit));
+}
+
+/// On the shipped set the maximum binds before the penalty's product can
+/// leave `u128`. A median of terabytes still fills up to the maximum and
+/// stops on [`Refusal::Limit`].
+#[test]
+fn the_maximum_binds_before_the_reward_domain_edge() {
+    let run = SimParams::default();
+    let params = run.economic();
+    let volume = TxVolume::per_block(params.tx_volume_baseline);
+    let median = 1u64 << 62;
+    assert!(penalty_zone_prices(flat_medians(median), 0, volume, params));
+    let mut fill = super::empty_fill(flat_medians(median), 0, volume, params);
+    let admission = fill.admit_up_to(1, 1, u64::MAX);
+    assert_eq!(admission.refusal, Some(Refusal::Limit));
+    assert!(fill.block_weight() <= params.block_weight_max_bytes);
 }

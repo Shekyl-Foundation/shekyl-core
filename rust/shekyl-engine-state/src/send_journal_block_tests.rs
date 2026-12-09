@@ -15,6 +15,7 @@ use crate::group_payee::tests::group;
 fn sample_record(state: SendState, lock_baseline: Option<u64>) -> SendRecord {
     SendRecord {
         dispatched_at_height: BlockHeight::from_raw(42),
+        reference_height: BlockHeight::from_raw(42),
         fee: 700,
         recipients: vec![SendRecipient {
             destination: SendDestination::Address("shekyl1example".to_owned()),
@@ -211,7 +212,10 @@ fn record_dispatched_computes_change_and_starts_unlocked() {
     let txid = [7u8; 32];
     block.record_dispatched(
         txid,
-        BlockHeight::from_raw(42),
+        crate::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(42),
+            reference: BlockHeight::from_raw(42),
+        },
         700,
         vec![SendRecipient {
             destination: SendDestination::Address("shekyl1example".to_owned()),
@@ -265,7 +269,8 @@ fn mark_abandoned_edges_and_idempotency() {
     assert_eq!(
         block.mark_abandoned(&dispatched),
         AbandonEdge::Applied {
-            previous: SendState::Dispatched
+            previous: SendState::Dispatched,
+            locked: false,
         }
     );
     assert_eq!(block.rows[&dispatched].state, SendState::Abandoned);
@@ -288,10 +293,38 @@ fn mark_abandoned_edges_and_idempotency() {
     assert_eq!(
         block.mark_abandoned(&dead),
         AbandonEdge::Applied {
-            previous: SendState::PresumedDead
+            previous: SendState::PresumedDead,
+            locked: false,
         }
     );
     assert_eq!(block.rows[&dead].state, SendState::Abandoned);
+    assert_eq!(
+        block.rows[&dead].lock_baseline, None,
+        "a released send is not locked again by its abandon"
+    );
+
+    // From Dispatched with no baseline: a send still in its round trip. The
+    // abandon locks it at its dispatch height, so the journal holds its
+    // inputs whatever the round trip ends in. Red edit: drop the stamp from
+    // the abandon edge, and the row is abandoned unlocked.
+    let unverdicted = [5u8; 32];
+    block
+        .rows
+        .insert(unverdicted, sample_record(SendState::Dispatched, None));
+    assert_eq!(
+        block.mark_abandoned(&unverdicted),
+        AbandonEdge::Applied {
+            previous: SendState::Dispatched,
+            locked: true,
+        }
+    );
+    let row = &block.rows[&unverdicted];
+    assert_eq!(row.state, SendState::Abandoned);
+    assert_eq!(
+        row.lock_baseline,
+        Some(row.dispatched_at_height.to_raw()),
+        "locked at its own dispatch height"
+    );
 
     // Terminal states refuse.
     let confirmed = [3u8; 32];
@@ -430,7 +463,10 @@ fn mark_terminal_rejected_keeps_the_row() {
     let txid = [8u8; 32];
     block.record_dispatched(
         txid,
-        BlockHeight::from_raw(1),
+        crate::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(1),
+            reference: BlockHeight::from_raw(1),
+        },
         0,
         Vec::new(),
         vec![SendInputRef {
@@ -453,7 +489,10 @@ fn record_dispatched_keeps_the_signed_bytes() {
     let txid = [9u8; 32];
     block.record_dispatched(
         txid,
-        BlockHeight::from_raw(3),
+        crate::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(3),
+            reference: BlockHeight::from_raw(3),
+        },
         0,
         Vec::new(),
         Vec::new(),

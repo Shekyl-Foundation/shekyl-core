@@ -57,7 +57,10 @@ fn units(raw: u64) -> AtomicUnits {
 fn send(journal: &mut SendJournalBlock, txid: u8, inputs: &[(u64, u64)], paid: u64, fee: u64) {
     journal.record_dispatched(
         [txid; 32],
-        BlockHeight::from_raw(TIP - 1),
+        shekyl_engine_state::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(TIP - 1),
+            reference: BlockHeight::from_raw(TIP - 1),
+        },
         fee,
         vec![SendRecipient {
             destination: SendDestination::Address("payee".into()),
@@ -260,7 +263,10 @@ fn build(outputs: &[GenOutput], sends: &[GenSend]) -> (Vec<TransferDetails>, Sen
         let txid = [u8::try_from(n + 1).expect("few sends"); 32];
         journal.record_dispatched(
             txid,
-            BlockHeight::from_raw(TIP - 1),
+            shekyl_engine_state::DispatchHeights {
+                dispatched_at: BlockHeight::from_raw(TIP - 1),
+                reference: BlockHeight::from_raw(TIP - 1),
+            },
             fee,
             vec![SendRecipient {
                 destination: SendDestination::Address("payee".into()),
