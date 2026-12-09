@@ -60,6 +60,9 @@ enum Wire {
 struct Peer {
     stream: SealedStream,
     reader: BucketReader,
+    /// Bytes read and not yet taken by the reader. One read can be larger
+    /// than the pre-session ceiling; the handshake parses out of the prefix.
+    pending: Vec<u8>,
 }
 
 impl Peer {
@@ -75,6 +78,7 @@ impl Peer {
         Self {
             stream,
             reader: BucketReader::new(),
+            pending: Vec::new(),
         }
     }
 
@@ -92,36 +96,39 @@ impl Peer {
                 Ok(None) => {}
                 Err(e) => panic!("the daemon sent bytes the reader refused: {e}"),
             }
-            let now = Instant::now();
-            if now >= deadline {
-                return Wire::Quiet;
-            }
-            self.stream
-                .set_read_timeout(Some(deadline - now))
-                .expect("read timeout");
-            match self.stream.read(&mut buf) {
-                Ok(0) => return Wire::Closed,
-                Ok(n) => self.reader.feed(&buf[..n]).expect("feed"),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    return Wire::Quiet
+            if self.pending.is_empty() {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Wire::Quiet;
                 }
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::ConnectionReset
-                            | std::io::ErrorKind::ConnectionAborted
-                            | std::io::ErrorKind::BrokenPipe
-                    ) =>
-                {
-                    return Wire::Closed
+                self.stream
+                    .set_read_timeout(Some(deadline - now))
+                    .expect("read timeout");
+                match self.stream.read(&mut buf) {
+                    Ok(0) => return Wire::Closed,
+                    Ok(n) => self.pending.extend_from_slice(&buf[..n]),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        return Wire::Quiet
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::ConnectionReset
+                                | std::io::ErrorKind::ConnectionAborted
+                                | std::io::ErrorKind::BrokenPipe
+                        ) =>
+                    {
+                        return Wire::Closed
+                    }
+                    Err(e) => panic!("the peer's read: {e}"),
                 }
-                Err(e) => panic!("the peer's read: {e}"),
             }
+            self.reader.feed_pending(&mut self.pending).expect("feed");
         }
     }
 

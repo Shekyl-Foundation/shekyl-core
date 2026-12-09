@@ -1023,9 +1023,8 @@ indeterminate criterion resolves **bonds-only**. Consequences executed in this s
 - `ADMISSION_MIN_ATOMIC` is **not a consensus constant**; gate-6 §2.5 additionally
   pins **no wallet-policy minimum** (no funding minimum at any layer).
 
-**Reversion:** reopen only per the gate-7 reversion clause (bond floor / shard geometry
-re-pinned ≥ 3 OOM upward combined, or a new archival lock class lands); re-evaluation is
-a `--gate7` re-run plus this section, not a new design round unless a gauge moves.
+**Reversion:** follow the [gate 7 reversion clause](STAKER_ARCHIVAL_SIM.md#gate-7-reversion-clause).
+A re-evaluation updates this section with the result.
 
 ---
 

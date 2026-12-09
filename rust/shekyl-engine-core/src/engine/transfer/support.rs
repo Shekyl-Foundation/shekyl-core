@@ -93,18 +93,32 @@ impl TreeSpendGate {
     }
 }
 
-/// Map a build-time [`CurveTreeHandleError`] (a failed `ingested_tip_height`
-/// cursor read) into the terminal [`SendError::CurveTreeUnavailable`]. This is
-/// the *hard-failure* path (the actor is fail-stopped); the benign "tree is
-/// behind" lag is the cursor-read-**succeeds**-with-a-low-value path and
-/// surfaces as [`SendError::SpendUnavailableRebuilding`] instead.
+/// Map a build-time [`CurveTreeHandleError`] into the [`SendError`] the
+/// caller is told.
+///
+/// The actor's input cap is the request's shape, not the tree's health: a
+/// batch over [`shekyl_tx_builder::MAX_INPUTS`] is the same refusal the
+/// selector gives, [`SignFault::TooManyInputs`] with the count and the limit,
+/// and closing and reopening the wallet cures nothing. Every other fault is
+/// the terminal [`SendError::CurveTreeUnavailable`]. That is the *hard-failure*
+/// path (the actor is fail-stopped); the benign "tree is behind" lag is the
+/// cursor-read-**succeeds**-with-a-low-value path and surfaces as
+/// [`SendError::SpendUnavailableRebuilding`] instead.
 pub(super) fn map_curve_tree_handle_error_for_send(err: &CurveTreeHandleError) -> SendError {
-    // `detail` is documented as the stringified `CurveTreeHandleError`
-    // (`error.rs`); render the actual variant — including the inner
-    // `ClientError` the previous hand-strings dropped — so the diagnostic is
-    // actionable. The error carries no secret material.
-    SendError::CurveTreeUnavailable {
-        detail: format!("{err:?}"),
+    match err {
+        CurveTreeHandleError::Client(ClientError::TooManyInputs { got, max }) => {
+            SendError::Sign(SignFault::TooManyInputs {
+                count: *got,
+                limit: *max,
+            })
+        }
+        // `detail` is documented as the stringified `CurveTreeHandleError`
+        // (`error.rs`); render the actual variant — including the inner
+        // `ClientError` the previous hand-strings dropped — so the diagnostic
+        // is actionable. The error carries no secret material.
+        _ => SendError::CurveTreeUnavailable {
+            detail: format!("{err:?}"),
+        },
     }
 }
 
@@ -308,10 +322,34 @@ pub(super) fn map_signer_error(err: &SignerError) -> SendError {
 
 #[cfg(test)]
 mod reanchor_classification_tests {
-    use super::{map_handle_err_to_reanchor, CurveTreeHandleError, ReanchorError};
+    use super::{
+        map_curve_tree_handle_error_for_send, map_handle_err_to_reanchor, CurveTreeHandleError,
+        ReanchorError, SendError, SignFault,
+    };
     use shekyl_curve_tree::{
         ClientError, CurveTreeRoot, Gindex, OneTimePubkey, PathRootFault, StoreError,
     };
+
+    /// The actor's input cap reaches the caller as the cap, with the count
+    /// and the limit, never as "membership data unavailable". The stressnet
+    /// saw the latter 201 times on a healthy tree, telling the user to close
+    /// and reopen a wallet that only needed fewer inputs. Any other fault
+    /// still says the tree is unavailable. Red edit: map the cap through the
+    /// catch-all arm.
+    #[test]
+    fn the_actors_input_cap_is_the_input_cap_not_an_unavailable_tree() {
+        let capped = CurveTreeHandleError::Client(ClientError::TooManyInputs { got: 28, max: 8 });
+        match map_curve_tree_handle_error_for_send(&capped) {
+            SendError::Sign(SignFault::TooManyInputs { count, limit }) => {
+                assert_eq!((count, limit), (28, 8));
+            }
+            other => panic!("the input cap must keep its count and limit; got {other:?}"),
+        }
+        assert!(matches!(
+            map_curve_tree_handle_error_for_send(&CurveTreeHandleError::Unavailable),
+            SendError::CurveTreeUnavailable { .. }
+        ));
+    }
 
     /// A tree inconsistency must not be reported as "reselect your inputs".
     ///

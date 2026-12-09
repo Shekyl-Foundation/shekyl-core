@@ -28,25 +28,10 @@
 //! ```
 //!
 //! A naive "run the sweep at 0.8× vs 1.0×" would be **wrong** — it would apply
-//! the throttle to the whole purse, including the fee leg the throttle cannot
-//! touch. Part 1 supplies the per-regime `emis_frac`:
-//!
-//! - **mining-era low-volume window:** the emission leg is ~100 % of budget
-//!   (`emis_frac ≈ 1.0`) — but the absolute purse is the early bootstrap
-//!   subsidy, orders of magnitude above the co-location-saturated ceiling
-//!   (L11: `b200 ≡ b400`), so 0.8× of a saturated purse stays saturated.
-//! - **fee-era late tail:** the emission leg has decayed to ~1 % of budget
-//!   (`emis_frac ≈ 0.012`), so even the worst 0.8× throttle moves the
-//!   (knee-adjacent) purse by ~0.24 % — nowhere near the ~20 % drop the L13
-//!   knee needs (`budget 100 → 80`).
-//!
-//! **The safety is regime separation, not a harmless throttle.** The
-//! `mining_lean_stress` row is the deliberate counterfactual: a *full* 0.8×
-//! throttle applied at the lean operating point (budget 100) — a combination
-//! that does **not** occur (mining is saturated, not lean) — *does* cross the
-//! knee. That row is reported for honesty but excluded from the verdict: it
-//! shows the throttle is safe only because the deep-throttle regime and the
-//! knee-adjacent regime never coincide.
+//! the throttle to the whole purse. EUP-3 reads the emission, fee-pool and
+//! penalty legs from the same published snapshot. The early and late rows
+//! use the actual scaled SKL purse at years 1 and 135. The stress row pairs
+//! late pay with the early emission fraction for comparison.
 //!
 //! This module computes the evidence on the L11 lean cold-fill transfer
 //! (`l11_bud_*` template, ρ=0.02) at each regime's (a) and (b) *effective*
@@ -95,25 +80,18 @@ pub const SEEDS: [u64; 8] = [
     0x5EED_7A7A,
 ];
 
-/// Operating points: (regime, base budget in sim units, emission leg's share of
-/// budget from Part 1, real-operating-point?). `emis_frac` ≈ 1.0 in the
-/// mining-era low-volume window (emission leg ~all of budget), ≈ 0.012 in the
-/// fee-era late tail (emission share decayed). The mining-era absolute purse is
-/// far above the co-location ceiling, so it reads at the saturated `base = 200`;
-/// the lean-stress row is the deliberately conservative counterfactual — the
-/// mining purse pretended as thin as the fee-era lean attractor, so the *full*
-/// throttle lands at the leanest possible operating point. `real = false`
-/// excludes it from the verdict (the regime does not occur).
-///
-/// **Declared copy (Appendix B, R18).** The `emis_frac` column is economics-sim
-/// output copied by hand, not computed: production's owners are
-/// `shekyl_economics`' `emission_share` and `burn`. The coupling half computes it
-/// from the economy's purse; until then it is exogenous here.
-pub const POINTS_SPEC: [(&str, f64, f64, bool); 3] = [
-    ("fee_era_lean", 100.0, 0.012, true),
-    ("mining_saturated", 200.0, 1.0, true),
-    ("mining_lean_stress", 100.0, 1.0, false),
-];
+/// EUP-3 baseline: early and late snapshots from the inherited-zone,
+/// as-built A-honest series. The stress cell applies the early emission
+/// fraction to the late budget.
+pub fn points_spec() -> [(&'static str, f64, f64, bool); 3] {
+    let (early, early_fraction) = crate::coupled::throttle_point(1);
+    let (late, late_fraction) = crate::coupled::throttle_point(135);
+    [
+        ("fee_era_lean", late, late_fraction, true),
+        ("mining_saturated", early, early_fraction, true),
+        ("mining_lean_stress", late, early_fraction, false),
+    ]
+}
 
 /// Context transfer-curve budgets: spans the L11/L13 window (broken 50 →
 /// funded 100 → saturated 200) including the L13 knee bracket (80, 86).
@@ -204,7 +182,7 @@ pub fn read_budget(template: &SimConfig, label: &str, budget: f64) -> BudgetRead
     }
 }
 
-/// Evaluate one `POINTS_SPEC` operating point: run (a) at the
+/// Evaluate one `points_spec` operating point: run (a) at the
 /// emis_frac-weighted effective budget and (b) at the unthrottled base, both
 /// seed-averaged, and grade the delta.
 pub fn evaluate_point(

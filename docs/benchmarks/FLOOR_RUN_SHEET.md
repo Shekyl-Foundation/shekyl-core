@@ -262,3 +262,18 @@ percentile, built on the device.
 | Constant | What the session reads |
 | --- | --- |
 | `handshake_daemon_cpu_ns` | the daemon's CPU per handshake with mac1, at the 99th percentile, at the pinned compiler |
+
+## 14. The floor link (`BA-T49`)
+
+**Instrument.** Not built. The method is CS-Q11's body-response timings
+over the managed Tor and clearnet (`P2P_3_CHAIN_SYNC_BRIEF.md`, the
+constants table), taken to the link's sustained and burst rate each way at
+the sizes of a full block and of a body response.
+
+**Preconditions.** The floor link of record, which Rick names (as the floor
+device was named, ICD-F12). The economics sim lane derives the value from
+this session (the maximum block weight's ruling of 2026-12-07, §3).
+
+| Constant | What the session reads |
+| --- | --- |
+| `block_weight_max_bytes` | bytes per second each way over Tor and clearnet on the floor link, the burst, sustained, catch-up and storage bounds' input |

@@ -185,6 +185,18 @@ fn retryable_causes_map_to_retryable_class() {
             ),
             "cause {cause:?} must map to retryable {expected:?}, got {err:?}"
         );
+        // The held-send probe asks the cause, not a second match on the
+        // daemon's refusal. Only a stale root stops the resubmits.
+        let probe = expected.held_probe();
+        assert_eq!(
+            probe,
+            if expected == RetryableRejectCause::StaleRoot {
+                crate::engine::error::HeldProbe::StopResubmits
+            } else {
+                crate::engine::error::HeldProbe::OfferAgain
+            },
+            "{expected:?} probe answer"
+        );
     }
 }
 

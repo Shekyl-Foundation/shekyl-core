@@ -13,15 +13,13 @@
 //! `discard`), pop-before-delegate semantics, drain inspector, and an
 //! `assert!` on [`Drop`] that holds in every build profile the wrapper is
 //! compiled into (it exists only under `test` or `test-helpers`).
-//! [`PendingTxEngine::signal_mempool_evicted`] delegates without a queue
-//! (V3.0 tests cover it via the inner engine).
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use super::dispatch_durability::LedgerCommit;
 use super::error::{PendingTxError, SendError, SubmitError};
-use super::pending::{PendingTx, ReservationId, TxRequest};
+use super::pending::{OutstandingReservations, PendingTx, ReservationId, TxRequest};
 use super::traits::pending_tx::PendingTxEngine;
 
 /// Composable failure-injection wrapper over any
@@ -175,12 +173,8 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         self.inner.discard(id, reason)
     }
 
-    fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError> {
-        self.inner.signal_mempool_evicted(rid)
-    }
-
-    fn outstanding(&self) -> usize {
-        self.inner.outstanding()
+    fn outstanding_reservations(&self) -> OutstandingReservations {
+        self.inner.outstanding_reservations()
     }
 }
 
@@ -255,12 +249,11 @@ mod tests {
             Ok(())
         }
 
-        fn signal_mempool_evicted(&self, _rid: ReservationId) -> Result<(), PendingTxError> {
-            Ok(())
-        }
-
-        fn outstanding(&self) -> usize {
-            self.outstanding.load(Ordering::SeqCst)
+        fn outstanding_reservations(&self) -> OutstandingReservations {
+            OutstandingReservations {
+                unsubmitted: Vec::new(),
+                submitting: self.outstanding.load(Ordering::SeqCst),
+            }
         }
     }
 

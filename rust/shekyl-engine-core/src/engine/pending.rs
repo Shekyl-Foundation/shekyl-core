@@ -200,6 +200,30 @@ impl ReservationId {
     }
 }
 
+/// The reservations a close waits on, split by what the caller can do
+/// about each.
+///
+/// A built reservation the caller has not submitted is the caller's to
+/// submit or discard, so it is named. A submit still running ends by
+/// itself: its verdict, or a verdict lost, hands the send to the send
+/// journal, whose lock outlives the session. So the caller waits for it.
+/// A send that reached the daemon is never counted here once its submit
+/// returns.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutstandingReservations {
+    /// Built and not submitted, in ascending id order.
+    pub unsubmitted: Vec<ReservationId>,
+    /// Submits still running.
+    pub submitting: usize,
+}
+
+impl OutstandingReservations {
+    /// Every reservation the close waits on.
+    pub fn count(&self) -> usize {
+        self.unsubmitted.len() + self.submitting
+    }
+}
+
 /// The canonical transaction id — carried in every arm of
 /// [`SubmitOutcome`], the result of [`Engine::submit_pending_tx`].
 ///
@@ -706,8 +730,7 @@ pub struct PendingTx {
     /// [`SnapshotId`] derived at build time from the wallet's
     /// ledger snapshot — mirrors the value stored on the
     /// engine-internal `Reservation` side. Caller-visible so
-    /// diagnostics surfaces (and Stage 4's `MempoolMonitorActor`)
-    /// can correlate handle equality across the wallet/consumer
+    /// diagnostics surfaces can correlate handle equality across the wallet/consumer
     /// boundary without reaching into engine-private state. Per
     /// `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §4 Phase 0b binding
     /// form.

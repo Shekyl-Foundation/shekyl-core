@@ -6,9 +6,9 @@
 #
 # The hasher crate's `#[ignore]`d set, run by nightly.yml's hasher-ignored
 # job. The set lives here, in the tree under test, for the reason
-# ignored_set_chain_store.sh gives: a scheduled workflow runs the default
-# branch's copy of nightly.yml over every branch in its matrix, so a list
-# written there would judge `dev` by `main`'s.
+# ignored_set_chain_store.sh gives: the copy of nightly.yml that runs a leg
+# need not be the tested tree's own, so a list written there would judge one
+# branch by another's.
 #
 # The set: the core's property test driven through the real shell, with
 # threads, real 256 MiB derives, lists changing under the jobs and waiters

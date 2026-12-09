@@ -232,17 +232,18 @@ fn the_short_term_median_reads_exactly_the_last_short_window_rows() {
 }
 
 #[test]
-fn the_limit_is_twice_the_effective_median_and_saturates() {
+fn the_limit_is_the_multiple_of_the_effective_median_up_to_the_maximum() {
+    let params = EconomicParams::default();
     let m = EffectiveMedian {
         long_term_effective_median: LongTermWeight::from_raw(ZONE),
         effective_median: BlockWeight::from_raw(ZONE + 7),
     };
-    assert_eq!(m.limit(&EconomicParams::default()).to_raw(), 2 * (ZONE + 7));
+    assert_eq!(m.limit(&params).to_raw(), 2 * (ZONE + 7));
     let huge = EffectiveMedian {
         long_term_effective_median: LongTermWeight::from_raw(u64::MAX),
         effective_median: BlockWeight::from_raw(u64::MAX - 1),
     };
-    assert_eq!(huge.limit(&EconomicParams::default()).to_raw(), u64::MAX);
+    assert_eq!(huge.limit(&params).to_raw(), params.block_weight_max_bytes);
 }
 
 // ---------------------------------------------------------------------------

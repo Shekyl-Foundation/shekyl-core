@@ -21,6 +21,8 @@ standoff reserve is computed; `ICD-R11` the cap is checked before the weight;
 `ICD-R12` the row floors stay. **Handed to EUP-5 G (§10):** `ICD-Q6`,
 `ICD-F15`, `ICD-F22`. **Ruled 2026-11-27 (§11):** the cover carrier's fragment count is
 8, as derived; whether the carrier keeps fragments is cover-by-shape's.
+**2026-12-07 (§11):** the lightest legal transaction, `MIN_TX_WEIGHT` = 13 231
+bytes, derived for the block-weight ceiling's count bounds.
 
 ## 0. What the cap is, and why it is decided now
 
@@ -1319,6 +1321,34 @@ scope. Whatever it chooses covers its effect on fees as the tree deepens,
 and on the input cap, the generator counts and the reserve, which all
 recompute from the weight model. A table of S by depth was rejected on
 2026-11-08.
+
+### The lightest transaction, `MIN_TX_WEIGHT` — 2026-12-07 (Rick's block-weight ceiling ruling)
+
+The ruling that gives a block a maximum weight in bytes asks this lane for the
+lightest legal transaction beside the largest, so a count of transactions in a
+block is bounded by `block_weight_max_bytes ÷ MIN_TX_WEIGHT` (the cover lane's
+census caps). It is `shekyl_wire::transaction::weight::MIN_TX_WEIGHT`,
+**13 231 bytes**: one solo input, CEN-I1's two outputs and a one-byte fee, at
+the depth whose proof is shortest (depth 2). It is computed from the weight
+model like the cap, and moves with what the model reads (proof sizes, key and
+signature lengths, the legal depths), not with the weight limit.
+
+It is the lightest of the three non-coinbase classes (the serve-credit form
+is deleted, so no admitted transaction has it):
+
+- **Spend.** The solo auth is the lightest a slot holds: the shortest multisig
+  key blob (4 060 bytes) and signature container are longer (CEN-I16; a const
+  assertion in the weight model).
+- **Bond post.** A funding spend and the post beside it (CEN-H21), so heavier
+  than the lightest spend even with a one-byte post (a const assertion).
+- **Emission claim.** Even with no fee spend, and so no membership proof, its
+  input carries two hybrid keys, two hybrid signatures and a backing proof
+  (`shekyl-archival-retention`'s `emission_wire`), which outweigh a spend's
+  key image, proof and pseudo-out. `shekyl-wire` does not see that codec, so
+  `shekyl-tx-weight`'s `weight_gate` holds it: it builds the shortest emission
+  input the codec's writer accepts and the claim around it, a `Release`
+  beside one spend at every depth, and the lightest spend at every depth, and
+  asserts each is at least `MIN_TX_WEIGHT` with the lightest spend equal to it.
 
 ## 12. Out of scope
 

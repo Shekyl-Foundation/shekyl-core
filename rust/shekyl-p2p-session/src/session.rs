@@ -24,7 +24,6 @@ use shekyl_capped_stream::Session;
 use shekyl_levin::{
     BucketReader, Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PortableMap,
     Received, ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse,
-    DEFAULT_MAX_PACKET_SIZE,
 };
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId, StreamEnd};
@@ -120,6 +119,10 @@ struct Task<'a, C: Clock + Clone> {
     gap: Option<oneshot::Sender<()>>,
     state: State,
     connector: ConnectorId,
+    /// Bytes the transport delivered and the reader has not taken. A frame
+    /// can be larger than the ceiling in force; the reader takes a prefix,
+    /// the message is parsed, and the rest waits here.
+    unread: Vec<u8>,
 }
 
 impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
@@ -144,7 +147,13 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             gap,
             state: State::Handshaking(role),
             connector,
+            unread: Vec::new(),
         })
+    }
+
+    /// Hand the reader as much of [`Self::unread`] as the ceiling allows.
+    fn feed_unread(&mut self) -> Result<(), shekyl_levin::Error> {
+        self.reader.feed_pending(&mut self.unread)
     }
 
     /// Arm the opening deadline and send the opening request, then read
@@ -206,36 +215,40 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                         return Stop::Told;
                     }
                 }
-                tokio::select! {
-                    biased;
-                    () = stop.notified() => return Stop::Told,
-                    wake = self.deadlines.owner().wait_wake_async() => {
-                        if wake.is_err() {
-                            return Stop::Told;
+                if self.unread.is_empty() {
+                    tokio::select! {
+                        biased;
+                        () = stop.notified() => return Stop::Told,
+                        wake = self.deadlines.owner().wait_wake_async() => {
+                            if wake.is_err() {
+                                return Stop::Told;
+                            }
+                            self.on_wake(false);
+                            if let State::Closing = self.state {
+                                return Stop::Told;
+                            }
+                            continue;
                         }
-                        self.on_wake(false);
-                        if let State::Closing = self.state {
-                            return Stop::Told;
+                        frame = self.session.recv() => {
+                            let Some(frame) = frame else {
+                                // The connector closed the inbound end and
+                                // stored what it saw, or nothing.
+                                let end = self
+                                    .session
+                                    .stored_end()
+                                    .unwrap_or_else(|| {
+                                        self.shared.stream_end(self.connector, StreamEnd::PeerClosed)
+                                    });
+                                return Stop::Observed(end);
+                            };
+                            self.unread = frame;
                         }
                     }
-                    frame = self.session.recv() => {
-                        let Some(frame) = frame else {
-                            // The connector closed the inbound end and
-                            // stored what it saw, or nothing.
-                            let end = self
-                                .session
-                                .stored_end()
-                                .unwrap_or_else(|| {
-                                    self.shared.stream_end(self.connector, StreamEnd::PeerClosed)
-                                });
-                            return Stop::Observed(end);
-                        };
-                        if let Err(error) = self.reader.feed(&frame) {
-                            tracing::debug!(id = ?self.id, ?error, "levin framing error");
-                            self.close(self.framing_end(&error));
-                            return Stop::Told;
-                        }
-                    }
+                }
+                if let Err(error) = self.feed_unread() {
+                    tracing::debug!(id = ?self.id, ?error, "levin framing error");
+                    self.close(self.framing_end(&error));
+                    return Stop::Told;
                 }
             };
             self.dispatch(received, permit);
@@ -553,7 +566,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     /// the row, tell the owners, draw the first timed sync.
     fn establish(&mut self) -> Option<Established> {
         let session = self.shared.establish(self.id)?;
-        self.reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+        self.reader.complete_handshake();
         if let Some(gap) = self.gap.take() {
             // A connector that no longer waits is one that closed the
             // channel; the row's end says so.

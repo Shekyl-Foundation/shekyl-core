@@ -84,6 +84,8 @@ Rejected: a node-wide total divided by the connection count. A peer cannot know 
 
 K's value comes from the texture run. **Amended 2026-12-05 (`WSZ-8`):** K is derived from the protocol.
 
+**Amended 2026-12-07 (Rick, [`CAP_DERIVATION_BRIEF.md`](CAP_DERIVATION_BRIEF.md)):** K is one unfinished peer-started message per command, per session, per direction. A second message of a command whose last is still unfinished closes the session; a sender queues it until the first is done. K's value follows: the number of peer-started commands whose cap exceeds what one cell carries, computed at compile time from the command table. It is 5: the transaction notice (2002), the compact block notice (2008), the pool refill request (2010), the header request (2011) and the bundle notice (2015). A derivation that brings a cap within one cell drops that command out of K. The bullets above read with this amendment: "opening one more than K" is opening a second of one command.
+
 ### WSZ-7. The send-side schedule — RULED 2026-11-21 (Rick)
 One schedule that cannot see content.
 
@@ -124,7 +126,7 @@ The eight points [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6 left open, w
 
 ### Item 3. One-cell messages and a full share — RULED 2026-12-06 (Rick: "yes, the share becomes a protocol figure")
 - **The share is a protocol figure,** the same on every node, like K: the largest message a peer may start, plus room for its one-cell messages. The node-wide bound stays local: the share times this node's own session ceiling.
-- **A peer that exceeds its share is closed,** as K+1 closes it (the layout's transition 6). An honest peer never reaches it, so no honest request is left without an answer.
+- **A peer that exceeds its share is closed,** as a second unfinished message of one command closes it (the layout's transition 6). An honest peer never reaches it, so no honest request is left without an answer.
 - **Amends `WSZ-4`** ("refused" becomes "closed" for messages a peer starts). Item 1 (a refusal signal) falls away; item 5 reduces to replies, which K does not count.
 - Accepted: a node that is behind may hold a smaller chain-dependent cap than its peer and close an honest sender. The layout's transition 5 already has that exposure.
 - **Rick, with the ruling:** the caps were "inherited from Monero with no basis in Shekyl at all". The share cannot be set until every cap a peer may start under is derived from Shekyl's own figures (the census below).
@@ -136,15 +138,18 @@ Read at dev `598700aa59`. Eight caps a message may be sent under have no Shekyl 
 | --- | --- | --- | --- |
 | Transaction size, CEN-H1 (consensus) | 1,000,000 B | Monero `CRYPTONOTE_MAX_TX_SIZE` (`rust/shekyl-chain-rules/src/rules/tx.rs:200`, `rust/shekyl-wire/src/transaction.rs:198`) | the CEN-I4 lane, from the largest legal shape |
 | Transaction notice | 1,000,044 B | follows the line above | follows |
-| Bundle notice | 100 MB | Monero packet limit (`rust/shekyl-levin/src/payload/bundles.rs:54`) | the archival lane |
-| Bundle bodies reply | 100 MB | Monero packet limit (`bundles.rs:60`) | the archival lane |
-| Compact block notice | 4 MiB | inherited envelope (`rust/shekyl-levin/src/ingress.rs:126`) | the cover lane |
-| Missing-transactions request | 1 MiB | inherited envelope (`ingress.rs:132`) | the cover lane |
-| Pool refill request | 4 MiB | inherited envelope (`ingress.rs:136`) | the cover lane |
-| Block bodies reply | 100 MB | Monero packet limit (`rust/shekyl-levin/src/payload/sync.rs:110`) | the cover lane |
+| Bundle notice | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`rust/shekyl-levin/src/payload/bundles.rs:54`) | the archival lane |
+| Bundle bodies reply | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`bundles.rs:60`) | the archival lane |
+| Compact block notice | 4 MiB | inherited envelope (`rust/shekyl-levin/src/ingress.rs:144`) | the cover lane |
+| Missing-transactions request | 2,536 B | derived: a request naming `MAX_BLOCK_TXS` indices, ⌊`block_weight_max_bytes` ÷ `MIN_TX_WEIGHT`⌋ = 303 (`missing_tx_request_len`, `rust/shekyl-levin/src/payload/notifies.rs`); one cell | the cover lane |
+| Pool refill request | 4 MiB | inherited envelope (`ingress.rs:154`) | the cover lane |
+| Block bodies reply | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`rust/shekyl-levin/src/payload/sync.rs:113`) | the cover lane |
 
 - Every cap gets a const assertion tying it to its derivation, as the derived caps already have.
+- The codec refuses a missing-transactions request naming more than `MAX_BLOCK_TXS` indices on both sides, and chain sync closes a session whose announced body lists more transactions than that, rather than send a request the server must refuse.
+- The pool refill reply (2018) is derived from its own encoding with one `MAX_TX_SIZE` transaction, 1,000,027 B, and the answering node fills its batch by exact encoded size (`ResponseTxpoolComplementSize`), so every legal transaction is carried.
 - The block caps are written as functions of the block-size rule, not as numbers.
+- The packet limits are deleted (`PWD-T6`, 2026-12-07); `SECTION_ENVELOPE` is the three 100 MB caps' value and is applied as nothing else. Those three carry bundle bodies, and a bundle section has no byte bound at arrival: the count cap rides on the epoch's `D`, which a node behind the epoch's opening block does not hold. The section's bound is SO-D12's, and the three rows wait on it.
 - The cell codec does not wait. The receive side and the share wait for the census.
 
 ### Item 4. What the charge counts — RULED 2026-12-06 (Rick)

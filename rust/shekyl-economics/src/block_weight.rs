@@ -69,10 +69,28 @@ pub enum BlockWeightShapeError {
     /// median) or above [`MAX_LONG_TERM_WEIGHT_CLAMP`].
     #[error("long-term weight clamp {0} is not in [SCALE, 10·SCALE]")]
     LongTermClamp(u64),
+    /// The limit at the penalty-free zone, `zone × multiple`, is above the
+    /// maximum block weight: the maximum would refuse blocks the set's own
+    /// smallest limit admits. The wire's largest transaction and largest
+    /// coinbase are `zone / 2` together
+    /// (`shekyl_wire::transaction::TX_WEIGHT_LIMIT` + `COINBASE_RESERVE`),
+    /// so a set this admits also fits them; `shekyl-chain-rules` asserts
+    /// that sum against the shipped maximum, where both are visible.
+    #[error(
+        "block-weight limit at the zone, {zone_limit} bytes, exceeds the maximum block \
+         weight {max_bytes}"
+    )]
+    MaxBelowZoneLimit {
+        /// `zone × multiple / SCALE`, in bytes.
+        zone_limit: u128,
+        /// The set's maximum block weight.
+        max_bytes: u64,
+    },
 }
 
-/// The block-weight governor's three numbers, checked: the surge factor,
-/// the limit multiple and the long-term clamp.
+/// The block-weight governor's numbers, checked: the surge factor, the limit
+/// multiple, the long-term clamp, and the maximum block weight against the
+/// zone's limit.
 /// [`EconomicParams::try_block_weight_governor`] is the door, and
 /// [`EconomicParams::validate`] runs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,10 +98,25 @@ pub struct BlockWeightGovernor {
     surge_factor: u64,
     limit_multiple: u64,
     long_term_clamp: u64,
+    max_bytes: u64,
 }
 
 impl BlockWeightGovernor {
-    /// Check the three numbers.
+    /// The block-weight limit at a penalty-free zone, in bytes:
+    /// `zone × limit_multiple / SCALE`.
+    ///
+    /// Wider than `u64`. A zone near `u64::MAX` does not wrap the product
+    /// into a value the maximum appears to hold. [`Self::try_new`] is the
+    /// check that the set's maximum holds this, and a sim cell whose zone
+    /// the shipped maximum cannot hold raises its maximum to it.
+    #[must_use]
+    pub const fn limit_at_zone(full_reward_zone: u64, limit_multiple: u64) -> u128 {
+        (full_reward_zone as u128) * (limit_multiple as u128) / (SCALE as u128)
+    }
+
+    /// Check the numbers. `full_reward_zone` is the set's penalty-free zone,
+    /// the smallest median the limit is taken of; `max_bytes` must hold the
+    /// limit there.
     ///
     /// # Errors
     ///
@@ -92,6 +125,8 @@ impl BlockWeightGovernor {
         surge_factor: u64,
         limit_multiple: u64,
         long_term_clamp: u64,
+        full_reward_zone: u64,
+        max_bytes: u64,
     ) -> Result<Self, BlockWeightShapeError> {
         if surge_factor == 0 {
             return Err(BlockWeightShapeError::SurgeFactor(surge_factor));
@@ -105,10 +140,18 @@ impl BlockWeightGovernor {
         if long_term_clamp < SCALE || long_term_clamp > MAX_LONG_TERM_WEIGHT_CLAMP {
             return Err(BlockWeightShapeError::LongTermClamp(long_term_clamp));
         }
+        let zone_limit = Self::limit_at_zone(full_reward_zone, limit_multiple);
+        if zone_limit > max_bytes as u128 {
+            return Err(BlockWeightShapeError::MaxBelowZoneLimit {
+                zone_limit,
+                max_bytes,
+            });
+        }
         Ok(Self {
             surge_factor,
             limit_multiple,
             long_term_clamp,
+            max_bytes,
         })
     }
 
@@ -128,6 +171,12 @@ impl BlockWeightGovernor {
     #[must_use]
     pub const fn long_term_clamp(self) -> u64 {
         self.long_term_clamp
+    }
+
+    /// The maximum block weight, bytes.
+    #[must_use]
+    pub const fn max_bytes(self) -> u64 {
+        self.max_bytes
     }
 }
 
@@ -189,6 +238,91 @@ pub const fn blocks_to_surge_saturation(surge_factor: u64) -> u64 {
         crossings += 1;
     }
     crossings.saturating_mul(BLOCKS_PER_CROSSING)
+}
+
+/// The heaviest block weight the penalty pays in full: `median_weight`,
+/// raised to [`EconomicParams::full_reward_zone`] when the median sits
+/// below it. The paid amount does not enter. A caller that has not priced
+/// an emission yet asks this, not a method on one.
+#[must_use]
+pub fn penalty_free_weight(median_weight: u64, params: &EconomicParams) -> u64 {
+    median_weight.max(params.full_reward_zone)
+}
+
+/// The block-weight limit at an effective median:
+/// `min(k · max(median, zone), max_bytes)`. `k` is the set's
+/// [`EconomicParams::block_weight_limit_multiple`] in [`SCALE`] units and
+/// `max_bytes` is its [`EconomicParams::block_weight_max_bytes`]
+/// (`min(2 · max(median, zone), 4 000 000)` at the shipped set).
+///
+/// The one reader of the maximum. [`BlockWithinLimit::new`] is the refusal.
+/// The validator's limit, the pool's capacity and the template's fill take
+/// the limit from here, so a caller that reports the limit it rejected
+/// against reads the same number the rejection used. The multiple is taken
+/// in `u128` and the minimum is applied before narrowing, so the result is
+/// exact and at most `max_bytes`.
+#[must_use]
+pub fn block_weight_limit(median_weight: u64, params: &EconomicParams) -> u64 {
+    let median = u128::from(penalty_free_weight(median_weight, params));
+    let by_median = median * u128::from(params.block_weight_limit_multiple) / u128::from(SCALE);
+    let max = params.block_weight_max_bytes;
+    // The minimum is at most `max`, a u64, so it narrows without loss.
+    u64::try_from(by_median).map_or(max, |by_median| by_median.min(max))
+}
+
+/// A block weight at or under [`block_weight_limit`] for its median, on the
+/// parameter set that admitted it.
+///
+/// The set is part of the value. The penalty prices the weight on this set
+/// and cannot be given another: a weight a wider multiple admits is not a
+/// weight the shipped set can price. [`Self::new`] is the refusal.
+/// [`crate::paid_block_reward`] is the raw door; it maps `None` to
+/// [`crate::EmissionError::BlockTooBig`].
+///
+/// The constructor compares the weight with the limit. A median above the
+/// maximum is a value of this type when the weight is at or under the
+/// maximum, and that block is penalty-free: the weight is then at or under
+/// the median, so the penalty pays it in full. A weight above the limit is
+/// not a value, including one byte past the maximum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockWithinLimit<'a> {
+    median_weight: u64,
+    block_weight: u64,
+    params: &'a EconomicParams,
+}
+
+impl<'a> BlockWithinLimit<'a> {
+    /// `block_weight` when it is at or under [`block_weight_limit`] at
+    /// `median_weight` on `params`. `None` when it is past that limit.
+    #[must_use]
+    pub fn new(median_weight: u64, block_weight: u64, params: &'a EconomicParams) -> Option<Self> {
+        if block_weight > block_weight_limit(median_weight, params) {
+            return None;
+        }
+        Some(Self {
+            median_weight,
+            block_weight,
+            params,
+        })
+    }
+
+    /// The median [`Self::new`] checked the weight against.
+    #[must_use]
+    pub const fn median_weight(self) -> u64 {
+        self.median_weight
+    }
+
+    /// The block weight.
+    #[must_use]
+    pub const fn block_weight(self) -> u64 {
+        self.block_weight
+    }
+
+    /// The parameter set [`Self::new`] checked the weight against.
+    #[must_use]
+    pub const fn params(self) -> &'a EconomicParams {
+        self.params
+    }
 }
 
 #[cfg(test)]
@@ -320,11 +454,12 @@ mod tests {
         assert_eq!(g.surge_factor(), RATIFIED);
         assert_eq!(g.limit_multiple(), 2 * SCALE);
         assert_eq!(g.long_term_clamp(), 17 * SCALE / 10);
+        assert_eq!(g.max_bytes(), 4_000_000);
     }
 
     #[test]
     fn the_governor_refuses_what_the_chain_cannot_run() {
-        let ok = |s, k, c| BlockWeightGovernor::try_new(s, k, c);
+        let ok = |s, k, c| BlockWeightGovernor::try_new(s, k, c, ZONE, u64::MAX);
         assert_eq!(
             ok(0, 2 * SCALE, 17 * SCALE / 10),
             Err(BlockWeightShapeError::SurgeFactor(0))
@@ -345,6 +480,57 @@ mod tests {
         }
         assert!(ok(4, 25 * SCALE / 10, SCALE).is_ok());
         assert!(ok(4, 4 * SCALE, 10 * SCALE).is_ok());
+    }
+
+    /// The maximum must hold the limit at the zone: equality passes, one
+    /// byte less is refused, and the product is taken wide.
+    #[test]
+    fn the_governor_refuses_a_maximum_below_the_zones_limit() {
+        let at = |k: u64, zone: u64, max: u64| {
+            BlockWeightGovernor::try_new(2, k, 17 * SCALE / 10, zone, max)
+        };
+        assert!(at(2 * SCALE, ZONE, 2 * ZONE).is_ok());
+        assert_eq!(
+            at(2 * SCALE, ZONE, 2 * ZONE - 1),
+            Err(BlockWeightShapeError::MaxBelowZoneLimit {
+                zone_limit: u128::from(2 * ZONE),
+                max_bytes: 2 * ZONE - 1,
+            })
+        );
+        // A fractional multiple: 2.5 × 300 001 = 750 002.5, floored.
+        assert!(at(25 * SCALE / 10, 300_001, 750_002).is_ok());
+        assert!(at(25 * SCALE / 10, 300_001, 750_001).is_err());
+        // A zone near u64::MAX: the product does not wrap into a pass.
+        assert_eq!(
+            at(4 * SCALE, u64::MAX, u64::MAX),
+            Err(BlockWeightShapeError::MaxBelowZoneLimit {
+                zone_limit: u128::from(u64::MAX) * 4,
+                max_bytes: u64::MAX,
+            })
+        );
+    }
+
+    /// The door is the one `validate` runs, so a set carrying a maximum
+    /// below its zone's limit is refused at deserialization too.
+    #[test]
+    fn validate_refuses_a_maximum_below_the_zones_limit() {
+        let p = EconomicParams {
+            block_weight_max_bytes: 2 * ZONE - 1,
+            ..shipped()
+        };
+        assert!(matches!(
+            p.validate(),
+            Err(crate::params::EconomicParamsError::BlockWeight(
+                BlockWeightShapeError::MaxBelowZoneLimit { .. }
+            ))
+        ));
+        let json = serde_json::to_value(&p).expect("serialize");
+        assert!(serde_json::from_value::<EconomicParams>(json).is_err());
+        let at_limit = EconomicParams {
+            block_weight_max_bytes: 2 * ZONE,
+            ..shipped()
+        };
+        assert!(at_limit.validate().is_ok());
     }
 
     /// E16-7: the surge factor is read from the set. A different `S` moves

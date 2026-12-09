@@ -65,9 +65,9 @@ impl<
     ///   reservations are still in flight.
     /// - [`OpenError::Persistence`] for a state-save failure.
     pub fn persist_for_close(&self) -> Result<(), OpenError> {
-        let count = self.outstanding_pending_txs();
-        if count > 0 {
-            return Err(OpenError::OutstandingPendingTx { count });
+        let outstanding = self.pending.outstanding_reservations();
+        if outstanding.count() > 0 {
+            return Err(OpenError::OutstandingPendingTx { outstanding });
         }
 
         // Persist final state via steady-state sealing keys

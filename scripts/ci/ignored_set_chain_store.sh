@@ -6,11 +6,12 @@
 #
 # The chain store's `#[ignore]`d set, run by nightly.yml's store-ignored
 # job. The set lives here, in the tree under test, and not in the workflow
-# file: a scheduled workflow runs the default branch's copy of nightly.yml
-# over every branch in its matrix, so a set written there judged `dev` by
-# `main`'s list (#1094 and #1095: a test deleted on dev on 2026-10-09 stayed
-# named on both branches' copies until this script). Each branch now judges
-# itself, and the `workflow_dispatch` `ref` input proves a branch's own set.
+# file: the copy of nightly.yml that runs a leg need not be the tested
+# tree's own (a dispatch with `ref` runs one branch's file over another's
+# tree), so a set written there would judge one branch by another's list
+# (#1094 and #1095: a test deleted on dev on 2026-10-09 stayed named in
+# main's copy). Each branch judges itself, and the `workflow_dispatch` `ref`
+# input proves a branch's own set.
 #
 # The set: the two benches (`weights_read_bench`, `slash_scan_bench`) and
 # the RT-W10 floor-device harness (`rt_w10_coinbase_span_cost`), which here

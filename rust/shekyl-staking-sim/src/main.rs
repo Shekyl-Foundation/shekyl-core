@@ -5,7 +5,9 @@
 //! canonical in `docs/design/V3_STAKER_ARCHIVAL.md`; the test plan (sub-claims,
 //! sweeps, success/failure/finding) is `docs/design/STAKER_ARCHIVAL_SIM.md`.
 //!
-//! This binary runs the curated iteration-1 sweep set and emits:
+//! With no arguments (or `--coupled`), run the EUP-3 production snapshots
+//! and write one JSON object per snapshot and capital level. The named
+//! historical scenario axes run the iteration-1 sweep set and emit:
 //! - machine-readable JSON (the full per-scenario results) to **stdout**, and
 //! - a human-readable summary table + an interpretation header to **stderr**,
 //!
@@ -29,6 +31,7 @@ mod agent;
 mod audit;
 mod budget_throttle;
 mod clustering;
+mod coupled;
 mod curve;
 mod failure_confirmation;
 mod fingerprint;
@@ -827,13 +830,13 @@ fn print_clustering_report() {
 }
 
 /// F-B1c-c2 disposition-(b) coverage cross-check (`--budget-throttle`) —
-/// renders `budget_throttle`'s computed evidence: table to stderr, verdict to
+/// renders `budget_throttle`'s computed evidence: table and thresholds to
 /// stderr, full per-point JSON to stdout. See `budget_throttle.rs` for the
 /// model, the emis_frac weighting, and the reopen framing.
 fn print_budget_throttle_report() {
     use budget_throttle::{
-        evaluate_point, read_budget, transfer_template, BudgetThrottleReport, COVERED_BAR,
-        POINTS_SPEC, SEEDS, TRANSFER_BUDGETS,
+        evaluate_point, points_spec, read_budget, transfer_template, BudgetThrottleReport,
+        COVERED_BAR, SEEDS, TRANSFER_BUDGETS,
     };
 
     let release_min = budget_throttle::release_min_floor();
@@ -857,21 +860,14 @@ fn print_budget_throttle_report() {
     eprintln!();
     eprintln!(
         "{:<19} {:>4} {:>8} {:>7} {:>7} {:>8} {:>8} {:>8} {:>8}",
-        "regime", "real", "emisFrac", "bud_a", "bud_b", "cDeepU_a", "cDeepU_b", "delta", "verdict"
+        "regime", "real", "emisFrac", "bud_a", "bud_b", "cDeepU_a", "cDeepU_b", "delta", "over_bar"
     );
 
     let mut points = Vec::new();
     let mut any_material = false;
-    for (regime, base, emis_frac, real) in POINTS_SPEC {
+    for (regime, base, emis_frac, real) in points_spec() {
         let point = evaluate_point(&template, regime, base, emis_frac, real);
         any_material |= point.material_starvation;
-        let verdict = if !real {
-            "counterfact"
-        } else if point.material_starvation {
-            "MATERIAL"
-        } else {
-            "tolerable"
-        };
         eprintln!(
             "{:<19} {:>4} {:>8.3} {:>7.2} {:>7.1} {:>8.4} {:>8.4} {:>+8.4} {:>8}",
             point.regime,
@@ -882,7 +878,7 @@ fn print_budget_throttle_report() {
             point.read_a.cdeepu_mean,
             point.read_b.cdeepu_mean,
             point.coverage_delta,
-            verdict,
+            point.coverage_delta > budget_throttle::MATERIAL_DELTA,
         );
         points.push(point);
     }
@@ -904,22 +900,10 @@ fn print_budget_throttle_report() {
     }
 
     eprintln!();
-    if any_material {
-        eprintln!(
-            "VERDICT: a real operating point shows material starvation under (a) —\n\
-             the swing is MATERIAL; disposition (b) reopens (§9.9 rule-21 criterion)."
-        );
-    } else {
-        eprintln!(
-            "VERDICT: no real operating point materially degrades under (a).\n\
-             - mining_saturated: 0.8x of a co-location-saturated purse stays covered.\n\
-             - fee_era_lean: the decayed emission leg makes the throttle ~0.24% — below\n\
-               the knee's ~20% and below the seed-noise floor.\n\
-             - mining_lean_stress (counterfactual): a full 0.8x on a LEAN purse WOULD\n\
-               cross the knee, but that regime does not occur (mining is saturated).\n\
-             Swing TOLERABLE => disposition (a) stands."
-        );
-    }
+    eprintln!(
+        "Coverage-delta threshold = {}",
+        budget_throttle::MATERIAL_DELTA
+    );
 
     let report = BudgetThrottleReport {
         points,
@@ -931,6 +915,30 @@ fn print_budget_throttle_report() {
 }
 
 fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.len() > 1 && args[0] == "--coupled" {
+        match coupled::selected_report(&args[1..]) {
+            Ok(row) => println!("{row}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    if args.is_empty()
+        || matches!(args.as_slice(), [mode] if mode == "--coupled" || mode == "--reward-arm=production")
+    {
+        for row in coupled::report() {
+            println!("{row}");
+        }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--coupled") {
+        eprintln!("{}", coupled::CELL_USAGE);
+        std::process::exit(2);
+    }
+
     if std::env::args().any(|a| a == "--timing-cluster") {
         print_timing_cluster_report();
         return;
@@ -1167,7 +1175,7 @@ mod tests {
 
     #[test]
     fn advance_epoch_retires_oldest_and_decrements_locks() {
-        let shards = vec![Shard { age: 0.98 }, Shard { age: 0.2 }];
+        let shards = vec![Shard::new(0.98), Shard::new(0.2)];
         let actors = vec![Actor {
             storage_capacity: 4,
             capital: 10.0,

@@ -27,8 +27,7 @@
 
 use shekyl_levin::{
     ingress_payload_cap, notify, BucketHead, BucketReader, Command, Error, Flags, NewTransactions,
-    NewTransactionsSize, PortableMap, Received, CAP_NEW_TRANSACTIONS, DEFAULT_MAX_PACKET_SIZE,
-    NOTIFY_NEW_TRANSACTIONS,
+    NewTransactionsSize, PortableMap, Received, CAP_NEW_TRANSACTIONS, NOTIFY_NEW_TRANSACTIONS,
 };
 use shekyl_wire::transaction::MAX_TX_SIZE;
 
@@ -71,8 +70,8 @@ fn the_cap_is_a_stem_of_one_maximum_size_transaction() {
 
 /// The receiver's 2002 cap is that figure, on a request and a response.
 ///
-/// Red edit: point `Command::NewTransactions`'s arm of `payload_cap` back
-/// at `DEFAULT_MAX_PACKET_SIZE`.
+/// Red edit: point `Command::NewTransactions`'s arm of `payload_cap` at
+/// `CAP_RESPONSE_BODIES`.
 #[test]
 fn the_receiver_caps_2002_at_the_derived_figure() {
     assert_eq!(Command::NewTransactions.payload_cap(), CAP_NEW_TRANSACTIONS);
@@ -86,7 +85,7 @@ fn the_receiver_caps_2002_at_the_derived_figure() {
 
 /// On an established session the reader refuses a 2002 one byte over the
 /// cap at its header, before any of its body is buffered, and admits one
-/// at the cap. The packet limit is 100 MB there, so the cap is what
+/// at the cap. Other commands admit far more there, so the cap is what
 /// refuses.
 ///
 /// Red edit: the same as above; the header one byte over is then admitted
@@ -100,7 +99,7 @@ fn a_2002_one_byte_over_the_cap_is_refused_at_its_header() {
         false,
     );
     let mut reader = BucketReader::new();
-    reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+    reader.complete_handshake();
     reader.feed(&over.write()).expect("a header");
     assert_eq!(
         reader.next_message(),
@@ -112,10 +111,10 @@ fn a_2002_one_byte_over_the_cap_is_refused_at_its_header() {
 
     let stem = notice(&[MAX_TX_SIZE], false).store().expect("stores");
     let mut reader = BucketReader::new();
-    reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+    reader.complete_handshake();
     reader
         .feed(&notify(NOTIFY_NEW_TRANSACTIONS, &stem))
-        .expect("within the packet limit");
+        .expect("within the buffer cap");
     assert_eq!(
         reader.next_message(),
         Ok(Some(Received::Notification {

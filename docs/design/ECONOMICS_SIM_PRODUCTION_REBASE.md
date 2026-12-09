@@ -2897,7 +2897,7 @@ time and stays exactly the single-offer walk. Nothing below is a result.
 
 **Two facts at the pin that the brief stated otherwise.**
 
-- The fill's block limit is a literal two medians:
+- The fill's block limit is a literal two medians (records-was at `b8b11453e`; §5.40 moves the fill onto `block_weight_limit`):
   `median_weight.saturating_mul(2)` in
   `rust/shekyl-block-template/src/fill.rs`, on the raw median. ESR-16's
   completion (#1218) moved the penalty to `k × max(median, zone)`
@@ -5967,6 +5967,28 @@ The threshold is the zone at which the net fee drops below the penalty at the ta
 
 Each of these three rows lies within about 5 % of a regime edge in zone size.
 
+
+### 5.40 The maximum block weight: what it moves in the sim, predicted before the regeneration (2026-12-08)
+
+**The change.** Rick ruled on 2026-12-07 that blocks have a consensus maximum weight, `block_weight_max_bytes` = 4 000 000 B, provisional. The CEN-I4 lane built it on 2026-12-08 (`feat/block-weight-max-bytes`). The block-weight limit is `min(multiple × effective median, block_weight_max_bytes)` (`shekyl_economics::block_weight_limit`). The fill's limit is that function (`Fill::block_limit`). A weight the penalty prices is a `BlockWithinLimit`: the constructor is the refusal, and an offer past the limit is not clamped down to it. The sim's producer and stuffer follow the set's multiple and stop at the maximum. At the shipped multiple of 2 this is the stop a private `2 × median` had, up to the maximum. The penalty curve below the maximum, both medians, the 1.7 clamp, S and the fee ladder are unchanged. The maximum is an `EconomicParams` field, so a cell can override it (`economic.block_weight_max_bytes`).
+
+**The mechanism.** At the shipped multiple the limit is twice the effective median, which is at most S × LTEM. The maximum binds only where the effective median passes 2 000 000 B. Then a block stops at 4 000 000 B, and is paid the curve's value there, which is above zero. The long-term median is fed by blocks no heavier than the maximum, so it stops growing near it, and the fee ladder carries what the room does not.
+
+**Predictions** (registered before the regeneration). Figures are from the committed fixtures at `dev` `718cc4b1f9`.
+
+| # | Measure | At `dev` | Predicted |
+| --- | --- | --- | --- |
+| B40-1 | `--stage2` sustained growth at y20: carried/demanded per block, the LTEM at year end | 1 006.7/1 597.8, 22 569 K | Carried at most about 4 000 000 B ÷ the ordinary weight, 300 to 380 a block; the LTEM at most 4 000 K. This is the subject assertion: the maximum reached the fold. |
+| B40-2 | Every cell whose effective median stays at or under 2 000 000 B | | Unmoved. That is the baseline, the inherited zone's transition (its LTEM reaches about 1 MB), A6's ceiling line (600 000 B at S = 2) and slew, and the recorded baseline fixture, whose records do not move; only its `params_digest` moves (format `0x07`). |
+| B40-3 | Sustained growth and high history on both `--stage2` arms: archive, shards, drops, A1's burden clearance, A4's ROI and Δpool | §5.39.1's figures | §5.31's direction, much larger: from the year the effective median passes 2 MB, less is carried, more is dropped (expired, evicted and refused), the archive and the shard count fall, fewer fees are burned, and the ROI and Δpool fall. The archive at y20 falls by more than half. |
+| B40-4 | A4's per-shard stuffer cost (one-shot and sustained) | | Unmoved: it prices a shape, not a block. Low confidence. |
+| B40-5 | N = 90 cells in the slices (`--esr10`, `--eup4`, `--jg-grid`, `--economies`): the zone is 1 911 096 B, so the limit at the zone is 3 822 192 B | | Unmoved where demand holds the effective median at the zone. Where a burst lifts it past 2 000 000 B (boom-bust, sustained growth), the burst year carries less and drops more. Low confidence on which cells. |
+| B40-6 | `--growth-trace` | the committed trace | The inherited zone's periods are unmoved while the LTEM is under about 1 MB. Later periods, wherever the effective median passes 2 MB, carry at most the maximum. |
+
+**Decided 2026-12-08: a zone the shipped maximum cannot hold raises that cell's maximum to the limit at the zone.** `SimParams::at_zone` is the one constructor. `BlockWeightGovernor::limit_at_zone` is the product `zone × multiple / SCALE`, the same one `validate` compares with the maximum. Where that product is at most 4 000 000 the cell keeps the shipped maximum, so the ceiling still binds above the zone. Where it is larger (N = 105, 120 and 150, 2 227 995 to 3 182 850 B), the cell's maximum is the product: the smallest maximum the governor accepts, and the ceiling binds at the zone. The axis keeps the point, on a set the ruling can represent. The per-PR slices (the inherited zone and N = 90) keep 4 000 000 and were not moved by this. The full grids were not regenerated in this change.
+
+**Regenerated 2026-12-08** under `SHEKYL_PINNED_REGEN_DECISION="2026-12-08 §5.40: the maximum block weight (block_weight_max_bytes)"`: `stage2::tests::regen_stage2_narration_fixtures`, `esr10::tests::regen_esr10_narration_fixtures` and `eup4::tests::regen_eup4_narration_fixtures`, the slices the narration pin runs. Sustained growth at y20 carries 264.3 of 1 597.8 and ends at a long-term median of 3 990 K: under B40-1's 4 000 K ceiling, and below its 300 to 380 carried band. The jg-grid nightly slice did not move. The full grids named above, the baseline record, the growth trace and the economies nightly slice stay unregenerated.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
@@ -6135,7 +6157,7 @@ Read the year-10 prediction separately for each zone.
 
 | Choice | Rick’s ruling, 2026-12-07 | Reason |
 | --- | --- | --- |
-| C-1 · Archive scale | **(a) Sample 240 closed shards.** Give the sample 240 times the economy's SKL per closed shard per epoch. Sample by calendar band in proportion to closed shards and retain each sampled shard's relative depth for the production reward weight. | A full-archive population would also need a defensible scaling rule for actors and their capital. Sampling preserves the purse per shard and makes the capital assumption explicit. |
+| C-1 · Archive scale | **(a) Sample 240 closed shards.** Give the sample 240 times the economy's SKL per closed shard per epoch. Sample by calendar band in proportion to closed shards and retain each shard's byte depth for coverage. Rick clarified on 2026-12-08 that reward weight uses production settlement-epoch age. | A full-archive population would also need a defensible scaling rule for actors and their capital. Sampling preserves the purse per shard and makes the capital assumption explicit. |
 | C-2 · Time | **(a) Independent snapshots** at years 1, 2, 5, 10, 20, 30, 60, 100 and 135. Hold each year's conditions fixed while the population settles. Report seed spread and flag cells that fail to settle. | Nine snapshots locate coverage transitions. An epoch-by-epoch trajectory would then answer a specific question about the timing of a transition. |
 | C-3 · Purse source | **(b) Commit a small table and its digest.** The economics sim writes it. The staking sim reads it. Use two implementation PRs. | The writer can be checked against its fold independently. The reader can test population behavior and reproduce the pin vectors without running the economy. |
 | C-4 · Cost and capital | **Sweep both.** At each endowment, expressed in multiples of the 0.75 SKL bond, report the highest tested operating cost at which deep coverage holds and the next tested cost. Give both in SKL/shard/epoch and as fractions of that year's purse per shard. | Price and endowment are unmeasured. Report a one-sided bound when the grid finds just one side and show any disconnected covered intervals. |
@@ -6156,9 +6178,13 @@ shard once and yields the year's mean closures per epoch.
 **Reader.** Print the digest, row key, three inflows, total purse, closed
 shards and scaled purse for each run. Compute R18's `emis_frac` as emission
 divided by total. Scale closures per epoch by 240/archive shards for sample
-turnover, carrying fractional arrivals across epochs. Use relative depth
-within the byte partition for reward and deep coverage. An empty calendar
-band has no holders-per-shard reading. Multiply per-byte storage and egress
+turnover, carrying fractional arrivals across epochs. Rick's 2026-12-08
+clarification keeps relative depth within the byte partition for deep coverage.
+For rewards, use production `shard_age_milli` at the first settlement close
+at or after the frozen year-end block. It normalizes whole epochs since
+the shard closed by chain depth in settlement epochs. The proposed 4/4
+holding term uses the same age at acquisition. An empty calendar band
+has no holders-per-shard reading. Multiply per-byte storage and egress
 rates by `shekyl_types::SHARD_LENGTH` (3,000,000 bytes), charging L19i's
 three reads per challenged pair per epoch. Report the tested deep-coverage
 criterion (`cDeepU < 0.05`) beside the cost bracket.
@@ -6225,6 +6251,139 @@ The L19 summary and L19–L19j record use 200 storage IDs or transactions,
 including L19h's 3.92 MB cost input. The L19 opening dates that retired axis
 to `40f98fc44`. These passages identify predecessor assumptions for the
 L11–L19 report.
+
+### 6.4 EUP-3 purse table, 2026-12-07
+
+The [purse table](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.json)
+contains the 108 snapshots ruled in §6.3. The producer folded all twelve
+baseline series through year 135 on economy seed 1. The archive, shard bands
+and annual closures are integer counts. Each income field is the year's mean
+SKL per reward epoch. The circulating balance is in atomic units, net of the
+actual destruction through the last block of the year.
+
+**2026-12-08 C-1 production reward age.** The year-end archive freezes at block index Y.
+The production settlement schedule gives H, the first close at or after Y.
+The writer exports H and cumulative closed shards through the earlier of Y
+and H − k × epoch blocks, for every whole age k starting at zero. A closing block exactly on a boundary
+counts toward that age. These counts identify the consensus age for any
+sampled ordinal even when bytes per block change during the scenario.
+
+From the Rust workspace, the command below regenerates the table and its
+[SHA-256](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.sha256).
+The committed digest begins `f4d77928ba59`. The fast `whole_economy::purse` tests check the complete
+matrix, digest, byte partition and whole-epoch closure counts.
+
+The year-one A-honest test independently accumulates each priced block's
+staker emission, fee-pool payment, penalty mint and actual destruction.
+It checks all three epoch means and the year-end circulating balance
+against the inherited-zone as-built row. The held-share experiment sets
+both its initial 15% share and its decay multiplier of one explicitly.
+
+```sh
+SHEKYL_PINNED_REGEN_DECISION='2026-12-08 C-1 production reward age' cargo test --locked --release -p shekyl-economics-sim --bin shekyl-economics-sim whole_economy::purse::regenerate_eup3_purse -- --exact --ignored --nocapture
+```
+
+### 6.5 EUP-3 staking population on the economy’s purse
+
+#### Review predictions recorded 2026-12-08 before the corrected coupled run
+
+Appendix B R6 identifies the 4/4 retention term as a proposed constraint.
+The chain enforces a release cooldown. It does not enforce that term. The
+December 7 sweep applied both. The corrected primary arm uses the cooldown
+alone. Matched 4/4 and 4/0 arms measure the duration proposals. Appendix B
+D2's in-place portfolio updates remain a behavioral approximation.
+
+On A-honest as built at 32 floors and cost 1/16, I expect the inherited
+year-10 window to retain deep coverage and both zones at year 30 to miss
+it. I expect removing the term to change at least one year-10 oldest-churn
+reading. The writer's three income legs, supply and byte counts should
+reproduce. The abstract controls should retain both five-seed vectors.
+The original §6.3 predictions and cost grid also apply to the rerun.
+
+#### Production-age predictions recorded 2026-12-08 before the rerun
+
+Rick clarified C-1 after the first review run. The sample remains uniform in
+byte depth. Each agent quote and payment now uses the normalized elapsed
+settlement epochs since its sampled shard closed. I expect this correction
+to change at least one inherited year-10 oldest-churn reading and the
+year-30 held-share population at N = 90. At 32 floors and cost 1/16, I
+expect both as-built zones to remain covered at year 10 and to lose deep
+coverage at year 30. I expect all original purse and circulation fields and
+both five-seed abstract controls to reproduce.
+
+#### Settlement-close predictions recorded 2026-12-08 before the rerun
+
+The close that first pays on a frozen year-end archive can fall in the next
+calendar year. Production evaluates reward age at this settlement close.
+The proposed 4/4 term freezes that same normalized age at acquisition. I
+expect at least one inherited year-10 4/4 oldest-churn reading to change
+from the previous run. I expect both zones to retain year-10 reference
+coverage and lose it by year 30. The economic inputs, flat four-epoch
+duration rule and five-seed controls should retain their prior definitions.
+
+#### Integration prediction recorded 2026-12-08 before the block-limit rerun
+
+The writer landed on `dev` with §5.40's 4,000,000-byte block maximum.
+Following B40-2, I expect the baseline A-honest purse to reproduce in
+both zones. I expect the 216-line reader output to reproduce if the
+full writer table has the same digest. Regenerate all twelve series,
+including A-stuffed, to see whether any sampled economy hit the limit.
+
+#### Results of 2026-12-08
+
+The reader at `4f0dbac745` consumed the §6.4 purse. The settlement-close correction updates the within-year height used at `312f4d994f`. The December 8 clarification replaced the earlier byte-depth reward comparison at `8850f9526b`. The December 7 grades at `8dbbd191b0` used the proposed retention term in every run. The following grades use the corrected primary arm.
+
+The writer's [108-row table](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.json) covers three economies under gross template selection. A-honest uses the production release signal and baseline demand. A-stuffed adds ordinary miner transactions up to the remaining free room. B tests a fixed release signal. The as-built schedule decays the stakers' share. The comparison holds it at 15%. The default population sweep covers A-honest and B.
+
+Each of the 216 [JSON lines](../benchmarks/eup3_coupled_20261208.jsonl.gz) identifies one economy, zone, share schedule, year and endowment. The line records the writer digest, all three inflows, real and sampled purses, emission fraction, closed shards and the scale of one sampled shard. Each cost includes one storage charge and three whole-shard reads per held pair per epoch. Paid egress accounts for 80/81 of that operating cost. Capital carry of 0.015 per epoch and a reservation yield of 0.02 per epoch are separate model inputs.
+
+At every snapshot, three seeds pair an empty pool with a fully participating pool holding feasible portfolios. Each actor gets 1, 10 or 32 floors. The represented holding is floors × 0.75 SKL × real shards / 240. For inherited A-honest as built at year 1, those endowments represent 69.84, 698.41 and 2,234.90 SKL per actor, or 0.0000333%, 0.000333% and 0.001065% of circulating supply. The archive lock uses each real calendar band's shard count and measured mean holders. Empty bands and returns on zero posted bond have null readings.
+
+The 96-epoch run compares consecutive 24-epoch windows. Holders, income and deep coverage are sampled at payment. Population size is counted after voluntary exits. Mean deep undercoverage may drift by at most 0.02 and mean bonded population after exits by at most two actors. A shard at the 80-holder ceiling censors the measurement window. The cost bracket lists every settled covered grid point, including disconnected intervals. Its highest point meets `c_deep_u < 0.05`. The next tested point reports its own status. An unsettled or ceiling reading supplies no upper bound on sustainable cost.
+
+**Age and duration.** Section 6.3 samples 240 slots uniformly in closed-shard ordinal, with a random offset, and assigns calendar bands by the writer's actual closed-shard counts. The slots advance by the snapshot's closure rate, including fractional arrivals. Relative byte depth drives the deep-coverage target. For each sampled ordinal the writer's closure counts give the whole settlement epochs since it closed. The archive freezes at the snapshot’s final block. The writer records the first actual settlement close at or after that block. The reader calls production `shard_age_milli` at that close for each portfolio quote and payment. The 4/4 experimental term freezes the same normalized age when the holding is acquired. As the sample turns over, the drawing position moves through the same frozen year-end archive. No interpolation between calendar bands enters the reward. At inherited A-honest year 30, the last ten years account for 51.7% of closed shards and about 33.3% of elapsed chain time. These different distributions give byte depth and elapsed age different reward weights.
+
+The primary arm applies the two-epoch whole-record release cooldown. Production has no caller enforcing an age-dependent minimum holding term (Appendix B R6). At 32 floors and 1/16 cost, the reader also measures the proposed 4/4 age-scaled duration, a four-epoch flat duration, zero age weight, immediate release and a two-epoch fetch. The year-10 abstract comparison changes only the purse. Portfolio updates retain Appendix B D2's in-place approximation. The read-credited oversight policy and transport uptime are scenario models.
+
+The four failure events start after the final population exits. One or four personas share an operator's physical copy, with one or four operators per provider. The provider outage lasts three days, a bad upgrade lasts twelve epochs, and a small single-persona operator has a 1% annual chance of two epochs of hardware loss. Recoverable events hold portfolios fixed and settle three draws per pair per epoch. Eleven missed observations within thirteen can trigger a slash. Incident selection is paired across starting states. A permanent exit removes the operator and continues entry, portfolio response and release with the same sample turnover. Recovery requires simultaneous restoration of the prior independent copies up to target for each affected shard. A null recovery time with a positive shortfall marks censoring at 48 epochs or retirement of an affected shard.
+
+**Grading the predictions.** The reference is A-honest as built at 32 bond floors per actor and operating cost 1/16 of that snapshot's purse per shard per epoch. Each range spans three seeds and both starting states unless indicated otherwise.
+
+| Prediction from §6.3 | Result |
+| --- | --- |
+| EC-1 · Abstract controls | Both registered and production five-seed controls reproduced bit for bit. |
+| EC-2 · Year 10 resembles the abstract baseline | At N = 90 both purses had zero deep undercoverage on all six settled reads. Inherited also had zero on the real purse. On the abstract purse undercoverage ranged from 0.501 to 0.563, with three of six reads settled. The resemblance held only at N = 90. |
+| EC-3 · Year-1 capital is slack | Missed. With zero operating cost in inherited, one, ten and 32 floors supported 0.333, 3.333 and 5.183–5.683 holders per shard. |
+| EC-4 · Year 30 loses deep coverage as built | Held. Every deep shard was below target across all 360 positive-cost reads in both zones. Of those reads, 331 settled. The largest mean in a populated calendar band was 1.427 holders per shard. |
+| EC-5 · A held share improves year 30 with a residual deficit | Inherited reached zero deep undercoverage at both years and all six year-30 reads settled. At N = 90 the six reads were covered at year 10 and 0.436–0.532 undercovered at year 30. None of the latter settled, so a persistent deficit remains unresolved. |
+| EC-6 · Oldest depth loses coverage first | Missed. At the first settled cost with a quintile at least 5% under target, a younger quintile crossed while the oldest stayed covered in 168 sweeps. The oldest tied in the remaining 1,128. |
+| EC-7 · Annual return drops more than 1,000-fold from year 1 to 30 | Matched gross declines were 567–622× in inherited and 814–1,008× at N = 90. Two of twelve exceeded 1,000×. Inherited net return fell 1,601–1,841×. At N = 90 annual net return changed sign. It was 109.2–125.6 in year 1 and between −0.231 and −0.183 SKL per SKL of posted bond in year 30. |
+| Year-10 operating-cost bracket | All six reads in each zone sustained 1/8 of the purse. The absolute covered cost was 0.1563 SKL/shard/epoch in inherited and 0.07463 at N = 90. At the next cost of 1/4 (0.31261 and 0.14926 SKL respectively), five reads in each zone settled undercovered and one was unsettled. |
+| Year-1 one-floor versus ten-floor prediction | In the inherited zero-cost run both starts and all three seeds gave 0.333 versus 3.333 holders per shard. |
+| A-1 · Full start crosses the bar where empty start misses | Held at year 20 on one seed. In inherited, at 32 floors and cost 1/256, seed 0x22222222 settled with 5.52% deep undercoverage from empty and 2.15% from full, on opposite sides of the 5% bar. No other tested year had a settled crossing. At years 10 and 20, 141 and 143 of 162 interior-cost pairs settled from both starts. Participation, coverage or replication differed in 16 and 84 of those pairs. |
+
+**Review predictions.** At the reference cost, both zones moved from zero deep undercoverage at year 10 to complete deep undercoverage at year 30. Replacing byte depth with consensus age changed all six paired inherited year-10 oldest-churn readings and all six N = 90 year-30 held-share bonded-population readings relative to `8850f9526b`. Inherited year-10 oldest churn was 0.0098–0.0209 with the shipped cooldown, 0.0105–0.0192 with proposed 4/4 duration, and 0.0099–0.0173 with the four-epoch flat duration. All 108 original purse rows retained every original economic field and both abstract control vectors matched.
+
+**Population and incidents.** 644 of 14,256 primary reads missed the settling criterion and none hit the 80-holder ceiling. At the inherited year-10 reference point the population deployed 48.6–53.3% of actor capital and locked 0.0529–0.0580% of circulating supply. Its oldest committed floor margin was one to two replicas. Flat age weight gave 0.019–0.333 deep undercoverage. With a two-epoch fetch, effective uptime was 0.789 and the share of deep shards below the retrieval SLA was 0.00000–0.00625.
+
+At the same reference point, a provider outage put up to 62.5% of deep shards and 60.4% of the oldest quintile below their independent-copy targets. Bad upgrades produced 10–76 slashable pairs. Provider outages and small-operator hardware losses produced zero. Of 24 permanent exits, 12 recovered within one epoch and 12 were censored. Across all snapshots, 944 exit cases needed replacement copies and 490 restored them in the observation window.
+
+At the same reference capital and cost, B as built went from zero deep undercoverage at year 10 to complete deep undercoverage at year 30 in both zones. Inherited A-honest as-built R18 emission fractions were 0.999532 at year 1 and zero at year 135. The sample purses were 12,238.08 and 0.00039433 SKL per epoch. The R18 transfer run applies its hypothetical release throttle to those inputs.
+
+The close-height and lock-age correction changed all six inherited year-10 4/4 churn readings relative to `312f4d994f`. The flat four-epoch term still applies four epochs at every age.
+
+**Block-limit integration.** After #1724 merged into `dev` at `32603ffcaa`, all twelve 135-year economy runs reproduced the 108-row writer table byte for byte with the 4,000,000-byte limit from #1781. This includes all 36 A-stuffed snapshots. The reader reproduced the 216 published JSON lines byte for byte on that base. Both five-seed abstract-purse controls passed.
+
+**Reproduction and experiments.** From the Rust workspace, the no-argument reader and `--coupled` run the fixed production matrix. Selecting a row runs the same sampler, settlement and paired seeds. Supply a custom floor count and optionally a single cost fraction. Omitting the cost fraction keeps all eleven costs. The full 216-line JSONL SHA-256 is `ccfb70c74495168d49372b7be55b48e3ece4e16027723269911b7692d5461440`.
+
+```sh
+cargo build --locked --release -p shekyl-staking-sim
+target/release/shekyl-staking-sim --coupled > eup3-coupled.jsonl
+sha256sum eup3-coupled.jsonl
+target/release/shekyl-staking-sim --coupled A-honest inherited as-built 10 32
+target/release/shekyl-staking-sim --coupled B 'N = 90' held-15pct 30 12 0.0625
+bash ../scripts/ci/ignored_set_staking_sim.sh
+```
 
 ## 7. What this round does not decide
 
@@ -6533,7 +6692,7 @@ The first three rows are structural: every registered run inherits them from `ba
 | R15 | defaults `miss_threshold: 2`, `sliding_window_epochs: 5` at `sim/failure_confirmation.rs:1087`; sweep `:1127` | m-of-n default 2 of 5 | `FAILURE_WINDOW_M = 11`, `FAILURE_WINDOW_N = 13` (`prod/failure_window.rs:450`). Imported in the sim's tests (`:1193`). The policy function is equivalence-tested against production | V | Incorporate. The default is `archival_params()`'s `(m, n)`, 11 of 13. 2 of 5 and the other windows are a declared sweep around it. |
 | R16 | `sim/fingerprint.rs:145` `serve_credit_bit` | `deep && held && inflight == 0` | `settle_epoch` is deleted (`SO-D10e`, 2026-10-08). The fold is `settle_pair` (`prod/settlement_select.rs:150`), which counts `IssuedDraw.passed` against `SERVE_THRESHOLD_PASSES = 2` | V | Incorporate. The serve bit is `settle_pair`'s Served under the population arm's all-pass abstraction (N1), declared at the site. |
 | R17 | `sim/timing_cluster.rs:33` `JOIN_LAG_BLOCKS = SEB`; `:171` `verify_f4_slow_emitter(25, 1)` | join lag of one settlement epoch; the slow-emitter check uses 25 by hand | `good_through` in `prod/consensus_state.rs` credits from `join_epoch + 1`. `MAX_CLAIM_AGE_W = 26`, generated, re-exported through `prod/bond_floor`. The 25 is `W − 1`, not an import | V | Incorporate. Done. `JOIN_LAG_BLOCKS` went with the retired retention horizon on `dev`. |
-| R18 | `sim/budget_throttle.rs:107` `POINTS_SPEC` | `emis_frac` 1.0 and 0.012 | Hand-copied from economics-sim output. Computable from `rust/shekyl-economics/src/emission_share.rs` and `burn.rs`. Not this check's seam | V (the literals) / I (which run they were copied from) | Exogenous until the coupling half. Declared at `POINTS_SPEC` as copied economics-sim output. The coupling half recomputes it. |
+| R18 | `sim/budget_throttle.rs:107` `POINTS_SPEC` | `emis_frac` 1.0 and 0.012 | Hand-copied from economics-sim output. Computable from `rust/shekyl-economics/src/emission_share.rs` and `burn.rs`. Not this check's seam | V (the literals) / I (which run they were copied from) | Exogenous until the coupling half. Declared at `POINTS_SPEC` as copied economics-sim output. The coupling half recomputes it. In §6.5 the two R18 points read emission divided by the three-source purse from §6.4. |
 | R19 | `sim/failure_confirmation.rs:24`; `sim/clustering.rs:122`; `sim/cover.rs` endowments; `sim/budget_throttle.rs:115` | copies of `baseline()` and of registered-run outputs | Owner is `sim/scenarios.rs:2051` `baseline` and the doc tables. `sim/clustering.rs:114` says "single-sourced" and then retypes | V | Incorporate. `sim/clustering.rs`'s retyped deep threshold, bond rate and storage cost read `baseline()`. The other copies hold registered-run outputs and are declared at their sites. `sim/clustering.rs` keeps the registered bond shape, deep shards only at a flat carry, declared at its site: it is the TM1 privacy harness, and A7 and A6 are not its axis. |
 | R20 | the four bodies in N5 | SplitMix64, four times | Intra-crate. See N5 for the economics-sim precedent | V | Incorporate. Same as N5. |
 
@@ -6554,21 +6713,21 @@ No production owner. Line numbers are at this pin; the claims are the 2026-10-02
 
 | # | Sim site | Name / default | Declared? | Tag | Disposition |
 | --- | --- | --- | --- | --- | --- |
-| A1 | `sim/scenarios.rs:2067`; `sim/reward.rs:47` | `budget = 100` model units per epoch, constant | Declared as a fixed pool. Not emission plus fees | V | Exogenous. The abstract purse. The coupling half replaces it. The pin arm keeps it. |
+| A1 | `sim/scenarios.rs:2067`; `sim/reward.rs:47` | `budget = 100` model units per epoch, constant | Declared as a fixed pool. Not emission plus fees | V | Exogenous. The abstract purse. The coupling half replaces it. The pin arm keeps it. The default reader uses the snapshot purse. Both five-seed controls keep 100 (§6.5). |
 | A2 | `sim/scenarios.rs:1161`, `:2121`; L13 base `:2853` | fee-era purse: decay toward `budget_floor`, `budget_decay 0.02` | Declared as a stress model | V | Exogenous. Declared fee-era stress. The coupling half replaces the purse. |
 | A3 | `sim/scenarios.rs:1164` | adaptive servo `budget_eff = base·(1+gain·signal)`, `share_gain 8.0` | No production owner. `staker_pool_share_at` keys on closed-shard count and is flat | V | Exogenous. No production owner. The L13 servo stays the model's. |
 | A4 | `sim/scenarios.rs:1634` | trust EMA `0.75/0.25` | Comment only | V | Exogenous. Declared in a comment. No production owner. |
-| A5 | `sim/scenarios.rs:2074`; `sim/agent.rs:202` | `storage_unit_cost = 0.03` per shard per epoch | Pinned in code. `DOC` L19h: never calibrated | V | Exogenous. Declared uncalibrated storage cost. |
-| A6 | `sim/scenarios.rs:2077`; `sim/agent.rs:202`; `sim/participation.rs:88` | `bond_carry = 0.03`, flat per deep shard, does not scale with `bond_rate` | Pinned in code. No calibration run named | V | Incorporate (ruled 2026-11-08). The carry is two terms (`CarryShape::Split`): capital carry on the posted bond at `BASELINE_CAPITAL_CARRY_RATE` (0.015 per unit per epoch, the registered 0.03 at 2.0), a model correction; and an operating cost per held shard, `BASELINE_OPERATING_COST`, 0 until the coupling half calibrates it. Where a scenario pays its flow cost in fiat, the capital carry stays in tokens and only storage, the operating cost and pseudonym upkeep are converted at the token price (P11, `participation::FlowCost`). The flat 0.03 per bonded shard is the registered arm's carry (`CarryShape::FlatPerBond`), converted with the fiat expenses as its figures were taken, and goes with that arm. |
+| A5 | `sim/scenarios.rs:2074`; `sim/agent.rs:202` | `storage_unit_cost = 0.03` per shard per epoch | Pinned in code. `DOC` L19h: never calibrated | V | Exogenous. Declared uncalibrated storage cost. The coupled sweep derives its per-shard storage cost from the per-byte price and production shard length (§6.5). |
+| A6 | `sim/scenarios.rs:2077`; `sim/agent.rs:202`; `sim/participation.rs:88` | `bond_carry = 0.03`, flat per deep shard, does not scale with `bond_rate` | Pinned in code. No calibration run named | V | Incorporate (ruled 2026-11-08). The carry is two terms (`CarryShape::Split`): capital carry on the posted bond at `BASELINE_CAPITAL_CARRY_RATE` (0.015 per unit per epoch, the registered 0.03 at 2.0), a model correction; and an operating cost per held shard, `BASELINE_OPERATING_COST`, 0 until the coupling half calibrates it. Where a scenario pays its flow cost in fiat, the capital carry stays in tokens and only storage, the operating cost and pseudonym upkeep are converted at the token price (P11, `participation::FlowCost`). The flat 0.03 per bonded shard is the registered arm's carry (`CarryShape::FlatPerBond`), converted with the fiat expenses as its figures were taken, and goes with that arm. The coupled sweep includes three reads in the operating-cost grid and reports capital carry separately (§6.5). |
 | A7 | `sim/scenarios.rs:2078`; `sim/model.rs:90`; `sim/agent.rs:123`, `:249` | `deep_threshold = 0.5`; only deep shards bond | Undeclared against production. `bond_floor_of` is flat per held shard, no age input (`prod/bond_floor.rs:28`) | V | Incorporate (ruled 2026-11-08). Every held shard bonds by default (`BondScope::EveryHeld`), as `bond_floor_of` does. Deep only (`BondScope::DeepOnly`) is a named arm (`a7_*_deep_*`) and the registered arm's scope. `deep_threshold` still classes deep history for coverage. |
 | A8 | `sim/scenarios.rs:2189`; `sim/model.rs` `r_target` | `r_target` 3 hot / 6 deep, linear in age | Stipulated. No production replica target | V | Exogenous. Stipulated replica target. No production owner. |
 | A9 | `sim/scenarios.rs:2110` (0); L11 `:2689` (0.02) | reservation yield ρ | Declared exogenous, post-testnet | V | Exogenous. Reservation yield. Declared post-testnet. |
 | A10 | `sim/scenarios.rs:2670` | `entry_per_epoch = 6`, `participation_patience = 3` | Declared in the L11 comments | V | Exogenous. Declared entry rate and patience. |
-| A11 | `sim/scenarios.rs:2055` | world: 240 shards, 80 actors at baseline; L11 pool 240; endowments 22/20 and 10/100; whale 150/600 | Calibrated to the coverage margin, in the comment above `baseline` | V | Exogenous. World size, declared as calibrated to the coverage margin. |
+| A11 | `sim/scenarios.rs:2055` | world: 240 shards, 80 actors at baseline; L11 pool 240; endowments 22/20 and 10/100; whale 150/600 | Calibrated to the coverage margin, in the comment above `baseline` | V | Exogenous. World size, declared as calibrated to the coverage margin. The coupled reader samples 240 real shard positions and represents each endowment in SKL and as a share of circulating supply (§6.5). |
 | A12 | `sim/scenarios.rs:2127` | `price_coupling`, `token_price`, `price_decay`, shock knobs | Declared exogenous | V | Exogenous. Declared price coupling. |
 | A13 | `sim/scenarios.rs:2093` | `fetch_latency_per_unit`, `acq_rate`, `reseed_rate` | Declared as a post-testnet measurement | V | Exogenous. Declared post-testnet fetch and bandwidth. |
 | A14 | `sim/scenarios.rs:2151`, `:2174`; `sim/transport.rs:28` | uptime 0.9, SLA 0.999, survival 0.999, `transport_u_k 0.07` | Declared | V | Exogenous. Declared uptime, SLA, and transport depression. |
-| A15 | `sim/scenarios.rs:2087` (0); 0.05 in dynamic bases; 0.02 in `sim/f34_heavy_era.rs:43` | `epoch_aging` | Sets the window length. No production mapping | V | Exogenous. Window length. No production mapping. |
+| A15 | `sim/scenarios.rs:2087` (0); 0.05 in dynamic bases; 0.02 in `sim/f34_heavy_era.rs:43` | `epoch_aging` | Sets the window length. No production mapping | V | Exogenous. Window length. No production mapping. The coupled rate is that year’s closures per reward epoch divided by its closed archive (§6.5). |
 | A16 | `sim/scenarios.rs:1923`; `sim/metrics.rs:16`; `sim/budget_throttle.rs:75` | verdict bars and band grids | Stated | V | Exogenous. Verdict bars. Stated. |
 | A17 | `sim/model.rs:655` | `bond_age` tilt; default scale 0 | Declared L4 counter-evidence | V | Exogenous. Declared L4 counter-evidence. Default scale 0. |
 | A18 | `sim/model.rs:370`, `:405`. No `capital` write on slash (the exit path does not subtract) | slashing leaves capital unchanged | Comments say exit forfeits collateral. Production slash is `prod/failure_window.rs` and `good_through` in `prod/consensus_state.rs`. The comment and the code disagree | V | Incorporate production's slash. A slash burns the bond (`failure_window.rs` module docs; `Reinstate` posts new collateral). The sim's slash sites are the three L17 shock exits: each now burns the actor's bonded deep capital. A voluntary exit is a `Release` in production, which refunds, so the comment is corrected and the code there was already right. The age-1 recycle has no production event. |

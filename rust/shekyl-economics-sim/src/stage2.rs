@@ -209,11 +209,14 @@ pub struct A1YearAgg {
     /// the DQ-2G algorithm zone; SKL/f64 conversion is deferred to the reported
     /// clearance ratio). Sum of the production `split_block_emission` staker leg.
     ///
-    /// The four annual sums are `u128`, not the chain's `u64`: a *year* of
-    /// fees is not a chain quantity, and under the growth schedule run to 60 y
-    /// (`onset.rs`) it passes `u64::MAX` from ≈ year 52. A `u64` here would
-    /// have to clip, and a clipped aggregate fails silently — it stays
-    /// valid-looking while the ratio it feeds goes wrong.
+    /// The four annual sums are `u128`, not the chain's `u64`. One block's
+    /// coinbase fits in `u64`: the fill refuses a reward-plus-fees that does
+    /// not. A year is [`SimParams::blocks_per_year`] of those blocks, and
+    /// that product passes `u64::MAX`. A `u64` here would clip, and a clipped
+    /// aggregate stays valid-looking while the ratio it feeds goes wrong.
+    /// Records-was: the growth schedule run to 60 years was the fold that
+    /// reached the rail, from about year 52. The maximum block weight stops
+    /// that schedule short of it. The width is the rail times the year.
     pub emission_leg_atomic: u128,
     /// Whole fee burn over the year (pre-share), **atomic units**. The fee leg
     /// is [`year_share_atomic`]`(this, share_milli(n))` — production's
@@ -445,6 +448,9 @@ pub(crate) struct BlockSeen<'b, 'a> {
     /// The block's index from the scenario's first block.
     pub(crate) block: u64,
     pub(crate) priced: &'b PricedBlock<'a>,
+    /// Archive fold including the bytes carried by this block.
+    #[cfg(test)]
+    pub(crate) closed_shards: u64,
     /// Coins generated through this block.
     pub(crate) already_generated: u128,
 }
@@ -589,6 +595,8 @@ pub(crate) fn a1_year_aggs_probed(
         probe.seen(&BlockSeen {
             block,
             priced: &priced,
+            #[cfg(test)]
+            closed_shards: fold.closed_shard_count(),
             already_generated,
         });
         // The ledger advances by what production destroys at this block's
@@ -2378,6 +2386,12 @@ mod tests {
         // And past it, the floor continues rather than clipping.
         let pool = u128::from(u64::MAX) * 3;
         assert_eq!(year_share_atomic(pool, SCALE / 2), pool / 2);
+        // A year of blocks each paying half the per-block rail does not fit
+        // in u64. That is why the annual sums are u128.
+        let blocks = u128::from(SimParams::default().blocks_per_year());
+        let year = blocks * u128::from(u64::MAX / 2);
+        assert!(year > u128::from(u64::MAX));
+        assert_eq!(year_share_atomic(year, SCALE), year);
     }
 
     #[test]

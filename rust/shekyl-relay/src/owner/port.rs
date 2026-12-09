@@ -35,7 +35,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use shekyl_levin::{
-    GetTxpoolComplement, NewTransactions, ResponseTxpoolComplement, CAP_RESPONSE_TXPOOL_COMPLEMENT,
+    GetTxpoolComplement, NewTransactions, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
+    CAP_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_p2p_session::{
     CloseCause, CloseKind, DialEnd, Established, Message, RelayOwner, SessionFacts, Taken,
@@ -185,37 +186,28 @@ impl Port {
     }
 }
 
-/// The payload bytes one 2018 may hold: its cap less room for the envelope
-/// (the `more` member, the array's own header) and a length prefix per
-/// entry, which [`first_batch`] charges separately.
-fn complement_budget() -> usize {
-    usize::try_from(CAP_RESPONSE_TXPOOL_COMPLEMENT)
-        .unwrap_or(usize::MAX)
-        .saturating_sub(COMPLEMENT_ENVELOPE)
-}
-
-/// Headroom for a 2018's envelope, well above what portable storage writes
-/// around the array.
-const COMPLEMENT_ENVELOPE: usize = 1024;
-
-/// What one entry costs beyond its bytes: a portable-storage length prefix
-/// is at most 9 bytes.
-const COMPLEMENT_ENTRY: usize = 9;
-
-/// One answer's worth of `txs`, in order, within `budget`, and whether any
-/// transaction one answer could carry was left for the next. A blob no
-/// answer can carry is left out, and does not count as more.
-fn first_batch(txs: Vec<Vec<u8>>, budget: usize) -> (Vec<Vec<u8>>, bool) {
+/// One answer's worth of `txs`, in order, whose encoded answer is within
+/// `cap`, and whether any transaction one answer could carry was left for
+/// the next. Filled by the answer's exact encoded size
+/// ([`ResponseTxpoolComplementSize`]), so at [`CAP_RESPONSE_TXPOOL_COMPLEMENT`]
+/// every transaction of up to `MAX_TX_SIZE` bytes is carried. A blob no
+/// answer can carry is left out, and does not count as more: the pool holds
+/// none, and the asker would otherwise ask for ever.
+fn first_batch(txs: Vec<Vec<u8>>, cap: u64) -> (Vec<Vec<u8>>, bool) {
     let mut batch = Vec::new();
-    let mut used = 0usize;
+    let mut size = ResponseTxpoolComplementSize::EMPTY;
     let mut more = false;
     for tx in txs {
-        let cost = tx.len().saturating_add(COMPLEMENT_ENTRY);
-        if cost > budget {
+        if ResponseTxpoolComplementSize::EMPTY
+            .with(tx.len())
+            .encoded_len()
+            > cap
+        {
             continue;
         }
-        if used.saturating_add(cost) <= budget && !more {
-            used += cost;
+        let with = size.with(tx.len());
+        if !more && with.encoded_len() <= cap {
+            size = with;
             batch.push(tx);
         } else {
             more = true;
@@ -289,7 +281,7 @@ impl RelayOwner for Port {
         _taken: Taken,
     ) {
         let known: Vec<TxId> = request.hashes.into_iter().map(TxId::from_bytes).collect();
-        let (txs, more) = first_batch(self.pool.complement(&known), complement_budget());
+        let (txs, more) = first_batch(self.pool.complement(&known), CAP_RESPONSE_TXPOOL_COMPLEMENT);
         // One request, one answer: the asker asks again, naming what it now
         // holds, for the next batch.
         let reply = Message::ResponseTxpoolComplement(ResponseTxpoolComplement { txs, more });
@@ -321,22 +313,63 @@ impl RelayOwner for Port {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_batch, COMPLEMENT_ENTRY};
+    use shekyl_levin::{
+        PortableMap, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
+        CAP_RESPONSE_TXPOOL_COMPLEMENT,
+    };
+    use shekyl_wire::transaction::MAX_TX_SIZE;
+
+    use super::first_batch;
+
+    fn stored_len(txs: &[Vec<u8>], more: bool) -> u64 {
+        let answer = ResponseTxpoolComplement {
+            txs: txs.to_vec(),
+            more,
+        };
+        u64::try_from(answer.store().expect("stores").len()).expect("fits")
+    }
 
     #[test]
     fn an_empty_complement_is_one_empty_answer_with_nothing_more() {
         assert_eq!(first_batch(Vec::new(), 1024), (Vec::new(), false));
     }
 
-    /// One answer's worth, in order, no answer over the budget, and `more`
-    /// exactly when a transaction one answer could carry was left.
+    /// The bug this replaces: the batch was filled against the cap less a
+    /// guessed 1,024-byte envelope, so a legal transaction within 1,024
+    /// bytes of `MAX_TX_SIZE` was left out of every refill, silently. Now a
+    /// transaction of exactly `MAX_TX_SIZE` is carried, and the answer the
+    /// encoder writes for it is exactly the cap.
+    ///
+    /// Red edit: take any envelope allowance off the cap in `first_batch`.
+    #[test]
+    fn a_largest_transaction_is_carried_in_an_answer_of_exactly_the_cap() {
+        let largest = vec![0xA5; MAX_TX_SIZE];
+        let (batch, more) = first_batch(vec![largest.clone()], CAP_RESPONSE_TXPOOL_COMPLEMENT);
+        assert_eq!(batch, vec![largest]);
+        assert!(!more);
+        assert_eq!(stored_len(&batch, more), CAP_RESPONSE_TXPOOL_COMPLEMENT);
+        assert_eq!(stored_len(&batch, true), CAP_RESPONSE_TXPOOL_COMPLEMENT);
+    }
+
+    /// One answer's worth, in order, no answer over the cap, and `more`
+    /// exactly when a transaction one answer could carry was left. The
+    /// answer the encoder writes is within the cap.
     /// Red edit: say `more` only when the next transaction does not fit, so
     /// a smaller one after it is sent out of order.
     #[test]
-    fn a_complement_over_the_budget_answers_its_first_batch_and_says_more() {
+    fn a_complement_over_the_cap_answers_its_first_batch_and_says_more() {
         let txs: Vec<Vec<u8>> = (0..10u8).map(|n| vec![n; 100]).collect();
-        let budget = 3 * (100 + COMPLEMENT_ENTRY);
+        let budget = ResponseTxpoolComplementSize::EMPTY
+            .with(100)
+            .with(100)
+            .with(100)
+            .encoded_len();
         let (batch, more) = first_batch(txs.clone(), budget);
+        assert_eq!(
+            stored_len(&batch, more),
+            budget,
+            "the counter is the encoder"
+        );
         assert_eq!(batch, txs[..3].to_vec());
         assert!(more);
         let (rest, more) = first_batch(txs[3..].to_vec(), budget);
@@ -353,8 +386,9 @@ mod tests {
     #[test]
     fn a_blob_no_answer_can_carry_is_left_out_and_is_not_more() {
         let txs = vec![vec![1u8; 10], vec![2u8; 5000], vec![3u8; 10]];
+        let cap = ResponseTxpoolComplementSize::EMPTY.with(1000).encoded_len();
         assert_eq!(
-            first_batch(txs, 1000),
+            first_batch(txs, cap),
             (vec![vec![1u8; 10], vec![3u8; 10]], false)
         );
     }

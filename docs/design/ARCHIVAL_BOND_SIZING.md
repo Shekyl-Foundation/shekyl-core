@@ -89,4 +89,6 @@ Two readings follow.
 
 ## 9. Proposed investigation, when unparked
 
+The [gate-7 dense-shards arm](STAKER_ARCHIVAL_SIM.md#gate-7-on-the-byte-fold--results-2026-12-03) stays deleted with `blocks_per_shard` (Rick, 2026-12-07). Its successor in `ABS-` asks whether the lock result holds when a different shard size changes the bond per byte.
+
 Run the staking sim on the economy's real purse and report, by year: holders per shard, pairs in total, and the return on a seat's bond, for shapes 1, 2 and 4. Predictions first. Any change to the bond is consensus, so it comes to Rick before anything is cut.

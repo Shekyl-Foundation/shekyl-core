@@ -563,7 +563,7 @@ pub fn validate_with_memo<'id, V: ChainView<'id>>(
     let weights = Weights::derive(medians, cx.candidate(), &mut coverage);
 
     // The reward chain (slice 7 commits 5 and 9): F14 refuses a block over
-    // twice the median, F14b prices the penalised reward, F16 splits it,
+    // the block-weight limit, F14b prices the penalised reward, F16 splits it,
     // F17 splits the listed fees, G11/G13 state the accrual and the burn,
     // F18 holds the coinbase to the two miner legs, G12 advances the
     // supply — one sequence after the medians, in the C++'s order

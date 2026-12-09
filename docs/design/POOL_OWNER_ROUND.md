@@ -341,7 +341,7 @@ Read at dev `376bc993e1` and #1581 `df1be20948`.
 
 ### As built (#1581)
 
-- The reply is `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` (2018), `{txs, more}`, capped at one 2002's worth (`shekyl-levin`). The relay owner holds the one open request (`shekyl-relay/src/owner/refill.rs`): drawn uniformly from the sessions, its deadline the session's connector transit and one reply at the sync rate floor, fixed at send.
+- The reply is `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` (2018), `{txs, more}`, capped at an answer of one `MAX_TX_SIZE` transaction (1,000,027 bytes, within one 2002's worth) and filled by exact encoded size (`shekyl-levin` `ResponseTxpoolComplementSize`). The relay owner holds the one open request (`shekyl-relay/src/owner/refill.rs`): drawn uniformly from the sessions, its deadline the session's connector transit and one reply at the sync rate floor, fixed at send.
 - A reply that is unasked, from another session, second or late closes the session with `RefillUnasked` (close kind 24, a session refusal).
 - The pool admits a refill entry shown (`Arrival::Refill`) and the relay does not relay it again. A refill never makes an entry this node holds unshown public; only a block's carriage does.
 - A daemon starts with an empty pool. A `pool.db` an earlier release left is removed at start, unread, and the removal is logged.

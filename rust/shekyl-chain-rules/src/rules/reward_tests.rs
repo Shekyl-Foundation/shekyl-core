@@ -173,6 +173,28 @@ fn f14_the_bound_is_twice_the_effective_median_in_force() {
         .expect("under a doubled median the same weight passes");
 }
 
+/// The maximum block weight (`block_weight_max_bytes`) caps the bound: under
+/// a median whose double passes it, a block at the maximum is accepted and
+/// paid the curve's value there, above zero, and one byte over is refused
+/// on F14 at `Locus::Block`, though it is under twice the median.
+#[test]
+fn f14_the_bound_stops_at_the_maximum_block_weight() {
+    let chain = chain_of(3);
+    let max = shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
+    let m = max / 2 + ZONE;
+    assert!(2 * m > max + 1, "the median's double is past the maximum");
+    let at_max = judge(&chain, 3, weights(m, max)).expect("at the maximum: accepted");
+    assert!(
+        at_max.paid > AtomicUnits::ZERO,
+        "the curve is above zero at the maximum"
+    );
+    assert_refused(
+        judge(&chain, 3, weights(m, max + 1)),
+        CenRow::F14,
+        Locus::Block,
+    );
+}
+
 // ---------------------------------------------------------------------------
 // F14b: the penalty on the paid quantity
 // ---------------------------------------------------------------------------

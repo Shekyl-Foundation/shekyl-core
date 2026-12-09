@@ -27,7 +27,16 @@ from the jobs API, not from the log.
   failed_tests.py LOGFILE              the failing tests, one per line
   failed_tests.py --job JOB_ID         one job, as JSON
   failed_tests.py --run RUN_ID         every job of the run that did not pass, as JSON
+  failed_tests.py --run RUN_ID --caller-job NAME
+                                       the same, of one call of a reusable workflow
   failed_tests.py --selftest
+
+A scheduled subject is a reusable workflow its caller calls once per
+branch (`schedule-<workflow>.yml`, one job per branch, named for it). The
+run holds every call's jobs, each named `<caller job> / <job>` by the jobs
+API. `--caller-job` keeps the jobs of one call and names them without the
+prefix, as they are named in a run of the workflow's own: the call for
+`dev` reports `dev`'s jobs only, under the names its issues already carry.
 
 `--job`/`--run` call `gh api` with GITHUB_REPOSITORY and GH_TOKEN from the
 workflow. The JSON per job: id, name, url, conclusion, failed_steps,
@@ -119,6 +128,19 @@ def job_log(job_id: int) -> str:
         return resp.read().decode("utf-8", errors="replace")
 
 
+def own_jobs(jobs: list[dict], caller_job: str) -> list[dict]:
+    """The jobs of one call (`<caller_job> / <job>`), named as `<job>`.
+
+    With no caller job, every job, as named. A job of another call, or one
+    with no prefix, is not this call's.
+    """
+    if not caller_job:
+        return jobs
+    prefix = f"{caller_job} / "
+    return [{**job, "name": job["name"][len(prefix):]} for job in jobs
+            if job.get("name", "").startswith(prefix)]
+
+
 def describe(job: dict) -> dict:
     try:
         log = job_log(job["id"])
@@ -144,8 +166,9 @@ def main(argv: list[str]) -> int:
         repo = os.environ["GITHUB_REPOSITORY"]
         print(json.dumps(describe(json.loads(gh(f"repos/{repo}/actions/jobs/{argv[1]}")))))
         return 0
-    if len(argv) == 2 and argv[0] == "--run":
+    if argv[:1] == ["--run"] and (len(argv) == 2 or (len(argv) == 4 and argv[2] == "--caller-job")):
         repo = os.environ["GITHUB_REPOSITORY"]
+        caller_job = argv[3] if len(argv) == 4 else ""
         jobs = []
         page = 1
         while True:
@@ -154,6 +177,7 @@ def main(argv: list[str]) -> int:
             if len(got) < 100:
                 break
             page += 1
+        jobs = own_jobs(jobs, caller_job)
         # A job still running (the caller's own) has no conclusion yet.
         red = [j for j in jobs if j.get("conclusion") and j["conclusion"] not in PASSING]
         print(json.dumps([describe(j) for j in red]))
@@ -238,13 +262,21 @@ def selftest() -> int:
         problems.append("a compile error was read as a failing test")
     if failed_tests(ECHOED_SCRIPT):
         problems.append(f"a step's echoed script was read as a failing test: {failed_tests(ECHOED_SCRIPT)}")
+    run_jobs = [{"name": "main / a (main)"}, {"name": "dev / a (dev)"}, {"name": "dev / b"},
+                {"name": "devx / c"}, {"name": "plain"}]
+    got = [j["name"] for j in own_jobs(run_jobs, "dev")]
+    if got != ["a (dev)", "b"]:
+        problems.append(f"one call's jobs: {got} != ['a (dev)', 'b']")
+    if [j["name"] for j in own_jobs(run_jobs, "")] != [j["name"] for j in run_jobs]:
+        problems.append("with no caller job, every job is kept as named")
     if problems:
         for p in problems:
             print(f"selftest FAIL: {p}")
         return 1
     print("selftest: cargo test and doctest failures; nextest failures after its summary, "
           "flaky, slow and captured output left out; targets that did not compile; a build error "
-          "and a step's echoed script name no test")
+          "and a step's echoed script name no test; one call's jobs are its own, unprefixed, and "
+          "another call's (or a name sharing only its first letters) are not")
     return 0
 
 

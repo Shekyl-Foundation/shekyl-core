@@ -266,9 +266,10 @@ done
 #
 # The emission-claim row starts from Chain L's first-settled-epoch snapshot
 # (CHAIN_FORGE.md §8). Here, in the tree under test, rather than in the
-# workflow: a scheduled run takes main's workflow over each branch's tree,
-# so a step written there would be missing from the night that first
-# carries the row. The chain is fetched by its pin and checked layer by
+# workflow: the copy of the workflow that runs a capture need not be the
+# tested tree's own (a dispatch with `ref` runs one branch's file over
+# another's tree), so a step written there could be missing from the run
+# that first carries the row. The chain is fetched by its pin and checked layer by
 # layer, and the snapshot built by a production replay from genesis and
 # held to the pinned trace. Rule 47: the step names one test and holds the
 # run to one pass. Rule 46: the log is written, the exit kept, then shown.

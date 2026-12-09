@@ -501,6 +501,11 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
         }
     }
     let mut reader = BucketReader::new();
+    // A noise record can exceed one handshake bucket, and one record can
+    // carry the handshake plus the start of a later notice. The suffix
+    // stays here. The ceiling lifts when the handshake message is in
+    // hand, the same moment a session calls `complete_handshake`.
+    let mut unread: Vec<u8> = Vec::new();
     let mut buf = vec![0u8; 65_536];
     while !shared.stop.load(Ordering::Relaxed) {
         while let Ok(out) = outbox.try_recv() {
@@ -531,6 +536,9 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
             }
         }
         loop {
+            if !unread.is_empty() && reader.feed_pending(&mut unread).is_err() {
+                return Ended::Malformed;
+            }
             match reader.next_message() {
                 Ok(Some(Received::Request { command, .. })) if command == COMMAND_HANDSHAKE => {
                     let body = HandshakeResponse {
@@ -546,6 +554,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                         return Ended::WriteFailed;
                     }
                     shared.live.store(true, Ordering::SeqCst);
+                    reader.complete_handshake();
                 }
                 Ok(Some(Received::Request { command, .. })) if command == COMMAND_TIMED_SYNC => {
                     let body = TimedSyncResponse {
@@ -565,6 +574,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                         .unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(connected.elapsed());
                     shared.live.store(true, Ordering::SeqCst);
+                    reader.complete_handshake();
                 }
                 Ok(Some(Received::Response { command, .. })) if command == COMMAND_TIMED_SYNC => {
                     if let Some(sent) = timed_sync_sent.take() {
@@ -606,9 +616,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
         }
         match s.next_record() {
             Ok(Some(plain)) => {
-                if reader.feed(&plain).is_err() {
-                    return Ended::Malformed;
-                }
+                unread.extend_from_slice(&plain);
                 continue;
             }
             Ok(None) => {}

@@ -102,6 +102,7 @@ fn large_ledger() -> WalletLedger {
         txid[..8].copy_from_slice(&n.to_le_bytes());
         wallet.record_dispatched_send(
             txid,
+            shekyl_types::BlockHeight::from_raw(0),
             1_000,
             vec![JournalRecipient {
                 payee: JournalPayee::Address("shekyl1x".into()),

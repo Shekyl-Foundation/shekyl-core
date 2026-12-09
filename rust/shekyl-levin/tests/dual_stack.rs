@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use shekyl_levin::{
     invoke, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest, HandshakeResponse,
     PortableMap, Received, TimedSyncRequest, TimedSyncResponse, COMMAND_HANDSHAKE,
-    COMMAND_TIMED_SYNC, DEFAULT_MAX_PACKET_SIZE,
+    COMMAND_TIMED_SYNC,
 };
 
 #[path = "support/owner_rpc.rs"]
@@ -374,7 +374,7 @@ fn rust_client_handshakes_with_shekyld() {
     assert_eq!(hs.payload_data.current_height, tip.height);
     assert_eq!(hs.payload_data.top_id, tip.top_id);
 
-    session.reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+    session.reader.complete_handshake();
 
     let payload = session.invoke_map(
         COMMAND_TIMED_SYNC,

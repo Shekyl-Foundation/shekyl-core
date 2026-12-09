@@ -229,7 +229,10 @@ fn a_reserve_proof_includes_money_still_incoming() {
     let mut journal = SendJournalBlock::empty();
     journal.record_dispatched(
         [9; 32],
-        shekyl_types::BlockHeight::from_raw(tip),
+        shekyl_engine_state::DispatchHeights {
+            dispatched_at: shekyl_types::BlockHeight::from_raw(tip),
+            reference: shekyl_types::BlockHeight::from_raw(tip),
+        },
         0,
         Vec::new(),
         vec![SendInputRef {

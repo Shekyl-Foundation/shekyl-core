@@ -22,7 +22,11 @@
 //! evidence releases them — that is the SJ-DQ-4 self-link defence, and
 //! it is evidence-owned, not intent-owned (C3). A late confirmation
 //! flips the row `Abandoned → Confirmed` loudly through the merge
-//! reconciler rather than staying wrong.
+//! reconciler rather than staying wrong. A send abandoned while its submit
+//! is still in its round trip has no locks yet (its reservation holds the
+//! inputs), so the edge places them at its dispatch height
+//! (`SendJournalBlock::mark_abandoned`): the bytes may be out, and the
+//! round trip's end lets the reservation go.
 //!
 //! # Crash ordering
 //!
@@ -37,8 +41,9 @@
 //! interleave, so a failed-save rollback could clobber a confirm or
 //! leave a `Dispatched` row without its locks. Under exclusive write:
 //! a crash never splits the edge from the migration, a failed save rolls
-//! both back against the pre-abandon shape, and the success outcome
-//! matches what was written.
+//! the journal back to the pre-image of every row the write changed
+//! (the abandoned send, and any other send whose end date that write
+//! released), and the success outcome matches what was written.
 
 use shekyl_engine_state::{AbandonEdge, SendState};
 use shekyl_types::TxHash;
@@ -116,20 +121,21 @@ impl<
         // rollback). `save_state` takes `&WalletLedger` — no second
         // lock — so concurrent merge/watchdog block until we finish.
         let mut guard = self.ledger.write();
-        match guard.ledger.abandon_send(&key) {
-            (AbandonEdge::AlreadyAbandoned, _) => {
+        let send_end = guard.send_end;
+        let abandon = guard.ledger.abandon_send(&key, send_end);
+        match abandon.edge {
+            AbandonEdge::AlreadyAbandoned => {
                 // Committed by a prior successful abandon_tx_persisted
                 // (failure paths roll back), so disk already matches.
                 Ok(AbandonTxOutcome::AlreadyAbandoned)
             }
-            (AbandonEdge::NotFound, _) => Err(AbandonTxError::NotFound),
-            (AbandonEdge::Forbidden { state }, _) => Err(AbandonTxError::StateForbids { state }),
-            (AbandonEdge::Applied { previous }, was_pending) => {
-                // Fail closed under the same exclusive guard: restore the
-                // pre-abandon shape. Abandon never touched baseline/locks,
-                // so state + pending is a full undo.
+            AbandonEdge::NotFound => Err(AbandonTxError::NotFound),
+            AbandonEdge::Forbidden { state } => Err(AbandonTxError::StateForbids { state }),
+            AbandonEdge::Applied { .. } => {
+                // Fail closed under the same exclusive guard: put back
+                // every row this write changed.
                 let durability = self.save_or_rollback(&mut guard, |state| {
-                    state.ledger.unabandon_send(&key, previous, was_pending);
+                    state.ledger.undo_abandon(abandon);
                 })?;
                 // Abandon does not broadcast. An applied write stands.
                 super::super::dispatch_durability::accept_applied(&durability);
@@ -222,6 +228,7 @@ mod tests {
             txid,
             SendRecord {
                 dispatched_at_height: shekyl_types::BlockHeight::from_raw(20),
+                reference_height: shekyl_types::BlockHeight::from_raw(20),
                 fee: 5,
                 recipients: Vec::new(),
                 change_amount: 0,
@@ -295,6 +302,7 @@ mod tests {
                 confirmed,
                 SendRecord {
                     dispatched_at_height: shekyl_types::BlockHeight::from_raw(20),
+                    reference_height: shekyl_types::BlockHeight::from_raw(20),
                     fee: 5,
                     recipients: Vec::new(),
                     change_amount: 0,
@@ -349,6 +357,7 @@ mod tests {
         {
             let engine = arc.write().await;
             let mut guard = engine.ledger.write();
+            let send_end = guard.send_end;
             let wallet = &mut guard.ledger;
             let mut spent = mk_row(0x10, 7);
             spent.spent = true;
@@ -360,7 +369,7 @@ mod tests {
             wallet.ledger.transfers.push(spent);
             wallet.ledger.tip.synced_height = shekyl_types::BlockHeight::from_raw(40);
 
-            wallet.reconcile_after_scan_merge(None);
+            wallet.reconcile_after_scan_merge(None, send_end);
 
             assert_eq!(
                 wallet.send_journal.rows[&txid].state,
@@ -414,13 +423,14 @@ mod tests {
         let engine = arc.write().await;
         let mut guard = engine.ledger.write();
         let state = &mut *guard;
+        let send_end = state.send_end;
         // The wipe, then replay re-creates the funding row.
         crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
         let wallet = &mut state.ledger;
         wallet.ledger.transfers.push(mk_row(0x11, 7));
         wallet.ledger.tip.synced_height = shekyl_types::BlockHeight::from_raw(40);
 
-        wallet.reconcile_after_scan_merge(None);
+        wallet.reconcile_after_scan_merge(None, send_end);
 
         // PR-SJ-1b: the lock is journal-derived, so it survives the wipe
         // by construction — the journal outlives the ledger reset and the
