@@ -601,6 +601,37 @@ fn regen_economies_full_narration_digest() {
     );
 }
 
+/// A quarter over the median is not a block once that weight passes the
+/// maximum. The ratchet is then absent. The shard advance, which prices a
+/// year's bytes, stays.
+#[test]
+fn a_ratchet_past_the_maximum_is_not_a_block() {
+    let params = SimParams::default();
+    let economic = params.economic();
+    let tx = crate::fee_model::OrdinaryTx {
+        fee_atomic: 1,
+        weight: 13_000,
+    };
+    let volume = shekyl_economics::TxVolume::per_block(economic.tx_volume_baseline);
+    let at = |median: u64| Snapshot {
+        year: 5,
+        median,
+        generated: 0,
+        volume,
+        burn_pct: 0,
+        economy_tx: tx,
+    };
+    let under = adversaries(&[at(economic.full_reward_zone)], &[], &params);
+    assert!(
+        under[0].quarter_over.is_some(),
+        "the zone's quarter-over weight is a block"
+    );
+    let over = adversaries(&[at(economic.block_weight_max_bytes)], &[], &params);
+    assert!(over[0].quarter_over.is_none());
+    assert!(over[0].shard_advance_cost.is_finite());
+    assert!(over[0].shard_advance_gain.is_finite());
+}
+
 /// Armed: rewrites the full run's recorded digests and the derived
 /// table, from one full fold, under a cited decision. Refuses unless
 /// [`FULL_OUTPUT_DIR_ENV`] names where the two files go: a digest of

@@ -23,7 +23,7 @@ use std::thread::{self, JoinHandle};
 use shekyl_capped_stream::{InboundEnd, QueueHold, StreamEnds};
 use shekyl_levin::{
     invoke, response, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest,
-    HandshakeResponse, PortableMap, Received, TimedSyncResponse, DEFAULT_MAX_PACKET_SIZE,
+    HandshakeResponse, PortableMap, Received, TimedSyncResponse,
 };
 use shekyl_p2p_session::{Channel, Command, ConnectFuture, Dial, Endpoint};
 use shekyl_peer_policy::InboundCeiling;
@@ -238,7 +238,7 @@ impl PeerDial {
             network_id: self.network_id,
             reader: BucketReader::new(),
         };
-        far.reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+        far.reader.complete_handshake();
         let writer = thread::spawn(move || {
             while let Ok(bytes) = writer_queue.pop_blocking() {
                 writer_queue.release(bytes.len());

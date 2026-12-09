@@ -25,8 +25,7 @@ use shekyl_portable_storage::{Section, Value};
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
 use super::PortableMap;
-use crate::header::DEFAULT_MAX_PACKET_SIZE;
-use crate::ingress::hash_list_cap;
+use crate::ingress::{hash_list_cap, SECTION_ENVELOPE};
 
 /// `NOTIFY_NEW_BUNDLE`: a bundle relayed between queues.
 pub const NOTIFY_NEW_BUNDLE: u32 = 2015;
@@ -42,22 +41,23 @@ pub const MAX_BUNDLE_BODY_REQUEST_COUNT: u64 = super::block::MAX_BUNDLE_REFERENC
 /// Encoded cap of [`RequestBundleBodies`].
 pub const CAP_REQUEST_BUNDLE_BODIES: u64 = hash_list_cap(MAX_BUNDLE_BODY_REQUEST_COUNT);
 
-/// Encoded cap of [`NewBundle`]: the packet.
+/// Encoded cap of [`NewBundle`]: [`SECTION_ENVELOPE`].
 ///
 /// A bundle's body is `3,193 + 1,397 ×` its set bits, and its draw count is
 /// capped at `⌊9·D / SEB⌋ + 1` (§7.4), where `D` is the drawable pairs:
-/// chain state, with no bound this crate can name at compile time. The
-/// spec's largest tabled case, `D = 3,100,000`, is 3.9 MB. So the ingress
-/// bound is the packet, as it is for the first block of a body response,
-/// and the receiver's exact-length check refuses any body its own
-/// reference does not fix.
-pub const CAP_NEW_BUNDLE: u64 = DEFAULT_MAX_PACKET_SIZE;
+/// chain state, fixed when the epoch's opening block connects, with no
+/// ceiling and no bound on its growth between epochs. A receiver that has
+/// not connected that block does not hold it, so no bound at arrival exists
+/// yet. The spec's largest tabled case, `D = 3,100,000`, is 3.9 MB. The
+/// receiver's exact-length check refuses any body its own reference does
+/// not fix.
+pub const CAP_NEW_BUNDLE: u64 = SECTION_ENVELOPE;
 
-/// Encoded cap of [`ResponseBundleBodies`]: the packet. The first held
-/// body is sent whatever its size, as [`CAP_NEW_BUNDLE`] bounds it; later
-/// ones are added under [`crate::BODIES_RESPONSE_BYTES`], the budget a
-/// block body response uses.
-pub const CAP_RESPONSE_BUNDLE_BODIES: u64 = DEFAULT_MAX_PACKET_SIZE;
+/// Encoded cap of [`ResponseBundleBodies`]: [`SECTION_ENVELOPE`]. The first
+/// held body is sent whatever its size, as [`CAP_NEW_BUNDLE`] bounds it;
+/// later ones are added under [`crate::BODIES_RESPONSE_BYTES`], the budget
+/// a block body response uses.
+pub const CAP_RESPONSE_BUNDLE_BODIES: u64 = SECTION_ENVELOPE;
 
 const _: () = assert!(CAP_REQUEST_BUNDLE_BODIES == 24_256);
 

@@ -16,6 +16,9 @@ shekyl-portable-storage = { path = "../shekyl-portable-storage" }
 # Chain-sync bodies are `shekyl-wire` values: the validator binds them, and
 # this crate only moves them. The framing crate does not judge a block.
 shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
+# The maximum block weight, which bounds how many transactions a block lists
+# (`MAX_BLOCK_TXS`) and so the missing-transactions request's cap.
+shekyl-economics = { path = "../shekyl-economics" }
 shekyl-types = { path = "../shekyl-types" }
 shekyl-wire = { path = "../shekyl-wire" }
 

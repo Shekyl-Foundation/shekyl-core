@@ -35,10 +35,7 @@ use std::hint::black_box;
 
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use shekyl_chain_sync_runtime::serve::serve_bodies;
-use shekyl_levin::{
-    notify, BucketReader, PortableMap, Received, RequestBodies, ResponseBodies,
-    DEFAULT_MAX_PACKET_SIZE,
-};
+use shekyl_levin::{notify, BucketReader, PortableMap, Received, RequestBodies, ResponseBodies};
 
 #[path = "support/tail.rs"]
 mod tail;
@@ -74,7 +71,7 @@ fn served(corpus: &[u8]) -> (Vec<[u8; 32]>, Vec<u8>) {
 fn framed(corpus: &[u8]) -> (BucketReader, Vec<u8>) {
     let (_, payload) = served(corpus);
     let mut reader = BucketReader::new();
-    reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+    reader.complete_handshake();
     (reader, notify(RESPONSE_BODIES, &payload))
 }
 

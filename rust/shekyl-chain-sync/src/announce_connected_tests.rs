@@ -17,13 +17,14 @@ use shekyl_chain_rules::harness::MockSubstrate;
 use shekyl_chain_rules::{form_header, AtHeight, HeaderRecord, HeaderView, Trust};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
-use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp};
+use shekyl_levin::MAX_BLOCK_TXS;
+use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp, TxHash};
 use shekyl_wire::{BlockBody, PowBlob};
 
 use crate::model::{Event, HashClass, Outcome, Proved, Sync};
 use crate::proof::{fixed, serialized};
 use crate::scenarios::Prefix;
-use crate::{Command, PeerClaim};
+use crate::{CloseCause, Command, PeerClaim};
 
 struct NoDraw;
 
@@ -359,5 +360,128 @@ fn an_announcement_of_a_block_already_in_t_is_not_proved_again() {
         !out.iter()
             .any(|command| matches!(command, Command::Close { .. })),
         "{out:?}"
+    );
+}
+
+/// Announce, from one session, a block on main's tip that lists `listed`
+/// transactions and carries none, prove it, and return what the proof
+/// produced.
+fn announce_listing(listed: usize) -> Vec<Command<u8>> {
+    let rules = fixed(1, 64);
+    let fixture = chain_of(8);
+    let mut block = candidate_on(&fixture, Vec::new()).block;
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    let wall = Timestamp::from_raw(u64::MAX / 4);
+    sync.set_wall(wall);
+    let substrate = MockSubstrate {
+        clock: wall,
+        ..MockSubstrate::default()
+    };
+    let records: Vec<HeaderRecord> = fixture.with_view(|view| {
+        (0..8)
+            .map(
+                |height| match view.header_at(BlockHeight::from_raw(height)) {
+                    Ok(AtHeight::Recorded(record)) => record,
+                    _ => panic!("main has height {height}"),
+                },
+            )
+            .collect()
+    });
+    let tip_record = records.last().expect("eight records").clone();
+    block.header.previous = tip_record.hash;
+    block.header.timestamp = tip_record.header.timestamp.saturating_add(120);
+    block.transaction_hashes = (0..listed)
+        .map(|n| {
+            let mut bytes = [0u8; 32];
+            bytes[..8].copy_from_slice(&u64::try_from(n).expect("fits").to_le_bytes());
+            TxHash::from_bytes(bytes)
+        })
+        .collect();
+    let body = BlockBody {
+        block: serialized(&block),
+        txs: Vec::new(),
+        bundle_references: Vec::new(),
+        bundle_bodies: Vec::new(),
+    };
+    let view = Prefix(&records);
+    let tip = view.tip().expect("answers").expect("a tip");
+    let drive = |sync: &mut Sync<u8, _>, event: Event<u8>| {
+        let mut out = Vec::new();
+        sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+            .expect("the view answers");
+        out
+    };
+    drive(&mut sync, Event::Tip { tip });
+    drive(
+        &mut sync,
+        Event::SessionOpened {
+            session: 1,
+            transit: Duration::from_secs(1),
+        },
+    );
+    let mut claim_out = Vec::new();
+    sync.claim(
+        1,
+        PeerClaim {
+            count: ChainCount::from_raw(8),
+            work: tip_record.cumulative_difficulty,
+            top: tip.hash,
+        },
+        &view,
+        Instant::now(),
+        &mut NoDraw,
+        &mut claim_out,
+    )
+    .expect("the claim is a chain");
+    let out = drive(&mut sync, Event::Announce { session: 1, body });
+    let (job, item) = unsolicited_job(&out).expect("the announce is proven");
+    let pow = PowBlob::read(&item.pow).expect("preimage");
+    let formed = form_header(
+        &pow,
+        &item.rule_set,
+        &substrate,
+        item.seed,
+        item.target,
+        item.attempt,
+    )
+    .expect("the mock answers")
+    .expect("the header forms");
+    drive(
+        &mut sync,
+        Event::Proven {
+            job,
+            results: vec![Proved::Formed(Box::new(formed))],
+        },
+    )
+}
+
+/// An announced body that lists more transactions than any valid block
+/// can (`MAX_BLOCK_TXS`) closes its session as oversize, and no 2009 is
+/// sent: the server would refuse a request naming that many, closing an
+/// honest requester. At `MAX_BLOCK_TXS` the request names every index.
+///
+/// Red edit: drop the `MAX_BLOCK_TXS` check in `finish_announced`.
+#[test]
+fn a_body_listing_more_than_a_block_holds_closes_without_a_request() {
+    let asked = |out: &[Command<u8>]| {
+        out.iter().find_map(|command| match command {
+            Command::RequestMissingTxs { indices, .. } => Some(indices.len()),
+            _ => None,
+        })
+    };
+    let full = announce_listing(MAX_BLOCK_TXS);
+    assert_eq!(asked(&full), Some(MAX_BLOCK_TXS), "{full:?}");
+
+    let over = announce_listing(MAX_BLOCK_TXS + 1);
+    assert_eq!(asked(&over), None, "{over:?}");
+    assert!(
+        over.iter().any(|command| matches!(
+            command,
+            Command::Close {
+                session: 1,
+                cause: CloseCause::Oversize,
+            }
+        )),
+        "{over:?}"
     );
 }

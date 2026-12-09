@@ -26,8 +26,9 @@ use super::notifies::{
     NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
 };
 use super::PortableMap;
-use crate::header::DEFAULT_MAX_PACKET_SIZE;
-use crate::ingress::{hash_list_cap, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, MAX_OBJECT_REQUEST_COUNT};
+use crate::ingress::{
+    hash_list_cap, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, MAX_OBJECT_REQUEST_COUNT, SECTION_ENVELOPE,
+};
 
 /// A full transaction body (`form` on the wire).
 const FORM_FULL: u8 = 1;
@@ -104,16 +105,17 @@ pub const CAP_RESPONSE_HEADERS: u64 = HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_
 /// [`MAX_OBJECT_REQUEST_COUNT`].
 pub const CAP_REQUEST_BODIES: u64 = hash_list_cap(MAX_OBJECT_REQUEST_COUNT);
 
-/// Encoded cap of [`ResponseBodies`]. The first held block is bounded by
-/// the packet, so the decoder's cap is the packet. [`BODIES_RESPONSE_BYTES`]
-/// is the budget later blocks are added under, not this cap.
-pub const CAP_RESPONSE_BODIES: u64 = DEFAULT_MAX_PACKET_SIZE;
+/// Encoded cap of [`ResponseBodies`]: [`SECTION_ENVELOPE`]. The first held
+/// block is sent whatever its size, and beside its block and transactions
+/// it carries its bundle section, whose bytes have no bound at arrival yet
+/// (`crate::CAP_NEW_BUNDLE`). [`BODIES_RESPONSE_BYTES`] is the budget later
+/// blocks are added under, not this cap.
+pub const CAP_RESPONSE_BODIES: u64 = SECTION_ENVELOPE;
 
 const _: () = assert!(CAP_REQUEST_HEADERS == 1_200_256);
 const _: () = assert!(CAP_REQUEST_BODIES == 5_056);
 const _: () = assert!(CAP_RESPONSE_HEADERS == HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_OVERHEAD);
-const _: () = assert!(CAP_RESPONSE_HEADERS < DEFAULT_MAX_PACKET_SIZE);
-const _: () = assert!(CAP_RESPONSE_BODIES == DEFAULT_MAX_PACKET_SIZE);
+const _: () = assert!(CAP_RESPONSE_BODIES == SECTION_ENVELOPE);
 const _: () = assert!(HEADERS_RESPONSE_BYTES == 2 * 1024 * 1024);
 const _: () = assert!(BODIES_RESPONSE_BYTES == 8 * 1024 * 1024);
 const _: () = assert!(MIN_POW_BLOB_SIZE as u64 >= TWO_BYTE_LENGTH_FROM);
@@ -121,7 +123,7 @@ const _: () = assert!(MIN_POW_BLOB_SIZE as u64 <= TWO_BYTE_LENGTH_TO);
 /// A cap or a count as `usize`. Each one is at most `u32::MAX`, so the
 /// conversion does not truncate on a 32-bit target.
 #[allow(clippy::cast_possible_truncation)]
-const fn cap_usize(n: u64) -> usize {
+pub(super) const fn cap_usize(n: u64) -> usize {
     assert!(n <= 4_294_967_295);
     n as usize
 }

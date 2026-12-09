@@ -186,9 +186,9 @@ pub(crate) const REWIND_RECORD_LEN: usize = TAG_LEN + HEIGHT_LEN;
 /// The largest reference or body a record allocates.
 ///
 /// A body is the witness and one record per set bit (§7.4 of the
-/// serve-credit spec). On the wire that body is read at the bundle-body
-/// packet ceiling, `shekyl_levin::DEFAULT_MAX_PACKET_SIZE`: 100 MB base 10,
-/// the bound command 2017 enforces. A length above it is not a section blob
+/// serve-credit spec). On the wire that body is read at command 2017's cap,
+/// `shekyl_levin::CAP_RESPONSE_BUNDLE_BODIES`: 100 MB base 10, until a
+/// bundle section has a byte bound at arrival. A length above it is not a section blob
 /// this codec will allocate. The ingest adapter's corpus tests hold the two
 /// ceilings equal, so neither can move alone.
 pub const MAX_SECTION_BLOB: usize = 100 * 1_000_000;
