@@ -230,7 +230,18 @@ use std::path::PathBuf;
 /// the 2026-11-28 floor sweep of CEN-I4's shapes). The chain question,
 /// answered: a node holding `S = 2` refuses a block over `2 · 2 · LTEM` that
 /// a node holding `S = 3` accepts, so this is a split.
-const PINNED_DIGEST: &str = "62a95a90866f76029eee435168c529fd142d584830abdb3e1227f22d3806eff6";
+///
+/// **Re-pinned 2026-12-08: a key was ADDED, and the chain changes with it
+/// once the limit reaches it.** `block_weight_max_bytes = 4000000` in
+/// `config/consensus_constants.json` (ruled 2026-12-07, provisional; an
+/// `EconomicParams` field, so the params digest moved to format `0x07` in
+/// the same change). The block-weight limit is now
+/// `min(multiple · effective median, block_weight_max_bytes)`. The chain
+/// question, answered: a node holding the maximum refuses a block over
+/// 4 000 000 bytes that a node without it accepts once `2 · M` passes that,
+/// so this is a split, and it lands with a testnet cut. At genesis it binds
+/// nothing (the largest block is `2 · 2 · 300 000` = 1 200 000).
+const PINNED_DIGEST: &str = "e7695d86740f94c6ddad9d83e877c808daa139329444068bcf9cf037841c5f0a";
 
 fn main() {
     let manifest_dir =

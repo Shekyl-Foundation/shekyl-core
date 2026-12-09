@@ -118,33 +118,41 @@ fn money(atomic: u64) -> String {
 
 /// `print_pool_stats`.
 ///
-/// Two reads: the pool's statistics, and `daemon_status` for the block weight
-/// limit the backlog estimate is measured against.
+/// Two reads: the pool's statistics, and `daemon_status` for the effective
+/// median the backlog estimate is measured against.
 #[deny(clippy::arithmetic_side_effects)]
 pub(super) fn print_transaction_pool_stats(daemon: &DaemonClient) -> Result<String, String> {
     let stats = super::call::<wire::TxpoolStats>(daemon, &NoParams)?;
     let status = fetch_status(daemon)?;
-    let limit = super::info::disclosed(status.block_weight_max, "the block weight limit", "chain")?;
-    Ok(render_pool_stats(&stats, limit.0))
+    let median = super::info::disclosed(
+        status.block_weight_median,
+        "the block weight median",
+        "chain",
+    )?;
+    let penalty_free =
+        shekyl_economics::penalty_free_weight(median.0, shekyl_economics::economic_params());
+    Ok(render_pool_stats(&stats, penalty_free))
 }
 
 /// The pool's summary. Sizes are weights, as the wire carries them; the
 /// count of entries not yet public is the host's alone (RT-O9.3), so a
-/// caller that is not the host is told it was not disclosed.
+/// caller that is not the host is told it was not disclosed. The backlog is
+/// counted in blocks of `penalty_free` weight, the most a block carries
+/// before the weight penalty takes reward: the effective median, at least
+/// the zone. Half the limit is not it once the maximum block weight binds.
 #[deny(clippy::arithmetic_side_effects)]
-fn render_pool_stats(stats: &TxpoolStats, block_weight_limit: u64) -> String {
+fn render_pool_stats(stats: &TxpoolStats, penalty_free: u64) -> String {
     let n = stats.count.0;
     let total = stats.weight_total.0;
     let fee_total = stats.fee_total.to_atomic_units().to_raw();
     let avg_weight = total.checked_div(n).unwrap_or(0);
 
-    let full_reward_zone = block_weight_limit / 2;
-    let backlog_message = if total <= full_reward_zone {
+    let backlog_message = if total <= penalty_free {
         "no backlog".to_owned()
-    } else if full_reward_zone == 0 {
-        "backlog unknown (the block weight limit is zero)".to_owned()
+    } else if penalty_free == 0 {
+        "backlog unknown (the block weight median is zero)".to_owned()
     } else {
-        let backlog = total.div_ceil(full_reward_zone);
+        let backlog = total.div_ceil(penalty_free);
         format!(
             "estimated {backlog} block ({} minutes) backlog",
             backlog.saturating_mul(shekyl_economics::economic_params().daa_target_seconds) / 60
@@ -191,7 +199,7 @@ mod tests {
 
     #[test]
     fn pool_stats_renders_the_summary() {
-        let out = render_pool_stats(&stats(), 600_000);
+        let out = render_pool_stats(&stats(), 300_000);
         assert_eq!(
             out,
             "3 tx(es), 9000 weight total (min 2000, max 4000, avg 3000, median 3000)\n\
@@ -211,7 +219,7 @@ mod tests {
             fee_total: AtomicUnits::ZERO.into(),
             private_count: Withheld::Shown(Count(0)),
         };
-        let out = render_pool_stats(&empty, 600_000);
+        let out = render_pool_stats(&empty, 300_000);
         assert!(
             out.starts_with("0 tx(es), 0 weight total (min 0, max 0, avg 0, median 0)\n"),
             "{out}"
@@ -227,13 +235,13 @@ mod tests {
     fn a_pool_over_the_full_reward_zone_estimates_a_backlog() {
         let mut s = stats();
         s.weight_total = Size(700_001);
-        let out = render_pool_stats(&s, 600_000);
+        let out = render_pool_stats(&s, 300_000);
         assert!(
             out.contains("estimated 3 block (6 minutes) backlog"),
             "{out}"
         );
         s.weight_total = Size(300_000);
-        assert!(render_pool_stats(&s, 600_000).contains("no backlog"));
+        assert!(render_pool_stats(&s, 300_000).contains("no backlog"));
     }
 
     /// The count of entries not yet public is the host's alone: withheld,
@@ -243,7 +251,7 @@ mod tests {
     fn a_withheld_not_relayed_count_is_not_disclosed_never_zero() {
         let mut s = stats();
         s.private_count = Withheld::Withheld;
-        let out = render_pool_stats(&s, 600_000);
+        let out = render_pool_stats(&s, 300_000);
         assert!(out.contains("not disclosed not relayed"), "{out}");
     }
 

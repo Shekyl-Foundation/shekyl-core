@@ -219,6 +219,34 @@ impl SimParams {
         &self.run.economic
     }
 
+    /// This run at penalty-free zone `zone` bytes.
+    ///
+    /// The shipped maximum block weight stays when it holds the limit at
+    /// `zone`
+    /// ([`BlockWeightGovernor::limit_at_zone`](shekyl_economics::block_weight::BlockWeightGovernor::limit_at_zone)).
+    /// A zone it cannot hold takes that limit as its maximum, the smallest
+    /// the governor accepts, so the cell is a set `validate` admits and the
+    /// ceiling binds at the zone. Every zone the grids enumerate is built
+    /// here.
+    #[must_use]
+    pub fn at_zone(&self, zone: u64) -> Self {
+        let multiple = self.economic().block_weight_limit_multiple;
+        let zone_limit =
+            shekyl_economics::block_weight::BlockWeightGovernor::limit_at_zone(zone, multiple);
+        let shipped = self.economic().block_weight_max_bytes;
+        let max_bytes = u64::try_from(zone_limit).map_or(u64::MAX, |limit| shipped.max(limit));
+        let mut lines = vec![format!("economic.full_reward_zone={zone}")];
+        if max_bytes != shipped {
+            lines.push(format!("economic.block_weight_max_bytes={max_bytes}"));
+        }
+        let overrides = lines
+            .iter()
+            .map(|text| Override::parse(text).expect("a zone override is well formed"))
+            .collect();
+        self.with_more(overrides)
+            .expect("the maximum holds the limit at the zone")
+    }
+
     /// The run's [`shekyl_economics::RelayPolicy`].
     #[must_use]
     pub fn relay(&self) -> &shekyl_economics::RelayPolicy {

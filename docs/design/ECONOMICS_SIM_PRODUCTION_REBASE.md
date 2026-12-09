@@ -2897,7 +2897,7 @@ time and stays exactly the single-offer walk. Nothing below is a result.
 
 **Two facts at the pin that the brief stated otherwise.**
 
-- The fill's block limit is a literal two medians:
+- The fill's block limit is a literal two medians (records-was at `b8b11453e`; §5.40 moves the fill onto `block_weight_limit`):
   `median_weight.saturating_mul(2)` in
   `rust/shekyl-block-template/src/fill.rs`, on the raw median. ESR-16's
   completion (#1218) moved the penalty to `k × max(median, zone)`
@@ -5966,6 +5966,28 @@ The threshold is the zone at which the net fee drops below the penalty at the ta
 - the growth rows' onsets. A-stuffed under growth ratchets in y120 with the rate already at 12, its burn set by its own demand.
 
 Each of these three rows lies within about 5 % of a regime edge in zone size.
+
+
+### 5.40 The maximum block weight: what it moves in the sim, predicted before the regeneration (2026-12-08)
+
+**The change.** Rick ruled on 2026-12-07 that blocks have a consensus maximum weight, `block_weight_max_bytes` = 4 000 000 B, provisional. The CEN-I4 lane built it on 2026-12-08 (`feat/block-weight-max-bytes`). The block-weight limit is `min(multiple × effective median, block_weight_max_bytes)` (`shekyl_economics::block_weight_limit`). The fill's limit is that function (`Fill::block_limit`). A weight the penalty prices is a `BlockWithinLimit`: the constructor is the refusal, and an offer past the limit is not clamped down to it. The sim's producer and stuffer follow the set's multiple and stop at the maximum. At the shipped multiple of 2 this is the stop a private `2 × median` had, up to the maximum. The penalty curve below the maximum, both medians, the 1.7 clamp, S and the fee ladder are unchanged. The maximum is an `EconomicParams` field, so a cell can override it (`economic.block_weight_max_bytes`).
+
+**The mechanism.** At the shipped multiple the limit is twice the effective median, which is at most S × LTEM. The maximum binds only where the effective median passes 2 000 000 B. Then a block stops at 4 000 000 B, and is paid the curve's value there, which is above zero. The long-term median is fed by blocks no heavier than the maximum, so it stops growing near it, and the fee ladder carries what the room does not.
+
+**Predictions** (registered before the regeneration). Figures are from the committed fixtures at `dev` `718cc4b1f9`.
+
+| # | Measure | At `dev` | Predicted |
+| --- | --- | --- | --- |
+| B40-1 | `--stage2` sustained growth at y20: carried/demanded per block, the LTEM at year end | 1 006.7/1 597.8, 22 569 K | Carried at most about 4 000 000 B ÷ the ordinary weight, 300 to 380 a block; the LTEM at most 4 000 K. This is the subject assertion: the maximum reached the fold. |
+| B40-2 | Every cell whose effective median stays at or under 2 000 000 B | | Unmoved. That is the baseline, the inherited zone's transition (its LTEM reaches about 1 MB), A6's ceiling line (600 000 B at S = 2) and slew, and the recorded baseline fixture, whose records do not move; only its `params_digest` moves (format `0x07`). |
+| B40-3 | Sustained growth and high history on both `--stage2` arms: archive, shards, drops, A1's burden clearance, A4's ROI and Δpool | §5.39.1's figures | §5.31's direction, much larger: from the year the effective median passes 2 MB, less is carried, more is dropped (expired, evicted and refused), the archive and the shard count fall, fewer fees are burned, and the ROI and Δpool fall. The archive at y20 falls by more than half. |
+| B40-4 | A4's per-shard stuffer cost (one-shot and sustained) | | Unmoved: it prices a shape, not a block. Low confidence. |
+| B40-5 | N = 90 cells in the slices (`--esr10`, `--eup4`, `--jg-grid`, `--economies`): the zone is 1 911 096 B, so the limit at the zone is 3 822 192 B | | Unmoved where demand holds the effective median at the zone. Where a burst lifts it past 2 000 000 B (boom-bust, sustained growth), the burst year carries less and drops more. Low confidence on which cells. |
+| B40-6 | `--growth-trace` | the committed trace | The inherited zone's periods are unmoved while the LTEM is under about 1 MB. Later periods, wherever the effective median passes 2 MB, carry at most the maximum. |
+
+**Decided 2026-12-08: a zone the shipped maximum cannot hold raises that cell's maximum to the limit at the zone.** `SimParams::at_zone` is the one constructor. `BlockWeightGovernor::limit_at_zone` is the product `zone × multiple / SCALE`, the same one `validate` compares with the maximum. Where that product is at most 4 000 000 the cell keeps the shipped maximum, so the ceiling still binds above the zone. Where it is larger (N = 105, 120 and 150, 2 227 995 to 3 182 850 B), the cell's maximum is the product: the smallest maximum the governor accepts, and the ceiling binds at the zone. The axis keeps the point, on a set the ruling can represent. The per-PR slices (the inherited zone and N = 90) keep 4 000 000 and were not moved by this. The full grids were not regenerated in this change.
+
+**Regenerated 2026-12-08** under `SHEKYL_PINNED_REGEN_DECISION="2026-12-08 §5.40: the maximum block weight (block_weight_max_bytes)"`: `stage2::tests::regen_stage2_narration_fixtures`, `esr10::tests::regen_esr10_narration_fixtures` and `eup4::tests::regen_eup4_narration_fixtures`, the slices the narration pin runs. Sustained growth at y20 carries 264.3 of 1 597.8 and ends at a long-term median of 3 990 K: under B40-1's 4 000 K ceiling, and below its 300 to 380 carried band. The jg-grid nightly slice did not move. The full grids named above, the baseline record, the growth trace and the economies nightly slice stay unregenerated.
 
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 

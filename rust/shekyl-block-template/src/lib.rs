@@ -352,9 +352,10 @@ pub const MAX_REPRICING_PASSES: usize = REPRICING_PASSES;
 /// result satisfies by construction.
 ///
 /// The listing is the caller's, and the template carries every transaction
-/// in it. A block whose weight, coinbase included, passes twice the median
-/// is [`TemplateError::Emission`] of [`EmissionError::BlockTooBig`]. The
-/// fill's bound is twice the median less the coinbase weight it was given.
+/// in it. A block whose weight, coinbase included, passes the consensus
+/// block-weight limit is [`TemplateError::Emission`] of
+/// [`EmissionError::BlockTooBig`]. The fill's bound is that limit less the
+/// coinbase weight it was given.
 /// A listing at the reserve stays inside the limit: a real coinbase weighs
 /// at most the reserve, so the amount's varint cannot push it over.
 ///
