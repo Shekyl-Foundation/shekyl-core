@@ -48,11 +48,11 @@ pub fn block_weight_penalty_free(run: &SimParams) -> u64 {
     shekyl_economics::effective_median(economic.full_reward_zone, u64::MAX, economic)
 }
 
-/// The legal per-block ceiling at that median
-/// ([`shekyl_economics::block_weight_limit`]). Using it costs the
-/// miner-reward penalty, so a flooder pays for the extra capacity twice (fees
-/// and penalty compensation) — but it is available, and it is **double** what
-/// a penalty-free model predicts.
+/// The legal per-block ceiling at the surge median
+/// ([`shekyl_economics::block_weight_limit`]). At the shipped set that is
+/// twice the penalty-free weight, and a flooder there forfeits the whole
+/// block reward. Where the maximum block weight binds first, the ceiling is
+/// the maximum and the forfeit is the curve's value there.
 #[must_use]
 pub fn block_weight_max(run: &SimParams) -> u64 {
     shekyl_economics::block_weight_limit(block_weight_penalty_free(run), run.economic())
@@ -99,19 +99,14 @@ pub fn delta_share(curve: &EscalationCurve, n: u64, delta: u64) -> u64 {
         .saturating_sub(curve.share(n))
 }
 
-/// **Miner-reward penalty compensation**, SKL per epoch, for a flooder using the
-/// legal `2×` limit — **measured from the production penalty formula**, not
-/// derived. `cryptonote_basic_impl.cpp::get_block_reward`:
-///
-/// ```text
-/// reward = base_reward · (2M − B) · B / M²      for M < B ≤ 2M
-/// ```
-///
-/// At `B = 2M` this is **exactly zero** — the miner forfeits the *entire* block
-/// reward — so a flooder at the ceiling must compensate it per block or no
-/// rational miner includes the flood. The forfeit is the caller's, measured on
-/// the owner ([`forfeit_at_the_ceiling`]); over an epoch it is
-/// `forfeit × EPOCH_BLOCKS`, which **dwarfs the stuffing fees**.
+/// **Miner-reward penalty compensation**, SKL per epoch, for a flooder at
+/// [`block_weight_max`]. The forfeit is measured by
+/// [`forfeit_at_the_ceiling`], the production penalty at that ceiling. At the
+/// shipped multiple, while the maximum sits above twice the surge median,
+/// the ceiling is `2M` and the forfeit is the whole block reward. Where the
+/// maximum binds first, the forfeit is the curve's value at the maximum,
+/// above zero. Over an epoch the compensation is
+/// `forfeit × EPOCH_BLOCKS`.
 #[must_use]
 pub fn penalty_compensation_skl_per_epoch(forfeit_per_block_atomic: u64, run: &SimParams) -> f64 {
     (u128::from(forfeit_per_block_atomic) * u128::from(run.archival().settlement_epoch_blocks))
@@ -135,13 +130,15 @@ pub fn forfeit_at_the_ceiling(
         params,
     )
     .expect("a mid-chain supply is priced");
+    let ceiling = shekyl_economics::BlockWithinLimit::new(
+        block_weight_penalty_free(run),
+        block_weight_max(run),
+        params,
+    )
+    .expect("the ceiling is the block-weight limit");
     let at_ceiling = emission
-        .penalised(
-            block_weight_penalty_free(run),
-            block_weight_max(run),
-            params,
-        )
-        .expect("the ceiling is within twice the median");
+        .penalised(ceiling)
+        .expect("a block within the limit is priced");
     emission.to_raw() - at_ceiling
 }
 

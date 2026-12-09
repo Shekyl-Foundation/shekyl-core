@@ -12,7 +12,7 @@ emission is the tail subsidy.
       tail era: not reached by y60
   boom_bust_cycle        y1 711.09 (3.7%) y4 633.10 (2.7%) y8 538.76 (2.7%) y10 494.08 (2.7%) y12 451.91 (2.7%) y15 397.98 (3.7%) y20 310.47 (2.7%) y30 164.26 (1.0%) y40 87.58 (1.0%) y60 24.73 (1.0%)
       tail era: not reached by y60
-  sustained_growth       y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 477.23 (0.5%) y30 213.21 (0.0%) y40 95.14 (0.4%) y60 30.23 (48.3%)
+  sustained_growth       y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 477.26 (0.4%) y30 213.79 (0.3%) y40 95.09 (0.3%) y60 18.69 (0.3%)
       tail era: not reached by y60
   stuffing_attack        y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 376.79 (1.1%) y30 203.50 (0.8%) y40 109.52 (0.8%) y60 31.30 (0.8%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
@@ -25,8 +25,8 @@ emission is the tail subsidy.
       tail era: not reached by y60
   chain_bootstrap        y1 691.57 (0.9%) y4 639.95 (3.7%) y8 544.47 (3.7%) y10 499.38 (3.7%) y12 456.77 (3.7%) y15 397.98 (3.7%) y20 487.96 (1.9%) y30 218.19 (0.6%) y40 97.05 (0.5%) y60 19.07 (0.5%)
       tail era: not reached by y60
-  late_chain_tail        y1 63.62 (0.4%) y4 49.98 (0.3%) y8 36.11 (0.2%) y10 30.70 (0.2%) y12 26.10 (0.2%) y15 20.45 (0.2%) y20 13.62 (0.2%) y30 6.03 (0.2%) y40 2.67 (0.2%) y60 0.60 (0.2%)
-      tail era: 573235 blocks, fee share 0.23%
+  late_chain_tail        y1 63.62 (0.4%) y4 50.01 (0.3%) y8 36.14 (0.3%) y10 30.72 (0.3%) y12 26.12 (0.2%) y15 20.46 (0.2%) y20 13.63 (0.2%) y30 6.04 (0.2%) y40 2.67 (0.2%) y60 0.60 (0.2%)
+      tail era: 574400 blocks, fee share 0.23%
   high_history_low_activ y1 711.09 (3.7%) y4 638.76 (3.6%) y8 543.56 (3.6%) y10 498.55 (3.6%) y12 456.00 (3.6%) y15 397.31 (3.6%) y20 477.89 (0.6%) y30 181.74 (2.8%) y40 110.53 (2.8%) y60 40.69 (2.8%)
       tail era: not reached by y60
 == inherited | flat control
@@ -48,8 +48,8 @@ emission is the tail subsidy.
       tail era: not reached by y60
   chain_bootstrap        y1 685.60 (0.1%) y4 617.91 (0.3%) y8 526.00 (0.3%) y10 482.55 (0.4%) y12 441.48 (0.4%) y15 384.84 (0.4%) y20 303.95 (0.5%) y30 187.00 (0.8%) y40 114.32 (1.3%) y60 42.90 (3.3%)
       tail era: not reached by y60
-  late_chain_tail        y1 64.42 (3.1%) y4 50.74 (5.9%) y8 37.19 (5.9%) y10 31.79 (6.9%) y12 27.21 (8.1%) y15 21.58 (10.2%) y20 14.80 (14.9%) y30 8.10 (27.2%) y40 5.52 (39.8%) y60 3.25 (67.5%)
-      tail era: not reached by y60
+  late_chain_tail        y1 65.28 (3.1%) y4 52.50 (5.0%) y8 38.27 (5.7%) y10 32.87 (6.7%) y12 28.26 (7.8%) y15 22.63 (9.7%) y20 15.81 (14.0%) y30 8.23 (26.8%) y40 4.87 (45.2%) y60 2.79 (78.5%)
+      tail era: 572022 blocks, fee share 78.56%
   high_history_low_activ y1 687.19 (0.3%) y4 617.91 (0.3%) y8 526.00 (0.3%) y10 482.55 (0.4%) y12 441.48 (0.4%) y15 384.84 (0.4%) y20 303.95 (0.5%) y30 186.67 (0.6%) y40 114.01 (1.0%) y60 42.61 (2.6%)
       tail era: not reached by y60
 == re-derived | production x1
@@ -57,9 +57,9 @@ emission is the tail subsidy.
       tail era: not reached by y60
   boom_bust_cycle        y1 1114.72 (1.7%) y4 582.65 (0.6%) y8 465.80 (0.6%) y10 414.02 (0.6%) y12 367.05 (0.6%) y15 507.22 (3.1%) y20 222.73 (0.6%) y30 116.96 (0.6%) y40 60.97 (0.6%) y60 16.50 (0.6%)
       tail era: not reached by y60
-  sustained_growth       y1 871.03 (2.1%) y4 946.33 (2.8%) y8 700.85 (1.5%) y10 601.03 (1.0%) y12 514.63 (0.7%) y15 406.96 (0.4%) y20 274.06 (0.2%) y30 122.78 (0.0%) y40 54.90 (0.7%) y60 24.07 (60.6%)
+  sustained_growth       y1 871.03 (2.1%) y4 946.33 (2.8%) y8 700.85 (1.5%) y10 602.66 (1.3%) y12 518.01 (1.3%) y15 410.86 (1.3%) y20 277.19 (1.3%) y30 124.32 (1.3%) y40 55.30 (1.3%) y60 10.87 (1.3%)
       tail era: not reached by y60
-  stuffing_attack        y1 889.48 (1.8%) y4 754.96 (2.2%) y8 611.86 (2.2%) y10 544.41 (2.2%) y12 485.68 (2.2%) y15 408.37 (2.3%) y20 302.67 (2.3%) y30 163.81 (2.3%) y40 88.17 (2.3%) y60 25.21 (2.3%)
+  stuffing_attack        y1 889.17 (1.8%) y4 754.96 (2.2%) y8 611.86 (2.2%) y10 544.41 (2.2%) y12 485.68 (2.2%) y15 408.37 (2.3%) y20 302.67 (2.3%) y30 163.81 (2.3%) y40 88.17 (2.3%) y60 25.21 (2.3%)
       tail era: not reached by y60
   stake_concentration    y1 871.03 (2.1%) y4 756.17 (2.2%) y8 612.84 (2.2%) y10 545.29 (2.2%) y12 486.40 (2.2%) y15 409.02 (2.3%) y20 303.16 (2.3%) y30 164.08 (2.3%) y40 88.31 (2.3%) y60 25.25 (2.3%)
       the same as baseline_steady_state at every sampled year: the scenario runs, and its blocks carry what the baseline's do
@@ -69,16 +69,16 @@ emission is the tail subsidy.
       tail era: not reached by y60
   chain_bootstrap        y1 686.56 (0.2%) y4 784.62 (2.2%) y8 773.34 (2.5%) y10 666.38 (2.6%) y12 572.28 (2.5%) y15 453.76 (2.5%) y20 306.19 (2.5%) y30 137.42 (2.5%) y40 61.15 (2.5%) y60 12.04 (2.5%)
       tail era: not reached by y60
-  late_chain_tail        y1 64.09 (1.1%) y4 50.27 (1.1%) y8 36.36 (0.9%) y10 30.92 (0.9%) y12 26.29 (0.9%) y15 20.61 (0.9%) y20 13.73 (0.9%) y30 6.09 (0.9%) y40 2.70 (0.9%) y60 0.61 (1.1%)
-      tail era: 547362 blocks, fee share 1.11%
-  high_history_low_activ y1 1114.72 (1.7%) y4 908.65 (1.3%) y8 678.94 (0.8%) y10 584.54 (0.7%) y12 502.21 (0.7%) y15 398.33 (0.8%) y20 270.96 (1.6%) y30 99.84 (0.7%) y40 60.75 (0.7%) y60 22.34 (0.7%)
+  late_chain_tail        y1 64.17 (1.0%) y4 50.53 (1.3%) y8 36.45 (1.1%) y10 30.99 (1.1%) y12 26.34 (1.1%) y15 20.64 (1.1%) y20 13.74 (1.1%) y30 6.09 (1.1%) y40 2.70 (1.1%) y60 0.61 (1.3%)
+      tail era: 574584 blocks, fee share 1.33%
+  high_history_low_activ y1 1114.72 (1.7%) y4 908.65 (1.3%) y8 682.01 (1.2%) y10 587.52 (1.2%) y12 504.74 (1.2%) y15 400.33 (1.2%) y20 270.94 (1.6%) y30 99.83 (0.7%) y40 60.74 (0.7%) y60 22.33 (0.7%)
       tail era: not reached by y60
 == re-derived | flat control
   baseline_steady_state  y1 857.46 (0.6%) y4 744.31 (0.6%) y8 603.61 (0.7%) y10 537.40 (0.7%) y12 479.65 (0.8%) y15 403.34 (0.9%) y20 299.55 (1.1%) y30 163.24 (1.8%) y40 88.99 (3.1%) y60 27.17 (9.5%)
       tail era: not reached by y60
-  boom_bust_cycle        y1 1105.24 (0.8%) y4 580.66 (0.2%) y8 464.34 (0.3%) y10 412.84 (0.3%) y12 366.10 (0.3%) y15 498.92 (1.4%) y20 222.49 (0.5%) y30 117.24 (1.0%) y40 61.58 (1.8%) y60 17.60 (6.3%)
+  boom_bust_cycle        y1 1105.24 (0.8%) y4 580.66 (0.2%) y8 464.34 (0.3%) y10 412.84 (0.3%) y12 366.10 (0.3%) y15 498.92 (1.4%) y20 222.49 (0.5%) y30 117.24 (1.0%) y40 61.58 (1.8%) y60 17.59 (6.3%)
       tail era: not reached by y60
-  sustained_growth       y1 857.46 (0.6%) y4 927.31 (0.8%) y8 701.02 (1.5%) y10 605.20 (1.7%) y12 517.78 (1.4%) y15 410.25 (1.6%) y20 279.31 (5.7%) y30 202.16 (49.0%) y40 6113.26 (99.0%) y60 235364.52 (100.0%)
+  sustained_growth       y1 857.46 (0.6%) y4 927.31 (0.8%) y8 701.02 (1.5%) y10 605.41 (1.7%) y12 519.55 (1.6%) y15 411.29 (1.4%) y20 276.39 (1.0%) y30 125.29 (2.1%) y40 57.18 (4.6%) y60 13.33 (19.6%)
       tail era: not reached by y60
   stuffing_attack        y1 878.82 (0.6%) y4 743.11 (0.6%) y8 602.65 (0.7%) y10 536.54 (0.7%) y12 478.89 (0.8%) y15 402.69 (0.9%) y20 299.07 (1.1%) y30 162.98 (1.8%) y40 88.85 (3.1%) y60 27.13 (9.5%)
       tail era: not reached by y60
@@ -90,9 +90,9 @@ emission is the tail subsidy.
       tail era: not reached by y60
   chain_bootstrap        y1 685.60 (0.1%) y4 772.22 (0.6%) y8 759.51 (0.8%) y10 654.67 (0.8%) y12 562.82 (0.9%) y15 447.00 (1.0%) y20 302.48 (1.3%) y30 137.24 (2.5%) y40 62.60 (5.0%) y60 14.45 (20.7%)
       tail era: not reached by y60
-  late_chain_tail        y1 64.51 (3.1%) y4 50.74 (5.9%) y8 37.19 (5.9%) y10 31.78 (6.9%) y12 27.21 (8.1%) y15 21.58 (10.2%) y20 14.80 (14.9%) y30 8.10 (27.2%) y40 5.52 (39.8%) y60 3.25 (67.5%)
-      tail era: not reached by y60
-  high_history_low_activ y1 1105.24 (0.8%) y4 904.91 (0.9%) y8 685.69 (1.8%) y10 590.12 (1.7%) y12 506.45 (1.6%) y15 401.00 (1.4%) y20 271.44 (1.7%) y30 100.32 (1.1%) y40 61.47 (1.8%) y60 23.29 (4.8%)
+  late_chain_tail        y1 65.52 (3.1%) y4 52.49 (5.0%) y8 38.26 (5.7%) y10 32.86 (6.7%) y12 28.26 (7.8%) y15 22.62 (9.7%) y20 15.80 (14.0%) y30 8.23 (26.8%) y40 4.87 (45.2%) y60 2.79 (78.5%)
+      tail era: 573089 blocks, fee share 78.56%
+  high_history_low_activ y1 1105.24 (0.8%) y4 904.91 (0.9%) y8 685.85 (1.8%) y10 590.28 (1.7%) y12 506.63 (1.6%) y15 401.20 (1.4%) y20 271.34 (1.7%) y30 100.28 (1.1%) y40 61.45 (1.8%) y60 23.29 (4.8%)
       tail era: not reached by y60
 
 EI-2 — ROW 3, PREDICTABILITY. The year each run first holds 50 % and 80 % of the asymptote,
@@ -105,7 +105,7 @@ Then the emitted fraction at the sampled years.
   boom_bust_cycle        50% y13.83 (+2.77); 80% y29.47 (+3.78)
       emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 63.3% y30 80.5% y40 89.7% y60 97.1%
   sustained_growth       50% y13.83 (+2.77); 80% y26.85 (+1.16)
-      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 65.1% y30 84.5% y40 93.1% y60 98.4%
+      emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 65.1% y30 84.5% y40 93.1% y60 98.7%
   stuffing_attack        50% y13.83 (+2.77); 80% y29.36 (+3.68)
       emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 64.0% y30 80.8% y40 89.7% y60 97.1%
   stake_concentration    50% y13.83 (+2.77); 80% y29.36 (+3.68)
@@ -134,7 +134,7 @@ Then the emitted fraction at the sampled years.
   chain_bootstrap        50% y13.83 (+2.77); 80% y32.11 (+6.42)
       emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 63.3% y30 77.8% y40 86.5% y60 95.1%
   late_chain_tail        50% before the fold; 80% before the fold
-      emitted y1 95.4% y4 96.4% y8 97.3% y10 97.7% y12 98.0% y15 98.4% y20 98.9% y30 99.4% y40 99.7% y60 99.9%
+      emitted y1 95.4% y4 96.4% y8 97.4% y10 97.8% y12 98.1% y15 98.5% y20 99.0% y30 99.6% y40 99.8% y60 100.0%
   high_history_low_activ 50% y13.83 (+2.77); 80% y32.11 (+6.42)
       emitted y1 4.9% y4 18.2% y8 33.0% y10 39.4% y12 45.2% y15 52.9% y20 63.3% y30 77.8% y40 86.5% y60 95.1%
 == re-derived | production x1
@@ -143,7 +143,7 @@ Then the emitted fraction at the sampled years.
   boom_bust_cycle        50% y10.43 (-0.63); 80% y24.39 (-1.30)
       emitted y1 7.8% y4 23.1% y8 40.9% y10 48.2% y12 54.6% y15 63.3% y20 73.2% y30 86.1% y40 92.8% y60 98.0%
   sustained_growth       50% y8.82 (-2.24); 80% y20.07 (-5.62)
-      emitted y1 6.1% y4 26.0% y8 46.6% y10 54.6% y12 61.4% y15 69.8% y20 79.9% y30 91.1% y40 96.1% y60 99.0%
+      emitted y1 6.1% y4 26.0% y8 46.6% y10 54.6% y12 61.4% y15 69.8% y20 79.9% y30 91.1% y40 96.1% y60 99.2%
   stuffing_attack        50% y11.04 (-0.03); 80% y25.67 (-0.02)
       emitted y1 6.2% y4 22.3% y8 39.5% y10 46.7% y12 52.9% y15 61.0% y20 71.5% y30 84.8% y40 91.8% y60 97.7%
   stake_concentration    50% y11.06 (-0.00); 80% y25.69 (+0.01)
@@ -154,15 +154,15 @@ Then the emitted fraction at the sampled years.
       emitted y1 4.9% y4 19.2% y8 41.7% y10 50.4% y12 57.9% y15 67.0% y20 78.0% y30 90.3% y40 95.7% y60 99.2%
   late_chain_tail        50% before the fold; 80% before the fold
       emitted y1 95.4% y4 96.4% y8 97.4% y10 97.8% y12 98.1% y15 98.5% y20 99.0% y30 99.6% y40 99.8% y60 100.0%
-  high_history_low_activ 50% y8.51 (-2.55); 80% y19.76 (-5.92)
+  high_history_low_activ 50% y8.51 (-2.55); 80% y19.76 (-5.93)
       emitted y1 7.8% y4 27.8% y8 47.9% y10 55.7% y12 62.4% y15 70.5% y20 80.4% y30 88.1% y40 92.8% y60 97.4%
 == re-derived | flat control
   baseline_steady_state  50% y11.06 (-0.00); 80% y25.69 (+0.00)
       emitted y1 6.1% y4 22.2% y8 39.4% y10 46.6% y12 52.9% y15 60.9% y20 71.4% y30 84.7% y40 91.8% y60 97.7%
   boom_bust_cycle        50% y10.43 (-0.63); 80% y24.37 (-1.31)
       emitted y1 7.8% y4 23.1% y8 40.9% y10 48.2% y12 54.6% y15 63.3% y20 73.2% y30 86.1% y40 92.8% y60 98.0%
-  sustained_growth       50% y8.82 (-2.24); 80% y20.21 (-5.48)
-      emitted y1 6.1% y4 26.0% y8 46.6% y10 54.6% y12 61.4% y15 69.8% y20 79.7% y30 89.2% y40 93.9% y60 98.0%
+  sustained_growth       50% y8.82 (-2.24); 80% y20.07 (-5.62)
+      emitted y1 6.1% y4 26.0% y8 46.6% y10 54.6% y12 61.4% y15 69.8% y20 79.9% y30 91.1% y40 96.1% y60 99.2%
   stuffing_attack        50% y11.04 (-0.03); 80% y25.67 (-0.02)
       emitted y1 6.2% y4 22.3% y8 39.5% y10 46.7% y12 52.9% y15 61.0% y20 71.5% y30 84.8% y40 91.8% y60 97.7%
   stake_concentration    50% y11.06 (-0.00); 80% y25.69 (+0.00)
@@ -172,8 +172,8 @@ Then the emitted fraction at the sampled years.
   chain_bootstrap        50% y9.89 (-1.17); 80% y21.14 (-4.54)
       emitted y1 4.9% y4 19.2% y8 41.7% y10 50.4% y12 57.9% y15 67.0% y20 78.0% y30 90.3% y40 95.7% y60 99.1%
   late_chain_tail        50% before the fold; 80% before the fold
-      emitted y1 95.4% y4 96.4% y8 97.3% y10 97.7% y12 98.0% y15 98.4% y20 98.9% y30 99.4% y40 99.7% y60 99.9%
-  high_history_low_activ 50% y8.51 (-2.55); 80% y19.77 (-5.92)
+      emitted y1 95.4% y4 96.4% y8 97.4% y10 97.8% y12 98.1% y15 98.5% y20 99.0% y30 99.6% y40 99.8% y60 100.0%
+  high_history_low_activ 50% y8.51 (-2.55); 80% y19.76 (-5.93)
       emitted y1 7.8% y4 27.8% y8 47.9% y10 55.7% y12 62.4% y15 70.5% y20 80.4% y30 88.1% y40 92.8% y60 97.4%
 
 EI-4 — CAPACITY. On the baseline scenario, the first year whose blocks carry its 50 a block
@@ -232,9 +232,9 @@ step schedule (step_50_200_50) is declared; boom-bust and the stuffing attack ar
       +480:1.300/7.36% +600:1.300/8.20% +720:1.300/8.98% +840:1.300/9.23% +960:1.300/9.50%
       +1080:1.300/9.79% +1200:1.300/10.08% +1320:1.300/10.26% +1440:1.300/10.60% +1560:1.300/10.76%
       +1680:1.300/10.80% +1800:1.300/10.70% +1920:1.300/10.68% +2040:1.300/10.84%
-== re-derived | stuffing_attack | edge at block 21600: M_r 1.300 -> 1.007, 95 % in 819 blocks; burn 0.76% -> 0.36%, 95 % in 692 blocks
+== re-derived | stuffing_attack | edge at block 21600: M_r 1.300 -> 1.007, 95 % in 819 blocks; burn 0.76% -> 0.36%, 95 % in 697 blocks
       -120:1.300/0.74% +0:1.300/0.76% +120:1.300/0.71% +240:1.300/0.65% +360:1.300/0.60%
-      +480:1.300/0.53% +600:1.300/0.46% +720:1.063/0.36% +840:1.014/0.35% +960:1.019/0.35%
+      +480:1.300/0.53% +600:1.300/0.46% +720:1.088/0.36% +840:1.014/0.35% +960:1.019/0.35%
       +1080:1.046/0.36% +1200:1.030/0.36% +1320:1.049/0.36% +1440:1.031/0.36% +1560:1.060/0.37%
       +1680:1.031/0.36% +1800:1.054/0.37% +1920:1.076/0.37% +2040:1.015/0.36%
 
@@ -346,7 +346,7 @@ it gains), at the 20 % share.
   baseline_steady_state  y5   constrained floor 5957 atomic/B: today 0.000, enforced 0.106 floors/B
   baseline_steady_state  y20  carried     floor 3494 atomic/B: today 2.583, enforced 2.862 floors/B
   baseline_steady_state  y45  tail        floor 849 atomic/B: today 0.000, enforced 0.359 floors/B
-  high_history_low_activ y50  below zone  floor 362 atomic/B: today 0.000, enforced 0.199 floors/B
+  high_history_low_activ y50  below zone  floor 362 atomic/B: today 0.000, enforced 0.198 floors/B
   window-edge stuffer    y5   unenforced  74295426 archival bytes: -37.069 floors/B
   window-edge stuffer    y5   enforced    74295426 archival bytes: -36.919 floors/B
   window-edge stuffer    y30  unenforced  68627745 archival bytes: -27.984 floors/B

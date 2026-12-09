@@ -16,12 +16,12 @@ Kryder band swept (DQ-2B):
 scenario                years  final_outputs       final_GB    final_n final_burden$/yr@0%
 baseline_steady_state      10      115652342         689.59     229864             6.90
 boom_bust_cycle            10       95172070         566.85     188948             5.67
-sustained_growth           20      783669366        4841.72    1613907            48.42
+sustained_growth           20      392626186        2372.87     790957            23.73
 stuffing_attack             2       23146742         135.16      45053             1.35
 stake_concentration        10      115652342         689.59     229864             6.90
 mass_unstaking              5       57836342         343.07     114357             3.43
 chain_bootstrap             5       40996800         242.15      80715             2.42
-late_chain_tail             5      603354644        3703.31    1234435            37.03
+late_chain_tail             5      582913226        3574.25    1191416            35.74
 high_history_low_activity     60      623379004        3829.73    1276576            38.30
 
 Reading: `final_n` is the D2 operand at horizon; `final_burden` is the
@@ -93,12 +93,12 @@ scenario                best-cand        flat-25 ratio @rate      best-cand rati
                                                                                               flat     best
 baseline_steady_stat   90%/500000    357.97  144.89   72.73    372.59  150.81   75.71     436.40   454.23
 boom_bust_cycle        90%/500000    431.94  174.83   87.77    441.90  178.87   89.79     526.59   538.73
-sustained_growth       90%/500000     22.97    9.30    4.67     39.65   16.05    8.06      28.00    48.34
+sustained_growth       90%/500000     38.52   15.59    7.83     50.87   20.59   10.34      46.97    62.01
 stuffing_attack      90%/10000000       inf     inf     inf       inf     inf     inf        inf      inf
 stake_concentration    90%/500000    357.97  144.89   72.73    372.59  150.81   75.71     436.40   454.23
 mass_unstaking         90%/500000   1540.81  623.66  313.07   1552.48  628.38  315.44    1878.43  1892.67
 chain_bootstrap        90%/500000   2183.32  883.72  443.62   2195.24  888.55  446.04    2661.73  2676.27
-late_chain_tail        90%/500000      1.20    0.49    0.24      3.21    1.30    0.65       1.46     3.92
+late_chain_tail        90%/500000      1.27    0.51    0.26      3.44    1.39    0.70       1.55     4.19
 high_history_low_act   90%/500000      0.26    0.11    0.05      0.88    0.36    0.18       0.32     1.07
   -> rate cols each = [0.02, 0.05, 0.1] (10% binding, last). The D2 case is where the
 best candidate clears (>=1.0) at 10% while flat-25 does NOT — escalation
@@ -131,18 +131,18 @@ for shape only.
 scenario                final_n  xover    flat@2  best@2    flat@5  best@5   flat@10 best@10   flat-25 ratio @10% at y10/20/30/40/50/60
 baseline_steady_stat    2715936    y29       y41     y51       y35     y40       y31     y34   72.73 9.13 1.04 0.21 0.07 0.03
 boom_bust_cycle         3376306    y28      y36*    y38*      y30*    y32*      y28*    y28*   87.77 5.02 0.50 0.08 0.02 0.00
-sustained_growth     15629323914    y22       y25     y25       y23     y23       y22     y22   72.73 4.67 0.02 0.00 0.00 0.00
+sustained_growth       12338904    y25       y35     y40       y30     y34       y27     y29   72.73 7.83 0.46 0.08 0.02 0.01
 stuffing_attack         2715936    y29       y41     y51       y35     y40       y31     y34   72.73 9.13 1.04 0.21 0.07 0.03
 stake_concentration     2715936    y29       y41     y51       y35     y40       y31     y34   72.73 9.13 1.04 0.21 0.07 0.03
 mass_unstaking          2715936    y29       y41     y51       y35     y40       y31     y34   72.73 9.13 1.04 0.21 0.07 0.03
 chain_bootstrap         3780298    y29       y39     y46       y34     y38       y30     y33   87.59 13.42 0.93 0.15 0.04 0.01
-late_chain_tail        14618550     y3        y6      y8        y4      y4        y3      y3   0.08 0.01 0.00 0.00 0.00 0.00
+late_chain_tail        14575531     y3        y6      y9        y4      y5        y3      y3   0.08 0.01 0.00 0.00 0.00 0.00
 high_history_low_act    1276576    y30       y44     y58       y37     y45       y32     y37   72.73 9.59 1.16 0.31 0.12 0.05
   -> ORDINARY FEE per transaction, mean over the year (SKL), at y10/20/30/40/50/60.
 The run's fee arm made visible: a year's fees are its traffic times this.
        baseline_steady_stat 0.9228 0.1772 0.1050 0.0610 0.0341 0.0187
        boom_bust_cycle      1.0356 0.2521 0.1394 0.0769 0.0417 0.0224
-       sustained_growth     0.9228 0.0165 0.0001 0.0001 0.0001 0.0001
+       sustained_growth     0.9228 0.0276 0.0245 0.0109 0.0048 0.0021
        stuffing_attack      0.9228 0.1772 0.1050 0.0610 0.0341 0.0187
        stake_concentration  0.9228 0.1772 0.1050 0.0610 0.0341 0.0187
        mass_unstaking       0.9228 0.1772 0.1050 0.0610 0.0341 0.0187
@@ -152,7 +152,7 @@ The run's fee arm made visible: a year's fees are its traffic times this.
   -> LATTICE STEP, basis points of that year's mean ordinary fee (1 000 atomic / fee), at y1/10/20/30/40/50/60.
        baseline_steady_stat 0.0084 0.0108 0.0564 0.0952 0.1639 0.2928 0.5346
        boom_bust_cycle      0.0084 0.0097 0.0397 0.0717 0.1301 0.2400 0.4465
-       sustained_growth     0.0084 0.0108 0.6061 169.4915 169.4915 161.2903 161.2903
+       sustained_growth     0.0084 0.0108 0.3629 0.4078 0.9182 2.0770 4.7245
        stuffing_attack      0.0084 0.0108 0.0564 0.0952 0.1639 0.2928 0.5346
        stake_concentration  0.0084 0.0108 0.0564 0.0952 0.1639 0.2928 0.5346
        mass_unstaking       0.0084 0.0108 0.0564 0.0952 0.1639 0.2928 0.5346
@@ -164,24 +164,24 @@ median at year end (KB), and transactions per block dropped unserved (expired, e
 or refused, below). Blocks take what the producer's fill rule admits at the effective median.
        baseline_steady_stat  22.0/50.0   315K 27.9 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 50.0/50.0   733K  0.0 | 50.0/50.0   765K  0.0 | 50.0/50.0   765K  0.0 | 50.0/50.0   765K  0.0
        boom_bust_cycle       22.0/150.0  315K 127.9 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0 |108.8/150.0 2198K 41.2 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0
-       sustained_growth      22.0/50.0   315K 27.9 | 22.0/86.0   324K 64.0 | 22.0/179.0  324K 157.0 | 22.0/257.0  324K 235.0 | 22.0/371.0  324K 349.0 | 22.0/641.0  324K 619.0 |1008.3/1597.0 24405K 588.8 |9866.8/9890.0 145434K 23.2 |61240.0/61240.0 900536K  0.0 |2347813.0/2347813.0 36027192K  0.0
+       sustained_growth      22.0/50.0   315K 27.9 | 22.0/86.0   324K 64.0 | 22.0/179.0  324K 157.0 | 22.0/257.0  324K 235.0 | 22.0/371.0  324K 349.0 | 22.0/641.0  324K 619.0 |264.3/1597.0 3990K 1332.7 |261.0/9890.0 3990K 9629.0 |261.0/61240.0 3990K 60979.0 |261.0/2347813.0 3990K 2347552.0
        stuffing_attack       22.0/66.4   315K 44.4 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 50.0/50.0   733K  0.0 | 50.0/50.0   765K  0.0 | 50.0/50.0   765K  0.0 | 50.0/50.0   765K  0.0
        stake_concentration   22.0/50.0   315K 27.9 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 50.0/50.0   733K  0.0 | 50.0/50.0   765K  0.0 | 50.0/50.0   765K  0.0 | 50.0/50.0   765K  0.0
        mass_unstaking        22.0/50.0   315K 27.9 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 22.0/50.0   324K 28.0 | 50.0/50.0   733K  0.0 | 50.0/50.0   765K  0.0 | 50.0/50.0   765K  0.0 | 50.0/50.0   765K  0.0
        chain_bootstrap        5.0/5.0    300K  0.0 | 21.0/50.0   309K 29.0 | 21.0/75.0   309K 54.0 | 21.0/75.0   309K 54.0 | 21.0/75.0   309K 54.0 | 21.0/75.0   309K 54.0 | 73.9/75.0  1100K  1.1 | 75.0/75.0  1148K  0.0 | 75.0/75.0  1148K  0.0 | 75.0/75.0  1148K  0.0
-       late_chain_tail      198.1/200.0 2930K  1.9 |299.9/300.0 4586K  0.1 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0
+       late_chain_tail      198.1/200.0 2930K  1.9 |260.9/300.0 3990K 39.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0 |220.0/220.0 3363K  0.0
        high_history_low_act  22.0/150.0  315K 127.9 | 22.0/150.0  324K 128.0 | 22.0/250.0  324K 228.0 | 22.0/250.0  324K 228.0 | 22.0/250.0  324K 228.0 | 22.0/250.0  324K 228.0 |120.0/120.0 1758K  0.0 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0 | 15.0/15.0   300K  0.0
   -> POOL (ESR-17) at y1/4/8/10/12/15/20/30/40/60: per block, expired (reference out of CEN-I11's window) /
 evicted (CEN-M10, for a richer arrival or the limit) / refused (no room); waiting after
 the year's last block; age at inclusion in blocks, median/p95 ('-' when nothing was listed).
        baseline_steady_stat  26.2/  0.0/  1.7   4299 86/93 | 26.1/  0.0/  1.9   4346 86/93 | 26.1/  0.0/  1.9   4308 86/93 | 26.1/  0.0/  1.9   4352 86/93 | 26.1/  0.0/  1.9   4333 86/93 | 26.1/  0.0/  1.9   4323 86/93 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
        boom_bust_cycle       27.1/  0.4/100.5   4397 86/93 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 | 29.2/  1.4/ 10.6      0  0/91 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
-       sustained_growth      26.2/  0.0/  1.7   4299 86/93 | 27.0/  0.1/ 36.8   4396 86/93 | 27.0/  0.2/129.8   4396 86/93 | 27.0/  0.1/207.8   4396 86/93 | 27.0/  0.1/321.8   4396 86/93 | 27.0/  0.1/591.9   4396 86/93 |340.2/ 21.0/227.6      0  0/91 | 23.2/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
+       sustained_growth      26.2/  0.0/  1.7   4299 86/93 | 27.0/  0.1/ 36.8   4396 86/93 | 27.0/  0.2/129.8   4396 86/93 | 27.0/  0.1/207.8   4396 86/93 | 27.0/  0.1/321.8   4396 86/93 | 27.0/  0.1/591.9   4396 86/93 | 62.5/  5.9/1264.2  25913 79/92 | 60.0/  0.0/9569.0  25913 79/92 | 60.0/  0.0/60919.0  25913 79/92 | 60.0/  0.0/2347492.0  25915 79/92
        stuffing_attack       26.3/  0.1/ 18.0   4299 86/93 | 26.1/  0.0/  1.9   4346 86/93 | 26.1/  0.0/  1.9   4308 86/93 | 26.1/  0.0/  1.9   4352 86/93 | 26.1/  0.0/  1.9   4333 86/93 | 26.1/  0.0/  1.9   4323 86/93 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
        stake_concentration   26.2/  0.0/  1.7   4299 86/93 | 26.1/  0.0/  1.9   4346 86/93 | 26.1/  0.0/  1.9   4308 86/93 | 26.1/  0.0/  1.9   4352 86/93 | 26.1/  0.0/  1.9   4333 86/93 | 26.1/  0.0/  1.9   4323 86/93 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
        mass_unstaking        26.2/  0.0/  1.7   4299 86/93 | 26.1/  0.0/  1.9   4346 86/93 | 26.1/  0.0/  1.9   4308 86/93 | 26.1/  0.0/  1.9   4352 86/93 | 26.1/  0.0/  1.9   4333 86/93 | 26.1/  0.0/  1.9   4323 86/93 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
        chain_bootstrap        0.0/  0.0/  0.0      0  0/ 0 | 25.2/  0.0/  3.7   4148 86/93 | 25.8/  0.1/ 28.1   4197 86/93 | 25.8/  0.1/ 28.1   4197 86/93 | 25.8/  0.0/ 28.2   4197 86/93 | 25.8/  0.0/ 28.2   4197 86/93 |  1.1/  0.0/  0.0      0  0/78 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
-       late_chain_tail        1.2/  0.5/  0.2      0  0/ 0 |  0.1/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
+       late_chain_tail        1.2/  0.5/  0.2      0  0/ 0 | 39.0/  0.0/  0.0  23594 77/91 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
        high_history_low_act  27.1/  0.4/100.5   4397 86/93 | 27.0/  0.3/100.7   4396 86/93 | 27.0/  0.2/200.8   4396 86/93 | 27.0/  0.1/200.8   4396 86/93 | 27.0/  0.1/200.9   4396 86/93 | 27.0/  0.1/200.9   4396 86/93 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0 |  0.0/  0.0/  0.0      0  0/ 0
   -> GROWTH GATE (reading-pass finding 2), production Standard rung.
      Admitted when w*M^2 <= 4*rho*w_ref*m^2. rho = (1-sigma)/(1-b),
@@ -460,14 +460,14 @@ omitted, age-0. PASS iff realistic-end (hHold=4) ROI < 1 everywhere.
 scenario                flat-25    best@hHold4  best@hHold512     worst (n/Δn/H)
 baseline_steady_stat     0.0000         0.0539         0.1060      91256/100000/10
 boom_bust_cycle          0.0000         0.0589         0.1150      97571/100000/10
-sustained_growth         0.0000         1.4746         8.5839    1613907/100000/10
+sustained_growth         0.0000         0.3837         1.7501     790957/100000/10
 stuffing_attack          0.0000         0.0000         0.0000          0/    0/ 0
 stake_concentration      0.0000         0.0539         0.1060      91256/100000/10
 mass_unstaking           0.0000         0.0539         0.1058      91256/100000/10
 chain_bootstrap          0.0000         0.0757         0.1426      58664/100000/10
-late_chain_tail          0.0000         0.3118         1.5505     991088/100000/10
+late_chain_tail          0.0000         0.2818         1.3784     947985/100000/10
 high_history_low_act     0.0000         0.5171         1.9145     488173/100000/10
-  -> W9 gate (realistic hHold=4 end): FAIL — rule-21 per-output fee-floor reopen (§11.3), NOT a D2 redesign (§8). Flat-25 = 0 (no share lever): the
+  -> W9 gate (realistic hHold=4 end): PASS. Flat-25 = 0 (no share lever): the
 premium is purely the escalation's. A steeper share (higher asymptote /
 tighter knee) lets the marginal stuffed shard's Δpool slice out-earn its
 coupled bond — so the gate, not just A1, bounds escalation aggressiveness.
@@ -483,16 +483,16 @@ would drive ROI to 1 in THIS regime; 'ROI(resp)' = ROI once honest replicas answ
 scenario              Δpool/yr SKL   capt%  prem     revenue      fees    bond   fee×→1 ROI(resp)
 baseline_steady_stat       58494.7  52.31%   1.0    305987.1 5661620.2 15000.00      0.1      0.02
 boom_bust_cycle            70477.9  50.64%   1.0    356893.6 6046187.9 15000.00      0.1      0.02
-sustained_growth           54931.1   5.84%   1.0     32079.7    6754.9 15000.00      2.5      0.49
+sustained_growth           39828.6  11.23%   1.0     44741.9  101617.2 15000.00      0.3      0.13
 stake_concentration        58494.7  52.31%   1.0    305987.1 5661620.2 15000.00      0.1      0.02
 mass_unstaking             58494.7  52.31%   1.0    305987.1 5661620.2 15000.00      0.1      0.02
 chain_bootstrap            74659.1  63.05%   1.0    470718.1 6201918.3 15000.00      0.1      0.03
-late_chain_tail            12195.6   9.17%   1.0     11187.4   20877.6 15000.00      0.0      0.10
+late_chain_tail            12578.2   9.55%   1.0     12012.8   27630.4 15000.00      0.0      0.09
 high_history_low_act      109757.3  17.02%   1.0    186758.3  346171.3 15000.00      0.5      0.17
   -> Read: prem≈1.0 at the realistic end ⇒ NO concentration premium — the attack is
 pure fee-flow-volume leverage (cheap stuffing unlocks a large Δpool; the attacker
 takes only their proportional slice, but the pool dwarfs the stuffing cost). The
-fee-RATE cancels in fee×→1, so its 0.0→2.5x spread is volume/share-slope
+fee-RATE cancels in fee×→1, so its 0.0→0.5x spread is volume/share-slope
 variation: one fee-floor sized for the worst regime over-charges benign traffic
 ~infx in the mildest — the remedy's real cost. Denominate it in WEIGHT (a
 virtual-weight surcharge rides the fee market over time; an atomic constant rots)

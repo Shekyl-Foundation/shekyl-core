@@ -32,7 +32,8 @@ pub mod volume;
 
 pub use activity::{ActivityInvariantViolation, ActivityMetric};
 pub use block_weight::{
-    blocks_to_surge_saturation, effective_median, long_term_weight, BLOCK_WEIGHT_SURGE_FACTOR,
+    block_weight_limit, blocks_to_surge_saturation, effective_median, long_term_weight,
+    penalty_free_weight, BlockWithinLimit, BLOCK_WEIGHT_SURGE_FACTOR,
 };
 pub use burn::{
     calc_burn_pct, calc_burn_pct_at, calc_burn_pct_from_activity, compute_burn_split,
@@ -41,9 +42,8 @@ pub use burn::{
 pub use digest::{params_digest, DIGEST_FORMAT_VERSION};
 pub use emission::{
     advance_already_generated, base_block_reward, base_emission_at, block_reward_with_penalty,
-    block_weight_limit, effective_emission, neutral_height_reaching, paid_block_reward,
-    penalty_free_weight, projected_already_generated, tail_subsidy_per_block, EmissionError,
-    PrePenaltyEmission,
+    effective_emission, neutral_height_reaching, paid_block_reward, projected_already_generated,
+    tail_subsidy_per_block, EmissionError, PrePenaltyEmission,
 };
 pub use emission_share::{
     compute_emission_split, emission_share, emission_share_at, split_block_emission,
@@ -61,8 +61,8 @@ pub use fee::{
 };
 pub use params::{
     blocks_per_year, calc_stake_ratio, economic_params, EconomicParams, EconomicParamsError,
-    BLOCKS_PER_YEAR, CALIBRATION_GENERATION, EMISSION_CURVE_ASYMPTOTE, FULL_REWARD_ZONE,
-    STAKER_EMISSION_DECAY, STAKER_EMISSION_SHARE,
+    BLOCKS_PER_YEAR, BLOCK_WEIGHT_MAX_BYTES, CALIBRATION_GENERATION, EMISSION_CURVE_ASYMPTOTE,
+    FULL_REWARD_ZONE, STAKER_EMISSION_DECAY, STAKER_EMISSION_SHARE,
 };
 pub use relay_policy::{
     relay_policy, relay_policy_digest, RelayPolicy, RelayPolicyError, BASIS_POINTS,
