@@ -6321,6 +6321,14 @@ from the previous run. I expect both zones to retain year-10 reference
 coverage and lose it by year 30. The economic inputs, flat four-epoch
 duration rule and five-seed controls should retain their prior definitions.
 
+#### Integration prediction recorded 2026-12-08 before the block-limit rerun
+
+The writer landed on `dev` with §5.40's 4,000,000-byte block maximum.
+Following B40-2, I expect the baseline A-honest purse to reproduce in
+both zones. I expect the 216-line reader output to reproduce if the
+full writer table has the same digest. Regenerate all twelve series,
+including A-stuffed, to see whether any sampled economy hit the limit.
+
 #### Results of 2026-12-08
 
 The reader at `4f0dbac745` consumed the §6.4 purse. The settlement-close correction updates the within-year height used at `312f4d994f`. The December 8 clarification replaced the earlier byte-depth reward comparison at `8850f9526b`. The December 7 grades at `8dbbd191b0` used the proposed retention term in every run. The following grades use the corrected primary arm.
