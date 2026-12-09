@@ -448,6 +448,9 @@ pub(crate) struct BlockSeen<'b, 'a> {
     /// The block's index from the scenario's first block.
     pub(crate) block: u64,
     pub(crate) priced: &'b PricedBlock<'a>,
+    /// Archive fold including the bytes carried by this block.
+    #[cfg(test)]
+    pub(crate) closed_shards: u64,
     /// Coins generated through this block.
     pub(crate) already_generated: u128,
 }
@@ -592,6 +595,8 @@ pub(crate) fn a1_year_aggs_probed(
         probe.seen(&BlockSeen {
             block,
             priced: &priced,
+            #[cfg(test)]
+            closed_shards: fold.closed_shard_count(),
             already_generated,
         });
         // The ledger advances by what production destroys at this block's

@@ -656,6 +656,8 @@ struct EconomyProbe<'p> {
     snapshots: Vec<Snapshot>,
     stop: Option<FoldStop>,
     heartbeat: Option<Heartbeat>,
+    #[cfg(test)]
+    closure_history: Option<purse::ClosureHistory>,
 }
 
 /// A fold's progress line every [`HEARTBEAT_YEARS`], to stderr, for a
@@ -701,6 +703,8 @@ impl<'p> EconomyProbe<'p> {
             snapshots: Vec::new(),
             stop: None,
             heartbeat: None,
+            #[cfg(test)]
+            closure_history: None,
         }
     }
 
@@ -734,6 +738,10 @@ impl FoldProbe for EconomyProbe<'_> {
 
     #[allow(clippy::cast_precision_loss)]
     fn seen(&mut self, seen: &BlockSeen<'_, '_>) {
+        #[cfg(test)]
+        if let Some(history) = &mut self.closure_history {
+            history.observe(seen.block, seen.closed_shards);
+        }
         let priced = seen.priced;
         let params = self.params;
         let economic = params.economic();
@@ -1147,3 +1155,6 @@ pub(crate) use lifecycle::write_view as write_lifecycle_view;
 #[cfg(test)]
 #[path = "whole_economy_tests.rs"]
 mod tests;
+
+#[path = "whole_economy_purse.rs"]
+mod purse;
