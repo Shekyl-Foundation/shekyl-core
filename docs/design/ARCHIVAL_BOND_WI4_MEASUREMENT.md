@@ -1522,11 +1522,11 @@ the constant is allowed to price in.
 > result anyone may cite.** Everything below is that record.
 >
 > **Scope — this does NOT touch the Foundation.** The §14.4 "founders" are
-> founder-*cover* personas (a privacy claim). The **Foundation** — the five
-> `CompleteTree` shard servers that anchor genesis **reliability / durability**
-> (`FOUNDATION_GENESIS_IDENTITY_SET.md`: special in exactly one consensus check,
-> full-tree durability credit; market-excluded; "representability + uniform
-> slash path, not economic skin") — is a **distinct object with a distinct
+> founder-*cover* personas (a privacy claim). The **Foundation** — its seed
+> nodes' `CompleteTree` bonds that anchor genesis **reliability / durability**
+> (market-excluded; "representability + uniform slash path, not economic
+> skin"; the genesis identity set that once made them special in one consensus
+> check is REJECTED 2026-12-09) — is a **distinct object with a distinct
 > role** and is entirely unaffected by this withdrawal. Do not read a demotion
 > of the Foundation into a withdrawal of a founder-cover privacy certification.
 

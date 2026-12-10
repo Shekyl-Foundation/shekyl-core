@@ -202,7 +202,6 @@ Stage 5 — `ArchivalEngine` native actor build (simulation- gated).
 [Shard-visual floor re-run trigger](V3_SHARD_VISUALIZATION.md) — STANDING, never "done".
 Transport selection for the staker-archival path (gate 6 / networking; forward consideration, NOT yet scheduled).
 Soundness pass step 0: pin retrieval SLA per class (gate 4–6; soundness pass — upstream of L15).
-Foundation genesis-enumeration — legal / regulatory disclosure (gate 4–6; pre-genesis).
 Archiver seeding-path transport relaxation (gate 6 / firewall; soundness pass step 2).
 L14 read-credit soundness: per-(holder, shard), never shard-global (gate 4 / consensus crypto; soundness pass step 3).
 L15 diversity under location-hiding (gate 4–6 / architecture; soundness pass step 1 — conditional on step 0).

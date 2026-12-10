@@ -476,7 +476,7 @@ gates: **gate 6 soundness** + Round 3–5 on rebased substrate + principal-wire 
 | Workstream | Plan home | Blocks 2a / 2c / 2d? |
 |------------|-----------|----------------------|
 | **Phase 2b — stake + `P` + rebased reward** | [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) | **No** (2a send independent) |
-| **Tier 1 crypto + genesis structure** | [`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md) step 3; [`FOUNDATION_GENESIS_IDENTITY_SET.md`](FOUNDATION_GENESIS_IDENTITY_SET.md) | **Yes for Stage 3** — same substrate, not a later cutover |
+| **Tier 1 crypto + genesis structure** | [`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md) step 3; [`GENESIS_ALLOCATIONS.md`](../GENESIS_ALLOCATIONS.md) (the genesis identity set is REJECTED 2026-12-09) | **Yes for Stage 3** — same substrate, not a later cutover |
 | **Tier 3 economics pins** | Sim ledger L2+; `ARCHIVAL_BOND_FLOOR_ATOMIC` landed | Feeds consensus constants; gate 1 `Σwork` still open |
 
 #### Archival tiers (reference — same genesis gate)
