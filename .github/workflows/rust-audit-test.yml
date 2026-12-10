@@ -82,6 +82,10 @@ jobs:
       # Whether the economics sim's narration pins run: the test scope
       # reaches the sim, or the change is to the pins' own lane script.
       sim_narrations: ${{ steps.scope.outputs.sim_narrations }}
+      # Whether the two tests that take a forged chain as their input run:
+      # the change reaches the network identity, or the bundle producer.
+      network_identity: ${{ steps.scope.outputs.network_identity }}
+      bundle_producer: ${{ steps.scope.outputs.bundle_producer }}
     # `actions: read` lists this workflow's earlier runs for a push's base.
     permissions:
       contents: read
@@ -112,7 +116,7 @@ jobs:
           # Fail closed: if the classifier does not run at all, every output
           # is written as its widest value, so no step below reads an empty one.
           python3 scripts/ci/change_scope.py --base "$base" --head "$head" \
-            || printf '%s\n' docs_only=false rust_job=run rust_tests=all rust_doc_pkgs= sim_narrations=run >> "$GITHUB_OUTPUT"
+            || printf '%s\n' docs_only=false rust_job=run rust_tests=all rust_doc_pkgs= sim_narrations=run network_identity=run bundle_producer=run >> "$GITHUB_OUTPUT"
 
   rust-audit-and-test:
     name: "Rust: audit, test, determinism"
@@ -842,6 +846,59 @@ jobs:
         # against the crate's ignored set before it runs.
         run: bash scripts/ci/ignored_set_economics_sim.sh --narrations
 
+  # Two tests of Shekyl that take a forged chain as their input
+  # (CHAIN_FORGE.md CF-R33: CI tests Shekyl, using chains as fixtures; it
+  # does not test the forge, whose own checks are the re-forge procedure,
+  # §9). Each runs on a pull request whose change reaches the code it tests
+  # (scripts/ci/change_scope.py, `FIXTURE_REACH`), and skips a draft, like
+  # the Rust job (ruled 2026-11-16). The tests live in
+  # rust/shekyl-chain-forge/tests/ because the forge's executor builds
+  # their input; scripts/ci/ignored_set_chain_forge.sh runs each by its
+  # exact name after judging the crate's ignored set.
+  network-identity-chain-l:
+    name: "Network identity: Chain L is regtest's alone"
+    needs: changes
+    # Production refuses Chain L's genesis, and every body it lists, under
+    # every other network's id: the network id, `NetworkId` and the signing
+    # frames that bind it, and the genesis table (`network_identity`). It
+    # runs at the genesis change.
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft
+      && needs.changes.outputs.network_identity != 'skip'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25  # one run, about 11 min: setup and the release build from no cache 2.5 (run 48359543932), the test 8.4 (run 46225772978); about twice it
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: install Rust
+        uses: ./.github/actions/install-rust
+      - name: Chain L, forged, is refused on every network but regtest
+        run: bash scripts/ci/ignored_set_chain_forge.sh --run forged_chain::chain_l_is_regtests_alone
+
+  bundle-producer-audit:
+    name: 'Bundle producer: a live run settles as the planned one'
+    needs: changes
+    # The producer task's two paths, `run_drawing` under a plan's seed and
+    # `run` drawing from the OS, settle the producer plan's served epoch
+    # alike (CF-R18 (3)): the witness ring and the producer task
+    # (`bundle_producer`).
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft
+      && needs.changes.outputs.bundle_producer != 'skip'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20  # one run, about 9.5 min: setup and the release build from no cache 2.5, the test 6.7 (run 48359543932); about twice it
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: install Rust
+        uses: ./.github/actions/install-rust
+      - name: a live producer run settles as the planned one
+        run: bash scripts/ci/ignored_set_chain_forge.sh --run producer_audit::a_live_producer_run_settles_as_the_planned_one
+
   # The one required check for this workflow: `rust-pass`
   # (scripts/ci/workflow_pass.py, ruled 2026-11-16). It needs every other
   # job but the reporter and runs whatever they did, so it reports once all
@@ -853,7 +910,7 @@ jobs:
   # carries the full reasoning; `workflow_pass.py --check` holds both.
   pass:
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'rust-pass (draft)' || 'rust-pass' }}
-    needs: [changes, rust-audit-and-test, economics-sim-narrations]
+    needs: [changes, rust-audit-and-test, economics-sim-narrations, network-identity-chain-l, bundle-producer-audit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -881,7 +938,7 @@ jobs:
   # red. A run cancelled as a whole (a newer merge superseded it) reports
   # nothing, which `!cancelled()` leaves out.
   report-dev-red:
-    needs: [changes, rust-audit-and-test, economics-sim-narrations, pass]
+    needs: [changes, rust-audit-and-test, economics-sim-narrations, network-identity-chain-l, bundle-producer-audit, pass]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
     permissions:
       actions: read

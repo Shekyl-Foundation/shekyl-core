@@ -11,9 +11,9 @@
 //! time zone and the locale. The two outputs must be the same byte for
 //! byte, and the committed `blocks.txt` and manifest
 //! (`chains/small/`) must be what both wrote. The manifest pins the corpus
-//! and the trace by SHA-256, so holding it holds them. Each architecture's
-//! CI leg runs this against the same committed files, so the two legs
-//! agree only if both forge the committed chain.
+//! and the trace by SHA-256, so holding it holds them. The re-forge
+//! procedure runs this on each architecture against the same committed
+//! files, so the two runs agree only if both forge the committed chain.
 //!
 //! Two processes, not one: a value memoized in a process (the rules
 //! fixture's signatures, `CHAIN_FORGE.md` §5.2) is the same twice in one
@@ -28,7 +28,9 @@
 //! that ignored its seed.
 //!
 //! The forgings are minutes of proofs, so every test here is ignored in
-//! the workspace run and run by `chain-forge.yml`, in release.
+//! the workspace run. They test the forge, not Shekyl, so CI does not run
+//! them (CHAIN_FORGE.md `CF-R33`): whoever re-forges a chain runs them in
+//! release, `scripts/ci/ignored_set_chain_forge.sh --reforge` (§9).
 
 #[allow(
     dead_code,
@@ -257,7 +259,7 @@ fn first_difference(a: &Path, b: &Path) -> Option<String> {
 /// The two-process check, the committed ledger and manifest, and the
 /// selftest that a one-byte change in any file is red.
 #[test]
-#[ignore = "minutes of proofs; run in release by chain-forge.yml"]
+#[ignore = "minutes of proofs; a re-forge check (CHAIN_FORGE.md §9)"]
 fn the_small_plan_forges_the_same_bytes_in_two_processes() {
     let outs = forge_in_two_processes("small", PLAN);
     let (a, b) = (outs[0].path(), outs[1].path());
@@ -365,7 +367,7 @@ fn first_moves(source: Source, manifest: &Manifest) -> (usize, usize) {
 /// the OS's, the forging differs from the committed ledger, at the first
 /// block that draws from it.
 #[test]
-#[ignore = "a forging per source, up to the source's first block; run by chain-forge.yml"]
+#[ignore = "a forging per source, up to the source's first block; a re-forge check (CHAIN_FORGE.md §9)"]
 fn each_source_drawn_from_the_os_moves_the_chain() {
     let committed = crate_dir().join(COMMITTED);
     let ledger_path = committed.join(BLOCKS_FILE);
@@ -429,7 +431,7 @@ fn each_source_drawn_from_the_os_moves_the_chain() {
 /// the spread varied and every drawn input the OS's, is `CF-R18` (3)'s, and
 /// is held on settlement state (`producer_audit.rs`).
 #[test]
-#[ignore = "two producer-plan forgings, minutes each; run by chain-forge.yml"]
+#[ignore = "two producer-plan forgings, minutes each; a re-forge check (CHAIN_FORGE.md §9)"]
 fn the_producer_plan_forges_the_same_bytes_in_two_processes() {
     let outs = forge_in_two_processes("producer", "plans/producer.toml");
     if let Some(difference) = first_difference(outs[0].path(), outs[1].path()) {

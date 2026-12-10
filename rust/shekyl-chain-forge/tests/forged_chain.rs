@@ -210,7 +210,7 @@ depth = 20
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "minutes of proofs; run in release by chain-forge.yml"]
+#[ignore = "minutes of proofs; a re-forge check (CHAIN_FORGE.md §9)"]
 async fn the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt() {
     let plan = plan("small.toml");
     let out = tempfile::tempdir().expect("a directory");
@@ -223,7 +223,7 @@ async fn the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt() {
 /// §6's four locks on Chain L (`CF-4b`): every body the lifecycle chain
 /// lists, every kind included, is regtest's alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "a forging of Chain L; run in release by chain-forge.yml"]
+#[ignore = "a forging of Chain L; run in release by rust-audit-test.yml's network-identity-chain-l"]
 async fn chain_l_is_regtests_alone() {
     let plan = plan("chain-l.toml");
     let out = tempfile::tempdir().expect("a directory");
