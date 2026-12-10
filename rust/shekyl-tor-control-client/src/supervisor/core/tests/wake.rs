@@ -259,15 +259,29 @@ fn a_sleep_counts_against_the_descriptors_lifetime() {
 
 /// A sleep longer than what was left of the lifetime: the directories may
 /// already have dropped the descriptor, and the check is due at the wake
-/// plus the floor, which leaves Tor's own upload to go first. It fires
-/// then, once, and publishes the onion again. Fails if the check fires at
-/// the wake itself, or waits a lifetime of awake time.
+/// plus the floor, which leaves Tor's own upload to go first. The wake's
+/// own probe comes back meanwhile, which is no upload and moves nothing.
+/// The check fires at the floor, once, and publishes the onion again.
+/// Fails if the check fires at the wake itself, or waits a lifetime of
+/// awake time.
 #[test]
 fn a_long_sleep_leaves_the_overdue_check_at_the_wake_floor() {
     let wake_floor = super::super::duration_ns(policy().wake_floor);
     let (mut core, _) = reached(0);
     let woke = secs(1_000);
-    wake(&mut core, slept(4 * 60 * 60), woke);
+    let total = slept(4 * 60 * 60);
+    wake(&mut core, total, woke);
+    assert_eq!(core.overdue_due(), Some(woke + wake_floor));
+    let (probe_at, step) = run_timed(&mut core, woke + secs(60));
+    assert_eq!(probes(&step), 1, "the wake's probe");
+    core.on(
+        Input::ProbeDialed {
+            minted_at: probe_at,
+        },
+        probe_at,
+    );
+    let back = probe_at + secs(5);
+    core.on(taken(probe_at, back, total), back);
     assert_eq!(core.overdue_due(), Some(woke + wake_floor));
     let (asked, republished) = served_to(&mut core, woke + wake_floor + secs(1));
     assert_eq!(

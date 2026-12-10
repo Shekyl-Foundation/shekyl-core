@@ -117,7 +117,9 @@ fn a_sleep_the_clock_left_out_is_a_wake() {
         "a short sleep is counted and is no wake"
     );
 
-    clock.sleep(duration_ns_of(RESUMED_AFTER));
+    // Past the bound: a move of exactly the bound is no wake, as a wait
+    // late by exactly it is none.
+    clock.sleep(duration_ns_of(RESUMED_AFTER) + secs(1));
     let long = clock.asleep();
     let slept_for = Duration::from_nanos(long.since(short));
     assert_eq!(
