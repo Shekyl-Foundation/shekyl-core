@@ -359,12 +359,13 @@ ARMED=(
 ARMED_SLOW=(
   # The send path's two dust rules (2026-12-09). A separate miner funds the
   # two wallets, and each build is priced at that wallet's spend-reference
-  # layer count. Red of the filter: an uneconomic output is an input of the
-  # first build. Red of the floor: the second build stays one input. Both
-  # edits are the same ones the unit tests
-  # `an_uneconomic_output_is_not_selected_when_the_rest_can_pay` and
-  # `a_change_under_the_high_rung_takes_one_more_input` go red on; this gate
-  # is those rules on a live regtest daemon.
+  # layer count. Deleting the economic pass leaves the first build at one
+  # input: the dust cannot lift the change to the high rung. Red of the
+  # floor: the second build stays one input, the same edit
+  # `a_change_under_the_high_rung_takes_one_more_input` goes red on. The
+  # new-change check goes red on
+  # `a_fallback_whose_largest_remainder_cannot_reach_the_floor_keeps_the_cover`.
+  # This gate is those rules on a live regtest daemon.
   engine::regtest_e2e::dust::a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median

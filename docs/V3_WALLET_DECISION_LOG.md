@@ -7776,9 +7776,10 @@ send pays, is not a candidate; the cover is largest-first over the rest,
 and falls back to largest-first over every output when those cannot cover,
 so the filter never refuses a send today's selector would build. A change
 worth less than one input's marginal fee at the high rung takes one more
-input, the largest remaining, when one is left and the change stays
-positive. The marginal fee is the difference of two `converge_fee` quotes
-for the same outputs. Both rules sit above `OutputSelector`, whose surface
+input, the largest remaining, when that output lifts the change to the
+floor. A remainder that leaves the change short of the floor is not taken,
+and no smaller remainder is tried. The marginal fee is the difference of
+two `converge_fee` quotes for the same outputs. Both rules sit above `OutputSelector`, whose surface
 stays as ruled. An output the filter skipped is still spendable, and the
 balance is unchanged.
 

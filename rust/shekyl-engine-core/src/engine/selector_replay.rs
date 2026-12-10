@@ -325,14 +325,18 @@ mod tests {
         assert_eq!(quote.derived_cap(1), 22);
     }
 
-    /// A change under the high rung takes one more large input, and the fee
-    /// is the quote for that count. Red: the floor off, and the send stays
-    /// the one input largest-first takes.
+    /// A change under the high rung takes one more large input when that
+    /// input lifts the change to the floor, and the fee is the quote for
+    /// that count. Red: the floor off, and the send stays the one input
+    /// largest-first takes.
     #[test]
     fn a_small_change_takes_one_more_large_input() {
         let quote = depth4();
-        let amounts = [10 * SKL, 8 * SKL, 6 * SKL];
-        let payments = 10 * SKL - quote.fee(1, 2) - 1_000;
+        let (_paid, high) = quote.thresholds(2);
+        let extra = high + quote.marginal(1, 2);
+        let large = extra + SKL;
+        let amounts = [large, extra, extra / 2];
+        let payments = large - quote.fee(1, 2) - 1_000;
         let baseline = build(Strategy::Baseline, &amounts, payments).expect("covered");
         assert_eq!(baseline.indices, [0]);
         let both = build(Strategy::Both, &amounts, payments).expect("covered");

@@ -5,17 +5,18 @@
 
 //! The two dust rules on the production send path, against a live regtest
 //! daemon. A miner funds the two wallets, so a later coinbase is not an
-//! input of either build. Each half is an absolute input count, so deleting
-//! that rule in
-//! [`converge_transfer`](super::super::fee_convergence::converge_transfer)
-//! turns it red:
+//! input of either build. Each half is an absolute input count:
 //!
 //! - the filter: a wallet holding one large output and one output worth less
 //!   than one input's marginal fee at the standard rung sends, and the dust
-//!   is not an input;
+//!   is not an input. Deleting the economic pass leaves this build at one
+//!   input: the dust cannot lift the change to the high rung. The unit test
+//!   `a_fallback_whose_largest_remainder_cannot_reach_the_floor_keeps_the_cover`
+//!   is the edit that goes red for that check.
 //! - the floor: a wallet holding two outputs that each cover the payment
 //!   sends an amount whose change would fall under one input's marginal fee
-//!   at the high rung, and the build takes both.
+//!   at the high rung, and the build takes both. Returning the cover before
+//!   `apply_change_floor` leaves this build at one input.
 
 #![cfg(test)]
 
@@ -203,8 +204,8 @@ async fn send(
 }
 
 /// Both dust rules, on wallets a miner funded and the production build
-/// spent. Red for the filter: delete the economic-output pass in
-/// `select_cover` — the dust build takes two inputs. Red for the floor:
+/// spent. The dust build stays one input if the economic pass is deleted:
+/// the dust cannot lift the change to the high rung. Red for the floor:
 /// return the cover before `apply_change_floor` — the short-change build
 /// takes one input.
 #[tokio::test(flavor = "multi_thread")]
@@ -234,10 +235,9 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
         dust >= 1 && dust < paid_marginal,
         "dust {dust} marginal {paid_marginal}"
     );
-    // The change the filter build will leave: small enough that the floor
-    // would take the dust, large enough that the dust still pays the second
-    // input's fee. It has to sit under the high rung or the floor does not
-    // fire and the red edit of the filter changes nothing.
+    // The change the filter build will leave is under the high rung. Adding
+    // the dust keeps a change and does not reach the floor, so the build
+    // stays one input.
     let change_target = paid_marginal - dust + 10_000;
     assert!(
         change_target < high_marginal,

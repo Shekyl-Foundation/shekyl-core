@@ -266,12 +266,13 @@ fn prefer_larger_output(left: &OutputCandidate, right: &OutputCandidate) -> std:
 ///
 /// The change floor runs once, on the converged cover. A change under one
 /// input's marginal fee at the high rung takes the largest remaining output
-/// of the set that covered, when one fits and the selection still covers
-/// [`selection_target`] at the new fee. The added input is recorded on the
-/// cover, not applied inside the selector, where the next pass would treat
-/// it as outside the cover. No remaining output, an extra input the quote
-/// cannot price, a target the payments and that fee do not fit, or one that
-/// would not leave the change positive, keeps the cover.
+/// of the set that covered, when that output lifts the change to the floor.
+/// The largest remaining output leaves the most change, so a smaller one is
+/// not tried. The added input is recorded on the cover, not applied inside
+/// the selector, where the next pass would treat it as outside the cover.
+/// No remaining output, an extra input the quote cannot price, a target the
+/// payments and that fee do not fit, or a new change still under the floor,
+/// keeps the cover. The floor never fails a send the cover already built.
 ///
 /// # Errors
 ///
@@ -459,6 +460,16 @@ fn apply_change_floor<E>(
         return kept(converged.selection, converged.fee, converged.target);
     };
     if covered < target {
+        return kept(converged.selection, converged.fee, converged.target);
+    }
+    // Reaching `selection_target` only keeps the change positive. The floor
+    // takes the input when the new change reaches the floor. The largest
+    // remainder leaves the most change, so a smaller one cannot pass if
+    // this one does not.
+    let Some(new_change) = change_left(covered, payments, fee) else {
+        return kept(converged.selection, converged.fee, converged.target);
+    };
+    if new_change < floor {
         return kept(converged.selection, converged.fee, converged.target);
     }
     let mut indices = taken;
@@ -658,9 +669,10 @@ mod tests {
     }
 
     /// An output worth no more than one input's marginal fee is not taken
-    /// while a larger output covers the send, even though the change is under
-    /// the high rung and the floor would otherwise take whatever is left.
-    /// Red: stop filtering, and the dust output is the one input added.
+    /// while a larger output covers the send. The floor does not take it
+    /// either: adding it leaves the change under the high rung. Red: drop
+    /// the new-change check in `apply_change_floor`, and the floor-only arm
+    /// takes the dust.
     #[test]
     fn an_uneconomic_output_is_not_selected_when_the_rest_can_pay() {
         let dust = 300_000_000;
@@ -668,8 +680,8 @@ mod tests {
         let paid_marginal = marginal_at(RATE, 1);
         assert!(dust <= paid_marginal, "the dust does not pay for itself");
         let large = 10 * SKL;
-        // Enough change that the dust still covers the second input's fee, so
-        // a floor with no filter would take it, and under the high rung.
+        // The change covers the dust's own fee and stays under the high rung,
+        // so the old floor check would have taken the dust.
         let payments = large - one - 500_000_000;
         let high = marginal_at(super::high_rung_per_weight(RATE), 1);
         assert!(500_000_000 < high, "the change is under the high rung");
@@ -688,20 +700,91 @@ mod tests {
         .expect("covered");
         assert_eq!(
             without_filter.selection.indices.as_slice(),
-            &[0, 1],
-            "removing the filter lets the floor take the dust"
+            &[0],
+            "the dust cannot lift the change to the floor"
         );
     }
 
-    /// A change under the high rung takes the largest remaining output.
-    /// Red: leave the floor off, and the send stays one input.
+    /// The economic outputs miss the target, so the cover is every output.
+    /// The change is still under the floor, and the largest output left
+    /// cannot lift it there. The cover stands. Red: drop the new-change
+    /// check in `apply_change_floor`, and the remainder is taken.
     #[test]
-    fn a_change_under_the_high_rung_takes_one_more_input() {
+    fn a_fallback_whose_largest_remainder_cannot_reach_the_floor_keeps_the_cover() {
+        let marginal = marginal_at(RATE, 1);
+        let fourth = marginal_at(RATE, 3);
+        let fifth = marginal_at(RATE, 4);
+        let high = marginal_at(super::high_rung_per_weight(RATE), 1);
+        let filler = fourth + 50_000_000;
+        assert!(filler < marginal, "the filler is not a candidate");
+        let large = 2 * SKL;
+        let payments = 3 * large - fee_at(RATE, 3) + 1;
+        let change = filler - 1 - fourth;
+        assert!(change < high, "the cover's change is under the floor");
+        let remainder = fifth - change + 100_000;
+        assert!(
+            remainder < filler,
+            "the cover takes the filler, and the remainder is what is left"
+        );
+        let new_change = change + remainder - fifth;
+        assert!(
+            new_change >= 1 && new_change < high,
+            "the remainder keeps a change and does not reach the floor"
+        );
+        let built = transfer(
+            &[
+                (0, large),
+                (1, large),
+                (2, large),
+                (3, filler),
+                (4, remainder),
+            ],
+            payments,
+            DustRules::both(marginal, high),
+        )
+        .expect("the fallback covers");
+        assert_eq!(built.selection.indices.as_slice(), &[0, 1, 2, 3]);
+    }
+
+    /// A quote that cannot price one more input leaves the cover that
+    /// already converged. Red: return that quote's error.
+    #[test]
+    fn a_quote_that_cannot_price_one_more_input_keeps_the_cover() {
         let one = fee_at(RATE, 1);
         let large = 10 * SKL;
         let payments = large - one - 1_000;
+        let candidates = [candidate(0, large), candidate(1, 8 * SKL)];
+        let built = converge_transfer(
+            &candidates,
+            AtomicUnits::from_raw(payments),
+            22,
+            rules_at(DustRules::both),
+            |n_in| {
+                if n_in <= 1 {
+                    Ok(AtomicUnits::from_raw(one))
+                } else {
+                    Err("unpriced")
+                }
+            },
+            &WalletGreedyOutputSelector,
+        )
+        .expect("the cover stands");
+        assert_eq!(built.selection.indices.as_slice(), &[0]);
+    }
+
+    /// A change under the high rung takes the largest remaining output when
+    /// that output lifts the change to the floor. Red: leave the floor off,
+    /// and the send stays one input.
+    #[test]
+    fn a_change_under_the_high_rung_takes_one_more_input() {
+        let one = fee_at(RATE, 1);
+        let marginal = marginal_at(RATE, 1);
+        let high = marginal_at(super::high_rung_per_weight(RATE), 1);
+        let extra = high + marginal;
+        let large = extra + SKL;
+        let payments = large - one - 1_000;
         let built = transfer(
-            &[(0, large), (1, 8 * SKL)],
+            &[(0, large), (1, extra)],
             payments,
             rules_at(DustRules::both),
         )
@@ -709,9 +792,9 @@ mod tests {
         assert_eq!(built.selection.indices.as_slice(), &[0, 1]);
         assert!(built.selection.covered().to_raw() > payments + built.fee.to_raw());
         let no_floor = transfer(
-            &[(0, large), (1, 8 * SKL)],
+            &[(0, large), (1, extra)],
             payments,
-            DustRules::filter_only(marginal_at(RATE, 1)),
+            DustRules::filter_only(marginal),
         )
         .expect("covered");
         assert_eq!(no_floor.selection.indices.as_slice(), &[0]);
