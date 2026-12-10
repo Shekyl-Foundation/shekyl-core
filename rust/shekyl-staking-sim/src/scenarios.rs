@@ -3636,8 +3636,9 @@ pub fn build_scenarios() -> Vec<SimConfig> {
     // foundation-as-sole-source, and the model's sourceless backfill coincidentally
     // models the real recovery path (fetch from a public foundation seed) minus its
     // bandwidth bound. These arms add the bound: `reseed_rate` = network-wide fresh
-    // fetches per epoch of zero-serving-holder shards (N_active = 3 seeds; ~1
-    // seeding flow each ⇒ 3; 12 = 4× provisioning sensitivity). The verdict the
+    // fetches per epoch of zero-serving-holder shards (this 2026-06 run's
+    // three seats, one seeding flow each ⇒ 3; 12 = 4× provisioning
+    // sensitivity). The protocol does not pin a seat count. The verdict the
     // price rows should carry is "deep retrieval degraded for X epochs with the
     // foundation as sole source" (`ssSE`/`ssMxW`/`ssOpn`), not extinction.
     for (name, rate) in [

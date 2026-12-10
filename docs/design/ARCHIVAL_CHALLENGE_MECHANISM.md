@@ -567,7 +567,7 @@ two derivations**. Add one when this lands.
   not the backstop posture**: the slash demotes the record, `Reinstate` is
   reinstatement rather than re-entry (P2B-9), and it is *unrepresentable* on a
   `CompleteTree` record anyway (`ReinstateOnCompleteTree`). Returning to
-  `CompleteTree` posture takes a fresh foundation bond under a new persona —
+  `CompleteTree` posture takes a fresh `CompleteTree` bond under a new persona —
   which is what `shekyl-wallet-rpc`'s slash copy already tells the operator.
 
 ## 7. Open forks — resolve on this record, never implicitly in code

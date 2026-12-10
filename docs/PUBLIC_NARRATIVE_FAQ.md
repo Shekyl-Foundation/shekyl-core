@@ -111,9 +111,12 @@ not milliseconds**, for rare deep history — and for success, not for a deadlin
 
 ### Is this "centralized storage"?
 
-Partially, and we say so on purpose. Genesis enumerates foundation archiver
-identities that hold **every transaction body for all of chain history** —
-auditable, challenge-tested, outside market reward economics. That is
+Partially, and we say so on purpose. The Foundation's seed nodes hold
+**every transaction body for all of chain history** — auditable,
+challenge-tested, outside market reward economics. Their bonds are ordinary
+`CompleteTree` bonds that anyone can post; the protocol grants them no
+privilege, and genesis lists no archiver identity. What genesis pays toward
+those bonds is recorded only in `GENESIS_ALLOCATIONS.md`. That is
 **foundation-as-feature**: a transparent backstop, not a hidden admin key.
 Decentralization means the **market layer growing beyond that floor**, observable
 on-chain, not pretending the floor does not exist.
@@ -127,12 +130,12 @@ durability and auditability.
 
 ### Do foundation archivers post retention bonds?
 
-Yes — a **nominal minimum bond** per active foundation identity, uniform across
-the genesis set. This is not economic skin-in-the-game (they earn no market
+Yes — one nominal bond at the archival floor, the same bond every
+`CompleteTree` holder posts. There is no genesis identity set (REJECTED
+2026-12-09). This is not economic skin-in-the-game (they earn no market
 reward); it keeps them on the **same challenge and slash path** as everyone else.
-A failed challenge **slashes the whole nominal bond** and removes that seed from
-the durability floor until it re-bonds — one failed check can take a whole seed
-offline temporarily, which is why several active seeds are operated in parallel.
+A failed challenge **slashes the whole nominal bond** and removes that record
+from the durability floor until a new persona bonds.
 
 ### What happens if market archivers thin out?
 
@@ -160,7 +163,7 @@ sized from the same simulations.
 ### What should exchanges and institutions record?
 
 - Archival promise = **permanent retention + best-effort latency**, not CDN SLA.
-- Foundation complete-tree archivers are **genesis-enumerated and public**.
+- Foundation complete-tree archivers are **public**, and their bonds are on chain. Genesis lists no identity. What it pays toward those bonds is recorded only in `GENESIS_ALLOCATIONS.md`.
 - Regulatory and partnership questions about "who holds the data" should use
   `docs/design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`, not this FAQ alone.
 
