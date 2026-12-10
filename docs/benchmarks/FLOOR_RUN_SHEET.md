@@ -277,3 +277,19 @@ this session (the maximum block weight's ruling of 2026-12-07, §3).
 | Constant | What the session reads |
 | --- | --- |
 | `block_weight_max_bytes` | bytes per second each way over Tor and clearnet on the floor link, the burst, sustained, catch-up and storage bounds' input |
+
+## 15. The managed Tor after a wake (`BA-T50`)
+
+**Instrument.** Not built. The reading is Tor's own: on a node whose onion
+is published and reachable, the time from a wake to the first
+`HS_DESC UPLOAD` of a round Tor begins by itself, from the daemon's
+`tor=debug` log (`TOR_SUPERVISOR.md` §10, `TSR-M17`).
+
+**Preconditions.** A way to put the floor device to sleep and wake it,
+which is not settled: its kernel offers no sleep state, and it has no
+clock to wake it. Two legs: a short sleep, and one longer than the
+descriptor's lifetime (3 h).
+
+| Constant | What the session reads |
+| --- | --- |
+| `tor_wake_floor_ns` | seconds from the wake to Tor's first upload of its own, the worst of each leg; the floor is twice the worst |

@@ -206,7 +206,7 @@ impl RepublishHold {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct QueuedSend {
     /// `lifetime_from` before the hand-over moved it.
-    anchor: Option<u64>,
+    anchor: Option<super::resume::Marked>,
     /// The hold's `until` before the hand-over cleared it.
     until: Option<u64>,
     /// The hold's `owed` before the hand-over cleared it.
@@ -483,6 +483,7 @@ impl Core {
             self.republish.owed = true;
             return Vec::new();
         }
+        let handed = self.mark(now);
         let Phase::Running { onion, .. } = &mut self.phase else {
             return Vec::new();
         };
@@ -493,7 +494,7 @@ impl Core {
         });
         // The republish's own lifetime, not the remainder of the descriptor
         // the previous upload numbered (§4.5). A withhold puts `anchor` back.
-        self.lifetime_from = Some(now);
+        self.lifetime_from = Some(handed);
         *onion = Duty::Owed;
         self.service_republish = true;
         self.republish.judging = true;

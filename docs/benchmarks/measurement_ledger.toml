@@ -2412,3 +2412,27 @@ capture_rev = "c7d8418538e0c9e4e500a08a66a18e951c2aee4d"
 rev_source = "capture header. Eight rounds alternating #1632 (arm c) and its base (arm b): one proof step 174.34 to 174.46 ms at c, 182.53 to 182.66 ms at b; the worst form check 22.45 to 22.48 ms on both (a spend at the output cap); seven checks per proof at c in every round, rounded down as the registration fixed."
 path_set = "pool-owner"
 disposition = "floor"
+
+# How long after a wake the overdue check leaves Tor to start its own
+# upload round (`TOR_SUPERVISOR.md` §4.5, "Overdue"; Rick, 2026-12-05):
+# twice the worst time from a wake to Tor's first upload, on the floor
+# device. Tor's schedule and the network set that time, not this tree's
+# code.
+
+[[path_set]]
+id = "tor-wake"
+spec = [
+  "rust/shekyl-tor-control-client/src/supervisor/core",
+]
+
+[[constant]]
+name = "tor_wake_floor_ns"
+defined_in = "rust/shekyl-tor-control-client/src/supervisor/core/mod.rs"
+needle = "pub const WAKE_FLOOR: Duration = HELD_PROBE_LONGEST;"
+measured_by = ["BA-T50"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The time from a wake to Tor's own first upload round: set by Tor's wall-clock schedule and the network, not by this tree's codegen."
+carrier = "BA-T50 (TSR-M17). Until it is recorded the floor is one held probe check (HELD_PROBE_LONGEST, 180 s): a republish sooner would cost a second round where Tor was about to begin its own. A floor that is too short costs a duplicate round; one that is too long matters only when Tor uploads nothing after a wake."
+path_set = "tor-wake"
+disposition = "floor"

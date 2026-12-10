@@ -630,7 +630,10 @@ fn impaired() -> (NodeLayer, u64) {
 /// The managed Tor's own part of a usable link, for a sentence the node
 /// layer composes beside it.
 fn usable_tor(at: u64) -> ManagedTor {
-    usable(true).core().expect("a managed Tor").view(at)
+    usable(true)
+        .core()
+        .expect("a managed Tor")
+        .view(at, shekyl_timing_engine::Asleep::NONE)
 }
 
 /// **The line stands on an impaired reading, with peers known and a dial
@@ -912,7 +915,7 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
                 core.on(input(), 0);
             }
             let node = NodeLayer::start(managed(clearnet_on), 0);
-            let status = node.status(Some(core.view(1)), 1);
+            let status = node.status(Some(core.view(1, shekyl_timing_engine::Asleep::NONE)), 1);
             let fix = status.tor.expect("a managed Tor's part").fix;
             assert_eq!(fix, expected, "{row}, clearnet on: {clearnet_on}");
         }

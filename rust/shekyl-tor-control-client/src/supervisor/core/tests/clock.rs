@@ -550,7 +550,7 @@ fn a_sample_names_the_clock_before_the_republish_it_queues() {
     let anchor = core
         .lifetime_from
         .expect("the upload numbered the descriptor");
-    let due = anchor + super::super::duration_ns(policy().descriptor_lifetime);
+    let due = anchor.at + super::super::duration_ns(policy().descriptor_lifetime);
     core.alive_at = Some(due);
     let step = core.on_deadline(due);
     assert!(
@@ -566,7 +566,7 @@ fn a_sample_names_the_clock_before_the_republish_it_queues() {
     assert!(core.action_stands(&Action::RepublishOnion));
     assert_eq!(
         core.lifetime_from,
-        Some(due),
+        Some(core.mark(due)),
         "the hand-over starts its lifetime"
     );
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), due);
@@ -640,7 +640,7 @@ fn a_republish_counts_its_lifetime_from_the_send() {
     assert_eq!(core.overdue_due(), Some(at + lifetime));
 
     let mut core = reachable();
-    assert_eq!(core.lifetime_from, Some(0));
+    assert_eq!(core.lifetime_from, Some(core.mark(0)));
     let at = secs(100);
     assert_eq!(core.republish(at), [Action::RepublishOnion]);
     assert_eq!(

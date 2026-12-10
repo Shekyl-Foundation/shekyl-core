@@ -13,10 +13,13 @@
 //! had missed its own.
 //!
 //! The core does not decide that the machine slept. The driver says so,
-//! with [`Input::Resumed`](crate::supervisor::Input::Resumed), only when the one wait its loop makes returned
-//! more than [`crate::control::RESUMED_AFTER`] past the deadline it was
-//! armed with ([`crate::control::resume_lateness`]), whatever woke it (at a
-//! wake a dial result can be ready with the late timer). Nothing else on
+//! with [`Input::Resumed`](crate::supervisor::Input::Resumed), when across the one wait its loop makes the
+//! machine's sleep total moved more than [`crate::control::RESUMED_AFTER`],
+//! or the wait returned that much past the deadline it was armed with
+//! ([`crate::control::resume_lateness`]), whatever woke it (at a wake a
+//! dial result can be ready with the late timer). The process clock leaves
+//! a sleep out, so the first is what shows a suspend, and the second a
+//! stalled process. Nothing else on
 //! the loop waits: a request to Tor runs off it (Rick, 2026-11-10). It folds
 //! that input before what the wait returned, so that is judged on windows
 //! that start at the wake.
@@ -33,12 +36,65 @@
 //! A respawn backoff and a repeated announcement are left as they are: a
 //! pin check for an absent Tor and a line that repeats the current state
 //! are what the wake should do anyway.
+//!
+//! Two things the core keeps are not its own waits, and a wake restarts
+//! neither (Rick, 2026-12-05): the evidence behind a `Reachable`, and the
+//! descriptor's lifetime at the directories. Other clocks age them through
+//! the sleep, so each is kept with the machine's sleep total at its moment
+//! ([`Marked`]), and its age adds the sleep since. The total arrives with
+//! [`Input::Slept`](crate::supervisor::Input::Slept), which the driver
+//! folds first whenever it moved. A probe's take is dated where it is
+//! taken, off the core: it comes in with the total read at the take
+//! ([`Input::ProbeArrived`](crate::supervisor::Input::ProbeArrived)), since
+//! the fold can follow a sleep the take was before. The next check is at
+//! the wake plus the
+//! probe delay's floor ([`Core::probe_resumed`], which lists every moment
+//! the probe keeps by what it stands for).
 
 use std::time::Duration;
 
-use super::{Action, Core, Phase, Produced, Report};
+use shekyl_timing_engine::Asleep;
+
+use super::{duration_ns, Action, Core, Phase, Produced, Report};
+
+/// A moment on the core's clock, with the machine's sleep total at it.
+///
+/// The core's clock counts awake time. What another machine's clock ages
+/// (the descriptor at the directories, the evidence a reader weighs) has
+/// also aged by every sleep since, so its moment is kept with the sleep
+/// total it was taken at, and its age adds the sleep between
+/// ([`Core::aged`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Marked {
+    pub(super) at: u64,
+    pub(super) asleep: Asleep,
+}
 
 impl Core {
+    /// `now`, marked with the sleep total.
+    pub(super) const fn mark(&self, now: u64) -> Marked {
+        Marked {
+            at: now,
+            asleep: self.asleep,
+        }
+    }
+
+    /// When `mark` is `span` old with the sleep since it counted, as a
+    /// moment on the core's clock: the sleep moves it earlier.
+    pub(super) const fn aged(&self, mark: Marked, span: u64) -> u64 {
+        mark.at
+            .saturating_add(span)
+            .saturating_sub(self.asleep.since(mark.asleep))
+    }
+
+    /// The machine's sleep total moved to `total`.
+    pub(super) fn slept(&mut self, total: Asleep) {
+        if total <= self.asleep {
+            return;
+        }
+        self.asleep = total;
+    }
+
     /// The machine slept. Restart the windows from `now`. `late_by` is how
     /// late the waited timer was, and it is said once.
     pub(super) fn resumed(&mut self, now: u64, late_by: Duration) -> Vec<Produced> {
@@ -52,6 +108,7 @@ impl Core {
         self.jump.resumed(now);
         self.probe_resumed(now);
         self.requests.restart(now);
+        self.wake_floor_until = Some(now.saturating_add(duration_ns(self.policy.wake_floor)));
         let mut items = vec![
             Produced::Report(Report::Woke { at: now }),
             Produced::Act(Action::Resumed { late_by }),

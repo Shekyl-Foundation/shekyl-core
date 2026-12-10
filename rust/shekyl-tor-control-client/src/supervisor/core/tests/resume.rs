@@ -209,11 +209,15 @@ fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
         Input::ProbeArrived {
             minted_at: at,
             arrived_at: taken,
+            asleep: shekyl_timing_engine::Asleep::NONE,
         },
         taken,
     );
     assert_eq!(
         core.status().inbound,
-        Inbound::Reachable { evidence_at: taken }
+        Inbound::Reachable {
+            evidence_at: taken,
+            asleep: shekyl_timing_engine::Asleep::NONE
+        }
     );
 }

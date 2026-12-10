@@ -43,6 +43,7 @@ fn policy() -> Policy {
         alive_every: Duration::from_secs(4),
         fresh_directory_after: 3,
         probe_after_min: Duration::from_secs(15),
+        wake_floor: Duration::from_secs(120),
         probe_after_max: super::PROBE_AFTER_MAX,
         probe_within: super::PROBE_WITHIN,
         round_wait: super::ROUND_WAIT,
@@ -139,7 +140,11 @@ fn said_as(core: &Core, node: NodeSide) -> String {
 /// The status in words, asked at `now`, beside `node`.
 fn said_at(core: &Core, now: u64, node: NodeSide) -> String {
     shekyl_tor_status::render(
-        &composed(core.view(now), node.clearnet_on, node),
+        &composed(
+            core.view(now, shekyl_timing_engine::Asleep::NONE),
+            node.clearnet_on,
+            node,
+        ),
         Some("/data"),
     )
 }
@@ -153,7 +158,11 @@ fn said_of(status: &Status) -> String {
 /// A hand-built status in words, beside `node`.
 fn said_of_as(status: &Status, node: NodeSide) -> String {
     shekyl_tor_status::render(
-        &composed(super::super::managed(status, u64::MAX), false, node),
+        &composed(
+            super::super::managed(status, u64::MAX, shekyl_timing_engine::Asleep::NONE),
+            false,
+            node,
+        ),
         Some("/data"),
     )
 }
@@ -1130,6 +1139,7 @@ fn every_age_on_the_wire_grows_with_the_asking_clock() {
         Inbound::Publishing { since: 7 * second },
         Inbound::Reachable {
             evidence_at: 7 * second,
+            asleep: shekyl_timing_engine::Asleep::NONE,
         },
         Inbound::Unreachable {
             cause: InboundCause::ProbeTimedOut,
@@ -1142,8 +1152,8 @@ fn every_age_on_the_wire_grows_with_the_asking_clock() {
             ..held_status()
         };
         let ask = 100 * second;
-        let first = super::super::managed(&status, ask);
-        let later = super::super::managed(&status, ask + ten);
+        let first = super::super::managed(&status, ask, shekyl_timing_engine::Asleep::NONE);
+        let later = super::super::managed(&status, ask + ten, shekyl_timing_engine::Asleep::NONE);
         assert_eq!(first.age, 97, "{inbound:?}");
         assert_eq!(later.age, first.age + 10, "{inbound:?}");
         let (first, later) = (first.onion.expect("offered"), later.onion.expect("offered"));
@@ -1175,3 +1185,4 @@ mod quiet;
 mod render;
 mod requests;
 mod resume;
+mod wake;

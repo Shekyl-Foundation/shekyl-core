@@ -175,6 +175,7 @@ async fn forward(
                 poster.probe_arrived(ProbeArrival {
                     minted_at,
                     arrived_at: clock.now(),
+                    asleep: clock.asleep(),
                 });
             }
             let _heard = heard.send(Heard::Took(take));

@@ -26,8 +26,8 @@
 //!
 //! **Outside a round** (§4.5, "Overdue"; Rick, 2026-10-31): when no round
 //! has begun within the descriptor's lifetime of the last round's first
-//! upload, counted on this clock, the onion is published again, which
-//! forces a fresh upload; and when Tor reports a clock jump while Running,
+//! upload, counted on this clock and the machine's sleep since, the onion
+//! is published again, which forces a fresh upload; and when Tor reports a clock jump while Running,
 //! one probe, which draws its delay through the driver
 //! ([`Action::ProbeAfterJump`]) and then runs as a round's probe does.
 //!
@@ -52,6 +52,7 @@ use super::directories::{
     DirectoryVerdict, Exclusion, OpenUploads,
 };
 use super::onion_path::OnionPath;
+use super::resume::Marked;
 use super::{duration_ns, Action, Core, Duty, Phase, RoundTally};
 use crate::control::{DescriptorKey, RelayFingerprint, ServiceDescriptor, UploadEnd};
 
@@ -74,7 +75,7 @@ pub(super) enum Probe {
     /// The probe arrived (`arrived`, the take) or missed (`None`), and the
     /// directory half of the check is still out.
     Judging {
-        arrived: Option<u64>,
+        arrived: Option<Marked>,
         attempt: Attempt,
     },
 }
@@ -191,7 +192,7 @@ impl Core {
         if let Some(track) = self.track_mut(descriptor) {
             if track.first.is_none() {
                 track.first = Some((now, draw));
-                self.lifetime_from = Some(now);
+                self.lifetime_from = Some(self.mark(now));
             }
         }
         Vec::new()
@@ -273,11 +274,17 @@ impl Core {
     /// `confirms` is set only for a round's probe scheduled while a
     /// republish is waiting on that round.
     fn trigger(&mut self, now: u64, draw: u64, confirms: bool) -> Vec<Action> {
+        let delay = self.probe_delay(draw);
+        self.trigger_after(now, delay, confirms)
+    }
+
+    /// [`Self::trigger`], after `delay`.
+    fn trigger_after(&mut self, now: u64, delay: u64, confirms: bool) -> Vec<Action> {
         if matches!(self.phase, Phase::Running { .. })
             && self.probe == Probe::Idle
             && !self.republish_cannot_help()
         {
-            self.schedule(now, draw, Attempt::First, confirms)
+            self.schedule(now, delay, Attempt::First, confirms)
         } else {
             Vec::new()
         }
@@ -305,7 +312,12 @@ impl Core {
 
     /// When the descriptor's lifetime runs out with no round begun: the
     /// lifetime from its anchor, while no round is open and a republish
-    /// would be sent. Another publisher holds the check off the same way a
+    /// would be sent. The directories count that lifetime on their own
+    /// clocks, which run through this machine's sleep, so the sleep since
+    /// the anchor is counted and moves the moment earlier (Rick,
+    /// 2026-12-05). After a wake it is not before the wake plus
+    /// `Policy::wake_floor`: Tor's own upload schedule is on the wall
+    /// clock, and its round usually begins first and moves the anchor. Another publisher holds the check off the same way a
     /// clock or a refused round does, and leaves the anchor where it is, so
     /// a check that came due while the send was held is due when one can
     /// go. The probe keeps running under another publisher: only a clock or
@@ -316,8 +328,9 @@ impl Core {
         if !self.rounds.is_empty() || self.republish_held_off() {
             return None;
         }
-        self.lifetime_from
-            .map(|at| at.saturating_add(duration_ns(self.policy.descriptor_lifetime)))
+        let anchor = self.lifetime_from?;
+        let due = self.aged(anchor, duration_ns(self.policy.descriptor_lifetime));
+        Some(due.max(self.wake_floor_until.unwrap_or(0)))
     }
 
     /// The descriptor's lifetime ran out with no round begun (§4.5,
@@ -337,7 +350,7 @@ impl Core {
     /// does move it: a past deadline would otherwise fire on every tick.
     pub(super) fn on_overdue_deadline(&mut self, now: u64) -> Vec<Action> {
         if !self.onion_done() {
-            self.lifetime_from = Some(now);
+            self.lifetime_from = Some(self.mark(now));
             return Vec::new();
         }
         if self.republish_held_off() {
@@ -354,7 +367,7 @@ impl Core {
             // send. The next lifetime starts now so the check does not fire
             // on every tick. A send moves the anchor itself, and a withheld
             // send puts that anchor back.
-            self.lifetime_from = Some(now);
+            self.lifetime_from = Some(self.mark(now));
             return actions;
         }
         actions.extend(republished);
@@ -385,33 +398,48 @@ impl Core {
         self.trigger(now, draw, false)
     }
 
-    /// The machine slept (§5, "Resumed from suspend"). A probe in flight
-    /// gets its whole bound from the wake. A scheduled probe waits at least
-    /// the delay's floor, so it does not dial while Tor rebuilds the
-    /// circuits it closed (7 s in the VM suspend, §7). An open round's
-    /// waits, and the descriptor's lifetime, start again from the wake.
+    /// The machine slept (§5, "Resumed from suspend"; Rick, 2026-12-05).
+    /// Each moment the probe keeps is one of two kinds, and the wake treats
+    /// it by its kind:
+    ///
+    /// | Moment | What it stands for | At a wake |
+    /// | --- | --- | --- |
+    /// | `Probe::InFlight::bound_at` | this node's own wait for its dial | the whole bound from the wake |
+    /// | `Probe::Scheduled::at` | this node's own wait before it checks | the wake plus the delay's floor, earlier or later than it stood |
+    /// | `check_from` | where the check's fetches count their delays from | the wake, when it was earlier |
+    /// | an open check's fetch times and answer windows | this node's own waits | from the wake ([`DirectoryCheck::resumed`]) |
+    /// | `RoundTrack::started_at` | this node's wait for Tor's round to end, or to count as stuck | the wake |
+    /// | `RoundTrack::first`'s moment | this node's wait for the round before its probe | the wake |
+    /// | `lifetime_from` | the descriptor's lifetime at the directories, which their clocks run | left where it is; the sleep is counted ([`Self::overdue_due`]) |
+    ///
+    /// The next check is at the wake plus the delay's floor: long enough
+    /// that it does not dial while Tor rebuilds the circuits it closed (7 s
+    /// in the VM suspend, §7), and no later, because the verdict standing
+    /// is from before the sleep. A scheduled probe moves there, and with
+    /// none in hand one is scheduled there under a round's gates. It is the
+    /// floor and not a draw: the draw hides an upload from the fetch that
+    /// follows it, and a wake is no upload. The check Tor's own
+    /// `CLOCK_JUMPED` asks for finds this one in hand.
     pub(super) fn probe_resumed(&mut self, now: u64) {
+        let floor = duration_ns(self.policy.probe_after_min);
         match &mut self.probe {
             Probe::InFlight { bound_at, .. } => {
                 *bound_at = now.saturating_add(duration_ns(self.policy.probe_within));
             }
             Probe::Scheduled { at, .. } => {
-                *at = (*at).max(now.saturating_add(duration_ns(self.policy.probe_after_min)));
+                *at = now.saturating_add(floor);
                 // Its check's fetches, not drawn yet, wait their delays from
                 // the wake, as a drawn check's do.
                 self.check_from = self.check_from.max(now);
             }
-            Probe::Idle | Probe::Refetching | Probe::Judging { .. } => {}
+            Probe::Idle => {
+                // Not the republish's round: its arrival confirms none.
+                self.trigger_after(now, floor, false);
+            }
+            Probe::Refetching | Probe::Judging { .. } => {}
         }
         if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.resumed(
-                now,
-                duration_ns(self.policy.probe_after_min),
-                duration_ns(self.policy.probe_within),
-            );
-        }
-        if let Some(at) = &mut self.lifetime_from {
-            *at = now;
+            check.resumed(now, floor, duration_ns(self.policy.probe_within));
         }
         for track in &mut self.rounds {
             track.started_at = now;
@@ -466,7 +494,8 @@ impl Core {
     pub(super) fn refetched(&mut self, now: u64, draw: u64) -> Vec<Action> {
         if self.probe == Probe::Refetching && matches!(self.phase, Phase::Running { .. }) {
             let confirms = self.probe_confirms;
-            self.schedule(now, draw, Attempt::AfterRefetch, confirms)
+            let delay = self.probe_delay(draw);
+            self.schedule(now, delay, Attempt::AfterRefetch, confirms)
         } else {
             Vec::new()
         }
@@ -474,14 +503,14 @@ impl Core {
 
     /// A probe's check begins: the rendezvous probe is scheduled. Its
     /// directories are drawn when it goes out ([`Self::on_probe_deadline`]).
-    fn schedule(&mut self, now: u64, draw: u64, attempt: Attempt, confirms: bool) -> Vec<Action> {
+    fn schedule(&mut self, now: u64, delay: u64, attempt: Attempt, confirms: bool) -> Vec<Action> {
         if attempt == Attempt::First {
             self.check_began(now);
         }
         self.probe_confirms = confirms;
         self.check_from = now;
         self.probe = Probe::Scheduled {
-            at: now.saturating_add(self.probe_delay(draw)),
+            at: now.saturating_add(delay),
             attempt,
         };
         self.directories = None;
@@ -726,9 +755,12 @@ impl Core {
             return items;
         }
         match (arrived, verdict) {
-            (Some(evidence_at), DirectoryVerdict::Held | DirectoryVerdict::Unmatched) => {
+            (Some(taken), DirectoryVerdict::Held | DirectoryVerdict::Unmatched) => {
                 let recovered = matches!(self.inbound, Inbound::Unreachable { .. });
-                self.inbound = Inbound::Reachable { evidence_at };
+                self.inbound = Inbound::Reachable {
+                    evidence_at: taken.at,
+                    asleep: taken.asleep,
+                };
                 // A Reachable while nothing is waiting on a round resets the
                 // backoff. While a republish is waiting, only the probe its
                 // own round scheduled confirms it: a jump probe, or one
@@ -789,8 +821,8 @@ impl Core {
 
     /// A probe's nonce came back through this node's onion. Only the probe
     /// in flight is evidence, and only when the handshake took the nonce
-    /// before that probe's bound. `arrived_at` is that take, on this core's
-    /// clock; `now` is the fold, which can be later, and it does not move
+    /// before that probe's bound. `arrived` is that take, on this core's
+    /// clock with the sleep total read at it; `now` is the fold, which can be later, and it does not move
     /// the evidence. A nonce taken at or after the bound leaves the probe
     /// in flight, so the deadline still misses it. One from before a
     /// respawn, or one given up on, is stale and changes nothing.
@@ -798,7 +830,7 @@ impl Core {
         &mut self,
         now: u64,
         minted: u64,
-        arrived_at: u64,
+        arrived: Marked,
     ) -> Vec<super::Produced> {
         let Probe::InFlight {
             bound_at,
@@ -810,12 +842,12 @@ impl Core {
         };
         if current != minted
             || !matches!(self.phase, Phase::Running { .. })
-            || arrived_at >= bound_at
+            || arrived.at >= bound_at
         {
             return Vec::new();
         }
         self.probe = Probe::Judging {
-            arrived: Some(arrived_at),
+            arrived: Some(arrived),
             attempt,
         };
         self.judge(now)
