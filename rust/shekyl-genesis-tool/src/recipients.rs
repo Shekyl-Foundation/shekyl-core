@@ -8,27 +8,42 @@
 //! The on-disk schema is unchanged from the C++-tool era
 //! (`{"network": …, "recipients": [{"label", "address", "amount_atomic"}]}`),
 //! but validation is stricter: unknown keys are rejected (the old tool's
-//! `amount_coins` escape hatch is gone), addresses must be in canonical
-//! (post-#327, ek_bind-tagged) form for the expected network, and the
-//! 5 × 20,000 SKL allocation is hard-enforced with no override flag — it is
-//! consensus policy (`docs/GENESIS_TRANSPARENCY.md` §5), not a tooling knob.
+//! `amount_coins` escape hatch is gone) and addresses must be in canonical
+//! (post-#327, ek_bind-tagged) form for the expected network.
+//!
+//! **The file is the allocation.** Who genesis pays and how much is the
+//! published recipients file and nothing else (`docs/GENESIS_ALLOCATIONS.md`):
+//! the tool holds no count, amount or total of its own to compare it with.
+//! It refuses only what cannot become a genesis transaction — an address
+//! that is not payable on the network, more outputs than a transaction
+//! carries ([`MAX_OUTPUTS`]), or a sum that overflows. The sum is
+//! [`checked_recipient_sum`]; a ceremony cohort calls the same function
+//! before it draws a seed. Genesis's emission is the sum the file gives:
+//! the validator accepts block 0's amount as configured (CEN-F11) and
+//! counts it into `coins_generated`.
 
 use std::path::Path;
 
 use shekyl_address::{Network, ShekylAddress, PQC_PAYLOAD_LEN};
+use shekyl_units::AtomicUnits;
+use shekyl_wire::transaction::MAX_OUTPUTS;
 
 use crate::{invalid, GenesisToolError};
 
-/// Number of genesis recipients on every network.
-pub const GENESIS_RECIPIENT_COUNT: usize = 5;
+/// The message both amount doors return when the coinbase sum does not fit
+/// in `u64`. One string, so a ceremony and a recipients file cannot drift.
+pub(crate) const RECIPIENT_SUM_OVERFLOWS: &str = "recipient amount sum overflows u64";
 
-/// Per-recipient allocation: 20,000 SKL at 1 SKL = 10⁹ atomic.
-pub const GENESIS_RECIPIENT_AMOUNT_ATOMIC: u64 = 20_000_000_000_000;
-
-/// Total genesis emission: 100,000 SKL (block-0 reward; the recipient sum
-/// must equal it exactly or the daemon rejects the genesis block).
-pub const GENESIS_TOTAL_ATOMIC: u64 =
-    GENESIS_RECIPIENT_AMOUNT_ATOMIC * GENESIS_RECIPIENT_COUNT as u64;
+/// The coinbase amount sum. The recipients file and a ceremony cohort both
+/// call this, so the two doors cannot disagree about overflow. An empty
+/// iterator sums to [`AtomicUnits::ZERO`]: a leafless genesis coinbase is
+/// valid (CEN-F4 exempts block 0 from the one-output rule). A ceremony
+/// never asks for an empty set.
+pub(crate) fn checked_recipient_sum(
+    amounts: impl IntoIterator<Item = AtomicUnits>,
+) -> Result<AtomicUnits, GenesisToolError> {
+    AtomicUnits::checked_sum(amounts).ok_or_else(|| invalid(RECIPIENT_SUM_OVERFLOWS))
+}
 
 /// The recipients file, as committed at `config/genesis_recipients.<net>.json`.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
@@ -68,11 +83,12 @@ pub struct Recipient {
 
 /// Parse and validate a recipients file body for `expected` network.
 ///
-/// Enforces: network match, exactly [`GENESIS_RECIPIENT_COUNT`] recipients,
-/// each [`GENESIS_RECIPIENT_AMOUNT_ATOMIC`], total [`GENESIS_TOTAL_ATOMIC`],
-/// every address decodable **for that network**, PQC-payable, and already in
+/// Enforces: network match, no more recipients than a transaction has
+/// outputs ([`MAX_OUTPUTS`]), an amount sum that fits `u64`, and every
+/// address decodable **for that network**, PQC-payable, and already in
 /// canonical form (so the committed file is exactly what the tx-key
-/// derivation hashes).
+/// derivation hashes). Counts and amounts are the file's own: nothing here
+/// prefers one allocation to another.
 pub fn parse_and_validate(
     json: &str,
     expected: Network,
@@ -87,27 +103,27 @@ pub fn parse_and_validate(
         )));
     }
 
-    if file.recipients.len() != GENESIS_RECIPIENT_COUNT {
+    // Genesis pays each recipient one output of its coinbase, and no
+    // transaction carries more outputs than the wire admits.
+    if file.recipients.len() > MAX_OUTPUTS {
         return Err(invalid(format!(
-            "genesis requires exactly {GENESIS_RECIPIENT_COUNT} recipients, file has {}",
+            "genesis pays each recipient one output, and a transaction carries at most \
+             {MAX_OUTPUTS}; the file has {} recipients",
             file.recipients.len()
         )));
     }
 
-    let mut out = Vec::with_capacity(file.recipients.len());
-    let mut total: u64 = 0;
-    for (i, entry) in file.recipients.into_iter().enumerate() {
-        if entry.amount_atomic != GENESIS_RECIPIENT_AMOUNT_ATOMIC {
-            return Err(invalid(format!(
-                "recipient {i} amount_atomic {} != required {GENESIS_RECIPIENT_AMOUNT_ATOMIC} \
-                 (5 × 20,000 SKL is consensus policy, not a tooling knob)",
-                entry.amount_atomic
-            )));
-        }
-        total = total
-            .checked_add(entry.amount_atomic)
-            .ok_or_else(|| invalid("recipient amount sum overflows u64"))?;
+    // The sum is the emission. Refuse an overflow before decoding addresses:
+    // the arithmetic is the cheap check, and it is the same sum a ceremony
+    // runs before it draws a seed. `from_raw` is the JSON edge.
+    checked_recipient_sum(
+        file.recipients
+            .iter()
+            .map(|entry| AtomicUnits::from_raw(entry.amount_atomic)),
+    )?;
 
+    let mut out = Vec::with_capacity(file.recipients.len());
+    for (i, entry) in file.recipients.into_iter().enumerate() {
         let address = ShekylAddress::decode_for_network(&entry.address, expected)
             .map_err(|e| invalid(format!("recipient {i} address: {e:?}")))?;
         if address.ml_kem_encap_key.len() != PQC_PAYLOAD_LEN {
@@ -135,12 +151,6 @@ pub fn parse_and_validate(
         });
     }
 
-    if total != GENESIS_TOTAL_ATOMIC {
-        return Err(invalid(format!(
-            "recipient sum {total} != genesis total {GENESIS_TOTAL_ATOMIC}"
-        )));
-    }
-
     Ok(out)
 }
 
@@ -156,4 +166,126 @@ pub fn load_and_validate(
         ))
     })?;
     parse_and_validate(&body, expected)
+}
+
+#[cfg(test)]
+mod tests {
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::builder::build_genesis_tx;
+    use crate::wallets::wallets_from_seeds;
+
+    /// `n` testnet addresses from fixed test seeds (no network's genesis
+    /// pays these).
+    fn addresses(n: usize) -> Vec<String> {
+        let seeds: Vec<Zeroizing<[u8; 32]>> = (0..n)
+            .map(|i| {
+                let mut seed = *b"shekyl-geblock-recipients-test-0";
+                seed[31] = u8::try_from(i).expect("test count fits u8");
+                Zeroizing::new(seed)
+            })
+            .collect();
+        wallets_from_seeds(Network::Testnet, &seeds)
+            .expect("test wallets")
+            .into_iter()
+            .map(|w| w.address)
+            .collect()
+    }
+
+    fn file(network: &str, entries: &[(String, u64)]) -> String {
+        let recipients: Vec<RecipientEntry> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (address, amount_atomic))| RecipientEntry {
+                label: format!("test {i}"),
+                address: address.clone(),
+                amount_atomic: *amount_atomic,
+            })
+            .collect();
+        serde_json::to_string(&RecipientsFile {
+            network: network.to_owned(),
+            recipients,
+        })
+        .expect("serialize")
+    }
+
+    /// The file is the allocation: any count genesis can pay, any amounts,
+    /// and the build pays exactly what the file says.
+    #[test]
+    fn the_file_is_the_allocation() {
+        let amounts = [
+            20_000_000_000_000,
+            20_000_000_000_000,
+            60_000_000_000,
+            1,
+            123_456_789,
+        ];
+        let addrs = addresses(11);
+        let entries: Vec<(String, u64)> = addrs
+            .iter()
+            .zip(amounts.iter().cycle())
+            .map(|(a, m)| (a.clone(), *m))
+            .collect();
+        let recipients =
+            parse_and_validate(&file("testnet", &entries), Network::Testnet).expect("valid");
+        assert_eq!(recipients.len(), 11);
+        let built = build_genesis_tx(Network::Testnet, &recipients).expect("build");
+        let paid: Vec<u64> = built.tx.prefix.outputs.iter().map(|o| o.amount).collect();
+        let asked: Vec<u64> = entries.iter().map(|(_, m)| *m).collect();
+        assert_eq!(paid, asked);
+    }
+
+    #[test]
+    fn more_recipients_than_a_transaction_has_outputs_is_refused() {
+        let entries: Vec<(String, u64)> = addresses(MAX_OUTPUTS + 1)
+            .into_iter()
+            .map(|a| (a, 1))
+            .collect();
+        let err = parse_and_validate(&file("testnet", &entries), Network::Testnet)
+            .err()
+            .expect("refused");
+        assert!(
+            err.to_string().contains(&format!("at most {MAX_OUTPUTS}")),
+            "{err}"
+        );
+        let at_cap: Vec<(String, u64)> =
+            addresses(MAX_OUTPUTS).into_iter().map(|a| (a, 1)).collect();
+        parse_and_validate(&file("testnet", &at_cap), Network::Testnet).expect("at the cap");
+    }
+
+    #[test]
+    fn an_amount_sum_that_overflows_is_refused() {
+        let entries: Vec<(String, u64)> = addresses(2).into_iter().map(|a| (a, u64::MAX)).collect();
+        let err = parse_and_validate(&file("testnet", &entries), Network::Testnet)
+            .err()
+            .expect("refused");
+        assert!(
+            err.to_string()
+                .contains("recipient amount sum overflows u64"),
+            "{err}"
+        );
+    }
+
+    /// Block 0 may pay nobody. CEN-F4 exempts genesis from the one-output
+    /// coinbase rule, and an empty sum is zero, which fits.
+    #[test]
+    fn an_empty_file_is_a_leafless_coinbase() {
+        let recipients =
+            parse_and_validate(&file("testnet", &[]), Network::Testnet).expect("empty file");
+        assert!(recipients.is_empty());
+    }
+
+    #[test]
+    fn another_networks_file_is_refused() {
+        let entries: Vec<(String, u64)> = addresses(1).into_iter().map(|a| (a, 1)).collect();
+        let err = parse_and_validate(&file("stagenet", &entries), Network::Testnet)
+            .err()
+            .expect("refused");
+        assert!(err.to_string().contains("expected `testnet`"), "{err}");
+        let err = parse_and_validate(&file("stagenet", &entries), Network::Stagenet)
+            .err()
+            .expect("a testnet address on stagenet is refused");
+        assert!(err.to_string().contains("recipient 0 address"), "{err}");
+    }
 }

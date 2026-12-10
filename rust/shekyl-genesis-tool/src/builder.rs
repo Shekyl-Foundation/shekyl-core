@@ -29,7 +29,7 @@ use shekyl_wire::tx_extra::{
     self, DrawCommitment, COINBASE_NONCE_BYTES, ML_KEM_768_CT_BYTES, PQC_LEAF_ENTRY_LEN,
 };
 
-use crate::recipients::{Recipient, GENESIS_TOTAL_ATOMIC};
+use crate::recipients::Recipient;
 use crate::txkey::genesis_tx_key;
 use crate::{invalid, GenesisToolError};
 use shekyl_types::{BlockHash, CurveTreeRoot, SectionRoot, TxHash};
@@ -79,7 +79,6 @@ pub fn build_genesis_tx(
     let mut commitments = Vec::with_capacity(recipients.len());
     let mut kem_blob = Vec::new();
     let mut leaf_blob = Vec::new();
-    let mut total: u64 = 0;
 
     for (i, r) in recipients.iter().enumerate() {
         // The address carries only the ML-KEM encap key; the X25519 half of
@@ -123,17 +122,8 @@ pub fn build_genesis_tx(
         kem_blob.extend_from_slice(&od.kem_ciphertext_x25519);
         kem_blob.extend_from_slice(&od.kem_ciphertext_ml_kem);
         leaf_blob.extend_from_slice(&od.pqc_leaf.entry_bytes());
-
-        total = total
-            .checked_add(r.amount)
-            .ok_or_else(|| invalid("output amount sum overflows u64"))?;
     }
 
-    if total != GENESIS_TOTAL_ATOMIC {
-        return Err(invalid(format!(
-            "built output sum {total} != genesis total {GENESIS_TOTAL_ATOMIC}"
-        )));
-    }
     debug_assert_eq!(leaf_blob.len(), recipients.len() * PQC_LEAF_ENTRY_LEN);
 
     let extra = tx_extra::build_coinbase_extra(

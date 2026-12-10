@@ -698,7 +698,7 @@ The four acts of the genesis ceremony tool under IG-3 (IG-Q35). `geblock` has no
 
 | Today | New | Flags | Notes |
 |---|---|---|---|
-| `gen-wallets --network n --out-dir d` | `genesis recipients create` | `--network`; `--dir <path>` (required) | creates the directory fresh, mode `0700`, refused if it exists or lies inside a git tree; writes the wallet files `0600`, under the secret-file checks of IG-Q24 and §12.1 |
+| `gen-wallets --network n --out-dir d --count c --amount-atomic a --label l` | `genesis recipients create` | `--network`; `--dir <path>`, `--count` count, `--amount` amount, `--label` text (all required) | makes `--count` wallets, 1 to 16 (the transaction's output ceiling), and a recipients skeleton paying each `--amount`, labelled `--label` and its index; creates the directory fresh, mode `0700`, refused if it exists or lies inside a git tree; writes the wallet files `0600`, under the secret-file checks of IG-Q24 and §12.1 |
 | `build --network n [--recipients f]` | `genesis build` | `--network`; `--recipients-file <path>` (required) | the transaction hex goes to stdout |
 | `verify [--config f] [--recipients-dir d]` | `genesis verify` | `--constants-file <path>`, `--recipients-dir <path>` (both required) | `--config` named the C header, which IG-7's `config-file` cannot also name |
 | `block-id --network n [--recipients f] [--config f]` | `genesis block` | `--network`; `--recipients-file <path>`, `--constants-file <path>` (both required) | |

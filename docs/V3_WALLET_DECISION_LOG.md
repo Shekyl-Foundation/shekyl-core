@@ -7761,6 +7761,27 @@ never be mined.
 stays, because the tx-key retention check and invariant I-2 read it, but
 nothing writes it.
 
+## 2026-12-09 — Genesis funds the Foundation seed nodes' archival bonds
+
+**Decision** (Rick, 2026-12-09). Genesis on mainnet, stagenet and testnet
+pays each of the Foundation's six seed nodes 60 SHEKYL, beside the five
+20,000 SHEKYL founder allocations: 100,360 SHEKYL in all. Each seed node
+posts a CompleteTree archival bond from its first blocks. The genesis tool
+takes the allocation from its recipients file and fixes no count or amount
+of its own; the transaction's 16-output ceiling is the only limit it adds.
+Testnet and stagenet regenesis (NI-R5 amended, `NETWORK_IDENTITY.md`), and
+mainnet's provisional pin moves with them.
+
+**Why.** Every daemon discards a shard's transaction bodies two epochs after
+the shard closes (10,000-block epochs, so from block 20,000). After that only
+an archival server holds them, and a CompleteTree server that bonds after the
+first discard cannot serve what it never held. A bond needs funds, and a seed
+node cannot mine enough in time, so genesis pays them. A CompleteTree bond
+lists no shards, so it is valid before the first shard exists.
+
+**Reopen** only if shard bodies stop being discarded, or if something other
+than a funded bond can hold the earliest shards.
+
 ## 2026-12-09 — The genesis foundation identity set is rejected
 
 **Decision** (Rick, 2026-12-09). REJECTED: the genesis foundation identity set
@@ -7769,11 +7790,10 @@ Foundation persona keys, three active and nine reserve, and only a listed
 `CompleteTree` holder counted toward `durability_count`. Genesis enumerates no
 archiver identity. Any bonded, good-standing `CompleteTree` record covers every
 shard. The Foundation's seed nodes post ordinary `CompleteTree` bonds, and a
-seed node rotates its persona the way any archiver does. Genesis funding for
-those bonds is an allocation; the amount and the addresses live only in
-`GENESIS_ALLOCATIONS.md` and are not restated here. As of this rejection that
-contract records no Foundation allocation. The CompleteTree posture warning
-loses its fifth item ("durability credit is genesis-gated"), which described
+seed node rotates its persona the way any archiver does. Genesis funds those
+bonds (the entry above); the amount and the addresses live only in
+`GENESIS_ALLOCATIONS.md` and are not restated here. The CompleteTree posture
+warning loses its fifth item ("durability credit is genesis-gated"), which described
 this gate to users, and its reinstatement sentence says a fresh `CompleteTree`
 bond under a new persona.
 
