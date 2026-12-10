@@ -420,8 +420,9 @@ sweep + the funding-record set (the bond-post path's data plane; the
    > The DISCHARGED note that follows records 2026-09-11.
    >
    > **DISCHARGED 2026-09-11 — the constraint is satisfied and tested.**
-   > `stake_in` builds a single-recipient funding request, asserted at
-   > `rust/shekyl-engine-core/src/engine/principal_stake.rs:276` —
+   > `stake_in` builds a single-recipient funding request, asserted at line
+   > 276 of `rust/shekyl-engine-core/src/engine/principal_stake.rs` at
+   > `ad08c1157c` (deleted with `stake_in`, SV-Q1) —
    > `stake_in_request_is_a_single_output_to_the_active_persona`, whose
    > `assert_eq!(request.recipients.len(), 1, …)` carries the message
    > **"single-output funding (GF-4b)"**, citing this criterion by name.

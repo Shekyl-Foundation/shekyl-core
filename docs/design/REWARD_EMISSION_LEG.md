@@ -904,8 +904,9 @@ is necessarily the bond-post change. Pinned **mandatory, firewall-class** in the
 since 2026-12-09, `SINGLE_STAKE_ENTRY.md` SV-Q1, which funds with one output).
 
 > **Correction 2026-09-11.** This sentence read "the **unbuilt** `stake_in` flow".
-> `stake_in` landed 2026-07-18 (`f8a1254c2`,
-> `rust/shekyl-engine-core/src/engine/principal_stake.rs:153`), so the qualifier was
+> `stake_in` landed 2026-07-18 (`f8a1254c2`; line 153 of
+> `rust/shekyl-engine-core/src/engine/principal_stake.rs` at `ad08c1157c`, deleted
+> with `stake_in` by SV-Q1), so the qualifier was
 > 55 days stale. **The claim it qualified is unchanged** — the zero-cost argument
 > never depended on the flow being unbuilt, only on the sweep rule holding — so this
 > is the cheapest of the five surfaces that carried the stale word, and is recorded

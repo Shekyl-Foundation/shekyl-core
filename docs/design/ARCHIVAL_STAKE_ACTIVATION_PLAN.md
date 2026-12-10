@@ -253,15 +253,16 @@ assert arm #3 collects the phantom `bonded_slots[S]` — through the real produc
 
 > **Correction 2026-09-11 — `stake_in` was built on 2026-07-18 and this row said
 > otherwise for 55 days.** The bullet above described it as an "unbuilt
-> principal-orchestrator wallet method"; it is at
-> `rust/shekyl-engine-core/src/engine/principal_stake.rs:153`, with the facade at
-> `stake_facade.rs:108`, the wallet-RPC action at
-> `shekyl-wallet-rpc/src/staking_actions.rs:77`, CLI resolution in `resolve.rs`, and
-> tests at each layer. **SA-DQ-4's invariant is unaffected and its shape criterion is
+> principal-orchestrator wallet method"; it was at line 153 of
+> `rust/shekyl-engine-core/src/engine/principal_stake.rs` at `ad08c1157c`, with the
+> facade at line 108 of `stake_facade.rs`, the wallet-RPC action at line 77 of
+> `shekyl-wallet-rpc/src/staking_actions.rs`, CLI resolution in `resolve.rs`, and
+> tests at each layer (all at that commit; `stake_in` was deleted 2026-12-10,
+> `SINGLE_STAKE_ENTRY.md` SV-Q1). **SA-DQ-4's invariant is unaffected and its shape criterion is
 > met:** the funding-shape half this row points at `stake_in` for is discharged in
 > `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.5, against
 > `stake_in_request_is_a_single_output_to_the_active_persona`
-> (`principal_stake.rs:276`). Dated rather than applied silently: this row reads as a
+> (line 276 of `principal_stake.rs` at `ad08c1157c`). Dated rather than applied silently: this row reads as a
 > *plan* for work not yet begun, and a reader grounding on it would have set out to
 > build a method already carrying tests.
 
