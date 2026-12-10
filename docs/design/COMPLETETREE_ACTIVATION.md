@@ -56,7 +56,7 @@ at close):
 - Market exclusion is a **shape rule**: `market_member_at_epoch` early-returns
   on the holdings-kind byte (E-2, `ARCHIVAL_CONSENSUS_STATE.md` §3.3).
   Identity is never read by the market gate
-  (`FOUNDATION_GENESIS_IDENTITY_SET.md` §2 factored rule, RULING 2026-07-19).
+  (RULING 2026-07-19; its record, `completed/FOUNDATION_GENESIS_IDENTITY_SET.md` §2, is RETIRED 2026-12-09).
 - Slash side is live for CompleteTree — not exempt
   (`ARCHIVAL_CHALLENGE_MECHANISM.md` §6, closed 2026-08-07).
 - A foundation record's holdings cannot change — and since 2026-09-20
@@ -417,7 +417,7 @@ corrected.
 
 ---
 
-## 5. D-4 warning text (verbatim; the served string)
+## 5. D-4 warning text (verbatim; the served string) — item 5 REJECTED 2026-12-09
 
 This text is the body of `-29506 STAKE_FOUNDATION_UNACKNOWLEDGED` and what the
 CLI prints before it will accept the typed phrase. It is single-sourced as
@@ -430,9 +430,10 @@ so the contract and the served string cannot drift.
 > **2. The obligation grows forever.** You commit to storing and serving every frozen shard the chain ever produces. Disk consumption is unbounded and monotone. Your drive space is your commitment.
 > **3. The penalty side is fully live.** You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh foundation bond under a new persona.
 > **4. Capital is locked at zero yield.** The bond floor is nominal, but it is collateral against the largest possible obligation.
-> **5. Durability credit is genesis-gated.** Unless your identity is in the genesis foundation enumeration, this node also receives no durability_count credit — it is a pure donation to the network. Donations are welcome and genuinely valuable; they are simply not compensated.
 > To proceed, confirm that you are choosing a non-earning, unbounded-storage service posture.
 > CLI: type exactly: `serve without reward` — RPC: set `acknowledge_non_earning_unbounded: true`.
+
+The warning had a fifth item, "durability credit is genesis-gated", which **was REJECTED on 2026-12-09 (Rick)** with the genesis foundation enumeration it described: no identity is enumerated at genesis, and a `CompleteTree` bond on chain is the whole listing (decision log 2026-12-09). No code ever implemented the gate.
 
 ---
 
@@ -512,7 +513,7 @@ wired** (the request path was unchanged; `StoreShardProvider`'s per-read
 `Ok(None)` stays the live servability authority — the brief's halt condition,
 honored by stopping there). `ReportedSet::CompleteTreePrefix { frozen_count,
 declaration }` carries no pin outcomes; the freeze-lag window is documented at
-the variant. A `frozen_count = 0` prefix witness mints: the genesis foundation
+the variant. A `frozen_count = 0` prefix witness mints: a Foundation seed
 node starts empty and grows.
 
 ### Slice 3 — Engine (#489)

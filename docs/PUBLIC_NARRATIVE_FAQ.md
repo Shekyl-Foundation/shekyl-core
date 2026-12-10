@@ -111,9 +111,11 @@ not milliseconds**, for rare deep history — and for success, not for a deadlin
 
 ### Is this "centralized storage"?
 
-Partially, and we say so on purpose. Genesis enumerates foundation archiver
-identities that hold **every transaction body for all of chain history** —
-auditable, challenge-tested, outside market reward economics. That is
+Partially, and we say so on purpose. The Foundation's seed nodes, funded in
+genesis for their archival bonds, hold **every transaction body for all of
+chain history** — auditable, challenge-tested, outside market reward economics.
+Their bonds are ordinary `CompleteTree` bonds that anyone can post; the protocol
+grants them no privilege. That is
 **foundation-as-feature**: a transparent backstop, not a hidden admin key.
 Decentralization means the **market layer growing beyond that floor**, observable
 on-chain, not pretending the floor does not exist.
@@ -160,7 +162,7 @@ sized from the same simulations.
 ### What should exchanges and institutions record?
 
 - Archival promise = **permanent retention + best-effort latency**, not CDN SLA.
-- Foundation complete-tree archivers are **genesis-enumerated and public**.
+- Foundation complete-tree archivers are **public**, and their bonds are on chain; genesis funds them (360 SHEKYL in all) and lists no identity.
 - Regulatory and partnership questions about "who holds the data" should use
   `docs/design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`, not this FAQ alone.
 

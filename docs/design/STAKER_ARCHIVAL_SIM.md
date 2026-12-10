@@ -1953,7 +1953,7 @@ binding endowment duplicate passes (a)+(b).
    is `baseline()` default and yields `giniW ≈ 0.71` at budget 100 (`l11_bud_b100` /
    `gate4_fine_2.00`) — a **different bond**, not a conflicting attractor family. At pin
    `0.75`, spread passes with hair margin; atomic mapping lands at **`750_000_000` atomic
-   (0.75 SKL)** per `FOUNDATION_GENESIS_IDENTITY_SET.md` §9.3.
+   (0.75 SKL)** per `ARCHIVAL_BOND_SIZING.md` §10.
 
 5. **Windowed spread (`sprdW`, 2026-06-07).** At `bond_rate* = 0.75`: `gate4_fine_0.75`
    `giniW ≈ 0.593`; whale `≈ 0.594`; coloc `≈ 0.599` — all pass `sprdW`.
@@ -3910,14 +3910,16 @@ commitments* (2026-06). Summary:
 - **Durability anchor:** foundation managed-N complete archive (public number), market
   additive — not market `D*=0.999`.
 - **Foundation:** permanent complete-tree seeds; **no decaying L12 floor**; fully
-  outside reward formula; genesis-enumerated identity set; **`market_R` ≠
+  outside reward formula; a genesis-enumerated identity set (REJECTED 2026-12-09: the
+  seeds post ordinary `CompleteTree` bonds, funded in genesis); **`market_R` ≠
   `durability_count`** enumerated per consumer.
 - **Step 1 (L15d/L16d)** validated: historical class passes on covered set; L15 wall
   localizes to seeding/instantaneous path.
 
 **Remaining pre-genesis (lifecycle, not soundness):** counsel review of
 `docs/design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`; operational provisioning
-of over-enumerated identity set and reserve custody.
+of over-enumerated identity set and reserve custody (REJECTED 2026-12-09 with the
+identity set: nothing is enumerated, so there is no reserve to keep).
 
 **Closed (2026-06):** key rotation → pure over-enumeration (reversion: per-root
 subkey only; never cross-authorizing master); foundation bond default → none

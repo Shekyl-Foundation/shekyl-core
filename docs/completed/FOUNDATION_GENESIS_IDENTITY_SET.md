@@ -1,8 +1,18 @@
 # Foundation genesis identity set — consensus block
 
-**Status:** Spec pin (pre-genesis). Legal concurrence on disclosure framing:
-`docs/design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`. Parent policy:
-`docs/V3_STAKER_ARCHIVAL.md` §*Service promise*.
+**Status: RETIRED 2026-12-09 (Rick).** Do not implement from this record. The
+genesis identity set it pins — a genesis list of Foundation persona keys that
+alone made a `CompleteTree` holder count toward `durability_count`, with
+reserve slots for rotation — is **REJECTED**: it was a carve-out for named
+identities, designed before `CompleteTree` was built, and the `CompleteTree`
+bond on chain is the whole listing. No code ever implemented it. The
+Foundation's seed nodes are funded in genesis instead and post ordinary bonds
+(`GENESIS_ALLOCATIONS.md`; `V3_STAKER_ARCHIVAL.md` §*Foundation seed nodes*;
+decision log 2026-12-09). The rules that still hold moved: the `CompleteTree`
+slash scope and nominal bond to `design/ARCHIVAL_BOND_GATE4.md` §4.2 and §8.1,
+the holdings wire to its §3.4.1, the 0.75 SKL derivation (§9.3) to
+`design/ARCHIVAL_BOND_SIZING.md` §10, and the `HybridPublicKey` wire to
+`shekyl-crypto-pq` (`HybridPublicKey::to_canonical_bytes`).
 
 **Purpose.** This document is the **genesis consensus block** for foundation
 complete-tree archivers: the immutable enumerated identity set, nominal bond
@@ -30,7 +40,7 @@ redesign.
 
 ---
 
-## 2. One special dimension (genesis → durability credit only)
+## 2. One special dimension (genesis → durability credit only) — REJECTED 2026-12-09
 
 **Factored rule (cleaner than dual membership flags):**
 
@@ -62,7 +72,7 @@ Foundation needs **representability + uniform slash path**, not economic skin
 retention bond at **`ARCHIVAL_BOND_FLOOR`** (gate-4 minimum per-shard floor
 for market archivers), **once per `P`**, not per shard. **Floor it; do not tune.**
 
-### 3.2 `CompleteTree` slash chain (explicit)
+### 3.2 `CompleteTree` slash chain (explicit) — SUPERSEDED: `ARCHIVAL_BOND_GATE4.md` §4.2
 
 | Step | Market `ShardSetCompact` | `CompleteTree` (foundation or any) |
 |---|---|---|
@@ -83,7 +93,7 @@ membership proof against the active-stake root (`V3_STAKER_ARCHIVAL.md`).
 
 ---
 
-## 4. Holdings representation — compact complete tree (mandatory)
+## 4. Holdings representation — compact complete tree (mandatory) — SUPERSEDED: `ARCHIVAL_BOND_GATE4.md` §3.4.1; the genesis-slot condition REJECTED 2026-12-09
 
 ### 4.1 Problem
 
@@ -135,7 +145,7 @@ material — **same verifier** for all holders.
 
 ---
 
-## 5. Genesis consensus constant — wire block
+## 5. Genesis consensus constant — wire block — REJECTED 2026-12-09
 
 Same authority pattern as `config/consensus_constants.json` /
 `cmake/generate_consensus_constants.py`.
@@ -208,7 +218,7 @@ See **§9.5** for the full 12-slot structure (`PENDING` until key ceremony).
 
 ---
 
-## 6. Runtime activation rules
+## 6. Runtime activation rules — REJECTED 2026-12-09
 
 | Event | Effect |
 |---|---|
@@ -276,7 +286,7 @@ Tracks every genesis-block TBD: resolved pins, blockers, and closing artifact.
 
 Flat bond **magnitude** is resolved (L4); duration axis is separate (L9).
 
-### 9.3 Sim → chain mapping — **closed (2026-06-07)**
+### 9.3 Sim → chain mapping — **closed (2026-06-07)** — moved to `ARCHIVAL_BOND_SIZING.md` §10
 
 Sim `bond_rate` is **dimensionless** (`shekyl-staking-sim` `AgentParams.bond_rate`).
 
@@ -314,7 +324,7 @@ authoring if it still disagrees.
 | Reserve commitments (×9) | Hash of cold reserve pubkeys | Ceremony fills indices 3–11 |
 | `endpoint_hint` per active slot | Seed-node deployment | Ops (`shekyl-dev` plan) |
 
-### 9.5 Identity table (structure pinned — material `PENDING`)
+### 9.5 Identity table (structure pinned — material `PENDING`) — REJECTED 2026-12-09
 
 | Index | Status | `P_pubkey` (1996 B hex) | `P_pubkey_commitment` (32 B hex) | `endpoint_hint` |
 |---:|---|---|---|---|

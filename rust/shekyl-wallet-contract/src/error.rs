@@ -80,7 +80,6 @@ This bond declares your node a whole-corpus archival backstop. It is not a staki
 2. The obligation grows forever. You commit to storing and serving every frozen shard the chain ever produces. Disk consumption is unbounded and monotone. Your drive space is your commitment.
 3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh foundation bond under a new persona.
 4. Capital is locked at zero yield. The bond floor is nominal, but it is collateral against the largest possible obligation.
-5. Durability credit is genesis-gated. Unless your identity is in the genesis foundation enumeration, this node also receives no durability_count credit — it is a pure donation to the network. Donations are welcome and genuinely valuable; they are simply not compensated.
 To proceed, confirm that you are choosing a non-earning, unbounded-storage service posture.
 CLI: type exactly: `serve without reward` — RPC: set `acknowledge_non_earning_unbounded: true`.";
 

@@ -20,7 +20,7 @@ it, never a second copy:
 | The principal's lifecycle (stake in, release, drain) | [`design/PRINCIPAL_STAKE_LIFECYCLE.md`](design/PRINCIPAL_STAKE_LIFECYCLE.md) |
 | Reward emission and the reward formula | [`design/REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md) (§4 three-channel stack, §4.0 `Curve` ∘ servo pin); [`design/ARCHIVAL_CONSENSUS_STATE.md`](design/ARCHIVAL_CONSENSUS_STATE.md) (`market_R` as a derived ledger count, §3.3) |
 | The `P` ↔ principal firewall | [`design/ARCHIVAL_FIREWALL_GATE6.md`](design/ARCHIVAL_FIREWALL_GATE6.md) |
-| Foundation identity set, `CompleteTree`, nominal bond, slash chain, key rotation | [`design/FOUNDATION_GENESIS_IDENTITY_SET.md`](design/FOUNDATION_GENESIS_IDENTITY_SET.md); disclosure posture in [`design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`](design/FOUNDATION_ARCHIVAL_DISCLOSURE.md) |
+| Foundation seed nodes, `CompleteTree`, nominal bond, slash chain, key rotation | §*Foundation seed nodes* here; [`design/ARCHIVAL_BOND_GATE4.md`](design/ARCHIVAL_BOND_GATE4.md) §4.2 and §8.1; disclosure posture in [`design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`](design/FOUNDATION_ARCHIVAL_DISCLOSURE.md) |
 | Economics validation | [`design/STAKER_ARCHIVAL_SIM.md`](design/STAKER_ARCHIVAL_SIM.md) (sealed 2026-06-16, §L18) |
 
 Archival pay-for-service is the **genesis (V3.0) staking model**. The
@@ -101,7 +101,7 @@ This section is a **set of commitments**, not a description. The sim
 (`docs/design/STAKER_ARCHIVAL_SIM.md` §*Soundness pass*) validated market
 retention economics **conditional** on these pins, and the pins shipped —
 several are **cheap at genesis, unfixable after** (key rotation,
-replication-count semantics, the on-chain foundation identity set).
+replication-count semantics, the seed nodes' genesis funding).
 ### User-facing promise (one class)
 
 **Permanent retention (hard guarantee).** Deep history is never deleted.
@@ -117,7 +117,7 @@ queries. Do not conflate the hard and soft legs under one word like
 "eventual."
 
 **Never gone, auditable.** The durability promise is **checkable, not
-trust-me:** genesis foundation seed archivers are **public** endpoints
+trust-me:** the Foundation's seed archivers are **public** endpoints
 serving a **complete tree**; anyone can verify they hold and serve the
 full archive. Frame this honestly as **auditable foundation-backed
 durability with a decentralization trajectory** — not oversold
@@ -196,12 +196,11 @@ anonymous layer.
 **Additive market layer.** Market archivers provide **decentralization
 and redundancy above the floor**, not the floor the promise rests on.
 Decentralization means **the market grows to dwarf the floor** — not that
-the foundation withdraws. There is **no sunset** that de-privileges
-foundation seed archivers: that would reintroduce mutable governance
-("who triggers sunset?") and gap risk if the market lags. The privilege
-is **permanent but benign**: genesis enumeration grants **`CompleteTree`
-durability credit** only; no market reward; real challenges, public
-pass/fail — no economic extraction path.
+the foundation withdraws. There is **no sunset** for the seed archivers:
+that would reintroduce mutable governance ("who triggers sunset?") and gap
+risk if the market lags. They hold **no protocol privilege**: a `CompleteTree`
+bond, anyone's, earns durability credit only; no market reward; real
+challenges, public pass/fail — no economic extraction path.
 
 #### Foundation complete-tree seeds (first subsection — the guarantee's base)
 Foundation **seed nodes are seeds of the tree, not just of discovery:** each
@@ -243,7 +242,7 @@ over-claim and is named here so it cannot recur:
    `STAKER_ARCHIVAL_SIM.md` §L17) measure this availability exposure,
    not irrecoverability.
 2. **Internal redundancy (foundation operations).** The guarantee's
-   own durability is `N_active = 3` replica-complete trees across
+   own durability is the six seed nodes' replica-complete trees across
    diverse providers and jurisdictions (the "many nines" managed-archive
    number above), plus the W4 treasury requirement that
    floor-operating reserves be crisis-uncorrelated with the token
@@ -251,9 +250,9 @@ over-claim and is named here so it cannot recur:
    **Domain diversity is part of the requirement, not a deployment
    detail:** during a sole-source window the shard's availability *is*
    the foundation's uptime with effective domain count 1 in the L15
-   sense unless the `N_active` seats are placed across distinct failure
+   sense unless the seed nodes are placed across distinct failure
    domains — internal redundancy counts toward the diversity floor only
-   if the three seats are domain-diverse; otherwise the L17
+   if the seed nodes are domain-diverse; otherwise the L17
    "degraded, foundation as sole source" verdicts are degraded further
    than the rows imply. **Seeding capacity is sized at the crisis
    multiple, not steady state:** provision re-seed bandwidth at **~4×
@@ -276,7 +275,7 @@ over-claim and is named here so it cannot recur:
 
 **The threat model this concentrates.** For irreplaceable history the
 durability backstop of record is **one organization**: correlated
-infrastructure loss across the `N_active` seats, seizure, and
+infrastructure loss across the seed nodes, seizure, and
 dissolution over mission timeframes 2–3 are the binding failure
 modes — no privacy cost (chain data is public), but a single point the
 market architecture otherwise exists to avoid. Mitigations are the
@@ -294,16 +293,15 @@ mechanism. They are **fully excluded from archival reward claims** (no
 reward path exists). Reputational failure on a public challenge is the
 binding deterrent for a known entity; the slash amount is not the
 economic lever.
-**Nominal uniform bond, slash → release → removal, holdings wire, bonding
-reversion ladder.** Mechanism — owned by
-[`design/FOUNDATION_GENESIS_IDENTITY_SET.md`](design/FOUNDATION_GENESIS_IDENTITY_SET.md)
-§3 (one `ARCHIVAL_BOND_FLOOR` bond per active genesis `P`, standard slash path,
-the `CompleteTree` slash chain), §4 (`HoldingsDescriptor` / `CompleteTree`
-sentinel), and its rejections (zero bond with a skip-slash branch; per-shard
-rows for the complete tree). The economic consequence this document owns:
-`N_active = 3` is sized so one failed sample knocks one whole seat out of the
-durability floor until re-bond — margin is challenge-failure absorption, not
-only geographic diversity.
+**Nominal uniform bond, slash → release → removal, holdings wire.** Mechanism —
+owned by [`design/ARCHIVAL_BOND_GATE4.md`](design/ARCHIVAL_BOND_GATE4.md): one
+`ARCHIVAL_BOND_FLOOR` bond per `CompleteTree` persona (§8.1), the standard slash
+path that takes the whole balance and demotes the record (§4.2), and the
+`holdings_kind` byte (§3.4.1). Rejected with it: a zero bond with a skip-slash
+branch, and per-shard rows for the complete tree. The economic consequence this
+document owns: one failed sample knocks one whole seed node out of the
+durability floor until it bonds again, so the six seed nodes are a margin for
+challenge failure, not only geographic diversity.
 **Reward economics — fully outside the formula.** Foundation archivers
 draw **no slice** of the market reward pot and do **not** enter scarcity
 denominators. The entire pot flows to the market; the foundation is a
@@ -312,61 +310,39 @@ present in the challenge path, **invisible to all reward math**). Partial
 exclusion (out of denominator but earning on nominal stake) is rejected —
 it buys a foundation-earnings line item with no benefit.
 
-### Genesis-enumerated foundation identity set (immutable)
+### Foundation seed nodes: ordinary `CompleteTree` bonds, funded in genesis (the genesis identity set REJECTED 2026-12-09)
 
-**Consensus block:** `docs/design/FOUNDATION_GENESIS_IDENTITY_SET.md`
-(schema, placeholder table, bond floor, `HoldingsDescriptor` / `CompleteTree`
-pin). Wallet **payment addresses are not enumerated** — only archival
-pseudonym **`P` pubkeys** (V3.0 payment-address shape is pinned separately;
-FA-1 single static address backs stake off this block).
-Membership confers **one** distinctive protocol consequence: genesis
-enumeration is required for a **`CompleteTree`** holder to count in
-**`durability_count`** for all shards. Everything else (descriptor, nominal
-bond, reward exclusion, challenge path) follows from the general archival model
-and any `CompleteTree` registrant gets it ([`design/FOUNDATION_GENESIS_IDENTITY_SET.md`](design/FOUNDATION_GENESIS_IDENTITY_SET.md)
-§2, §6–§7).
-This is the concrete form of "our security includes the foundation" —
-same trust class as hard-coded seed discovery keys, not a hidden flag.
-**Irreversible without fork:** even if the market eventually dwarfs the
-seeds, protocol privilege remains; vestigial-but-benign is acceptable
-because privilege is non-extractive and verifiable.
+Genesis enumerates no archiver identity. Each Foundation seed node posts an
+ordinary `CompleteTree` bond from its first blocks, paid for by its 60 SHEKYL
+genesis output ([`GENESIS_ALLOCATIONS.md`](GENESIS_ALLOCATIONS.md)). The bond on
+chain is the whole listing: it names the persona and its holdings, anyone can
+challenge it, and nothing in consensus reads who posted it. The seed nodes must
+bond from the start because every daemon discards a shard's bodies two epochs
+after the shard closes, and a holder that bonds later cannot serve what it
+never held.
 
-#### Key rotation — over-enumeration (pinned at genesis)
+**Durability credit follows the bond, not an identity.** Any bonded,
+good-standing `CompleteTree` record covers every shard in `durability_count`
+(§*Replication count* below). A `CompleteTree` bond earns nothing, so counting
+any of them buys an attacker no reward; it costs one floor bond and the whole
+archive's storage, and it is challenged over the entire frozen corpus.
 
-Immutability of the enumerated set does **not** mean operational keys
-never rotate — compromise, hardware lifecycle, and handoff require it over
-a multi-decade horizon. A compromised operational identity **lingers** as a benign ghost (failing
-public challenges, **released after slash**, absent from `durability_count`
-until re-bond) — detectable, not revocable without a fork.
+**Key rotation.** A seed node replaces its persona the way any archiver does:
+it posts a new `CompleteTree` bond under a new persona and releases the old one.
+A bonded persona never changes its endpoint. A compromised persona fails its
+challenges, is slashed, and its record is demoted
+([`design/ARCHIVAL_CONSENSUS_STATE.md`](design/ARCHIVAL_CONSENSUS_STATE.md), the
+2026-08-16 correction), which removes it from `durability_count`. There are no
+reserve slots, no cold reserve custody, and no authorization chain.
 
-**Pinned resolution: pure over-enumeration.** Genesis lists **more
-identities than initially operated** (several times the live count; cap
-non-binding over the chain's life). Reserve slots are cold keys; rotation
-**activates a reserve** by that identity beginning to stake and serve
-through the normal path — **no authorization chain, no delegation
-verification, no new consensus primitive.** Pubkeys in genesis are nearly
-free; reserve keys use the same cold-custody discipline as release-signing
-material.
-
-**Why not master + operational subkeys.** A cross-authorizing master
-reintroduces mutable membership and a systemic tail: master compromise
-mints arbitrarily many `market_R`-excluded, `durability_count`-included
-identities — durability credit without backing — with no clean revocation
-short of fork. Over-enumeration's worst case is bounded and recoverable:
-one compromised slot burns one reserve activation.
-
-**Reversion (explicit, ordered):**
-
-1. **Now:** pure over-enumeration.
-2. **If rotation frequency makes slot-burning impractical:** per-root
-   subkey hybrid — each genesis identity authorizes **only its own**
-   subkey lineage (cold root / warm leaf); **never** a cross-minting
-   master.
-3. **Never:** cross-authorizing master.
-
-Hitting the enumeration cap after pathological rotation frequency is a
-key-management crisis; a fork to refresh the foundation set decades out
-is an acceptable governance checkpoint, not a design failure.
+**REJECTED 2026-12-09 (Rick): the genesis identity set.** It was designed before
+`CompleteTree` was built: a genesis list of Foundation persona keys (three
+active, nine reserve) that alone made a `CompleteTree` holder count toward
+durability, with over-enumeration for key rotation. It was a carve-out for
+named identities, and the on-chain `CompleteTree` bond replaces it. No code ever
+implemented it. Its record is
+[`completed/FOUNDATION_GENESIS_IDENTITY_SET.md`](completed/FOUNDATION_GENESIS_IDENTITY_SET.md);
+the decision log has the entry.
 
 ### Replication count — `market_R` vs `durability_count` (disambiguate before code)
 
@@ -378,7 +354,7 @@ use `market_R` under-count and behave incorrectly.
 | Symbol | Definition | Foundation / `CompleteTree` |
 |---|---|---|
 | **`market_R(shard, E)`** | At epoch close: count of **market** archivers `P` with `serve_credit_bit(P,s,E) ∧ good_through(P,E)` — **derived** from the serve-credit ledger keyed by public `P_id` ([`design/ARCHIVAL_CONSENSUS_STATE.md`](design/ARCHIVAL_CONSENSUS_STATE.md) §3.3). **No** `ν = H(P, shard)` primitive — incompatible with form **C** per-`P` cap grouping. | **`CompleteTree` / foundation excluded from `Market`** — absent from count by membership rule, not a nullifier shortcut |
-| **`durability_count(shard)`** | Distinct **bonded-and-good-standing** archivers covering *s* | **`CompleteTree` + genesis-enumerated active slot → covers every shard**; market **`ShardSetCompact`** holders cover *s* iff set includes *s* |
+| **`durability_count(shard)`** | Distinct **bonded-and-good-standing** archivers covering *s* | **`CompleteTree` → covers every shard** (no identity condition; the genesis identity set is REJECTED 2026-12-09); market **`ShardSetCompact`** holders cover *s* iff set includes *s* |
 
 **Good standing:** bonded retention commitment posted; not **released** after
 slash; most recent challenged sample for the holder passed (or within grace
@@ -688,8 +664,8 @@ anti-hoard / anti-Sybil capital cost (the thing you want to scale). They are now
 **two separate parameters** instead of one pulled two ways.
 **Holdings descriptor and the two counts.** Mechanism — the `HoldingsDescriptor`
 (`ShardSetCompact` / `CompleteTree`) is
-[`design/FOUNDATION_GENESIS_IDENTITY_SET.md`](design/FOUNDATION_GENESIS_IDENTITY_SET.md)
-§4's; `market_R` as a derived ledger count at epoch close is
+[`design/ARCHIVAL_BOND_GATE4.md`](design/ARCHIVAL_BOND_GATE4.md)
+§3.4.1's `holdings_kind`; `market_R` as a derived ledger count at epoch close is
 [`design/ARCHIVAL_CONSENSUS_STATE.md`](design/ARCHIVAL_CONSENSUS_STATE.md)
 §3.3's; which consumer reads which count is §*Replication count* above.
 **The honest correction this forces.** "Pay for work, not wealth" was wrong, and
@@ -847,8 +823,8 @@ the ruling lives where it was made:
    [`design/ARCHIVAL_BOND_GATE4.md`](design/ARCHIVAL_BOND_GATE4.md); bond-rate
    calibration is a sim output ([`design/STAKER_ARCHIVAL_SIM.md`](design/STAKER_ARCHIVAL_SIM.md)).
 5. **Bootstrap shape — permanent foundation floor, market overlapped** —
-   §*Service promise* here; identity set in
-   [`design/FOUNDATION_GENESIS_IDENTITY_SET.md`](design/FOUNDATION_GENESIS_IDENTITY_SET.md).
+   §*Service promise* here; the seed nodes' genesis funding in
+   [`GENESIS_ALLOCATIONS.md`](GENESIS_ALLOCATIONS.md).
    The bootstrap **subsidy** is flat per-active-bonded-market-shard and sunsets;
    the floor never does.
 6. **`P` backing-and-firewall design** — built:
@@ -999,8 +975,8 @@ owner:
   [`design/PHASE_2B_FSM_RETOOL.md`](design/PHASE_2B_FSM_RETOOL.md) P2B-7.
 - **Privacy-of-queries protocol** → Tor v3 rendezvous both ways, daemon as the
   client (`SF-D2`, `SF-D3`; §*Privacy* above).
-- **Foundation-node integration** →
-  [`design/FOUNDATION_GENESIS_IDENTITY_SET.md`](design/FOUNDATION_GENESIS_IDENTITY_SET.md)
+- **Foundation-node integration** → §*Foundation seed nodes* above, and
+  [`GENESIS_ALLOCATIONS.md`](GENESIS_ALLOCATIONS.md) for their genesis funding
   (§*Service promise* above for the economics).
 
 ## Simulation

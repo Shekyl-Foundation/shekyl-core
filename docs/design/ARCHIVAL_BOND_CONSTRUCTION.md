@@ -614,9 +614,10 @@ of the economic exclusion above: there is no reward to be tricked out of, so
 an unguarded consensus layer is not a reward-theft surface. A consensus-level
 Foundation-identity gate on `CompleteTree` posting is a **separate** question
 (privilege control, not footgun control) and is **not** required by this
-note; if it is ever wanted, its natural shape is a genesis-pinned Foundation
-key set checked in `bond_post` verify — see
-`FOUNDATION_GENESIS_IDENTITY_SET.md`.
+note. That gate, a genesis-pinned Foundation key set checked in `bond_post`
+verify, **was REJECTED on 2026-12-09** (Rick, decision log): any `CompleteTree`
+bond on chain is the whole listing, and the Foundation's seed nodes post
+ordinary ones, funded in genesis.
 
 **Status:** **DISCHARGED 2026-08-16** by the CompleteTree activation round
 (items 1–2 amended above; item 3 held as written). The builder landed: the
