@@ -8,9 +8,10 @@ name: ct-gate
 # (scripts/ci/ct_branch_gate.py). The release set is that script's default
 # (CRYPTO_AUDIT.md §2.2): a run that names no --subject enforces it: the two fields
 # (HelioseleneField and Field25519), the divisors, ff's batch inversion, ML-KEM,
-# ML-DSA, the prover's own code and multiexp, and in the wallet's two binaries
-# CA-7's spend-path selection, every line reviewed (CA-2, CA-5, CA-7). The tunnel
-# names fips203 only. Beside it, the Memcheck
+# ML-DSA, the prover's own code and multiexp, and CA-7's spend-path selection,
+# every line reviewed (CA-2, CA-5, CA-7), in every binary that contains them; the
+# spend path must be in the binaries that build a spend. The tunnel names fips203
+# only. Beside it, the Memcheck
 # taint probe runs the field's batch loops over operands marked undefined
 # (docs/formal/checkct/ctprobe).
 #
