@@ -282,6 +282,18 @@ The predicate shape also makes the leg identical in kind to the
 others (evaluate every tick, may no-op), which keeps the registry
 uniform.
 
+The predicate is also evaluated on every change of the persona the
+wallet serves, without waiting for a tick (`SINGLE_STAKE_ENTRY.md`
+SV-Q4, §4.2; added 2026-12-10). A persona begins serving at its due
+block, and its post is sent only once its onion is Ready. If the host
+waited for the next chain advance, every post would land at least one
+block later than the reference its sign gave it. The stake actor
+publishes the slot it serves on a watch channel, and the leg keeps one
+task that reconciles on each change, taking turns with the tick
+through one lock. Teardown cancels that task and awaits it before
+stopping the host, so a start in flight cannot leave an onion running.
+A *failed* start is still retried only on a tick.
+
 Liveness is read from the serving task's posture channel
 (`ServingHandle::posture`): a dropped sender is a dead task. Restart
 makes the driver the natural owner of the *current* handle, so the

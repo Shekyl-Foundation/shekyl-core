@@ -568,6 +568,89 @@ async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
     );
 }
 
+/// A persona's onion comes up at its due (`SINGLE_STAKE_ENTRY.md` SV-Q4,
+/// §4.2): the post that waits on it is signed at the due block, and the
+/// chain need not advance again before it is sent. Leg 2 starts the host
+/// when the persona begins serving, and stops it when the persona stops,
+/// with no tick between.
+#[tokio::test(flavor = "multi_thread")]
+async fn serving_liveness_leg_follows_the_serving_slot_between_ticks() {
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 23).await;
+    let stake = engine.stake_handle().expect("staker has a StakeEngine");
+    let arc = Arc::new(RwLock::new(engine));
+
+    let slot = ServingSlot::default();
+    let alarms = Arc::new(OperatorAlarms::new());
+    let legs = production_legs(
+        Arc::downgrade(&arc),
+        &crate::TorFile::discover(),
+        &slot,
+        &alarms,
+        &crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let (tick, rx) = tokio::sync::mpsc::unbounded_channel();
+    let ticks = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let polled = Arc::clone(&ticks);
+    let handle = spawn_cadence_loop(
+        StepSchedule(rx),
+        move || {
+            let h = polled.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            std::future::ready(TipPoll::Height(h))
+        },
+        legs,
+        alarms,
+        CHAIN_STALL_HORIZON,
+        Arc::clone(&slot),
+        crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+
+    // The one tick: nothing serves yet, so the leg starts nothing.
+    tick.send(()).expect("loop alive");
+    eventually(
+        || ticks.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+        "the one tick to poll the tip",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(slot.lock().expect("slot").is_none(), "nothing serves yet");
+
+    stake
+        .begin_serving(shekyl_types::PSlot::from_raw(3))
+        .await
+        .expect("persona 3 begins serving at its due");
+    eventually(
+        || {
+            slot.lock()
+                .expect("slot")
+                .as_ref()
+                .is_some_and(|h| h.is_live() && h.p_slot() == shekyl_types::PSlot::from_raw(3))
+        },
+        "leg 2 to start persona 3's host with no further tick",
+    )
+    .await;
+
+    stake
+        .end_serving(shekyl_types::PSlot::from_raw(3))
+        .await
+        .expect("persona 3 stops serving");
+    eventually(
+        || slot.lock().expect("slot").is_none(),
+        "leg 2 to stop persona 3's host with no further tick",
+    )
+    .await;
+    assert_eq!(
+        ticks.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the host followed the serving slot, not the chain"
+    );
+
+    handle.shutdown().await;
+    assert!(
+        !arc.read().await.open_slots.serving.is_claimed(),
+        "driver shutdown released the engine's serving slot"
+    );
+}
+
 /// At most one persona serves (`SINGLE_STAKE_ENTRY.md` SV-Q4): once the
 /// running host's persona stops serving, the next fire of leg 2 shuts the
 /// host down and releases the engine's serving slot, and with no persona

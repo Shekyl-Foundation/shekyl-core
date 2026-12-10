@@ -85,7 +85,7 @@ impl Message<BeginServing> for StakeEngine {
                 Err(StakeEngineError::AnotherPersonaServing { serving })
             }
             _ => {
-                self.active = Some(msg.p_slot);
+                self.set_active(Some(msg.p_slot));
                 Ok(self.identity_of(msg.p_slot))
             }
         }
@@ -148,9 +148,28 @@ impl Message<EndServing> for StakeEngine {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         if self.active == Some(msg.p_slot) {
-            self.active = None;
+            self.set_active(None);
         }
         Ok(())
+    }
+}
+
+/// Subscribe to the serving slot (`SINGLE_STAKE_ENTRY.md` SV-Q4): the
+/// receiver sees each change of the slot this wallet serves, so the serving
+/// host's owner brings a persona's onion up when it begins serving, at its
+/// due. The receiver holds no persona key and does not keep the actor alive;
+/// it closes when the actor stops.
+pub(crate) struct SubscribeServing;
+
+impl Message<SubscribeServing> for StakeEngine {
+    type Reply = Result<tokio::sync::watch::Receiver<Option<PSlot>>, StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        _msg: SubscribeServing,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.serving.subscribe())
     }
 }
 

@@ -28,6 +28,7 @@ use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::persona::{
     ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, PersonaIdentityOf,
     PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost, SignReceiptTranscript,
+    SubscribeServing,
 };
 use super::release::{AssembleRelease, AssembledReleasePost};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
@@ -239,6 +240,16 @@ impl StakeEngineHandle {
     pub(crate) async fn end_serving(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
         self.actor
             .ask(EndServing { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Each change of the slot this wallet serves ([`SubscribeServing`]).
+    pub(crate) async fn serving_changes(
+        &self,
+    ) -> Result<tokio::sync::watch::Receiver<Option<PSlot>>, StakeEngineError> {
+        self.actor
+            .ask(SubscribeServing)
             .await
             .map_err(collapse_send_error)
     }

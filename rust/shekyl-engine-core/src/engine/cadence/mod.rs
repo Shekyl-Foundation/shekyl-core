@@ -390,6 +390,8 @@ where
             engine: Weak::clone(&engine),
             tor_file: tor_file.clone(),
             slot: Arc::clone(serving),
+            turn: Arc::default(),
+            watcher: Arc::default(),
         }),
         Box::new(TerminalRejectSlot),
         Box::new(outcomes::PendingOutcomeLeg {

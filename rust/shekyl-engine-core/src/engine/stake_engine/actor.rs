@@ -51,6 +51,10 @@ pub(crate) struct StakeEngine {
     /// [`BeginServing`]: super::persona::BeginServing
     /// [`EndServing`]: super::persona::EndServing
     pub(crate) active: Option<PSlot>,
+    /// `active`, published to the serving host's owner so a persona's onion
+    /// comes up when it begins serving, at its due, and not at the next
+    /// chain advance (SV-Q4). Written only by [`Self::set_active`].
+    pub(crate) serving: tokio::sync::watch::Sender<Option<PSlot>>,
     /// Wipe generation. Advances on every wipe that removes a held slot,
     /// invalidating every [`PersonaHandle`] minted before it — the mechanism
     /// behind operation-scoped handles (typed contract #2).
@@ -83,6 +87,17 @@ pub(crate) struct StakeEngine {
 }
 
 impl StakeEngine {
+    /// Change the serving slot and publish the change; an unchanged slot
+    /// wakes no one.
+    pub(crate) fn set_active(&mut self, slot: Option<PSlot>) {
+        self.active = slot;
+        self.serving.send_if_modified(|published| {
+            let changed = *published != slot;
+            *published = slot;
+            changed
+        });
+    }
+
     /// Validate a presented handle: it must be from the current generation and
     /// name a still-held slot. A generation mismatch means a wipe occurred since
     /// the handle was minted (operation-scoped contract), so it is stale.
@@ -596,6 +611,7 @@ impl Actor for StakeEngine {
         Ok(Self {
             held,
             active,
+            serving: tokio::sync::watch::Sender::new(active),
             generation: 0,
             watch_cache: KeyImageWatchSet::new(),
             watch_quarantine: BTreeSet::new(),
@@ -627,7 +643,7 @@ impl Actor for StakeEngine {
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
         // Dropping every held bundle runs each secret field's `ZeroizeOnDrop`.
-        self.active = None;
+        self.set_active(None);
         self.held.clear();
         Ok(())
     }
