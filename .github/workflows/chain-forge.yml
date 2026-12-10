@@ -38,8 +38,9 @@ name: chain-forge
 #   layer its pin in chains/hosted.toml names: shard-fill on both legs,
 #   Chain L on x86_64, Chain M on its own job on the publishing runner.
 #   Chain M's publish there took 6 h 20 min at 8 hashers (run 48408475653,
-#   the build included) and this check forges at 4, so it does not fit the
-#   hosted x86_64 job. Once, not twice (Rick, 2026-11-28): the pin was
+#   the build included). This check forges at 4 hashers and, only when that
+#   disagrees with the pin, again at 2, so it does not fit the hosted
+#   x86_64 job. Once, not twice (Rick, 2026-11-28): the pin was
 #   forged on another host, the publishing workflow's runner, so matching
 #   it is a stronger determinism check than two forgings on one runner,
 #   which share its CPU, its kernel and its libraries. A second forging
@@ -267,12 +268,15 @@ jobs:
     # Not a step of x86_64. That job's limit is 300 minutes on a 4-core
     # hosted runner. Chain M's publish on this runner took 6 h 20 min at 8
     # hashers (run 48408475653, the build included). This check forges at 4
-    # hashers (CHAIN_FORGE.md §9), so 960 minutes leaves that room. One job
-    # per throwaway container, the same runner the chain was published from,
-    # with no route to the Foundation's own network.
+    # hashers and, only when that disagrees with the pin, again at 2
+    # (CHAIN_FORGE.md §9). Scaling the 380-minute publish by those counts
+    # is about 760 and 1,520; 2,280 is their sum, so the disagreement is
+    # named rather than cancelled. The success path ends after the first
+    # forge. One job per throwaway container, the same runner the chain was
+    # published from, with no route to the Foundation's own network.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, shekyl-gate]
-    timeout-minutes: 960
+    timeout-minutes: 2280
     permissions:
       contents: read
     steps:

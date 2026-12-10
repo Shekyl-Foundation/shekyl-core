@@ -13,9 +13,15 @@ Each was sized at about twice its p90 over its recent successful runs,
 with a 10-minute floor; the figure used is written beside each value.
 
 What passes: every job without a reusable `uses` has `timeout-minutes` as
-a whole number from 1 to 360. An expression is refused, because this gate
-cannot read what it evaluates to. A reusable workflow's jobs are graded in
-their own file.
+a whole number. A GitHub-hosted job is at most 360, the platform's cap:
+a larger value is not honoured there. A self-hosted job may name up to
+2,280 minutes, because that runner honours what the workflow writes. The
+figure is two Chain M forges. The publish at 8 hashers took 380 minutes,
+the build included (shekyl-test-chains run 48408475653); the nightly
+forges at 4 hashers and, only when that disagrees with the pin, again at
+2, which scales that measurement to about 760 and 1,520. An expression is
+refused, because this gate cannot read what it evaluates to. A reusable
+workflow's jobs are graded in their own file.
 
 Scope: the live workflows (`.yml`, `.yaml`). A `.disabled` file does not
 run; renaming it back makes it live, and the PR that does so runs this.
@@ -40,8 +46,11 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 LIVE_SUFFIXES = (".yml", ".yaml")
 
-# The platform's cap; a value above it is not honoured.
-MAX_MINUTES = 360
+# GitHub-hosted runners do not honour a timeout above this.
+HOSTED_MAX_MINUTES = 360
+# A self-hosted runner does. The ceiling is two Chain M forges, derived in
+# the module doc. A hang holds that runner for this long and no longer.
+SELF_HOSTED_MAX_MINUTES = 2280
 
 
 def problems_in(filename: str, doc: object) -> tuple[list[str], int]:
@@ -62,22 +71,39 @@ def problems_in(filename: str, doc: object) -> tuple[list[str], int]:
         if "timeout-minutes" not in job:
             problems.append(
                 f"{filename}: job {name} has no timeout-minutes, so a hang "
-                f"holds its runner for the platform's {MAX_MINUTES} min"
+                f"holds its runner for the platform's {HOSTED_MAX_MINUTES} min"
             )
             continue
         value = job["timeout-minutes"]
         # `bool` is an `int` in Python; `true` is not a number of minutes.
+        cap = SELF_HOSTED_MAX_MINUTES if self_hosted(job) else HOSTED_MAX_MINUTES
         if isinstance(value, bool) or not isinstance(value, int):
             problems.append(
                 f"{filename}: job {name} timeout-minutes is {value!r}, "
                 "not a whole number"
             )
-        elif not 1 <= value <= MAX_MINUTES:
+        elif not 1 <= value <= cap:
             problems.append(
                 f"{filename}: job {name} timeout-minutes is {value}, "
-                f"outside 1..{MAX_MINUTES}"
+                f"outside 1..{cap}"
             )
     return problems, graded
+
+
+def self_hosted(job: dict) -> bool:
+    """Whether `job` runs on a self-hosted runner.
+
+    A missing `runs-on` is graded as hosted: the higher ceiling is only
+    for a runner the workflow names as self-hosted.
+    """
+    runs_on = job.get("runs-on")
+    if isinstance(runs_on, str):
+        labels = [runs_on]
+    elif isinstance(runs_on, list):
+        labels = [label for label in runs_on if isinstance(label, str)]
+    else:
+        return False
+    return "self-hosted" in labels
 
 
 def check_tree() -> int:
@@ -114,7 +140,11 @@ def selftest() -> int:
         ("an expression", {"jobs": {"a": {"timeout-minutes": "${{ inputs.t }}"}}}, 1),
         ("a boolean", {"jobs": {"a": {"timeout-minutes": True}}}, 1),
         ("zero", {"jobs": {"a": {"timeout-minutes": 0}}}, 1),
-        ("above the cap", {"jobs": {"a": {"timeout-minutes": 361}}}, 1),
+        ("above the hosted cap", {"jobs": {"a": {"runs-on": "ubuntu-24.04", "timeout-minutes": 361}}}, 1),
+        ("a self-hosted job past the hosted cap", {"jobs": {"a": {"runs-on": ["self-hosted", "shekyl-gate"], "timeout-minutes": 361}}}, 0),
+        ("a self-hosted job at its cap", {"jobs": {"a": {"runs-on": ["self-hosted", "shekyl-gate"], "timeout-minutes": SELF_HOSTED_MAX_MINUTES}}}, 0),
+        ("a self-hosted job above its cap", {"jobs": {"a": {"runs-on": ["self-hosted", "shekyl-gate"], "timeout-minutes": SELF_HOSTED_MAX_MINUTES + 1}}}, 1),
+        ("a hosted job at the self-hosted cap", {"jobs": {"a": {"runs-on": "ubuntu-24.04", "timeout-minutes": SELF_HOSTED_MAX_MINUTES}}}, 1),
         ("a reusable call", {"jobs": {"a": {"uses": "./.github/workflows/b.yml"}}}, 0),
         ("no jobs", {"on": "push"}, 1),
         ("an empty jobs mapping", {"on": "push", "jobs": {}}, 1),
