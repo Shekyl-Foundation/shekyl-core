@@ -728,7 +728,8 @@ info:
   # {persona_count} (SV-Q4: more than one persona may serve, so none does).
   # unstake stops the persona and sends nothing (SV-Q5): its stop is
   # saved, its onion is taken down, and the wallet sends the Release by
-  # itself once the cooldown ends and the slashes are settled.
+  # itself once the cooldown ends and the slashes are settled; stake
+  # answers -29545 while that persona's funds are returning.
   # UnstakeResult's verdicts are STOPPED {onion_down} and WITHDRAWN;
   # BROADCAST, ALREADY_IN_CHAIN, tx_hash and confirmed_height are gone.
   # -29516 UNSTAKE_EXIT_IN_PROGRESS also answers a persona already
@@ -2093,7 +2094,8 @@ components:
                                           (data.detail). Nothing was
                                           posted; check the node and retry
           -29545 STAKE_FUNDS_RETURNING    stake: the last stake ended
-                                          without bonding and its funds are
+                                          without bonding, or was unstaked
+                                          and released, and its funds are
                                           still returning to the principal
                                           balance; staking again waits until
                                           they arrive

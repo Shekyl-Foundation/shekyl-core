@@ -80,6 +80,7 @@ pub(crate) use self::claim::{
     claim_fault, claimant_complete, evaluation_complete, log_claim_fault, ClaimLegState,
     CLAIM_FAULT_ALARM_THRESHOLD,
 };
+pub(crate) use self::release::stopped_drain_owed;
 
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).
 ///

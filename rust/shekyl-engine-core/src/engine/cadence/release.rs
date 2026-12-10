@@ -161,6 +161,20 @@ fn release_candidates(
     out
 }
 
+/// Whether a stopped persona's funds are still owed back to the principal:
+/// its exit is observed and its pool holds funding, with or without a drain
+/// sealed. A new stake waits for it (`SINGLE_STAKE_ENTRY.md` SV-Q6), so the
+/// next persona's funding never overlaps the last one's drain
+/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6).
+pub(crate) fn stopped_drain_owed(
+    stopped: &BTreeMap<PSlot, PCanonicalId>,
+    pscan: &PScanState,
+    pending: Option<&PendingPostBlock>,
+) -> bool {
+    let candidates = release_candidates(stopped, pscan, pending);
+    !candidates.drain.is_empty() || candidates.draining > 0
+}
+
 /// The leg's memory between fires. Session-scoped: the stop is durable in the
 /// ledger and the exit in the sealed pending block, so a reopened wallet
 /// re-derives everything from them.

@@ -11,6 +11,7 @@
 //! paths, `AssembleBond` ask, checked seal via an independently constructed
 //! [`PendingPostStore`]). Secrets stay inside the stake actor (rule 36).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::local_ledger::LocalLedger;
@@ -336,8 +337,9 @@ pub enum FirstStakeError {
     /// signed post awaiting its send. The dispatch driver finishes it.
     #[error("a stake is already in flight")]
     BondInFlight,
-    /// A stake ended without bonding and its funds are still returning to
-    /// the principal balance: its drain is owed. A new persona's funding
+    /// A stake ended without bonding, or a stopped persona was released,
+    /// and its funds are still returning to the principal balance: its drain
+    /// is owed (`SINGLE_STAKE_ENTRY.md` SV-Q6). A new persona's funding
     /// never overlaps the last one's drain (`ARCHIVAL_BOND_POST_DELAY.md`
     /// §3.6, ruled 2026-11-27). The drain has no maximum, so while the
     /// network fee stays above what the funds hold, staking waits for the
@@ -496,9 +498,10 @@ impl StakePosture {
     }
 }
 
+use super::cadence::stopped_drain_owed;
 use super::holdings_fill::CompleteTreeFillError;
 use super::signer::EngineSignerKind;
-use super::stake_engine::{PersonaHandle, StakeEngineError};
+use super::stake_engine::{PersonaHandle, StakeEngineError, StakeEngineHandle};
 use super::stake_persist::PersistedBondTicket;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
@@ -903,14 +906,17 @@ where
         let _foreground = ForegroundSession::enter(UserPendingPost::FirstStake, &pending_gate);
         let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
 
-        // A plan, a signed post, or an ended stake whose funds are returning
-        // refuses (SV-Q6: a serving stake does not).
+        // A plan, a signed post, or an ended or stopped stake whose funds are
+        // returning refuses (SV-Q6: a serving stake does not).
         let refusal = store
             .read(in_flight_refusal)
             .await
             .map_err(|e| FirstStakeError::State(format!("pending read: {e}")))?;
         if let Some(refusal) = refusal {
             return Err(refusal);
+        }
+        if Self::stopped_drain_pending(&self_arc, &stake).await? {
+            return Err(FirstStakeError::EndedStakeReturning);
         }
         // A stake funds only the monotone cursor: a lower slot would
         // re-activate a rotated-past persona (the no-reuse privacy invariant
@@ -1063,6 +1069,39 @@ where
                 Err(FirstStakeError::FundingNotSent(e))
             }
         }
+    }
+
+    /// Whether a stopped persona's funds are still returning
+    /// ([`stopped_drain_owed`]): the drain the stopped-release leg owes runs
+    /// before a new funding. A stopped persona whose id cannot be read
+    /// refuses rather than being taken as drained.
+    async fn stopped_drain_pending(
+        self_arc: &Arc<RwLock<Self>>,
+        stake: &StakeEngineHandle,
+    ) -> Result<bool, FirstStakeError> {
+        let (stopped, records) = {
+            let g = self_arc.read().await;
+            let stopped = g.ledger.stopped_slots();
+            if stopped.is_empty() {
+                return Ok(false);
+            }
+            (stopped, g.sealed_staking_records())
+        };
+        let (pscan, pending) =
+            records.map_err(|e| FirstStakeError::State(format!("staking records read: {e}")))?;
+        let Some(pscan) = pscan else {
+            return Ok(false);
+        };
+        let mut ids = BTreeMap::new();
+        for raw in stopped {
+            let slot = PSlot::from_raw(raw);
+            let id = stake
+                .persona_canonical_id(slot)
+                .await
+                .map_err(|e| FirstStakeError::Engine(engine_failure_detail(&e)))?;
+            ids.insert(slot, id);
+        }
+        Ok(stopped_drain_owed(&ids, &pscan, pending.as_ref()))
     }
 }
 

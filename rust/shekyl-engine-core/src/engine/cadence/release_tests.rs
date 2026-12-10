@@ -229,6 +229,70 @@ fn an_exited_persona_with_funds_is_owed_one_sweep() {
     );
 }
 
+/// A stopped persona's funds are owed back while its exit is observed and its
+/// pool holds funding, sealed drain or not; an empty pool and a persona still
+/// in its cooldown owe nothing yet (`SINGLE_STAKE_ENTRY.md` SV-Q6). Red edit:
+/// count only unsealed drains, and a sealed drain lets the next stake fund.
+#[test]
+fn a_stopped_drain_is_owed_until_it_is_swept() {
+    let stopped: BTreeMap<_, _> = [(PSlot::from_raw(5), persona(1))].into_iter().collect();
+    let owed = |pscan: &PScanState, block: Option<&PendingPostBlock>| {
+        stopped_drain_owed(&stopped, pscan, block)
+    };
+
+    assert!(owed(&pooled(&[], &[persona(1)], &[5]), None), "funds owed");
+    let mut block = PendingPostBlock::empty();
+    sealed_drain(persona(1), &mut block);
+    assert!(
+        owed(&pooled(&[], &[persona(1)], &[5]), Some(&block)),
+        "a sealed drain is still returning the funds"
+    );
+    assert!(
+        !owed(&pooled(&[], &[persona(1)], &[]), None),
+        "an empty pool owes nothing"
+    );
+    assert!(
+        !owed(&pooled(&[persona(1)], &[], &[5]), None),
+        "a persona in its cooldown is still bonded"
+    );
+}
+
+/// `first_stake` refuses while a stopped persona's funds are returning, before
+/// it looks at the slot, and a stopped persona still in its cooldown does not
+/// hold a new stake back (SV-Q6). Red edit: drop the stopped-drain check from
+/// `first_stake`, and the first stake is refused for its slot instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
+    use super::super::super::{FirstStakeError, StakePosture};
+    const AMOUNT: AtomicUnits = AtomicUnits::from_raw(1_000_000_000);
+
+    let (_tmp, arc, _leg, _state) = sealed_staker(3, 61, |id| pooled(&[], &[id], &[3])).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    let err = Engine::first_stake(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
+        .await
+        .expect_err("the stopped persona's funds are returning");
+    assert!(
+        matches!(err, FirstStakeError::EndedStakeReturning),
+        "got {err:?}"
+    );
+
+    let (_tmp, arc, _leg, _state) = sealed_staker(3, 67, |id| pooled(&[id], &[], &[3])).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    let err = Engine::first_stake(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
+        .await
+        .expect_err("slot 0 is behind the cursor");
+    assert!(
+        matches!(err, FirstStakeError::WrongSlot { requested: 0, .. }),
+        "a persona in its cooldown does not refuse the stake: got {err:?}"
+    );
+}
+
 /// A sweep the next block can unblock is looked at again on the next
 /// advance; a dust pool with nothing maturing waits for the close; the rest
 /// are faults. Red edit: drop the `maturing` guard, and a dust pool with value
