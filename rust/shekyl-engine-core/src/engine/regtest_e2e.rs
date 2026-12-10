@@ -6014,6 +6014,140 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
     }
 }
 
+/// W1 (`SINGLE_STAKE_ENTRY.md` SV-Q2): a stake refused after its funding is
+/// built and before its plan is sealed sends nothing and holds nothing. With
+/// every save of the wallet refused
+/// ([`BlockedStateSave`](super::test_support::BlockedStateSave)) the entry
+/// builds the funding against the live daemon and `persist_bond_record`
+/// refuses at its save. The funding is discarded: no reservation holds its
+/// inputs, the daemon's pool is empty, no plan is sealed and the cursor has
+/// not moved. With saves possible again the same slot stakes and sends.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a stake refused after its funding is built"]
+async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
+    use super::bond_orchestrator::FirstStakeError;
+    use super::holdings_fill::CompleteTreeFillError;
+    use super::stake_engine::PSlot;
+    use shekyl_units::AtomicUnits;
+
+    const SLOT: u32 = 0;
+    const MINE_BATCH_BLOCKS: u64 = 10;
+    const MAX_MINE_BATCHES: usize = 24;
+    let seed = [0x4bu8; shekyl_crypto_pq::account::SEED_BYTES];
+    let daemon = RegtestDaemon::start_for_seed(&seed).await;
+    let (arc, tmp, _principal) =
+        first_stake_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(SLOT)).await;
+    let base_path = tmp.path().join("wallet");
+    let pscan_seal = shekyl_engine_file::paths::pscan_state_path_from(&base_path);
+
+    // The bond gate names what a bond and its fees need; stake exactly that.
+    // It reads the curve tree, so the wallet first scans some blocks.
+    mine_until_unlocked_at_least(
+        &daemon,
+        &arc,
+        AtomicUnits::from_raw(1),
+        MINE_BATCH_BLOCKS,
+        MAX_MINE_BATCHES,
+    )
+    .await;
+    let required = match super::Engine::first_stake(
+        arc.clone(),
+        SLOT,
+        AtomicUnits::from_raw(1),
+        super::StakePosture::SupportCompleteTree,
+    )
+    .await
+    {
+        Err(FirstStakeError::AmountCannotBond { required, .. }) => required,
+        other => daemon.panic_with_log(
+            "the bond gate refuses one atomic unit",
+            format!("{other:?}"),
+        ),
+    };
+    let amount = AtomicUnits::from_raw(required);
+    mine_until_unlocked_at_least(
+        &daemon,
+        &arc,
+        AtomicUnits::from_raw(required * 2),
+        MINE_BATCH_BLOCKS,
+        MAX_MINE_BATCHES,
+    )
+    .await;
+
+    let mut refused = None;
+    for _ in 0..MAX_MINE_BATCHES {
+        let blocked = super::test_support::BlockedStateSave::block(&base_path);
+        let outcome = super::Engine::first_stake(
+            arc.clone(),
+            SLOT,
+            amount,
+            super::StakePosture::SupportCompleteTree,
+        )
+        .await;
+        drop(blocked);
+        match outcome {
+            Err(FirstStakeError::Persist(e)) => {
+                refused = Some(e);
+                break;
+            }
+            Err(FirstStakeError::Fill(CompleteTreeFillError::ScanBehind { needed, .. })) => {
+                eprintln!("persona scan behind the finality horizon {needed}; scanning");
+                pscan_until(&arc, &pscan_seal, "the finality horizon", |s| {
+                    s.synced_height() >= needed
+                })
+                .await;
+            }
+            Err(FirstStakeError::FundingBuild(
+                super::error::SendError::OutputNotYetSpendable { .. },
+            )) => {
+                daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
+                refresh(&arc).await;
+            }
+            other => daemon.panic_with_log(
+                "a stake whose record cannot be saved is refused at the save",
+                format!("{other:?}"),
+            ),
+        }
+    }
+    let refused = refused.expect("the funding builds once the principal can spend");
+    eprintln!("the stake was refused at its save: {refused}");
+
+    assert_eq!(daemon.tx_pool_size().await, 0, "nothing reached the daemon");
+    {
+        let g = arc.read().await;
+        assert_eq!(
+            g.outstanding_pending_txs(),
+            0,
+            "the built funding is discarded and its inputs released"
+        );
+        let staking = g.ledger.read().ledger.staking.clone();
+        assert!(staking.bonded_slots.is_empty(), "no slot was recorded");
+        assert_eq!(
+            staking.monotone_current_slot_from_record(),
+            SLOT,
+            "the cursor did not move"
+        );
+    }
+    assert!(
+        pending_block(&arc).await.plans().is_empty(),
+        "no plan was sealed"
+    );
+
+    let outcome = match super::Engine::first_stake(
+        arc.clone(),
+        SLOT,
+        amount,
+        super::StakePosture::SupportCompleteTree,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(e) => daemon.panic_with_log("the same slot stakes once saves are possible", e),
+    };
+    assert_eq!(outcome.p_slot, SLOT);
+    assert_eq!(daemon.tx_pool_size().await, 1, "the funding was sent");
+}
+
 /// Close a staker wallet the harness opened and open it again, as
 /// `staker_wallet` does: a staker's reopen spawns its stake engine and runs
 /// the open-time staking reconcile. `intent` is the `stake` RPC's

@@ -355,6 +355,12 @@ ARMED=(
 #     withdrawn plan, a reopen between its ending's save and the drain,
 #     one drain to the principal, the persona retired: green 358 s. Red
 #     with `drain_ended_persona` returning before it sends: no drain.
+#   - e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding:
+#     SINGLE_STAKE_ENTRY.md SV-Q2 W1. The wallet's saves are refused after
+#     the funding is built; nothing reaches the pool, no reservation holds,
+#     and the slot stakes once saves work again: green 85 s. Red with the
+#     discard removed from `first_stake`'s `persist_bond_record` arm: one
+#     reservation still held.
 ARMED_SLOW=(
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
@@ -363,6 +369,7 @@ ARMED_SLOW=(
   engine::regtest_e2e::e2e_release_accepted_and_connected
   engine::regtest_e2e::e2e_unstake_collect_retire_composed_arc
   engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired
+  engine::regtest_e2e::e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding
   # Observed red 2026-10-30 (the handed-over span removed from the queue
   # before the door connected it): the joiner stood at one height with the
   # door reporting no room, as the F-B subjects did at 724 of 762.
