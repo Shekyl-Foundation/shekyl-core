@@ -32,12 +32,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_archival_retention::ARCHIVAL_REORG_DEPTH_BLOCKS;
-use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind, TerminalCause};
+use shekyl_engine_state::pending_post_block::{
+    EndedRelease, FundingFate, PendingPostBlock, RecordKind, TerminalCause,
+};
 
 pub(crate) use super::end_date::{terminal_cause, REFERENCE_MAX_AGE};
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
 use shekyl_standoff::draw::bounded_uniform;
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, TxHash};
 use tokio_util::sync::CancellationToken;
 
 use crate::engine::bond_plan::FundingPlace;
@@ -334,6 +336,9 @@ pub(crate) struct DispatchDriver<S, T, G> {
     /// Bond posts have no such alarm: their end date ends them first
     /// (WR-Q3), and the `expired` outcome is their operator signal.
     alarmed_reservations: BTreeSet<(ReservationKind, PCanonicalId)>,
+    /// Funding sends offered to the daemon again this session (SV-Q2's W2
+    /// resubmit): once each, so a refused send is not re-offered every tick.
+    resent_this_session: BTreeSet<TxHash>,
     /// GF-7 timeline seam (hooks-spec §3/§4 discipline): production injects
     /// [`NoOpObserver`](shekyl_standoff::gf7::NoOpObserver); only the sim
     /// wires a recording observer.
@@ -364,6 +369,7 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchDriver<S,
             config,
             held_this_session: BTreeSet::new(),
             alarmed_reservations: BTreeSet::new(),
+            resent_this_session: BTreeSet::new(),
             #[cfg(feature = "gf7-hooks")]
             observer: Box::new(shekyl_standoff::gf7::NoOpObserver),
             #[cfg(all(test, feature = "gf7-hooks"))]
@@ -447,6 +453,27 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
         // transition land in the same atomic seal — R2-2/R2-4 single-blob
         // discipline). Session sets are read inside, mutated after (the
         // closure is sync; the sets are this driver's own fields).
+        // The funding sends still awaited (SV-Q2), judged from the journal
+        // before the pass. A send saved in an earlier session that may still
+        // land is offered to the daemon again once: its bytes are durable
+        // and nothing else re-offers a send this session did not dispatch
+        // (W2). A send that landed or can no longer land is not.
+        let awaiting = self
+            .store
+            .read(PendingPostBlock::awaiting_funding_txs)
+            .await
+            .map_err(|e| DispatchError::Store(Box::new(e)))?;
+        let fates = if awaiting.is_empty() {
+            BTreeMap::new()
+        } else {
+            self.signer.funding_fates(awaiting).await
+        };
+        for (tx, fate) in &fates {
+            if *fate == FundingFate::Pending && self.resent_this_session.insert(*tx) {
+                self.signer.resend_funding(*tx).await;
+            }
+        }
+
         let reservation_alarmed = &self.alarmed_reservations;
         let horizon = self.config.alarm_horizon_blocks;
         let at = tip.tip().unwrap_or(BlockHeight::from_raw(0));
@@ -523,6 +550,7 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
                 let (plans_changed, plans) = plan_pass(
                     block,
                     &evidence,
+                    &fates,
                     coverage == Coverage::Covered,
                     self.config.reorg_depth,
                     tip,

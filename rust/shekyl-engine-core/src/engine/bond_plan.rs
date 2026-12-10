@@ -186,6 +186,7 @@ mod tests {
             posture: PlannedPosture::SupportCompleteTree,
             draw: BlockCount::from_raw(draw),
             requested_at: ChainCount::from_raw(requested_at),
+            funding_tx: shekyl_types::TxHash::from_bytes([0xFE; 32]),
             funding_gindexes: gindexes
                 .iter()
                 .copied()

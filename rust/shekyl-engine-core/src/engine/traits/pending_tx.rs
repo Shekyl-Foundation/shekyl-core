@@ -378,6 +378,14 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
         self.outstanding_reservations().count()
     }
 
+    /// This engine as the submit lifecycle's host for its held sends, when
+    /// it is one. A stake's funding send is offered to the daemon again at
+    /// the next open through it (`SINGLE_STAKE_ENTRY.md` SV-Q2, W2). An
+    /// engine that keeps no send journal has none.
+    fn watchdog_host(&self) -> Option<&dyn crate::engine::submit_lifecycle::WatchdogHost> {
+        None
+    }
+
     /// Test-only: mint a dummy consumer-held reservation so tests can
     /// exercise reservation-gated refusals (the `-29202` reservations
     /// half) without a funded build harness. Default no-op; the Stage 1

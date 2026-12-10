@@ -499,6 +499,10 @@ where
         self.discard_sync(id, reason)
     }
 
+    fn watchdog_host(&self) -> Option<&dyn WatchdogHost> {
+        Some(self)
+    }
+
     fn outstanding_reservations(&self) -> OutstandingReservations {
         let state = self.state.lock().expect("pending-tx state lock poisoned");
         let mut unsubmitted: Vec<ReservationId> = state.consumer_held.keys().copied().collect();

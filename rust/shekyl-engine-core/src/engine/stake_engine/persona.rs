@@ -314,6 +314,29 @@ impl Message<ActivePersonaPaymentDestination> for StakeEngine {
     }
 }
 
+/// The payment destination of the persona a handle names: where a stake's
+/// funding goes (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q4: the funding is paid
+/// to the slot being staked, not to whichever persona serves). The reply
+/// holds public keys only (rule 36) and is taken **in-actor** from the live
+/// bundle.
+pub(crate) struct PersonaPaymentDestination {
+    /// Proves the slot is held at the generation the message was minted for.
+    pub handle: PersonaHandle,
+}
+
+impl Message<PersonaPaymentDestination> for StakeEngine {
+    type Reply = Result<PersonaDestination, StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: PersonaPaymentDestination,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.validate_handle(&msg.handle)?;
+        Ok(self.payment_destination_of(msg.handle.p_slot))
+    }
+}
+
 /// Plan a stake at the request (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, BD-Q3):
 /// validate the persist-before-use typestate and draw the bond-post delay,
 /// once. Nothing is built or signed: the post is assembled at its due block

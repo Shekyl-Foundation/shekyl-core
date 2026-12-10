@@ -485,9 +485,14 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("plain open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(plain));
-    let err = Engine::first_stake(arc.clone(), 0, StakePosture::SupportCompleteTree)
-        .await
-        .expect_err("no stake engine must refuse");
+    let err = Engine::first_stake(
+        arc.clone(),
+        0,
+        shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
+        StakePosture::SupportCompleteTree,
+    )
+    .await
+    .expect_err("no stake engine must refuse");
     assert!(matches!(err, FirstStakeError::NoStakeEngine), "got {err:?}");
     {
         let g = arc.read().await;
@@ -501,8 +506,8 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
 
     // Intent open (actor resident), unreachable daemon: the first
     // pre-persist step to touch the daemon (the fee estimate) fails →
-    // the `FeeEstimate` arm (a daemon fault, deliberately NOT the
-    // `Funding` "fund and retry" misdiagnosis — rule 82), and — the W1
+    // the `FeeEstimate` arm (a daemon fault, deliberately NOT a funding
+    // "fund and retry" misdiagnosis — rule 82), and — the W1
     // pin — nothing durable was written: the wallet reopens as a plain
     // non-staker.
     let intent = Engine::<SoloSigner>::open_full_with_first_stake_intent(
@@ -516,9 +521,14 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("intent open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(intent));
-    let err = Engine::first_stake(arc.clone(), 0, StakePosture::SupportCompleteTree)
-        .await
-        .expect_err("unreachable daemon must refuse pre-persist");
+    let err = Engine::first_stake(
+        arc.clone(),
+        0,
+        shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
+        StakePosture::SupportCompleteTree,
+    )
+    .await
+    .expect_err("unreachable daemon must refuse pre-persist");
     assert!(
         matches!(err, FirstStakeError::FeeEstimate(_)),
         "got {err:?}"

@@ -353,7 +353,7 @@
 #   -29400..-29499           transfers / history queries
 #   -29500..-29599           staking (-29500..-29506, -29512,
 #                            -29538..-29544 (the fill, WSS-Q4) and -29545 live on
-#                            `stake`; -29546 lives on `stake_in`;
+#                            `stake`, as does -29546;
 #                            -29507..-29511 live on `drain`
 #                            (WI-RPC-5); -29513..-29522 and -29528 live on
 #                            `unstake` and -29523..-29527 and -29529 on
@@ -706,7 +706,17 @@ info:
   # unspent, and that they are not available when the ledger shows them
   # spent or gone (alpha.12 stressnet issues 03, 3a and 04).
   # api_version stays 1.
-  version: 0.36.0
+  # 0.37.0: one staking entry (SINGLE_STAKE_ENTRY.md SV-Q1). stake takes
+  # a required amount, builds the persona's funding (the amount plus the
+  # system-drawn cover), plans the bond and sends the funding; the bond
+  # post is signed and sent at its due block once the funding is found.
+  # stake refuses -29546 STAKE_AMOUNT_CANNOT_BOND for an amount that
+  # cannot bond, and answers a funding it could not build or send with the
+  # send path's codes. StakeResult loses swept_inputs and resumed and gains
+  # funding_tx, the funding's transaction id. A funding that never reaches
+  # the persona ends the stake as outcome `unfunded` (SV-Q2): no funds were
+  # held, and the next stake takes the next persona. api_version stays 1.
+  version: 0.37.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -2122,7 +2132,7 @@ components:
                                           still returning to the principal
                                           balance; staking again waits until
                                           they arrive
-          -29546 STAKE_AMOUNT_CANNOT_BOND stake_in: the amount is below
+          -29546 STAKE_AMOUNT_CANNOT_BOND stake: the amount is below
                                           the cheapest bond plus its post's
                                           fee and the exit's fee at today's
                                           network fee. data: {"required":
@@ -2355,25 +2365,33 @@ components:
 
     StakeParams:
       type: object
-      required: [password]
+      required: [amount, password]
       description: >
-        First-stake continuation. The engine entry is posture-mandatory,
+        Stake an amount at the next persona (SINGLE_STAKE_ENTRY.md SV-Q1).
+        The wallet builds the persona's funding (the amount plus a cover
+        the protocol draws), plans the bond and sends the funding; nothing
+        else is sent on this call. The engine entry is posture-mandatory,
         and this surface offers both: `posture` selects which obligation
-        the bond takes on, and omitting it means market staking — so every
-        caller written before the parameter existed keeps its exact
-        behaviour. The foundation posture is reachable ONLY by also
+        the bond takes on, and omitting it means market staking. The
+        foundation posture is reachable ONLY by also
         setting `acknowledge_non_earning_unbounded`; without it the call
         refuses -29506 and the refusal message is the full warning (D-4).
         Market staking today refuses -29505: shard assignment is its own
         round, so a well-funded wallet is told so rather than silently
-        owing the corpus. Fill first, then post (WSS-Q4): after the funding
-        check and before anything durable, the persona body store is filled
+        owing the corpus. Fill first, then post (WSS-Q4): after the amount
+        check and before the funding is built, the persona body store is filled
         from the wallet's own node with every shard the bond owes — for
         CompleteTree every closed and final shard — and each is checked
         against the chain the persona scan verified. A fill that cannot
         complete refuses with its own code (-29538..-29544), having written
         nothing.
       properties:
+        amount:
+          type: string
+          description: >
+            Decimal atomic units: the stake, before the cover. Below the
+            cheapest bond plus its post's fee and the exit's fee at today's
+            network fee, the call refuses -29546 and builds nothing.
         password:
           type: string
           description: >
@@ -2433,25 +2451,19 @@ components:
 
     StakeResult:
       type: object
-      required: [slot, swept_inputs, resumed, state]
+      required: [slot, funding_tx, state]
       description: >
-        The first-stake continuation completed and the signed bond post is
-        durably sealed awaiting its scheduled broadcast (no broadcast
-        happens on this call — the dispatch driver sends at its GF-7
-        offset). Re-invoking `stake` after a mid-flow failure resumes the
-        durable slot (`resumed: true`).
+        The funding was sent and the bond is planned. The plan waits for
+        the funding to be found, and the bond post is signed and sent at
+        its due block (BD-Q2). A funding the daemon took but did not answer
+        for is held and resent; it is reported here as sent.
       properties:
         slot:
           type: integer
-          description: The persona slot the first bond was posted for.
-        swept_inputs:
-          type: integer
-          description: >
-            Funding inputs the sweep consumed (the common case is exactly
-            1 — the structured stake_in output).
-        resumed:
-          type: boolean
-          description: Whether this call resumed a crashed first-stake.
+          description: The persona slot the bond is planned for.
+        funding_tx:
+          type: string
+          description: The funding's transaction id, 64 hexadecimal characters.
         state:
           type: string
           enum: [pending_dispatch]
@@ -4112,7 +4124,9 @@ components:
             long. Nothing was sent for any of these three, nor for a
             `spent_elsewhere` stake that was never sent; their funds are
             returned to the principal balance by a drain, shown in
-            in_flight until it lands.
+            in_flight until it lands. `unfunded`: a stake's funding never
+            reached its persona, so the stake held no funds and nothing is
+            drained (`funds` is `none_held`).
         reason:
           type: string
           description: >
@@ -4129,7 +4143,8 @@ components:
             `returned`: the funds it held are spendable again (for
             `spent_elsewhere`, the unspent rest), or, for a stake that
             ended before it was sent, are being returned to the principal
-            balance. `none_held`: it held none (`ended_unconfirmed`).
+            balance. `none_held`: it held none (`ended_unconfirmed`,
+            `unfunded`).
 
     AcknowledgeStakingOutcomeParams:
       type: object

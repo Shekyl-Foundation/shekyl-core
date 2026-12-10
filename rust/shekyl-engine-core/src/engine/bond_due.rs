@@ -9,6 +9,7 @@
 //! engine, and every secret stays inside the stake actor (rule 36). The
 //! request's half, the plan, is `bond_orchestrator.rs`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use shekyl_curve_tree::{AssembleInput, ClientError, ReferenceBlock};
@@ -16,15 +17,15 @@ use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{
     PendingBondPost, PendingPostState, PlanWait, PlannedPosture, SignAdmission,
 };
-use shekyl_engine_state::StakeStage;
+use shekyl_engine_state::{FundingFate, StakeStage};
 use shekyl_tx_builder::TreeContext;
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
     BondAssemblyError, FundingInputContext, FundingSelection, SpentRecordsDurablyPruned,
 };
-use super::bond_orchestrator::{planned_holdings, SweepReference};
+use super::bond_orchestrator::planned_holdings;
 use super::bond_plan::{canonical_reference, PlanAttempt};
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::drain_orchestrator::{DrainIntent, NoExitOwed};
@@ -291,7 +292,7 @@ where
             self_arc.clone(),
             &store,
             &curve_tree,
-            SweepReference::At(canonical),
+            canonical,
             tip_hash_at,
             p_slot,
             filled.descriptor(),
@@ -614,6 +615,43 @@ where
                 .await
                 .ledger
                 .retire_bonded_slot(p_slot.index());
+        }
+    }
+
+    fn funding_fates(
+        &self,
+        txs: BTreeSet<TxHash>,
+    ) -> impl std::future::Future<Output = BTreeMap<TxHash, FundingFate>> + Send {
+        let engine = self.engine.clone();
+        async move {
+            let guard = engine.read().await;
+            // A stake in the foreground seals its plan before it saves the
+            // funding's row: a row missing while it runs is not yet written.
+            let judge_missing = !guard.pending_gate.foreground_in_flight();
+            guard.ledger.funding_fates(&txs, judge_missing)
+        }
+    }
+
+    fn resend_funding(&self, tx: TxHash) -> impl std::future::Future<Output = ()> + Send {
+        let engine = self.engine.clone();
+        async move {
+            let guard = engine.read().await;
+            let Some(host) = guard.pending.watchdog_host() else {
+                return;
+            };
+            let carried_over = host
+                .held_send_facts()
+                .iter()
+                .any(|fact| fact.tx_hash == tx && !fact.dispatched_this_session);
+            if !carried_over {
+                return;
+            }
+            if let Err(error) = guard.resend_held(host, tx).await {
+                tracing::warn!(
+                    ?error,
+                    "staking: the payment that starts a stake could not be offered to the node again"
+                );
+            }
         }
     }
 }

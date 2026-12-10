@@ -191,15 +191,17 @@ where
     P: PendingTxEngine,
     Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>: Send + Sync,
 {
-    /// First-stake bond assemble (W2 resume / first call). The fill reads
-    /// the shards the bond owes from the wallet's own daemon before anything
-    /// is posted (`WSS-Q4`).
+    /// Stake `amount` at the cursor persona: fund it and plan its bond
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q1). The fill reads the shards the bond
+    /// owes from the wallet's own daemon before anything is durable
+    /// (`WSS-Q4`).
     pub async fn first_stake(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
         slot: u32,
+        amount: AtomicUnits,
         posture: StakePosture,
     ) -> Result<FirstStakeOutcome, FirstStakeError> {
-        Engine::first_stake(engine, slot, posture).await
+        Engine::first_stake(engine, slot, amount, posture).await
     }
 }
 

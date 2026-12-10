@@ -81,6 +81,30 @@ async fn mint_and_activate(
     handle.activate_persona(h).await
 }
 
+/// The funding a stake pays goes to the slot its handle names, whatever
+/// persona is active (SV-Q1, SV-Q4): the destination for a handle on slot
+/// `b` is `b`'s keys, not the active slot `a`'s.
+#[tokio::test]
+async fn persona_payment_destination_names_the_handles_slot() {
+    let (a, b) = (3u32, 4u32);
+    let stake = spawn_over(&[a, b], &[], Some(a));
+    let handle = stake.mint_handle(PSlot::from_raw(b)).await.expect("held");
+    let destination = stake
+        .persona_payment_destination(handle)
+        .await
+        .expect("a held persona hands over a payment destination");
+    assert_eq!(
+        destination.spend_pk().as_canonical_bytes(),
+        derive_bundle(b).spend_pk.as_canonical_bytes(),
+        "the funding goes to the handle's slot"
+    );
+    assert_ne!(
+        destination.spend_pk().as_canonical_bytes(),
+        derive_bundle(a).spend_pk.as_canonical_bytes(),
+        "never to the active slot"
+    );
+}
+
 /// GF-2 boundary (the firewall-critical half of `Engine::stake_in`): the
 /// payment destination the actor hands over for the active persona — public
 /// keys only, taken in-actor, no re-derivation — is one `P`'s own dual-scan

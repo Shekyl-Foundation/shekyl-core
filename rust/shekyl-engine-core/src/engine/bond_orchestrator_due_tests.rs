@@ -26,6 +26,7 @@ fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
         posture: PlannedPosture::SupportCompleteTree,
         draw: BlockCount::from_raw(20),
         requested_at: ChainCount::from_raw(1_000),
+        funding_tx: shekyl_types::TxHash::from_bytes([byte ^ 0xFF; 32]),
         funding_gindexes: vec![GlobalOutputIndex::from_raw(u64::from(byte))],
         funded_through: BlockHeight::from_raw(1_000),
         wait: None,

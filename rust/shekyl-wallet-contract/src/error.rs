@@ -1608,7 +1608,7 @@ pub enum WalletRpcError {
          they hold, they return once the fee falls"
     )]
     StakeFundsReturning,
-    /// `stake_in` (`-29546`): the amount cannot bond.
+    /// `stake` (`-29546`): the amount cannot bond.
     #[error(
         "this amount cannot become a stake: a bond and its network fees need {required} \
          atomic units at today's fee, {shortfall} more than the amount. Nothing was sent"

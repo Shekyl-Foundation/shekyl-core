@@ -82,7 +82,7 @@ pub use payment_request::{
     PaymentRequestState, ReceiveAttribution,
 };
 pub use pending_post_block::{
-    DrainedEndedPlan, EndedPlan, PendingBondPlan, PendingBondPost, PendingDrain,
+    DrainedEndedPlan, EndedPlan, FundingFate, PendingBondPlan, PendingBondPost, PendingDrain,
     PendingEmissionClaim, PendingPostBlock, PendingPostState, PendingRelease, PlanEnding, PlanWait,
     PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal, PENDING_POST_VERSION,
 };

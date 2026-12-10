@@ -176,6 +176,10 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
     fn outstanding_reservations(&self) -> OutstandingReservations {
         self.inner.outstanding_reservations()
     }
+
+    fn watchdog_host(&self) -> Option<&dyn crate::engine::submit_lifecycle::WatchdogHost> {
+        self.inner.watchdog_host()
+    }
 }
 
 #[cfg(test)]

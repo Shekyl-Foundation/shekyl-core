@@ -6,16 +6,20 @@
 //! The plan record's transitions: sealing, signing, endings, and the stage
 //! a persona's stake is in. Lives beside `plan.rs`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
 
 use super::super::{
     OutcomeKind, PendingBondPost, PendingDrain, PendingPostBlock, PendingPostState, SealAdmission,
 };
 use super::{
-    PendingBondPlan, PlanEnding, PlanWait, PlannedPosture, SignAdmission, StakeStage, Withdrawal,
+    FundingFate, PendingBondPlan, PlanEnding, PlanWait, PlannedPosture, SignAdmission, StakeStage,
+    Withdrawal,
 };
+use crate::{SendDestination, SendEndRule, SendInputRef, SendRecipient, SendRecord, SendState};
 
 /// The reference every test post is built at.
 const TEST_REFERENCE: BlockHeight = BlockHeight::from_raw(5_000);
@@ -64,6 +68,7 @@ fn plan(persona_byte: u8, gindexes: &[u64]) -> PendingBondPlan {
         posture: PlannedPosture::SupportCompleteTree,
         draw: BlockCount::from_raw(37),
         requested_at: ChainCount::from_raw(1_000),
+        funding_tx: funding_tx(persona_byte),
         funding_gindexes: gindexes
             .iter()
             .copied()
@@ -72,6 +77,10 @@ fn plan(persona_byte: u8, gindexes: &[u64]) -> PendingBondPlan {
         funded_through: BlockHeight::from_raw(1_000),
         wait: None,
     }
+}
+
+fn funding_tx(persona_byte: u8) -> TxHash {
+    TxHash::from_bytes([persona_byte ^ 0xFF; 32])
 }
 
 fn planned(plans: &[PendingBondPlan]) -> PendingPostBlock {
@@ -311,10 +320,21 @@ fn a_sign_wait_is_written_on_the_row_that_is_waiting() {
     );
 }
 
-/// A v17 block round-trips with a plan, a post and an ended plan.
+/// A v18 block round-trips with a plan, a plan waiting for its funding, a
+/// post, an ended plan and an ended plan still waiting for its funding.
 #[test]
-fn a_v17_block_round_trips_every_stake_stage() {
-    let mut block = planned(&[plan(0xA1, &[1]), plan(0xA2, &[2]), plan(0xA3, &[3])]);
+fn a_v18_block_round_trips_every_stake_stage() {
+    let mut block = planned(&[
+        plan(0xA1, &[1]),
+        plan(0xA2, &[2]),
+        plan(0xA3, &[3]),
+        plan(0xA4, &[]),
+        plan(0xA5, &[]),
+    ]);
+    assert!(matches!(
+        block.withdraw_plan(&PCanonicalId::from_bytes([0xA5; 32]), AT),
+        Withdrawal::Withdrawn(_)
+    ));
     let g = block.generation();
     assert_eq!(block.sign_plan(post(0xA2, &[2]), g), SignAdmission::Signed);
     assert!(matches!(
@@ -324,7 +344,7 @@ fn a_v17_block_round_trips_every_stake_stage() {
     let bytes = block.to_postcard_bytes().expect("encode");
     let back = PendingPostBlock::from_postcard_bytes(&bytes).expect("decode");
     assert_eq!(back, block);
-    assert_eq!(back.version(), 17);
+    assert_eq!(back.version(), 18);
 }
 
 /// One scan names the stage. A plan, a post never sent, a sent post, and an
@@ -367,4 +387,207 @@ fn a_persona_stake_is_one_stage() {
         Some(StakeStage::Ended(_))
     ));
     assert!(ended.waiting_stakes().next().is_none());
+}
+
+// ---- SV-Q1, SV-Q2: a plan sealed before its funding is sent ----
+
+const SYNCED: BlockHeight = BlockHeight::from_raw(2_000);
+const END_RULE: SendEndRule = SendEndRule {
+    max_age: BlockCount::from_raw(100),
+    max_reorg_depth: BlockCount::from_raw(10),
+};
+
+fn send_row(state: SendState, reference: u64) -> SendRecord {
+    SendRecord {
+        dispatched_at_height: BlockHeight::from_raw(reference),
+        reference_height: BlockHeight::from_raw(reference),
+        fee: 700,
+        recipients: vec![SendRecipient {
+            destination: SendDestination::Address("shekyl1example".to_owned()),
+            amount: 7_000,
+            rid: None,
+        }],
+        change_amount: 0,
+        inputs: vec![SendInputRef {
+            gindex: 11,
+            amount: 7_700,
+        }],
+        lock_baseline: None,
+        state,
+        tx_bytes: None,
+    }
+}
+
+/// The fate of a funding send. A confirmed row landed; any other row is
+/// unfunded only once its end is final; a missing row is unfunded only when
+/// no first stake could still be saving it.
+#[test]
+fn a_funding_send_is_unfunded_only_once_it_can_no_longer_land() {
+    let ends_at = END_RULE.ends_at(BlockHeight::from_raw(1_000)).to_raw();
+    assert_eq!(
+        FundingFate::of(
+            Some(&send_row(
+                SendState::Confirmed {
+                    height: BlockHeight::from_raw(1_002)
+                },
+                1_000
+            )),
+            BlockHeight::from_raw(ends_at + 50),
+            END_RULE,
+            true,
+        ),
+        FundingFate::Landed {
+            height: BlockHeight::from_raw(1_002)
+        }
+    );
+    for state in [SendState::Dispatched, SendState::TerminalRejected] {
+        let row = send_row(state, 1_000);
+        assert_eq!(
+            FundingFate::of(
+                Some(&row),
+                BlockHeight::from_raw(ends_at - 1),
+                END_RULE,
+                true
+            ),
+            FundingFate::Pending,
+            "{state:?} before its end is final may still land"
+        );
+        assert_eq!(
+            FundingFate::of(Some(&row), BlockHeight::from_raw(ends_at), END_RULE, true),
+            FundingFate::Unfunded,
+            "{state:?} past its final end can no longer land"
+        );
+    }
+    assert_eq!(
+        FundingFate::of(None, SYNCED, END_RULE, false),
+        FundingFate::Pending,
+        "a missing row during a first stake may still be saved"
+    );
+    assert_eq!(
+        FundingFate::of(None, SYNCED, END_RULE, true),
+        FundingFate::Unfunded
+    );
+}
+
+/// A plan waits with nothing reserved and no due; when the scan finds the
+/// output its send paid, it reserves it from the block it is in.
+#[test]
+fn a_plan_adopts_its_funding_when_the_scan_finds_it() {
+    let mut block = planned(&[plan(0xA1, &[])]);
+    let persona = PCanonicalId::from_bytes([0xA1; 32]);
+    assert!(block.reserved_gindexes().is_empty());
+    assert_eq!(
+        block.awaiting_funding_txs(),
+        [funding_tx(0xA1)].into_iter().collect()
+    );
+    let pending: BTreeMap<_, _> = [(funding_tx(0xA1), FundingFate::Pending)].into();
+    let (changed, ended) = block.resolve_funding(&BTreeMap::new(), &pending, AT);
+    assert!(
+        !changed && ended.is_empty(),
+        "a pending send leaves the plan waiting"
+    );
+
+    let landed: BTreeMap<_, _> = [(
+        PSlot::from_raw(0xA1),
+        vec![(GlobalOutputIndex::from_raw(9), BlockHeight::from_raw(1_500))],
+    )]
+    .into();
+    let (changed, ended) = block.resolve_funding(&landed, &pending, AT);
+    assert!(changed && ended.is_empty());
+    let Some(StakeStage::Plan(adopted)) = block.stake_stage(&persona) else {
+        panic!("the plan is still a plan");
+    };
+    assert_eq!(
+        adopted.funding_gindexes,
+        vec![GlobalOutputIndex::from_raw(9)]
+    );
+    assert_eq!(adopted.funded_through, BlockHeight::from_raw(1_500));
+    assert!(block.awaiting_funding_txs().is_empty());
+    let (changed, _) = block.resolve_funding(&landed, &pending, AT);
+    assert!(!changed, "a plan with funding adopts nothing more");
+}
+
+/// A plan whose send can no longer land ends unfunded, and its slot is
+/// retired with no drain: nothing reached it.
+#[test]
+fn a_plan_whose_send_cannot_land_ends_unfunded_with_nothing_to_drain() {
+    let mut block = planned(&[plan(0xA1, &[])]);
+    let fates: BTreeMap<_, _> = [(funding_tx(0xA1), FundingFate::Unfunded)].into();
+    let (changed, ended) = block.resolve_funding(&BTreeMap::new(), &fates, AT);
+    assert!(changed);
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].ending, PlanEnding::Unfunded);
+    assert_eq!(ended[0].awaiting_funding, None);
+    assert_eq!(
+        block.outcomes().last().map(|o| o.outcome),
+        Some(OutcomeKind::Unfunded)
+    );
+    let covered = Some(BlockHeight::from_raw(1_000));
+    assert_eq!(block.drained_plans(&BTreeSet::new(), covered).count(), 1);
+}
+
+/// A funding send re-proved before it went out carries a new id, and the
+/// plan follows it: judged by the old id, the send has no row and the plan
+/// would end unfunded while its funding lands. A plan that already holds
+/// its funding is not moved.
+#[test]
+fn a_plan_follows_its_funding_send_to_the_id_that_was_sent() {
+    let mut block = planned(&[plan(0xA1, &[]), plan(0xA2, &[7])]);
+    let sent = TxHash::from_bytes([0x33; 32]);
+    let a1 = PCanonicalId::from_bytes([0xA1; 32]);
+    assert_ne!(sent, funding_tx(0xA1));
+    assert!(block.rebind_funding_tx(&a1, sent));
+    assert!(!block.rebind_funding_tx(&a1, sent), "already bound");
+    assert!(block.awaiting_funding_txs().contains(&sent));
+    assert!(!block.awaiting_funding_txs().contains(&funding_tx(0xA1)));
+    assert!(!block.rebind_funding_tx(&PCanonicalId::from_bytes([0xA2; 32]), sent));
+}
+
+/// A plan withdrawn while it waits for its funding is not judged drained
+/// until its send lands or can no longer land: the persona may still
+/// receive it, and what it receives is drained.
+#[test]
+fn a_plan_withdrawn_before_its_funding_waits_for_the_send() {
+    let mut block = planned(&[plan(0xA1, &[]), plan(0xA2, &[])]);
+    let first = PCanonicalId::from_bytes([0xA1; 32]);
+    let second = PCanonicalId::from_bytes([0xA2; 32]);
+    for persona in [first, second] {
+        let Withdrawal::Withdrawn(ended) = block.withdraw_plan(&persona, AT) else {
+            panic!("a waiting plan withdraws");
+        };
+        assert!(ended.awaiting_funding.is_some());
+    }
+    let covered = Some(BlockHeight::from_raw(5_000));
+    assert_eq!(
+        block.drained_plans(&BTreeSet::new(), covered).count(),
+        0,
+        "a send that may still land is not drained"
+    );
+    let fates: BTreeMap<_, _> = [
+        (
+            funding_tx(0xA1),
+            FundingFate::Landed {
+                height: BlockHeight::from_raw(2_500),
+            },
+        ),
+        (funding_tx(0xA2), FundingFate::Unfunded),
+    ]
+    .into();
+    let (changed, ended) = block.resolve_funding(&BTreeMap::new(), &fates, AT);
+    assert!(changed && ended.is_empty());
+    assert!(block.awaiting_funding_txs().is_empty());
+    let first_row = block
+        .ended_plans()
+        .iter()
+        .find(|row| row.persona == first)
+        .expect("ended");
+    assert_eq!(first_row.funded_through, BlockHeight::from_raw(2_500));
+    assert_eq!(
+        block
+            .drained_plans(&BTreeSet::new(), Some(BlockHeight::from_raw(2_499)))
+            .map(|d| d.persona())
+            .collect::<Vec<_>>(),
+        vec![second],
+        "the landed send is drained only once the scan covers its block"
+    );
 }

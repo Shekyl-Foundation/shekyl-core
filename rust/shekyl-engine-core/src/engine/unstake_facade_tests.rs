@@ -1021,8 +1021,9 @@ fn a_sync_refusal_flattens_to_the_resyncing_disposition() {
 }
 
 /// The signer's fault keeps its type from the assembly to every public
-/// staking error, on each road a refusal takes. Red edit: drop the
-/// `sign_fault` check from any one of the four mappings.
+/// staking error, on each road a refusal takes. A stake signs nothing at
+/// its request (`SINGLE_STAKE_ENTRY.md` SV-Q1), so it has no such road.
+/// Red edit: drop the `sign_fault` check from any one of the mappings.
 #[test]
 fn a_signer_fault_keeps_its_type_through_every_staking_lane() {
     use crate::engine::bond_assembly::BondAssemblyError;
@@ -1064,10 +1065,6 @@ fn a_signer_fault_keeps_its_type_through_every_staking_lane() {
     assert!(matches!(
         flatten_unstake_error(ReleaseRequestError::Stake(bond())),
         UnstakeError::Signer(f) if f == fault
-    ));
-    assert!(matches!(
-        crate::engine::bond_orchestrator::post_assembly_failure(bond()),
-        crate::engine::bond_orchestrator::FirstStakeError::Signer(f) if f == fault
     ));
 }
 

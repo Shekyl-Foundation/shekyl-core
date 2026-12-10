@@ -266,8 +266,31 @@ impl<
     ///
     /// [`ResendError`]: not held, no saved bytes, a refusal, or no verdict.
     pub async fn resend(&self, tx_hash: TxHash) -> Result<SubmitReceipt, ResendError> {
-        let engine = self.engine;
-        let host: &dyn WatchdogHost = &engine.pending;
+        self.engine.resend_held(&self.engine.pending, tx_hash).await
+    }
+}
+
+#[allow(private_bounds)]
+impl<
+        S: EngineSignerKind,
+        D: DaemonEngine,
+        L: LedgerEngine,
+        E: EconomicsEngine,
+        R: RefreshEngine,
+        P: PendingTxEngine,
+        F: PersistenceEngine,
+    > Engine<S, D, L, E, R, P, F>
+{
+    /// Offer the held send `tx_hash`'s saved bytes to the daemon again
+    /// through `host`, and record the verdict: the body of
+    /// [`HeldSends::resend`], and of a stake funding's resubmit at open
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q2, W2), which reaches the host through
+    /// [`PendingTxEngine::watchdog_host`].
+    pub(crate) async fn resend_held(
+        &self,
+        host: &dyn WatchdogHost,
+        tx_hash: TxHash,
+    ) -> Result<SubmitReceipt, ResendError> {
         let Some(held) = host
             .held_submits()
             .into_iter()
@@ -280,7 +303,7 @@ impl<
             .ok_or(ResendError::BytesMissing)?;
         host.adopt_into_session(tx_hash);
 
-        let outcome = engine
+        let outcome = self
             .daemon
             .submit_transaction(bytes)
             .await
@@ -291,8 +314,8 @@ impl<
                     kind: AmbiguousErrorKind::DaemonUnavailable,
                 }
             })?;
-        let commit = EngineLedgerCommit::new(&engine.persistence, engine.state_wrap_key());
-        let recorded = engine.submit_driver.lock().await.apply_reported_verdict(
+        let commit = EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+        let recorded = self.submit_driver.lock().await.apply_reported_verdict(
             host,
             &commit,
             held,

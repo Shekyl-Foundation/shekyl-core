@@ -21,7 +21,7 @@
 //! alarm-horizon resubmit bound (§3.4), and gate 5b — reservation
 //! settlement for the claim/drain kinds.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -149,6 +149,11 @@ struct ScriptedSigner {
     drains: Mutex<Vec<(PSlot, PCanonicalId)>>,
     ended: Mutex<Vec<PSlot>>,
     retired: Mutex<Vec<PSlot>>,
+    /// What the journal says about each funding send; a send not named is
+    /// still pending.
+    fates: Mutex<BTreeMap<TxHash, shekyl_engine_state::FundingFate>>,
+    /// Funding sends offered to the daemon again, in order.
+    resent: Mutex<Vec<TxHash>>,
     /// Every attempt answers this, as production's signer answers for a
     /// post it cannot fund (the gf7 sealing run's synthetic posts).
     cannot_sign: Option<PlanAttempt>,
@@ -176,6 +181,14 @@ impl ScriptedSigner {
 
     fn retired(&self) -> Vec<PSlot> {
         self.retired.lock().expect("retired").clone()
+    }
+
+    fn set_fate(&self, tx: TxHash, fate: shekyl_engine_state::FundingFate) {
+        self.fates.lock().expect("fates").insert(tx, fate);
+    }
+
+    fn resent(&self) -> Vec<TxHash> {
+        self.resent.lock().expect("resent").clone()
     }
 }
 
@@ -248,6 +261,26 @@ impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
 
     async fn slot_retired(&self, p_slot: PSlot) {
         self.retired.lock().expect("retired").push(p_slot);
+    }
+
+    async fn funding_fates(
+        &self,
+        txs: BTreeSet<TxHash>,
+    ) -> BTreeMap<TxHash, shekyl_engine_state::FundingFate> {
+        let fates = self.fates.lock().expect("fates");
+        txs.into_iter()
+            .map(|tx| {
+                let fate = fates
+                    .get(&tx)
+                    .copied()
+                    .unwrap_or(shekyl_engine_state::FundingFate::Pending);
+                (tx, fate)
+            })
+            .collect()
+    }
+
+    async fn resend_funding(&self, tx: TxHash) {
+        self.resent.lock().expect("resent").push(tx);
     }
 }
 

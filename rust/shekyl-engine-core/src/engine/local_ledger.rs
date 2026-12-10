@@ -81,9 +81,11 @@
 
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use shekyl_engine_state::{LedgerIndexes, WalletLedger};
+use std::collections::{BTreeMap, BTreeSet};
+
+use shekyl_engine_state::{FundingFate, LedgerIndexes, WalletLedger};
 use shekyl_scanner::{BalanceSummary, WalletLedgerExt};
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockHeight, TxHash};
 
 use super::{error::LedgerError, refresh::LedgerSnapshot, traits::LedgerEngine};
 
@@ -417,6 +419,25 @@ impl LedgerEngine for LocalLedger {
             staking.staking_enabled = false;
         }
     }
+
+    fn funding_fates(
+        &self,
+        txs: &BTreeSet<TxHash>,
+        judge_missing: bool,
+    ) -> BTreeMap<TxHash, FundingFate> {
+        let guard = self.read();
+        let synced = guard.ledger.ledger.height();
+        let rows = &guard.ledger.send_journal.rows;
+        txs.iter()
+            .map(|tx| {
+                let row = rows.get(&tx.to_bytes());
+                (
+                    *tx,
+                    FundingFate::of(row, synced, guard.send_end, judge_missing),
+                )
+            })
+            .collect()
+    }
 }
 
 impl<L: LedgerEngine> LedgerEngine for std::sync::Arc<L> {
@@ -444,5 +465,13 @@ impl<L: LedgerEngine> LedgerEngine for std::sync::Arc<L> {
 
     fn retire_bonded_slot(&self, slot: u32) {
         (**self).retire_bonded_slot(slot);
+    }
+
+    fn funding_fates(
+        &self,
+        txs: &BTreeSet<TxHash>,
+        judge_missing: bool,
+    ) -> BTreeMap<TxHash, FundingFate> {
+        (**self).funding_fates(txs, judge_missing)
     }
 }

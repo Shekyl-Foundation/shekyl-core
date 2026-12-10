@@ -11,15 +11,18 @@
 //! replacement post must pass has one body, and so a blocked attempt records
 //! its reason on the row that is actually waiting.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
 
 use super::{
     record_was_sent, OutcomeKind, PendingBondPost, PendingKind, RecordKind, SealAdmission,
     StakingOutcome,
 };
+use crate::{SendEndRule, SendRecord, SendState};
 
 /// The obligation a planned stake takes on, as the plan keeps it until it is
 /// signed at its due block (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3: "the
@@ -89,15 +92,21 @@ impl PlanWait {
     }
 }
 
-/// One durable planned stake: the persona, the funding it reserves from the
-/// request, and what it needs to be signed at its due block (BD-Q2, BD-Q3;
-/// v15). Nothing in it is signed and no byte of it has been sent, so no bond
-/// can land from it.
+/// One durable planned stake: the persona, the send that funds it, the
+/// funding it reserves once the scan finds that send's output, and what it
+/// needs to be signed at its due block (BD-Q2, BD-Q3; `SINGLE_STAKE_ENTRY.md`
+/// SV-Q1). Nothing in it is signed and no byte of the bond has been sent, so
+/// no bond can land from it.
+///
+/// The plan is sealed before its funding is sent (SV-Q2), so it starts with
+/// no reserved funding: it waits until the sealed scan finds the output
+/// [`Self::funding_tx`] paid to its persona, or ends
+/// [`PlanEnding::Unfunded`] when that send can no longer land.
 ///
 /// The due is not stored: it is `max(a + 1 + draw, requested_at)` on the
 /// daemon-claimed count clock, where `a` is recomputed each tick from the
 /// live records of the reserved funding (BD-Q2), so a reorg that moves the
-/// funding moves the due with it.
+/// funding moves the due with it. A plan with no reserved funding has no due.
 ///
 /// `P`-side behavioral history, like [`PendingBondPost`]: redacted `Debug`.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
@@ -113,7 +122,12 @@ pub struct PendingBondPlan {
     pub draw: BlockCount,
     /// The daemon-claimed count at the request: the due is never before it.
     pub requested_at: ChainCount,
-    /// The funding outputs reserved for the bond from the request on.
+    /// The principal's send that funds the persona (SV-Q1): one output, the
+    /// stake amount plus the cover, to this persona.
+    pub funding_tx: TxHash,
+    /// The funding outputs reserved for the bond, empty until the sealed
+    /// scan finds the output [`Self::funding_tx`] paid
+    /// ([`PendingPostBlock::adopt_funding`](super::PendingPostBlock::adopt_funding)).
     pub funding_gindexes: Vec<GlobalOutputIndex>,
     /// The highest block the reserved funding sits in. An output missing from
     /// the persona scan's live set counts as spent only once the sealed scan
@@ -148,6 +162,56 @@ pub enum PlanEnding {
     /// The plan's maximum wait from its due block passed while its attempts
     /// were still blocked by a limited reason.
     WaitedOut,
+    /// The send that funds the persona can no longer land (SV-Q2): its end
+    /// is final on the wallet's own chain and it never confirmed, or it was
+    /// never saved as dispatched. Nothing reached the persona, so there is
+    /// nothing to drain, and its slot retires.
+    Unfunded,
+}
+
+/// Where a plan's funding send stands, read from the send journal
+/// (SV-Q2). The block acts on it; the journal is the evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FundingFate {
+    /// The send may still land: it is in flight, or its end is not final.
+    Pending,
+    /// The send confirmed at `height`.
+    Landed {
+        /// The block the send confirmed in.
+        height: BlockHeight,
+    },
+    /// The send can no longer land.
+    Unfunded,
+}
+
+impl FundingFate {
+    /// The fate of a funding send from its journal row (`DAEMON_SUBMIT_VERDICT.md`
+    /// §5.3's end rule, #1721's [`SendEndRule`]).
+    ///
+    /// A confirmed row landed. Any other row is unfunded once its end is
+    /// final: the end date plus the reorg depth is behind the synced chain,
+    /// and its inputs were never seen spent, since a spend flips the row to
+    /// confirmed. A missing row is unfunded only when `judge_missing`: no
+    /// first stake is in its foreground, so the row was never saved as
+    /// dispatched (a crash before the save) or was undone by a retryable
+    /// refusal, and nothing was relayed either way.
+    #[must_use]
+    pub fn of(
+        row: Option<&SendRecord>,
+        synced: BlockHeight,
+        rule: SendEndRule,
+        judge_missing: bool,
+    ) -> Self {
+        match row {
+            Some(SendRecord {
+                state: SendState::Confirmed { height },
+                ..
+            }) => Self::Landed { height: *height },
+            Some(row) if row.end_is_final(synced, rule) => Self::Unfunded,
+            None if judge_missing => Self::Unfunded,
+            Some(_) | None => Self::Pending,
+        }
+    }
 }
 
 /// A plan that ended without a bond and whose persona still holds funding
@@ -171,6 +235,11 @@ pub struct EndedPlan {
     /// Its slot counts as drained only once the sealed scan has covered this
     /// block and holds none of its funding.
     pub funded_through: BlockHeight,
+    /// The funding send of a plan that ended before the scan found its
+    /// output (a withdrawal while it waited). Until the send lands or can no
+    /// longer land, the persona may still receive it, so its slot is not
+    /// judged drained.
+    pub awaiting_funding: Option<TxHash>,
 }
 
 impl std::fmt::Debug for EndedPlan {
@@ -180,6 +249,7 @@ impl std::fmt::Debug for EndedPlan {
             .field("persona", &"<redacted>")
             .field("ending", &self.ending)
             .field("funded_through", &self.funded_through)
+            .field("awaiting_funding", &self.awaiting_funding.is_some())
             .finish()
     }
 }
@@ -547,14 +617,18 @@ impl super::PendingPostBlock {
         at_height: BlockHeight,
     ) -> Option<EndedPlan> {
         // A sent post ends at its end date. An ended plan is already ended.
-        let (p_slot, funded_through) = match self.locate(persona)? {
+        let (p_slot, funded_through, awaiting_funding) = match self.locate(persona)? {
             StakeAt::Plan(idx) => {
                 let plan = self.plans.remove(idx);
-                (plan.p_slot, plan.funded_through)
+                // A plan still waiting for its funding leaves the send to
+                // be resolved, unless the ending is that the send failed.
+                let awaiting = (plan.funding_gindexes.is_empty() && ending != PlanEnding::Unfunded)
+                    .then_some(plan.funding_tx);
+                (plan.p_slot, plan.funded_through, awaiting)
             }
             StakeAt::Unsent(idx) => {
                 let post = self.posts.remove(idx);
-                (post.p_slot, post.funded_through)
+                (post.p_slot, post.funded_through, None)
             }
             StakeAt::Sent(_) | StakeAt::Ended(_) => return None,
         };
@@ -564,6 +638,7 @@ impl super::PendingPostBlock {
             persona: *persona,
             ending,
             funded_through,
+            awaiting_funding,
         };
         self.ended_plans.push(ended.clone());
         self.replace_outcome(RecordKind::Post, persona);
@@ -606,9 +681,126 @@ impl super::PendingPostBlock {
         }
     }
 
+    /// The funding sends still to be resolved: every plan's that the scan has
+    /// not found, and every ended plan's that ended while it waited.
+    #[must_use]
+    pub fn awaiting_funding_txs(&self) -> BTreeSet<TxHash> {
+        let plans = self
+            .plans
+            .iter()
+            .filter(|plan| plan.funding_gindexes.is_empty())
+            .map(|plan| plan.funding_tx);
+        let ended = self
+            .ended_plans
+            .iter()
+            .filter_map(|ended| ended.awaiting_funding);
+        plans.chain(ended).collect()
+    }
+
+    /// Point `persona`'s plan at the funding send that was actually sent.
+    /// A send re-proved at a fresh reference before it went out carries a
+    /// new transaction id, and the plan must follow it: judged by the old
+    /// id, the send it waits for has no journal row. Returns whether the
+    /// plan changed.
+    #[must_use]
+    pub fn rebind_funding_tx(&mut self, persona: &PCanonicalId, sent: TxHash) -> bool {
+        match self
+            .plans
+            .iter_mut()
+            .find(|plan| plan.persona == *persona && plan.funding_gindexes.is_empty())
+        {
+            Some(plan) if plan.funding_tx != sent => {
+                plan.funding_tx = sent;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Take up what the scan found and what the journal says about each
+    /// funding send (SV-Q1, SV-Q2), in one mutation:
+    ///
+    /// - a plan with no reserved funding whose slot now holds live funding
+    ///   reserves it, and its due runs from there (BD-Q2);
+    /// - a plan whose send can no longer land ends
+    ///   [`PlanEnding::Unfunded`]: nothing reached the persona, so nothing is
+    ///   drained and its slot retires;
+    /// - an ended plan still waiting for its send stops waiting once the
+    ///   scan finds the funding (it is drained like any other) or the send
+    ///   can no longer land (there is nothing to drain).
+    ///
+    /// `landed` is the sealed scan's live funding by slot, each output with
+    /// the block it is in. Returns whether the block changed and the plans
+    /// that ended.
+    #[must_use]
+    pub fn resolve_funding(
+        &mut self,
+        landed: &BTreeMap<PSlot, Vec<(GlobalOutputIndex, BlockHeight)>>,
+        fates: &BTreeMap<TxHash, FundingFate>,
+        at_height: BlockHeight,
+    ) -> (bool, Vec<EndedPlan>) {
+        let mut changed = false;
+        let reserved = self.reserved_gindexes();
+        for plan in self
+            .plans
+            .iter_mut()
+            .filter(|p| p.funding_gindexes.is_empty())
+        {
+            let Some(outputs) = landed.get(&plan.p_slot) else {
+                continue;
+            };
+            let free: Vec<_> = outputs
+                .iter()
+                .filter(|(gindex, _)| !reserved.contains(gindex))
+                .collect();
+            let Some(through) = free.iter().map(|(_, height)| *height).max() else {
+                continue;
+            };
+            plan.funding_gindexes = free.iter().map(|(gindex, _)| *gindex).collect();
+            plan.funded_through = through;
+            changed = true;
+        }
+        let unfunded: Vec<PCanonicalId> = self
+            .plans
+            .iter()
+            .filter(|plan| {
+                plan.funding_gindexes.is_empty()
+                    && fates.get(&plan.funding_tx) == Some(&FundingFate::Unfunded)
+            })
+            .map(|plan| plan.persona)
+            .collect();
+        let ended: Vec<EndedPlan> = unfunded
+            .iter()
+            .filter_map(|persona| self.end_plan(persona, PlanEnding::Unfunded, at_height))
+            .collect();
+        changed |= !ended.is_empty();
+        for row in &mut self.ended_plans {
+            let Some(tx) = row.awaiting_funding else {
+                continue;
+            };
+            let found = landed
+                .get(&row.p_slot)
+                .and_then(|outputs| outputs.iter().map(|(_, height)| *height).max());
+            let settled = match (found, fates.get(&tx).copied()) {
+                (Some(height), _) | (None, Some(FundingFate::Landed { height })) => {
+                    row.funded_through = row.funded_through.max(height);
+                    true
+                }
+                (None, Some(FundingFate::Unfunded)) => true,
+                (None, Some(FundingFate::Pending) | None) => false,
+            };
+            if settled {
+                row.awaiting_funding = None;
+                changed = true;
+            }
+        }
+        (changed, ended)
+    }
+
     /// Ended plans whose persona's slot holds no live funding and has no
     /// live drain, judged only once the sealed scan has covered the block the
-    /// funding sat in (absence from a scan short of it is not a spend). Each
+    /// funding sat in (absence from a scan short of it is not a spend), and
+    /// never while the persona's funding send may still land. Each
     /// item is a [`DrainedEndedPlan`]: the only way to mint one, so a
     /// retirement witness built from it is this predicate. The caller retires
     /// the persona durably, then [`Self::drop_retired_plans`] removes the record.
@@ -620,7 +812,8 @@ impl super::PendingPostBlock {
         self.ended_plans
             .iter()
             .filter(move |ended| {
-                scanned_through.is_some_and(|s| s >= ended.funded_through)
+                ended.awaiting_funding.is_none()
+                    && scanned_through.is_some_and(|s| s >= ended.funded_through)
                     && !funded_slots.contains(&ended.p_slot)
                     && !self.has_live_drain_for(&ended.persona)
             })
