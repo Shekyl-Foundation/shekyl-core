@@ -11,11 +11,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use shekyl_engine_state::pending_post_block::{PendingRelease, SealAdmission};
+use shekyl_engine_state::pending_post_block::{PendingDrain, PendingRelease, SealAdmission};
 use shekyl_engine_state::pscan_cursor::{ArchivalFold, PScanCursor};
-use shekyl_engine_state::pscan_state::{BondPostRecord, PScanState};
+use shekyl_engine_state::pscan_state::{
+    BondPostRecord, MintLineageOutput, PFundingOutputRecord, PScanState,
+};
 use shekyl_engine_state::{PendingPostBlock, PendingPostState};
-use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, SettlementEpoch};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, SettlementEpoch};
+use shekyl_units::AtomicUnits;
+
+use super::super::super::drain_orchestrator::{DrainError, DrainOrchestrationError};
 use tokio::sync::RwLock;
 
 use super::super::super::emission_source::{ServeAnchor, SlashWatermark};
@@ -32,6 +37,28 @@ fn persona(b: u8) -> PCanonicalId {
 }
 
 fn bonded(ids: &[PCanonicalId], exited: &[PCanonicalId]) -> PScanState {
+    pooled(ids, exited, &[])
+}
+
+fn funding(slot: u32, gindex: u64) -> PFundingOutputRecord {
+    PFundingOutputRecord {
+        p_slot: PSlot::from_raw(slot),
+        index_in_transaction: 0,
+        gindex: GlobalOutputIndex::from_raw(gindex),
+        output_key: [0; 32],
+        commitment: [0; 32],
+        ciphertext_x25519: [0; 32],
+        ciphertext_ml_kem: Vec::new(),
+        amount: AtomicUnits::from_raw(1_000_000_000),
+        height: BlockHeight::from_raw(2_000),
+        epoch: SettlementEpoch::from_raw(1),
+        lineage: MintLineageOutput::BondPostChange,
+        spendable_height: BlockHeight::from_raw(2_010),
+    }
+}
+
+/// `bonded`, with one funding row in the pool of each slot in `pools`.
+fn pooled(ids: &[PCanonicalId], exited: &[PCanonicalId], pools: &[u32]) -> PScanState {
     PScanState::new(
         PScanCursor::at(
             BlockHeight::from_raw(5_000),
@@ -50,10 +77,33 @@ fn bonded(ids: &[PCanonicalId], exited: &[PCanonicalId]) -> PScanState {
                 post_kind: JOIN,
             })
             .collect(),
-        Vec::new(),
+        pools
+            .iter()
+            .zip(1u64..)
+            .map(|(&slot, g)| funding(slot, g))
+            .collect(),
         Vec::new(),
         BTreeMap::new(),
     )
+}
+
+fn sealed_drain(id: PCanonicalId, block: &mut PendingPostBlock) {
+    let g = block.generation();
+    assert_eq!(
+        block.seal_drain(
+            PendingDrain {
+                persona: id,
+                tx_bytes: vec![0xDE; 4],
+                funding_gindexes: vec![GlobalOutputIndex::from_raw(900)],
+                state: PendingPostState::Pending,
+                reference_height: BlockHeight::from_raw(1_000_000),
+                terminal: None,
+            },
+            ChainCount::from_raw(5_000),
+            g,
+        ),
+        SealAdmission::Admit
+    );
 }
 
 fn sealed_exit(id: PCanonicalId) -> PendingPostBlock {
@@ -136,6 +186,7 @@ fn a_stopped_persona_is_owed_one_exit() {
         Candidates {
             owed: vec![PSlot::from_raw(5)],
             sealed: 1,
+            ..Candidates::default()
         }
     );
     assert_eq!(
@@ -143,9 +194,63 @@ fn a_stopped_persona_is_owed_one_exit() {
         Candidates {
             owed: vec![PSlot::from_raw(2), PSlot::from_raw(5)],
             sealed: 0,
+            ..Candidates::default()
         },
         "lowest slot first"
     );
+}
+
+/// A stopped persona whose exit is observed and whose pool still holds
+/// funding is owed one sweep, naming its own slot; one with a drain sealed is
+/// counted, not swept again; one with an empty pool, or whose exit is not
+/// observed, is owed none. Red edit: drop the pool filter, and slot 7's empty
+/// pool is swept on every advance.
+#[test]
+fn an_exited_persona_with_funds_is_owed_one_sweep() {
+    let stopped: BTreeMap<_, _> = [(5, 1), (2, 2), (7, 3), (9, 4)]
+        .into_iter()
+        .map(|(s, b)| (PSlot::from_raw(s), persona(b)))
+        .collect();
+    // Personas 1, 2 and 3 exited; 1 and 2 hold funds, 2 has a drain sealed;
+    // persona 4 is neither bonded nor exited (its stop outlived an ended plan).
+    let pscan = pooled(&[], &[persona(1), persona(2), persona(3)], &[5, 2, 9]);
+    let mut block = PendingPostBlock::empty();
+    sealed_drain(persona(2), &mut block);
+    assert_eq!(
+        release_candidates(&stopped, &pscan, Some(&block)),
+        Candidates {
+            drain: vec![(PSlot::from_raw(5), persona(1))],
+            draining: 1,
+            ..Candidates::default()
+        }
+    );
+}
+
+/// A sweep the next block can unblock is looked at again on the next
+/// advance; a dust pool with nothing maturing waits for the close; the rest
+/// are faults. Red edit: drop the `maturing` guard, and a dust pool with value
+/// still maturing waits a whole epoch for it.
+#[test]
+fn a_dust_pool_waits_for_the_close_only_when_nothing_matures() {
+    let dust =
+        || DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::SweepDustPool));
+    assert_eq!(drain_next_look(&dust(), false), NextLook::NextClose);
+    assert_eq!(drain_next_look(&dust(), true), NextLook::NextAdvance);
+    for e in [
+        DrainRequestError::DrainPending,
+        DrainRequestError::InputRaced,
+        DrainRequestError::Drain(DrainOrchestrationError::Plan(
+            DrainError::SweepNothingSpendable,
+        )),
+    ] {
+        assert_eq!(drain_next_look(&e, false), NextLook::NextAdvance, "{e:?}");
+    }
+    for e in [
+        DrainRequestError::NotStaker,
+        DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest)),
+    ] {
+        assert_eq!(drain_next_look(&e, false), NextLook::Fault, "{e:?}");
+    }
 }
 
 /// A staker engine whose persona at `slot` holds a confirmed bond in the
@@ -159,6 +264,21 @@ async fn bonded_staker(
     impl CadenceLeg,
     Arc<std::sync::Mutex<ReleaseLegState>>,
 ) {
+    sealed_staker(slot, seed, |id| bonded(&[id], &[])).await
+}
+
+/// A staker engine whose sealed P-scan is `scan` of the persona at `slot`'s
+/// id, and the leg over it.
+async fn sealed_staker(
+    slot: u32,
+    seed: u8,
+    scan: impl FnOnce(PCanonicalId) -> PScanState,
+) -> (
+    tempfile::TempDir,
+    Arc<RwLock<Engine<SoloSigner>>>,
+    impl CadenceLeg,
+    Arc<std::sync::Mutex<ReleaseLegState>>,
+) {
     let (tmp, engine) = staker_engine(slot, seed).await;
     let id = engine
         .stake_handle()
@@ -166,7 +286,7 @@ async fn bonded_staker(
         .persona_canonical_id(PSlot::from_raw(slot))
         .await
         .expect("persona id");
-    let bytes = bonded(&[id], &[]).to_postcard_bytes().expect("encode");
+    let bytes = scan(id).to_postcard_bytes().expect("encode");
     engine
         .persistence()
         .save_pscan_state(engine.state_wrap_key().as_bytes(), &bytes)
@@ -275,4 +395,37 @@ async fn a_cooldown_quiets_the_leg_until_the_close_or_a_new_stop() {
         !state.lock().expect("state").warned.is_empty(),
         "a close passed: the quiet is over"
     );
+}
+
+/// Once the exit is observed the leg returns the funds: a stopped persona
+/// with an empty pool is owed nothing and the leg goes quiet until the close;
+/// one whose pool holds funds reaches the drain, whose fee read on this rig's
+/// unreachable daemon is a wait read again on the next advance. Red edit:
+/// drop the drain step, and the funded pool quiets the leg as if nothing were
+/// owed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_observed_exit_returns_the_funds() {
+    let settled = shekyl_archival_retention::settlement_epoch_at_height(tip());
+
+    let (_tmp, arc, mut leg, state) = sealed_staker(3, 53, |id| pooled(&[], &[id], &[])).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    leg.fire(tip()).await;
+    assert_eq!(
+        state.lock().expect("state").quiet,
+        Some((settled, BTreeSet::from([3]))),
+        "an exited persona with an empty pool is owed nothing"
+    );
+
+    let (_tmp, arc, mut leg, state) = sealed_staker(3, 59, |id| pooled(&[], &[id], &[3])).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    leg.fire(tip()).await;
+    let s = state.lock().expect("state");
+    assert_eq!(s.quiet, None, "the funded pool's sweep is owed");
+    assert!(s.warned.is_empty(), "a node that cannot price it is a wait");
 }

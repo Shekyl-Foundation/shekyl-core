@@ -517,8 +517,8 @@ fn resolve_collect_target(
 /// must **wait** on it, not skip past it. The reference is the pscan cursor,
 /// which is at or behind the sweep's own anchored reference, so this errs
 /// toward "maturing" (wait) and never skips a slot that was about to become
-/// collectable.
-fn slot_has_maturing_rows(pscan: &PScanState, slot: PSlot) -> bool {
+/// collectable. The stopped-release leg's automatic sweep reads it the same way.
+pub(crate) fn slot_has_maturing_rows(pscan: &PScanState, slot: PSlot) -> bool {
     let reference = pscan.cursor().synced_height();
     pscan
         .funding_outputs()

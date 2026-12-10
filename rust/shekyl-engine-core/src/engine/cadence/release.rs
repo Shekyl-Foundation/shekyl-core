@@ -9,8 +9,16 @@
 //! (`SINGLE_STAKE_ENTRY.md` SV-Q5). This leg is the rest of the sequence: once
 //! consensus admits the exit (the CEN-J16 cooldown elapsed, the slashes through
 //! the persona's last-served epoch settled), it posts the `Release` through
-//! [`Engine::submit_release`]. Nothing is asked of the user between the stop and
-//! the exit, so a refusal that only time lifts is a wait, never a fault.
+//! [`Engine::submit_release`]; once the `Release` is observed, it sweeps the
+//! persona's pool to the principal through [`Engine::submit_drain`], naming the
+//! stopped persona's slot. Nothing is asked of the user between the stop and
+//! the funds' return, so a refusal that only time lifts is a wait, never a
+//! fault.
+//!
+//! The drain waits for the exit, not for the claims: the epoch-claim leg claims
+//! a stopped persona's epochs while it is still bonded, and the cooldown runs
+//! at least one settlement close past its last served epoch, so every epoch it
+//! earned is claimable before its `Release` can be legal.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -25,6 +33,10 @@ use shekyl_operator_alarm::WatchedRows;
 use shekyl_types::PCanonicalId;
 
 use super::super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
+use super::super::drain_dispatch::DrainRequestError;
+use super::super::drain_orchestrator::{DrainIntent, NoExitOwed};
+use super::super::fee_snapshot::map_daemon_engine_fee_error;
+use super::super::p_lane_fee::p_lane_estimates;
 use super::super::release_dispatch::ReleaseRequestError;
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::{PSlot, ReleaseNotReady, StakeEngineError};
@@ -32,6 +44,7 @@ use super::super::staking_read::live_bonded_personas;
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
+use super::super::unstake_facade::slot_has_maturing_rows;
 use super::super::Engine;
 use super::{CadenceLeg, WeakEngine};
 
@@ -76,6 +89,26 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
     }
 }
 
+/// When a drain refusal lifts, read off the seam's own arms. A dust pool with
+/// nothing maturing into it waits for the fee floor to move, which the leg
+/// reads once per close.
+fn drain_next_look(err: &DrainRequestError, maturing: bool) -> NextLook {
+    use super::super::drain_orchestrator::{DrainError, DrainOrchestrationError as O};
+    match err {
+        DrainRequestError::Drain(O::Plan(DrainError::SweepDustPool)) if !maturing => {
+            NextLook::NextClose
+        }
+        DrainRequestError::DrainPending
+        | DrainRequestError::InputRaced
+        | DrainRequestError::DaemonUnreachable { .. }
+        | DrainRequestError::Drain(
+            O::ReferenceUnanchorable { .. }
+            | O::Plan(DrainError::SweepNothingSpendable | DrainError::SweepDustPool),
+        ) => NextLook::NextAdvance,
+        _ => NextLook::Fault,
+    }
+}
+
 /// The stopped personas, sorted by what the leg owes each.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Candidates {
@@ -84,11 +117,17 @@ struct Candidates {
     /// Still bonded, an exit sealed and not yet observed. The outcome leg
     /// settles it; a rejected one is owed again at once.
     sealed: usize,
+    /// Exit observed, funds still in the pool, no drain sealed: the sweep is
+    /// owed. Ascending slot order.
+    drain: Vec<(PSlot, PCanonicalId)>,
+    /// Exit observed and a drain sealed and not yet settled. Its settlement
+    /// can leave a second pass owed before the next close.
+    draining: usize,
 }
 
-/// Sort the stopped slots against the confirmed bonds and the sealed exits.
-/// A stopped slot whose persona is no longer bonded has exited and is owed
-/// nothing here (the drain is the next step).
+/// Sort the stopped slots against the confirmed bonds, the observed exits,
+/// the pools and the sealed records. A stopped persona that has exited and
+/// whose pool is empty is owed nothing.
 fn release_candidates(
     stopped: &BTreeMap<PSlot, PCanonicalId>,
     pscan: &PScanState,
@@ -100,13 +139,23 @@ fn release_candidates(
         .unwrap_or_default();
     let mut out = Candidates::default();
     for (&slot, id) in stopped {
-        if !live.contains(id) {
+        if live.contains(id) {
+            if sealing.contains(id) {
+                out.sealed += 1;
+            } else {
+                out.owed.push(slot);
+            }
             continue;
         }
-        if sealing.contains(id) {
-            out.sealed += 1;
+        if !pscan.pending_releases().contains_key(id)
+            || !pscan.funding_outputs().iter().any(|r| r.p_slot == slot)
+        {
+            continue;
+        }
+        if pending.is_some_and(|p| p.has_live_drain_for(id)) {
+            out.draining += 1;
         } else {
-            out.owed.push(slot);
+            out.drain.push((slot, *id));
         }
     }
     out
@@ -118,8 +167,9 @@ fn release_candidates(
 #[derive(Default)]
 pub(super) struct ReleaseLegState {
     /// Quiet through this settled epoch while the stops are this set: set
-    /// when every owed exit waits on its cooldown, which no block before the
-    /// next close can lift. A new stop ends it, since that persona's own
+    /// when nothing is sealed and every remaining wait (an exit's cooldown, a
+    /// dust pool with nothing maturing) lifts only at a close, including when
+    /// nothing is owed at all. A new stop ends it, since that persona's own
     /// readiness was never read. `None` checks on every advance.
     quiet: Option<(u64, BTreeSet<u32>)>,
     /// The last fault logged for each slot, so a refusal that repeats on every
@@ -128,14 +178,14 @@ pub(super) struct ReleaseLegState {
 }
 
 /// Posts the exit of every persona the user stopped, once consensus admits
-/// it.
+/// it, and returns its funds once the exit is observed.
 ///
 /// Fire shape, in order:
 ///
 /// 1. **Staker, and a stop saved:** a wallet with no stopped slot does no
 ///    work and reads nothing sealed.
-/// 2. **Quiet until the next close** when the last fire found only
-///    cooldowns and the stops are unchanged.
+/// 2. **Quiet until the next close** when the last fire found only waits a
+///    close lifts and the stops are unchanged.
 /// 3. **User work always wins (§3):** a raised foreground gauge yields the
 ///    fire. The seam's seal checks the gauge again under the pending write
 ///    lock ([`ReleaseRequestError::ForegroundHold`]).
@@ -144,6 +194,12 @@ pub(super) struct ReleaseLegState {
 ///    sealed one).
 /// 5. **Dispatch** through [`Engine::submit_release`] for each, lowest slot
 ///    first.
+/// 6. **Return the funds:** a stopped persona whose exit is observed, whose
+///    pool still holds funding and which has no drain sealed is swept to the
+///    principal through [`Engine::submit_drain`] under a
+///    [`NoExitOwed::for_released`] witness, one capped pass per fire. The
+///    seam's seal refuses a second live drain and raced inputs, so a user
+///    `collect_unstaked` and this sweep cannot both spend the pool.
 pub(super) struct StoppedReleaseLeg<S, D, L, E, R, P>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -244,8 +300,8 @@ where
 
             let release_rpc = daemon.bounded(RELEASE_RPC_TIMEOUT);
             let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
-            let mut only_cooldowns =
-                !unread && candidates.sealed == 0 && !candidates.owed.is_empty();
+            let mut only_close_waits =
+                !unread && candidates.sealed == 0 && candidates.draining == 0;
             for slot in candidates.owed {
                 let result =
                     Engine::submit_release(Arc::clone(&engine), &release_rpc, slot, &witness).await;
@@ -261,39 +317,102 @@ where
                             verdict = ?receipt.submit,
                             "staking: the stopped persona's exit was sent"
                         );
-                        only_cooldowns = false;
+                        only_close_waits = false;
                         continue;
                     }
                     Err(e) => e,
                 };
                 let look = next_look(&err);
                 if look != NextLook::NextClose {
-                    only_cooldowns = false;
+                    only_close_waits = false;
                 }
                 if look != NextLook::Fault {
                     tracing::debug!(p_slot = slot.index(), reason = %err, "stopped-release leg: the exit waits");
                     continue;
                 }
-                let rendering = err.to_string();
-                let repeat = state
-                    .lock()
-                    .expect("release leg state lock")
-                    .warned
-                    .insert(slot, rendering.clone())
-                    .is_some_and(|last| last == rendering);
-                if repeat {
-                    tracing::debug!(p_slot = slot.index(), error = %rendering, "stopped-release leg: the exit was refused again");
-                } else {
-                    tracing::warn!(
-                        p_slot = slot.index(),
-                        error = %rendering,
-                        "staking: the stopped persona's exit was refused; retrying on the next chain advance"
-                    );
+                log_fault(&state, slot, &err.to_string(), "exit");
+            }
+
+            if !candidates.drain.is_empty() {
+                // One fee read for every sweep owed this fire; a node that
+                // cannot price one is a wait, read again on the next advance.
+                let estimates = match daemon.get_fee_estimates().await {
+                    Ok(estimates) => p_lane_estimates(estimates).map_err(|e| e.to_string()),
+                    Err(e) => Err(map_daemon_engine_fee_error(e).to_string()),
+                };
+                match estimates {
+                    Ok(estimates) => {
+                        for (slot, id) in candidates.drain {
+                            let Some(exited) = NoExitOwed::for_released(&pscan, id) else {
+                                continue;
+                            };
+                            let result = Engine::submit_drain(
+                                Arc::clone(&engine),
+                                slot,
+                                DrainIntent::TerminalSweep(exited),
+                                estimates,
+                                &witness,
+                            )
+                            .await;
+                            let Err(err) = result else {
+                                state
+                                    .lock()
+                                    .expect("release leg state lock")
+                                    .warned
+                                    .remove(&slot);
+                                tracing::info!(
+                                    p_slot = slot.index(),
+                                    "staking: the stopped persona's funds were sent back to this wallet"
+                                );
+                                only_close_waits = false;
+                                continue;
+                            };
+                            let look = drain_next_look(&err, slot_has_maturing_rows(&pscan, slot));
+                            if look != NextLook::NextClose {
+                                only_close_waits = false;
+                            }
+                            if look != NextLook::Fault {
+                                tracing::debug!(p_slot = slot.index(), reason = %err, "stopped-release leg: the returning funds wait");
+                                continue;
+                            }
+                            log_fault(&state, slot, &err.to_string(), "return of funds");
+                        }
+                    }
+                    Err(reason) => {
+                        only_close_waits = false;
+                        tracing::debug!(%reason, "stopped-release leg: the returning funds wait for a usable fee");
+                    }
                 }
             }
             state.lock().expect("release leg state lock").quiet =
-                only_cooldowns.then_some((settled, stopped));
+                only_close_waits.then_some((settled, stopped));
         })
+    }
+}
+
+/// Log a fault at warn the first time a slot is refused with this wording, and
+/// at debug while it repeats.
+fn log_fault(
+    state: &std::sync::Mutex<ReleaseLegState>,
+    slot: PSlot,
+    rendering: &str,
+    step: &'static str,
+) {
+    let repeat = state
+        .lock()
+        .expect("release leg state lock")
+        .warned
+        .insert(slot, rendering.to_owned())
+        .is_some_and(|last| last == rendering);
+    if repeat {
+        tracing::debug!(p_slot = slot.index(), error = %rendering, step, "stopped-release leg: refused again");
+    } else {
+        tracing::warn!(
+            p_slot = slot.index(),
+            error = %rendering,
+            step,
+            "staking: a stopped persona's {step} was refused; retrying on the next chain advance"
+        );
     }
 }
 
