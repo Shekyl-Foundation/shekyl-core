@@ -1322,7 +1322,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the structural lane (from the crypto-audit lane, 2026-12-08) — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, the four reopen triggers; the ignores are in `rust/.cargo/audit.toml` and the fork's `deny.toml`)
   - Target: pre-genesis
 
-- **Constant-rate ownership work in sync, so T8's attacker cannot time which blocks pay the wallet (`CA-8a`, `CA-8b`, `CA-8d`; Rick, 2026-12-08).** The scan only queues a recognised output. Every block runs a fixed number of slots doing the full owned-output work on a queued output or on random inputs. The curve tree's writes for owned outputs, the final-spend commit and the held set's publish go out on the same cadence in a fixed shape. Catch-up sync runs the slots per scanned block, then drains at the fixed rate. The slot count is sized, and its CPU measured, on the floor device; the writes are measured there before and after.
+- **Constant-rate ownership work in sync, so T8's attacker cannot time which blocks pay the wallet (`CA-8a`, `CA-8b`, `CA-8d`; Rick, 2026-12-08).** The scan only queues a recognised output. Every block runs a fixed number of slots doing the full owned-output work on a queued output or on random inputs. The curve tree's writes for owned outputs, the final-spend commit and the held set's publish go out on the same cadence in a fixed shape. Catch-up sync runs the slots per scanned block, then drains at the fixed rate. The slot count is sized, and its CPU measured, on the floor device. The design states the queue's bound, the drain's stop rule, and when recovered funds become visible. Falsify by (Rick, 2026-12-10): equal public histories run through wallets with different ownership, over an empty queue, a backlog, catch-up, a restart and a reorg, measured through the last write and the readiness publish, read flat in registered sessions on the floor device and the x86 host.
   - Owner: the wallet lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8a`, `CA-8b`, `CA-8d`: findings, close criteria)
   - Target: pre-genesis
 
@@ -1330,9 +1330,13 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the wallet lane, with the persona scan's design — [`ARCHIVAL_BOND_2D1_PSCAN_PLAN.md`](design/ARCHIVAL_BOND_2D1_PSCAN_PLAN.md) (SP-1a) and [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8c`)
   - Target: pre-genesis
 
-- **ML-KEM decapsulation in sync can follow ownership where CA-4's gap shows (`CA-8e`).** On the Tiger Lake laptop an invalid ciphertext decapsulates slower, and in sync every output not addressed to the wallet is one, so CA-4's acceptance on the RPC channel's bounds does not carry over to sync. Falsify by: a registered dynamic run on x86 of owned against not-owned outputs in the release profile, read against the owned-output work the constant-rate slots carry.
+- **ML-KEM decapsulation in sync can follow ownership where CA-4's gap shows (`CA-8e`).** On the Tiger Lake laptop an invalid ciphertext decapsulates slower, and in sync every output not addressed to the wallet is one, so CA-4's acceptance on the RPC channel's bounds does not carry over to sync. Falsify by: a registered dynamic run of owned against not-owned outputs in the release profile, on x86 hosts that include the Tiger Lake family, with its minimum detectable effect registered before it runs (Rick, 2026-12-10), read against the owned-output work the constant-rate slots carry.
   - Owner: the RPC connection security lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8e`)
   - Target: pre-genesis
+
+- **CA-4's band re-baselined at rustc 1.97.1.** The band (8 runs of H3, reopen above 43.18 ns at crop 30) was read from a binary built at rustc 1.94.0; on a toolchain change the band is re-baselined (Rick, 2026-12-10): H3 rebuilt at the new toolchain, 8 runs on the laptop by the band's protocol, the new SHA-256 and band recorded. The laptop's RT-P4 run at 1.97.1 (`|t|` 2.08 on `valid-vs-invalid`) is information, not a band reading. Falsify by: `CRYPTO_AUDIT.md` §4 naming a 1.97.1 H3 binary's hash and its band.
+  - Owner: the RPC connection security lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §4 (`CA-4`: the band and its re-baseline)
+  - Target: pre-genesis (due: before the next release cut; the release checklist reads the harness against the band)
 
 - **The multisig receive path does extra work for an owned output, and nothing in sync calls it yet (`CA-8f`).** The pull request that calls it from sync shows it adds no owned-only time signal, on the constant-rate cadence.
   - Owner: the wallet lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8f`)

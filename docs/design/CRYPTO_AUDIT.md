@@ -58,11 +58,11 @@ The audit's rows close; these checks keep their results true. Each has one owner
 | Check | When | Owner |
 | --- | --- | --- |
 | The shipped-binary branch gate on every release target (§2.2): `depends.yml` with `ct_gate` on, and the GUI wallet's MSVC exe in the GUI's release job | every release commit | the release checklist (`docs/RELEASE_CHECKLIST.md`, "The constant-time gate passes") |
-| Memcheck: the field's batch loops on every pull request (`ct-gate.yml`), and the divisor path in the `ct_gate` dispatch (§2.2) | every pull request; every release and toolchain bump | required CI. `ct-gate.yml`'s job becomes a required check on `dev` and `main` once the release-time Memcheck step runs; the CI lane's FOLLOWUPS row on that step comes first (Rick, 2026-12-08) |
+| Memcheck: the field's batch loops on every pull request (`ct-gate.yml`), and the divisor path in the `ct_gate` dispatch (§2.2) | every pull request; every release and toolchain bump | required CI. `ct-gate.yml`'s job becomes a required check on `dev` and `main` once the release-time Memcheck step runs; the CI lane's FOLLOWUPS row on that step comes first (Rick, 2026-12-08). The release-time step has not yet reached valgrind in CI and must before the next release (Rick, 2026-12-10). Until it does, the evidence at rustc 1.97.1 is manual: the probe run at `ca945578e4` (2026-12-05; valgrind 3.18.1), control detected, the field clean, each curve's 25 jumps on reviewed lines (§5) |
 | `shekyl-ct-barrier`'s assembly check (`ct-barrier.yml`, `check-asm`): it runs by itself on a pull request or push that changes `rust/rust-toolchain.toml`; dispatched by hand when it did not run | every toolchain bump (its run present and green), and every release commit (dispatched) | the structural lane |
 | The laptop timing harness: RT-P4's ML-KEM decapsulation harness (`rust/shekyl-rpc-channel/examples/rt_p4_decaps_timing.rs`) read against CA-4's band (§4) | every release commit, and every toolchain bump | the release gate and the toolchain bump: whoever cuts the release or moves the pin runs it |
 | fips204: the fork rebased on upstream's release of its fix (`492ad87`), the exhaustive and branch-gate checks run, the core and GUI pins moved together | when upstream releases it | the structural lane |
-| CA-4's band and its four reopen criteria (§4). The standing run is the laptop's; criterion 1 has no figure of its own (the other hosts were read by RT-P4's reading, above 10 a crossing, below 4.5 flat) | each reading of the harness; a change to `RPC_CHANNEL.md` §4.3's bounds | the RPC connection security lane |
+| CA-4's band and its four reopen criteria (§4). The standing run is the laptop's; criterion 1 has no figure of its own (the other hosts were read by RT-P4's reading, above 10 a crossing, below 4.5 flat). On a toolchain change the band is re-baselined: H3 rebuilt, 8 runs, the new hash and band recorded (§4); owed at rustc 1.97.1 | each reading of the harness; every toolchain bump; a change to `RPC_CHANNEL.md` §4.3's bounds | the RPC connection security lane |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
 
@@ -1168,6 +1168,17 @@ shekyl-dev (`claude/CA4_BAND_REGISTRATION_2026-11-29.md`,
 4. `RPC_CHANNEL.md` §4.3's bounds change, mac1 or the handshake budget
    among them.
 
+**On a toolchain change, the band is re-baselined (Rick, 2026-12-10).** The band belongs to one
+binary, built by one compiler. When `rust/rust-toolchain.toml` moves, H3 is rebuilt at the new
+toolchain and run 8 times on the laptop by the protocol above (500,000 samples per class, the quiet
+gate before each run, read at crop 30). The new binary's SHA-256 and its band are recorded here, and
+criterion 2's binary and figure become the new ones. The RPC connection security lane owns it.
+
+At rustc 1.97.1 (#1628) the re-baseline is owed. The laptop's RT-P4 run at 1.97.1 (2026-12-05,
+binary `c7d3522c…`, [`rt_p4_mlkem_decaps_timing_20261205_rustc1971.md`](../benchmarks/rt_p4_mlkem_decaps_timing_20261205_rustc1971.md))
+passed its own pass line (`|t|` 1.46) and read `valid-vs-invalid` at `|t|` 2.08. That reading is
+information: RT-P4 is not H3, and a `|t|` is not a band reading.
+
 ## 5. `CA-5` — the prover's own code, the rest of fips204 and multiexp under the gate
 
 **Scope (Rick's ruling, 2026-11-29).** CA-2's fix brings a shipped-binary branch gate: every
@@ -1696,11 +1707,11 @@ lane's records outside this repository until each fix lands.
 
 | Id | Finding (class) | Owner | Closes when |
 | --- | --- | --- | --- |
-| `CA-8a` | Recovering an owned output does work no other output does (its post-quantum key and variable-base multiplications), inline in the scan of the block that pays the wallet | the wallet lane | the constant-rate ownership work (below) carries it, and registered sessions on the floor device and the x86 host read flat |
-| `CA-8b` | The curve tree's writes for an owned output (its capture rows at its leaf's drain and at each chunk closure, the sweep's commit once the wallet's own spend is final, the rebuild when an output is registered late) land at heights the wallet's outputs decide | the wallet lane | the writes go out on the constant-rate cadence in a fixed shape, measured on the floor device before and after the change |
+| `CA-8a` | Recovering an owned output does work no other output does (its post-quantum key and variable-base multiplications), inline in the scan of the block that pays the wallet | the wallet lane | the constant-rate ownership work (below) carries it, and the closing test (below) reads flat |
+| `CA-8b` | The curve tree's writes for an owned output (its capture rows at its leaf's drain and at each chunk closure, the sweep's commit once the wallet's own spend is final, the rebuild when an output is registered late) land at heights the wallet's outputs decide | the wallet lane | the writes go out on the constant-rate cadence in a fixed shape, and the closing test (below), measured through the last write, reads flat |
 | `CA-8c` | The staking persona's scan does follow-up work for an output it discovers | the wallet lane, with the persona scan's design | the persona scan's discovery work is fixed-work. Its deferral of constant-time scanning (`ARCHIVAL_BOND_2D1_PSCAN_PLAN.md`, SP-1a) is reopened by its own stated condition, a target where timing without memory access is real, which T8 is (rule 21) |
-| `CA-8d` | Work that grows with the wallet's holdings (the owned set walked at each refresh, the spend-readiness set published after each block) changes when the held set grows, which marks the block that paid | the wallet lane | the held set's publish has a fixed shape on the constant-rate cadence. A count signal is not accepted, and a per-refresh publish is not enough (Rick, 2026-12-08) |
-| `CA-8e` | ML-KEM decapsulation runs on every output in sync. On the Tiger Lake laptop where CA-4's gap shows, an invalid ciphertext decapsulates slower; in sync, every output not addressed to the wallet takes that implicit-rejection path, and the wallet's own outputs do not, so there the decapsulation's time follows ownership. CA-4 was accepted on the RPC channel's bounds (mac1 before any decapsulation, the handshake budget), which sync does not have, so that acceptance does not carry over | the RPC connection security lane | a registered dynamic run on x86 of owned against not-owned outputs, in the release profile, read against the owned-output work the constant-rate slots carry (proposed; Rick rules the closure) |
+| `CA-8d` | Work that grows with the wallet's holdings (the owned set walked at each refresh, the spend-readiness set published after each block) changes when the held set grows, which marks the block that paid | the wallet lane | the held set's publish has a fixed shape on the constant-rate cadence, and the closing test (below), measured through the readiness publish, reads flat. A count signal is not accepted, and a per-refresh publish is not enough (Rick, 2026-12-08) |
+| `CA-8e` | ML-KEM decapsulation runs on every output in sync. On the Tiger Lake laptop where CA-4's gap shows, an invalid ciphertext decapsulates slower; in sync, every output not addressed to the wallet takes that implicit-rejection path, and the wallet's own outputs do not, so there the decapsulation's time follows ownership. CA-4 was accepted on the RPC channel's bounds (mac1 before any decapsulation, the handshake budget), which sync does not have, so that acceptance does not carry over | the RPC connection security lane | a registered dynamic run of owned against not-owned outputs, in the release profile, on x86 hosts that include the Tiger Lake family (where CA-4's gap shows), read against the owned-output work the constant-rate slots carry. The registration states the run's minimum detectable effect before it runs (Rick, 2026-12-10); Rick rules the closure |
 | `CA-8f` | The multisig receive path does extra work for an owned output; it is not yet called from sync | the wallet lane | the pull request that calls it from sync shows it adds no owned-only time signal, on the constant-rate cadence |
 
 **The fix for CA-8a, CA-8b and CA-8d is one design: constant-rate ownership work (Rick, 2026-12-08).**
@@ -1718,6 +1729,22 @@ lane's records outside this repository until each fix lands.
   block makes the window one block. Every output paying the owned-only cost is not required; the
   slots are the fix.
 
+**What closes it (Rick, 2026-12-10).** The fix's design states three things, each as a fixed rule
+rather than a tuning:
+- **The queue's bound:** how many recognised outputs the queue holds, and what the scan does with a
+  recognised output when the queue is full;
+- **The drain's stop rule:** when the slots stop taking queued work and when the wallet counts as
+  caught up;
+- **When recovered funds become visible:** the point, in blocks and slots, at which a queued output
+  becomes part of the wallet's balance and its spendable set.
+
+The test that closes `CA-8a`, `CA-8b` and `CA-8d` runs **equal public histories** (the same blocks,
+in the same order) through wallets that own different outputs in them, and compares their timing.
+It covers five states: an empty queue; a backlog; catch-up sync; a restart with work queued; and a
+reorg that removes a block holding a queued output. Each measurement runs through the block's last
+write and the spend-readiness publish, not only through the scan. The sessions are registered
+before they run and read on the floor device and the x86 host.
+
 **Settled by reading, no finding.** Three parts of sync do no work that depends on what the wallet or
 its staking persona owns:
 - the persona's body-store fill, which takes its shards from the bond and fetches public data;
@@ -1728,8 +1755,8 @@ No client (the GUI wallet, `shekyl-wallet-rpc`, the CLI) reacts to a refresh's d
 flags. The GUI wallet scans at open and on the user's refresh, polls its balance and transfers on a
 fixed 15-second beat, and saves only at close.
 
-**Status: OPEN, under the owners above** (Rick, 2026-12-08). The crypto-audit lane closed with the
-findings ruled and recorded.
+**Status: OPEN, under the owners above** (Rick, 2026-12-08). The crypto-audit lane hands the findings
+over ruled, recorded, and with the close criteria above (Rick, 2026-12-10).
 
 **Close criterion.** Every place in sync and scanning whose work depends on whether an output is the
 wallet's is named, and each is either made fixed-work or accepted by Rick's ruling with its bound; a
