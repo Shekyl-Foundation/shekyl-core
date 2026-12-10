@@ -29,9 +29,11 @@
 //!   depth, which also sets the fee of every shape.
 //!
 //! The requests and the held slots are drawn from streams that do not depend
-//! on the strategy, so the two selectors are compared on the same slots.
-//! [`replay`] asserts that no value is created or lost. [`report`] prints
-//! the tables.
+//! on the strategy, so the two selectors are compared on the same slots. A
+//! driver slot draws its plan from a stream seeded by one unconditional
+//! draw, so a plan that looks at what the wallet holds cannot move the next
+//! slot's sender or its kind. [`replay`] asserts that no value is created or
+//! lost. [`report`] prints the tables.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -379,6 +381,19 @@ impl Driver<'_> {
     }
 }
 
+/// One driver slot's plan. The seed is drawn from `requests` whether or not
+/// the plan then draws, so two strategies that hold different outputs still
+/// see the same later slots.
+fn plan_driver(
+    requests: &mut Rng,
+    driver: &Driver<'_>,
+    kind: Kind,
+    me: usize,
+) -> Option<Vec<(usize, u64)>> {
+    let mut planner = Rng(requests.next());
+    driver.plan(kind, me, &mut planner)
+}
+
 /// `take` distinct wallets other than `me`.
 fn sample_others(rng: &mut Rng, me: usize, take: usize) -> Vec<usize> {
     let mut others: Vec<usize> = (0..WALLETS).filter(|&wallet| wallet != me).collect();
@@ -488,7 +503,7 @@ fn replay(cell: Cell, strategy: Strategy, seed: u64) -> Outcome {
                     large,
                     cap: fleet.cap(quote, 1),
                 };
-                driver.plan(kind, me, &mut requests)
+                plan_driver(&mut requests, &driver, kind, me)
             }
             Workload::Payments => {
                 let recipients = if kind == Kind::MultiOutput {
@@ -525,16 +540,20 @@ impl Row {
         real(self.runs.iter().map(figure).sum()) / real(count(self.runs.len()))
     }
 
-    /// The mean and the spread across the seeds: `mean (min–max)`.
-    fn band(&self, figure: impl Fn(&Outcome) -> u64) -> String {
+    /// The mean, the lowest seed, and the highest seed of `figure`.
+    fn spread(&self, figure: impl Fn(&Outcome) -> u64) -> (f64, u64, u64) {
         let values: Vec<u64> = self.runs.iter().map(figure).collect();
         let sum: u64 = values.iter().copied().sum();
         let low = values.iter().copied().min().unwrap_or(0);
         let high = values.iter().copied().max().unwrap_or(0);
-        format!(
-            "{:.1} ({low}–{high})",
-            real(sum) / real(count(values.len()).max(1))
-        )
+        let mean = real(sum) / real(count(values.len()).max(1));
+        (mean, low, high)
+    }
+
+    /// The mean and the spread across the seeds: `mean (min–max)`.
+    fn band(&self, figure: impl Fn(&Outcome) -> u64) -> String {
+        let (mean, low, high) = self.spread(figure);
+        format!("{mean:.1} ({low}–{high})")
     }
 
     /// Delivered sends by input count, over every seed.
@@ -735,6 +754,37 @@ fn the_driver_workload_reaches_its_subjects() {
     assert!(outcome.unplanned > 0, "{outcome:?}");
     assert!(outcome.held > 0 && outcome.released == 0, "{outcome:?}");
     assert!(outcome.dust > 0, "{outcome:?}");
+}
+
+/// What a wallet holds changes the plan, not the request stream the next
+/// slot reads. An empty wallet returns before it draws; a funded one draws
+/// several values. Both consume one seed.
+#[test]
+fn a_drivers_plan_cannot_move_the_next_slots_request() {
+    let rates = rates_at(4);
+    let empty = Driver {
+        quote: &rates.reference,
+        large: Vec::new(),
+        cap: LEGACY_CAP,
+    };
+    let full = Driver {
+        quote: &rates.reference,
+        large: vec![FUND_AMOUNT; FUND_OUTPUTS],
+        cap: LEGACY_CAP,
+    };
+    let mut from_empty = Rng(0x5EED);
+    let mut from_full = Rng(0x5EED);
+    let unplanned = plan_driver(&mut from_empty, &empty, Kind::Payment, 0);
+    let planned = plan_driver(&mut from_full, &full, Kind::MultiOutput, 3);
+    assert!(
+        unplanned.is_none(),
+        "a wallet with nothing large plans no send"
+    );
+    assert!(planned.is_some(), "a funded wallet plans a send");
+    assert_eq!(
+        from_empty.0, from_full.0,
+        "what the wallet holds changed the next slot's request stream"
+    );
 }
 
 /// A planned payment is divided exactly. Each piece is at least

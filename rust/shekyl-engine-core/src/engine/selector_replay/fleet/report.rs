@@ -109,9 +109,10 @@ fn write_preamble(out: &mut String) {
         out,
         "# Selector replay\n\n\
          {WALLETS} wallets, {FUND_OUTPUTS} outputs of {fund_skl} SKL each, {SLOTS_PER_WALLET} \
-         slots a wallet. A count is the mean of {SEEDS} seeds with its min and max beside it. \
-         The one-input share and the entropy are per seed the same way; the other input-count \
-         shares pool the seeds. The reference rate is {REFERENCE_RATE} atomic units per weight \
+         slots a wallet. A count is the mean of {SEEDS} seeds with its min and max beside it, \
+         and an amount in SKL is the same. The one-input share and the entropy are per seed the \
+         same way; the other input-count shares pool the seeds. The reference rate is \
+         {REFERENCE_RATE} atomic units per weight \
          unit, and the high rung is that rate scaled by the shipped ladder's high over standard \
          at the neutral state. A released send holds its inputs for {RELEASE_AFTER_SLOTS} slots.\n"
     )
@@ -144,7 +145,6 @@ fn write_section(out: &mut String, title: &str, cells: &[Cell], rows: &[Row]) {
 }
 
 fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
-    let skl = |atomic: f64| atomic / real(SKL);
     out.push_str(
         "| workload | fees | held sends | input cap | selector | completed | over cap | short \
          | unaffordable | unplanned | held | released | no large output | no send | outputs \
@@ -173,7 +173,7 @@ fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
             writeln!(
                 out,
                 "| {workload} | {fee_label} | {held} | {cap} | {:?} | {} | {} | {} | {} | {} \
-                 | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {:.0} | {against} |",
+                 | {} | {} | {} | {} | {} | {} | {} | {} | {} | {against} |",
                 row.strategy,
                 row.band(|run| run.completed),
                 row.band(|run| run.over_cap),
@@ -186,9 +186,9 @@ fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
                 row.band(|run| run.no_send),
                 row.band(|run| run.outputs),
                 row.band(|run| run.dust),
-                skl(row.mean(|run| run.dust_value)),
-                row.mean(|run| run.below_send_fee),
-                skl(fees),
+                skl_band(row, |run| run.dust_value),
+                row.band(|run| run.below_send_fee),
+                skl_band(row, |run| run.fees),
             )
             .expect("a string");
         }
@@ -246,6 +246,17 @@ fn write_input_counts(out: &mut String, cells: &[Cell], rows: &[Row]) {
         )
         .expect("a string");
     }
+}
+
+/// `mean (min–max)` of an atomic-unit figure, in whole SKL.
+fn skl_band(row: &Row, figure: impl Fn(&Outcome) -> u64) -> String {
+    let (mean, low, high) = row.spread(figure);
+    format!(
+        "{:.0} ({:.0}–{:.0})",
+        mean / real(SKL),
+        real(low) / real(SKL),
+        real(high) / real(SKL),
+    )
 }
 
 /// The share of a run's delivered sends that spend one input.

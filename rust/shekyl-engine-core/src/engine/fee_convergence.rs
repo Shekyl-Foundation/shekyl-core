@@ -179,7 +179,9 @@ pub(crate) fn high_rung_per_weight(served: u64) -> u64 {
 /// own error and diagnostic; the convergence does not know them.
 #[derive(Debug)]
 pub(crate) enum TransferFault<E> {
-    /// `fee_for` refused this input count.
+    /// The convergence's `fee_for` refused this input count. The change floor
+    /// keeps a cover that already converged when the quote for one more input
+    /// fails: that input is optional.
     Fee(E),
     /// The selector refused `target`. A coverage refusal has already been
     /// retried on every output; this is that retry's refusal, or a contract
@@ -254,26 +256,31 @@ fn prefer_larger_output(left: &OutputCandidate, right: &OutputCandidate) -> std:
 /// Select for a transfer with the two dust rules, above [`OutputSelector`].
 ///
 /// `fee_for(n)` is the spend's fee with `n` inputs. `selector` covers a
-/// target from the slice it is given. The economic set is tried on each pass
-/// of [`converge_selection`]. When it cannot cover, the same selector runs
-/// over every output, so the filter never refuses a send the selector would
-/// build from the full set. A contract breach is returned as
-/// [`TransferFault::Selector`] without that retry.
+/// target from the slice it is given. The economic set is built once, before
+/// [`converge_selection`], and each pass tries that slice. When it cannot
+/// cover and it is a smaller set, the same selector runs over every output,
+/// so the filter never refuses a send the selector would build from the full
+/// set. The two slices are one set when the filter removes nothing, and that
+/// pass selects once. A contract breach, including an index outside the slice
+/// that was passed, is [`TransferFault::Selector`] and is not retried.
 ///
 /// The change floor runs once, on the converged cover. A change under one
 /// input's marginal fee at the high rung takes the largest remaining output
 /// of the set that covered, when one fits and the selection still covers
 /// [`selection_target`] at the new fee. The added input is recorded on the
 /// cover, not applied inside the selector, where the next pass would treat
-/// it as outside the cover. No remaining output, or one that would not leave
-/// the change positive, keeps the cover.
+/// it as outside the cover. No remaining output, an extra input the quote
+/// cannot price, a target the payments and that fee do not fit, or one that
+/// would not leave the change positive, keeps the cover.
 ///
 /// # Errors
 ///
-/// [`TransferFault::Fee`] when `fee_for` fails, [`TransferFault::Target`]
-/// when the payments and the fee do not fit, [`TransferFault::Selector`]
-/// when the selector refuses, and [`TransferFault::Short`] when a selection
-/// does not cover the target it was priced at.
+/// [`TransferFault::Fee`] when the convergence's own `fee_for` fails,
+/// [`TransferFault::Target`] when the convergence's payments and fee do not
+/// fit, [`TransferFault::Selector`] when the selector refuses or returns an
+/// index outside the slice it was given, and [`TransferFault::Short`] when a
+/// selection does not cover the target it was priced at. The floor's quote
+/// for one more input does not abort a cover that already converged.
 pub(crate) fn converge_transfer<E, S: OutputSelector>(
     candidates: &[OutputCandidate],
     payments: AtomicUnits,
@@ -282,52 +289,66 @@ pub(crate) fn converge_transfer<E, S: OutputSelector>(
     fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
     selector: &S,
 ) -> Result<Converged<SelectedOutputs>, TransferFault<E>> {
+    let economic = rules.marginal_paid.map(|marginal_paid| {
+        let set = CandidateSet::Economic { marginal_paid };
+        let outputs: Vec<OutputCandidate> = candidates
+            .iter()
+            .copied()
+            .filter(|candidate| in_candidate_set(candidate, set))
+            .collect();
+        (marginal_paid, outputs)
+    });
     let converged = converge_selection(
         |count| fee_for(count).map_err(TransferFault::Fee),
         |fee| selection_target(payments, fee).map_err(TransferFault::Target),
         |target| {
             select_cover(
                 candidates,
+                economic
+                    .as_ref()
+                    .map(|(marginal_paid, outputs)| (*marginal_paid, outputs.as_slice())),
                 target,
                 max_inputs,
-                rules.marginal_paid,
                 selector,
             )
         },
         TransferFault::Short,
     )?;
-    apply_change_floor(
+    Ok(apply_change_floor(
         converged,
         candidates,
         payments,
         max_inputs,
         rules.marginal_high,
         fee_for,
-    )
+    ))
 }
 
 /// The cover of `target`, remembering which set produced it.
 ///
-/// With a marginal fee, the economic outputs are tried first. Their refusal
-/// for coverage falls through to every output; any other refusal is returned.
+/// `economic` is the filtered slice and the threshold that built it. A
+/// shorter slice is tried first; its coverage refusal falls through to every
+/// output. The same length is the full set, so the pass selects once. Any
+/// other refusal, and an index outside the slice that was passed, is returned.
 fn select_cover<E, S: OutputSelector>(
     candidates: &[OutputCandidate],
+    economic: Option<(u64, &[OutputCandidate])>,
     target: AtomicUnits,
     max_inputs: usize,
-    marginal_paid: Option<u64>,
     selector: &S,
 ) -> Result<SelectedCover, TransferFault<E>> {
-    if let Some(marginal_paid) = marginal_paid {
+    if let Some((marginal_paid, economic)) = economic {
         let set = CandidateSet::Economic { marginal_paid };
-        let economic: Vec<OutputCandidate> = candidates
-            .iter()
-            .copied()
-            .filter(|candidate| in_candidate_set(candidate, set))
-            .collect();
-        match selector.select_outputs(&economic, target, max_inputs) {
-            Ok(outputs) => {
-                return Ok(SelectedCover { outputs, from: set });
-            }
+        if economic.len() == candidates.len() {
+            return accepted(
+                selector.select_outputs(economic, target, max_inputs),
+                economic,
+                set,
+                target,
+            );
+        }
+        match selector.select_outputs(economic, target, max_inputs) {
+            Ok(outputs) => return drawn_from(outputs, economic, set, target),
             Err(err) => {
                 let error = err.into();
                 if !coverage_refusal(&error) {
@@ -336,16 +357,52 @@ fn select_cover<E, S: OutputSelector>(
             }
         }
     }
-    match selector.select_outputs(candidates, target, max_inputs) {
-        Ok(outputs) => Ok(SelectedCover {
-            outputs,
-            from: CandidateSet::All,
-        }),
-        Err(err) => Err(TransferFault::Selector {
-            error: err.into(),
+    accepted(
+        selector.select_outputs(candidates, target, max_inputs),
+        candidates,
+        CandidateSet::All,
+        target,
+    )
+}
+
+/// A selector result drawn from `slice`, or the refusal it returned.
+fn accepted<E, Err: Into<OutputSelectorError>>(
+    selected: Result<SelectedOutputs, Err>,
+    slice: &[OutputCandidate],
+    from: CandidateSet,
+    target: AtomicUnits,
+) -> Result<SelectedCover, TransferFault<E>> {
+    let outputs = selected.map_err(|err| TransferFault::Selector {
+        error: err.into(),
+        target,
+    })?;
+    drawn_from(outputs, slice, from, target)
+}
+
+/// `outputs` drawn from `slice`, or the first index `slice` does not carry.
+fn drawn_from<E>(
+    outputs: SelectedOutputs,
+    slice: &[OutputCandidate],
+    from: CandidateSet,
+    target: AtomicUnits,
+) -> Result<SelectedCover, TransferFault<E>> {
+    if let Some(offending_index) = index_outside(&outputs, slice) {
+        return Err(TransferFault::Selector {
+            error: OutputSelectorError::ReturnedIndicesNotSubset { offending_index },
             target,
-        }),
+        });
     }
+    Ok(SelectedCover { outputs, from })
+}
+
+/// The first returned index that `slice` does not carry.
+fn index_outside(outputs: &SelectedOutputs, slice: &[OutputCandidate]) -> Option<usize> {
+    outputs
+        .indices
+        .as_slice()
+        .iter()
+        .copied()
+        .find(|index| slice.iter().all(|candidate| candidate.index != *index))
 }
 
 fn kept(cover: SelectedCover, fee: AtomicUnits, target: AtomicUnits) -> Converged<SelectedOutputs> {
@@ -363,9 +420,9 @@ fn apply_change_floor<E>(
     max_inputs: usize,
     marginal_high: Option<u64>,
     fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
-) -> Result<Converged<SelectedOutputs>, TransferFault<E>> {
+) -> Converged<SelectedOutputs> {
     let Some(floor) = marginal_high else {
-        return Ok(kept(converged.selection, converged.fee, converged.target));
+        return kept(converged.selection, converged.fee, converged.target);
     };
     // `converge_selection` only returns a cover of at least `selection_target`,
     // which is the payments, the fee and `MIN_CHANGE`. A missing change here
@@ -373,7 +430,7 @@ fn apply_change_floor<E>(
     let change = change_left(converged.selection.covered(), payments, converged.fee)
         .expect("a converged cover reaches the payments and the fee");
     if change >= floor {
-        return Ok(kept(converged.selection, converged.fee, converged.target));
+        return kept(converged.selection, converged.fee, converged.target);
     }
     let from = converged.selection.from;
     let taken: Vec<usize> = converged.selection.outputs.indices.as_slice().to_vec();
@@ -382,35 +439,41 @@ fn apply_change_floor<E>(
         .filter(|candidate| in_candidate_set(candidate, from) && !taken.contains(&candidate.index))
         .max_by(|left, right| prefer_larger_output(left, right));
     let Some(extra) = extra.copied() else {
-        return Ok(kept(converged.selection, converged.fee, converged.target));
+        return kept(converged.selection, converged.fee, converged.target);
     };
     let count = converged.selection.input_count().saturating_add(1);
     if count > max_inputs {
-        return Ok(kept(converged.selection, converged.fee, converged.target));
+        return kept(converged.selection, converged.fee, converged.target);
     }
-    let fee = fee_for(count).map_err(TransferFault::Fee)?;
+    // The extra input is optional. A quote that cannot price it, or a target
+    // the payments and that fee do not fit, leaves the cover that converged.
+    let Ok(fee) = fee_for(count) else {
+        return kept(converged.selection, converged.fee, converged.target);
+    };
     // The sum of two owned outputs does not fit in `u64`. The extra input
     // cannot be represented, so the cover that already converged stands.
     let Some(covered) = converged.selection.covered().checked_add(extra.amount) else {
-        return Ok(kept(converged.selection, converged.fee, converged.target));
+        return kept(converged.selection, converged.fee, converged.target);
     };
-    let target = selection_target(payments, fee).map_err(TransferFault::Target)?;
+    let Ok(target) = selection_target(payments, fee) else {
+        return kept(converged.selection, converged.fee, converged.target);
+    };
     if covered < target {
-        return Ok(kept(converged.selection, converged.fee, converged.target));
+        return kept(converged.selection, converged.fee, converged.target);
     }
     let mut indices = taken;
     indices.push(extra.index);
     indices.sort_unstable();
     let indices = SelectedInputs::within_limit(indices, max_inputs)
         .expect("the added input was checked against the cap");
-    Ok(Converged {
+    Converged {
         selection: SelectedOutputs {
             indices,
             total_covered: covered,
         },
         fee,
         target,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -672,5 +735,129 @@ mod tests {
         )
         .expect("the fallback covers");
         assert_eq!(built.selection.indices.as_slice(), &[0, 1, 2, 3]);
+    }
+
+    /// The filter removed nothing, so the pass has one slice. Red: select
+    /// again on the same outputs after the first refusal.
+    #[test]
+    fn a_filter_that_keeps_every_output_selects_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Calls(AtomicUsize);
+        impl OutputSelector for Calls {
+            type Error = OutputSelectorError;
+            fn select_outputs(
+                &self,
+                candidates: &[OutputCandidate],
+                target: AtomicUnits,
+                max_inputs: usize,
+            ) -> Result<SelectedOutputs, Self::Error> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                WalletGreedyOutputSelector.select_outputs(candidates, target, max_inputs)
+            }
+        }
+        let calls = Calls(AtomicUsize::new(0));
+        let marginal = marginal_at(RATE, 1);
+        let amount = marginal + 1;
+        let candidates = [candidate(0, amount), candidate(1, amount)];
+        let refused = converge_transfer(
+            &candidates,
+            AtomicUnits::from_raw(amount.saturating_mul(3)),
+            22,
+            DustRules::filter_only(marginal),
+            |n_in| -> Result<AtomicUnits, &'static str> {
+                Ok(AtomicUnits::from_raw(fee_at(RATE, n_in)))
+            },
+            &calls,
+        );
+        assert!(refused.is_err(), "two outputs cannot cover three");
+        assert_eq!(
+            calls.0.load(Ordering::Relaxed),
+            1,
+            "the filtered slice is the full set"
+        );
+    }
+
+    /// An index the economic slice does not hold is the selector's contract,
+    /// and the full set is not a second chance. Red: fall back, and the
+    /// honest cover of every output is returned.
+    #[test]
+    fn an_index_outside_the_filtered_slice_is_not_retried() {
+        struct OmitsTheDust;
+        impl OutputSelector for OmitsTheDust {
+            type Error = OutputSelectorError;
+            fn select_outputs(
+                &self,
+                candidates: &[OutputCandidate],
+                target: AtomicUnits,
+                max_inputs: usize,
+            ) -> Result<SelectedOutputs, Self::Error> {
+                if candidates.iter().any(|candidate| candidate.index == 7) {
+                    return WalletGreedyOutputSelector
+                        .select_outputs(candidates, target, max_inputs);
+                }
+                Ok(SelectedOutputs {
+                    indices: SelectedInputs::within_limit(vec![7], max_inputs)
+                        .expect("one index fits"),
+                    total_covered: AtomicUnits::from_raw(10 * SKL),
+                })
+            }
+        }
+        let dust = 300_000_000;
+        let marginal = marginal_at(RATE, 1);
+        assert!(dust <= marginal, "the dust is outside the economic slice");
+        let large = 10 * SKL;
+        let payments = large - fee_at(RATE, 1) - 500_000_000;
+        let refused = converge_transfer(
+            &[candidate(0, large), candidate(7, dust)],
+            AtomicUnits::from_raw(payments),
+            22,
+            DustRules::filter_only(marginal),
+            |n_in| -> Result<AtomicUnits, &'static str> {
+                Ok(AtomicUnits::from_raw(fee_at(RATE, n_in)))
+            },
+            &OmitsTheDust,
+        );
+        match refused {
+            Err(TransferFault::Selector {
+                error: OutputSelectorError::ReturnedIndicesNotSubset { offending_index },
+                ..
+            }) => assert_eq!(offending_index, 7),
+            other => panic!("the breach was retried or lost: {other:?}"),
+        }
+    }
+
+    /// The cover already pays. One more input that the quote cannot price,
+    /// or whose fee does not fit beside the payments, is not taken.
+    #[test]
+    fn an_extra_input_that_cannot_be_priced_keeps_the_cover() {
+        let one = fee_at(RATE, 1);
+        let large = 10 * SKL;
+        let other = 8 * SKL;
+        let payments = large - one - 1_000;
+        let candidates = [candidate(0, large), candidate(1, other)];
+        let quote = |refuse_the_second| {
+            move |n_in: usize| -> Result<AtomicUnits, &'static str> {
+                if n_in == 1 {
+                    Ok(AtomicUnits::from_raw(one))
+                } else if refuse_the_second {
+                    Err("one more input is not priced")
+                } else {
+                    Ok(AtomicUnits::from_raw(u64::MAX))
+                }
+            }
+        };
+        for refuse_the_second in [true, false] {
+            let built = converge_transfer(
+                &candidates,
+                AtomicUnits::from_raw(payments),
+                22,
+                rules_at(DustRules::both),
+                quote(refuse_the_second),
+                &WalletGreedyOutputSelector,
+            )
+            .expect("the cover stands");
+            assert_eq!(built.selection.indices.as_slice(), &[0]);
+            assert_eq!(built.fee.to_raw(), one);
+        }
     }
 }

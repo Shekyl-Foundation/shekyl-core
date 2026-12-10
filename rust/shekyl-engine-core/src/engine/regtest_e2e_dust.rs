@@ -4,7 +4,9 @@
 // BSD-3-Clause
 
 //! The two dust rules on the production send path, against a live regtest
-//! daemon. Each half is an absolute input count, so deleting that rule in
+//! daemon. A miner funds the two wallets, so a later coinbase is not an
+//! input of either build. Each half is an absolute input count, so deleting
+//! that rule in
 //! [`converge_transfer`](super::super::fee_convergence::converge_transfer)
 //! turns it red:
 //!
@@ -46,10 +48,32 @@ fn fee_of(rate: &FeeRate, n_in: usize, n_out: usize, layers: ProofLayers) -> u64
     .expect("the daemon's fee fits")
 }
 
-async fn rungs(
-    daemon: &RegtestDaemon,
-    arc: &Arc<RwLock<Engine<SoloSigner>>>,
-) -> (FeeRate, FeeRate, ProofLayers) {
+/// The layer count the send path prices at.
+///
+/// That is the wallet's curve tree at `SpendHorizon::at_tip` of its own
+/// ledger. No spend reference yet is the formula's one-layer length, the
+/// price a build with no spend depth uses. A tree that does not hold the
+/// reference is the build's own failure.
+async fn spend_layers(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> ProofLayers {
+    let (reference, tree) = {
+        let engine = arc.read().await;
+        let tip = engine.ledger().ledger.height();
+        let reference = shekyl_engine_state::SpendHorizon::at_tip(tip).reference();
+        (reference, engine.curve_tree.clone())
+    };
+    let Some(reference) = reference else {
+        return ProofLayers::ONE;
+    };
+    let (_root, layers) = tree
+        .reference_root_and_depth(reference)
+        .await
+        .expect("the spend reference is in the wallet's curve tree");
+    SpendLayers::new(layers)
+        .map(SpendLayers::as_proof)
+        .unwrap_or(ProofLayers::ONE)
+}
+
+async fn rungs(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> (FeeRate, FeeRate, ProofLayers) {
     let estimates = arc
         .read()
         .await
@@ -57,14 +81,7 @@ async fn rungs(
         .get_fee_estimates()
         .await
         .expect("fee estimates");
-    let depth = u8::try_from(daemon.curve().await.layers.0)
-        .unwrap_or(1)
-        .clamp(1, 14);
-    (
-        estimates.standard,
-        estimates.high,
-        SpendLayers::known(depth).as_proof(),
-    )
+    (estimates.standard, estimates.high, spend_layers(arc).await)
 }
 
 fn marginal(rate: &FeeRate, layers: ProofLayers, n_out: usize) -> u64 {
@@ -105,14 +122,6 @@ async fn mine_until_spendable(
         }
     }
     panic!("no matured output after mining");
-}
-
-fn unspent(arc_ledger_amounts: &[u64], wanted: u64) -> u64 {
-    arc_ledger_amounts
-        .iter()
-        .copied()
-        .find(|amount| *amount == wanted)
-        .unwrap_or_else(|| panic!("no unspent output of {wanted}; have {arc_ledger_amounts:?}"))
 }
 
 async fn unspent_amounts(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> Vec<u64> {
@@ -161,7 +170,39 @@ async fn build_inputs(
     panic!("the output never became spendable at the reference");
 }
 
-/// Both dust rules, on a wallet the daemon mined and the production build
+/// Build `request`, mining until its inputs are spendable, and submit it.
+async fn send(
+    daemon: &RegtestDaemon,
+    from: &Arc<RwLock<Engine<SoloSigner>>>,
+    request: &TxRequest,
+    what: &'static str,
+) {
+    use super::super::error::SendError;
+    let pending = {
+        let mut built = None;
+        for _ in 0..24 {
+            match from.read().await.build_pending_tx(request).await {
+                Ok(pending) => {
+                    built = Some(pending);
+                    break;
+                }
+                Err(SendError::OutputNotYetSpendable { .. }) => {
+                    daemon.generate_blocks(10).await;
+                    refresh(from).await;
+                }
+                Err(err) => panic!("{what}: {err:?}"),
+            }
+        }
+        built.expect(what)
+    };
+    from.read()
+        .await
+        .submit_pending_tx(pending.id, pending.content_gen)
+        .await
+        .unwrap_or_else(|err| panic!("{what} was refused: {err:?}"));
+}
+
+/// Both dust rules, on wallets a miner funded and the production build
 /// spent. Red for the filter: delete the economic-output pass in
 /// `select_cover` — the dust build takes two inputs. Red for the floor:
 /// return the cover before `apply_change_floor` — the short-change build
@@ -169,20 +210,23 @@ async fn build_inputs(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "regtest: the send path's dust rules against a live daemon; needs SHEKYLD_BIN"]
 async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input() {
+    let seed_miner = [0x50u8; shekyl_crypto_pq::account::SEED_BYTES];
     let seed_a = [0x51u8; shekyl_crypto_pq::account::SEED_BYTES];
     let seed_b = [0x52u8; shekyl_crypto_pq::account::SEED_BYTES];
-    let daemon = RegtestDaemon::start_for_seed(&seed_a).await;
+    let daemon = RegtestDaemon::start_for_seed(&seed_miner).await;
+
+    let (wallet_miner, _tmp_miner) = create_wallet(daemon.wallet_rpc(), &seed_miner, b"dust-miner");
+    let arc_miner = Arc::new(RwLock::new(wallet_miner));
+    let unlocked = mine_until_spendable(&daemon, &arc_miner).await;
 
     let (wallet_a, _tmp_a) = create_wallet(daemon.wallet_rpc(), &seed_a, b"dust-a");
     let address_a = wallet_a.primary_address().encode().expect("address");
     let arc_a = Arc::new(RwLock::new(wallet_a));
-    let unlocked = mine_until_spendable(&daemon, &arc_a).await;
-
     let (wallet_b, _tmp_b) = create_wallet(daemon.wallet_rpc(), &seed_b, b"dust-b");
     let address_b = wallet_b.primary_address().encode().expect("address");
     let arc_b = Arc::new(RwLock::new(wallet_b));
 
-    let (standard, high, layers) = rungs(&daemon, &arc_a).await;
+    let (standard, high, layers) = rungs(&arc_miner).await;
     let paid_marginal = marginal(&standard, layers, 2);
     let high_marginal = marginal(&high, layers, 2);
     let dust = paid_marginal / 2;
@@ -199,79 +243,62 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
         change_target < high_marginal,
         "change {change_target} is not under the high rung {high_marginal}"
     );
-    let split_fee = fee_of(&standard, 1, 3, layers);
-    let next = paid_marginal.saturating_mul(4).max(SKL);
-    let fund_b = next.saturating_mul(3).max(2 * SKL);
+    // A's later send is one input and two outputs. The spare SKL keeps that
+    // payment positive if the fee rises between this quote and the build.
+    let one = fee_of(&standard, 1, 2, layers);
+    let fund_a = one + change_target + SKL;
+    // B's self-split pays one input and two outputs. Each piece clears that
+    // fee and the high rung, so the other piece is an input the floor can add.
+    let piece = one + high_marginal + SKL;
+    let fund_b = piece.saturating_mul(2);
+    // The miner pays the dust, A's large output, and B, and keeps a change.
+    let recipients = vec![
+        pay(&address_a, dust),
+        pay(&address_a, fund_a),
+        pay(&address_b, fund_b),
+    ];
+    let funding_outputs = recipients.len() + 1;
+    let funding_fee = fee_of(&standard, 1, funding_outputs, layers);
     assert!(
-        unlocked > dust + fund_b + split_fee + change_target,
-        "coinbase {unlocked} cannot fund dust {dust}, payee {fund_b}, fee {split_fee}"
+        unlocked > dust + fund_a + fund_b + funding_fee,
+        "coinbase {unlocked} cannot fund dust {dust}, A {fund_a}, B {fund_b}, fee {funding_fee}"
     );
 
-    // A keeps dust plus its change. B receives a sum it will split in two.
-    let split = TxRequest {
-        recipients: vec![
-            TxRecipient {
-                destination: TxDestination::Address(address_a.clone()),
-                amount_atomic_units: AtomicUnits::from_raw(dust),
-                rid: None,
-            },
-            TxRecipient {
-                destination: TxDestination::Address(address_b.clone()),
-                amount_atomic_units: AtomicUnits::from_raw(fund_b),
-                rid: None,
-            },
-        ],
-        priority: FeePriority::Standard,
-    };
-    let pending = {
-        let mut built = None;
-        for _ in 0..24 {
-            match arc_a.read().await.build_pending_tx(&split).await {
-                Ok(pending) => {
-                    built = Some(pending);
-                    break;
-                }
-                Err(super::super::error::SendError::OutputNotYetSpendable { .. }) => {
-                    daemon.generate_blocks(10).await;
-                    refresh(&arc_a).await;
-                }
-                Err(err) => panic!("the coinbase splits: {err:?}"),
-            }
-        }
-        built.expect("the coinbase never became spendable at the reference")
-    };
-    {
-        let g = arc_a.read().await;
-        g.submit_pending_tx(pending.id, pending.content_gen)
-            .await
-            .expect("the daemon accepts the split");
-    }
+    send(
+        &daemon,
+        &arc_miner,
+        &TxRequest {
+            recipients,
+            priority: FeePriority::Standard,
+        },
+        "the miner funds the wallets",
+    )
+    .await;
     daemon.generate_blocks(20).await;
     refresh(&arc_a).await;
     refresh(&arc_b).await;
 
-    let (standard, high, layers) = rungs(&daemon, &arc_a).await;
+    let (standard, high, layers) = rungs(&arc_a).await;
     let paid_marginal = marginal(&standard, layers, 2);
     let high_marginal = marginal(&high, layers, 2);
     assert!(
         dust < paid_marginal && change_target < high_marginal,
-        "after the split the dust {dust} is no longer under the marginal {paid_marginal}, \
+        "after funding, the dust {dust} is no longer under the marginal {paid_marginal}, \
          or the change {change_target} is over the high rung {high_marginal}"
     );
     let amounts_a = unspent_amounts(&arc_a).await;
-    let large = amounts_a
-        .iter()
-        .copied()
-        .filter(|amount| *amount != dust)
-        .max()
-        .unwrap_or_else(|| panic!("A has no large output: {amounts_a:?}"));
-    unspent(&amounts_a, dust);
-    let one = fee_of(&standard, 1, 2, layers);
-    assert!(
-        large > one + change_target + 1_000_000,
-        "large {large} fee {one} change {change_target}"
+    let mut held_a = amounts_a.clone();
+    held_a.sort_unstable();
+    let mut funded_a = [dust, fund_a];
+    funded_a.sort_unstable();
+    assert_eq!(
+        held_a, funded_a,
+        "A holds the dust and one large output, not a coinbase"
     );
-    let payment = large - one - change_target;
+    let one = fee_of(&standard, 1, 2, layers);
+    let payment = fund_a
+        .checked_sub(one + change_target)
+        .expect("A's large output covers the fee and the change");
     let inputs = build_inputs(&daemon, &arc_a, &address_a, payment).await;
     assert_eq!(
         inputs, 1,
@@ -282,40 +309,19 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
     // B splits its one output in two, each large enough to cover a payment
     // whose change is under the high rung.
     let half = fund_b / 2;
-    let split_b = TxRequest {
-        recipients: vec![TxRecipient {
-            destination: TxDestination::Address(address_b.clone()),
-            amount_atomic_units: AtomicUnits::from_raw(half),
-            rid: None,
-        }],
-        priority: FeePriority::Standard,
-    };
-    let pending_b = {
-        let mut built = None;
-        for _ in 0..24 {
-            match arc_b.read().await.build_pending_tx(&split_b).await {
-                Ok(pending) => {
-                    built = Some(pending);
-                    break;
-                }
-                Err(super::super::error::SendError::OutputNotYetSpendable { .. }) => {
-                    daemon.generate_blocks(10).await;
-                    refresh(&arc_b).await;
-                }
-                Err(err) => panic!("B splits: {err:?}"),
-            }
-        }
-        built.expect("B's output never became spendable at the reference")
-    };
-    {
-        let g = arc_b.read().await;
-        g.submit_pending_tx(pending_b.id, pending_b.content_gen)
-            .await
-            .expect("the daemon accepts B's split");
-    }
+    send(
+        &daemon,
+        &arc_b,
+        &TxRequest {
+            recipients: vec![pay(&address_b, half)],
+            priority: FeePriority::Standard,
+        },
+        "B splits",
+    )
+    .await;
     daemon.generate_blocks(20).await;
     refresh(&arc_b).await;
-    let (standard, high, layers) = rungs(&daemon, &arc_b).await;
+    let (standard, high, layers) = rungs(&arc_b).await;
     let high_marginal = marginal(&high, layers, 2);
     let amounts_b = unspent_amounts(&arc_b).await;
     let bigger = amounts_b.iter().copied().max().unwrap_or(0);
@@ -336,4 +342,12 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
         "a short change did not take the other input; high marginal {high_marginal}, \
          amounts {amounts_b:?}, payment {payment_b}"
     );
+}
+
+fn pay(address: &str, amount: u64) -> TxRecipient {
+    TxRecipient {
+        destination: TxDestination::Address(address.to_owned()),
+        amount_atomic_units: AtomicUnits::from_raw(amount),
+        rid: None,
+    }
 }
