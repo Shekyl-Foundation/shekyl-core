@@ -55,7 +55,8 @@ Rust baselines continue to roll forward as below.
 On the same class of reference machine, additionally requires
 `valgrind` (headers as well as the binary — `ledger_iai` enables
 gungraun `client_requests`) and `gungraun-runner` on `PATH`
-(`cargo install gungraun-runner --version '=0.19.3' --locked`):
+(`python3 scripts/bench/install_gungraun_runner.py` installs the
+version `rust/Cargo.lock` locks; gungraun runs only with its own version):
 
 ```bash
 ./scripts/bench/capture_rust_baseline.sh

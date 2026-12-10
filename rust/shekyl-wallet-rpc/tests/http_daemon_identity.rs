@@ -29,6 +29,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
+use shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE;
 use shekyl_rpc_channel::handshake::{MESSAGE1_WIRE_LEN, MESSAGE2_LEN};
 use shekyl_rpc_transport::channel::{bundle_text, create_client_key, Leg, RemoteNode};
 use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
@@ -276,8 +277,18 @@ async fn responder(answer: Answer) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
 
 /// A wallet whose daemon is an enrolled channel to `answer`'s responder
 /// refreshes twice: each refusal is `code` with `advice` and no data, and
-/// the responder was reached once.
-async fn refused_twice_over_one_connection(answer: Answer, code: i64, advice: &str) {
+/// once the refusal is said the responder is not dialled again.
+///
+/// The first refresh may reach it more than once: the wallet's readers
+/// whose first calls overlap (the refresh's, and the cadence driver's tip
+/// poll, which the refresh does not wait for) each run the identity
+/// handshake (`DaemonClient::ensure_identity`), and each lend allowed
+/// before the first refusal latches the pool dials. What the refusal stops
+/// is every dial after it. A dial allowed before the latch may still reach
+/// the responder after the refresh returns, so the baseline is read once
+/// the handshake deadline, the pool's bound on every open, has passed
+/// since: by then each such open has dialled or failed.
+async fn refused_and_not_dialled_again(answer: Answer, code: i64, advice: &str) {
     let dir = TempDir::new().expect("tempdir");
     let (at, accepted) = responder(answer).await;
     // The wallet's key exists before its first use, as an enrolled key's
@@ -303,6 +314,7 @@ async fn refused_twice_over_one_connection(answer: Answer, code: i64, advice: &s
         },
     )
     .await;
+    let mut dialled = Vec::new();
     for attempt in ["first", "second"] {
         let error = refused_refresh(Arc::clone(&state)).await;
         assert_eq!(error["code"], code, "{attempt} refresh: {error}");
@@ -311,10 +323,14 @@ async fn refused_twice_over_one_connection(answer: Answer, code: i64, advice: &s
             "{attempt} refresh: the advice says what to check"
         );
         assert!(error.get("data").is_none(), "{attempt} refresh: {error}");
+        if attempt == "first" {
+            tokio::time::sleep(HANDSHAKE_DEADLINE).await;
+        }
+        dialled.push(accepted.load(Ordering::SeqCst));
     }
+    assert!(dialled[0] >= 1, "the first refresh reached the endpoint");
     assert_eq!(
-        accepted.load(Ordering::SeqCst),
-        1,
+        dialled[1], dialled[0],
         "the wallet dialled the endpoint that refused it again"
     );
 }
@@ -324,7 +340,7 @@ async fn refused_twice_over_one_connection(answer: Answer, code: i64, advice: &s
 /// that endpoint again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_proof_the_bundle_does_not_verify_is_not_the_daemon_and_is_not_retried() {
-    refused_twice_over_one_connection(
+    refused_and_not_dialled_again(
         Answer::FalseProof,
         -29216,
         "The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain \
@@ -338,7 +354,7 @@ async fn a_proof_the_bundle_does_not_verify_is_not_the_daemon_and_is_not_retried
 /// not dial it again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_close_before_the_proof_is_not_recognised_and_is_not_retried() {
-    refused_twice_over_one_connection(
+    refused_and_not_dialled_again(
         Answer::Close,
         -29217,
         "The node closed before sending its proof. Check daemon-bundle-file, the network and \

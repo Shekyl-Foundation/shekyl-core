@@ -207,13 +207,17 @@ fn empty_fill<'a>(
     .expect("sim trajectory stays within the reward's arithmetic domain")
 }
 
-/// Whether a block judged under `medians` can price a body past its
-/// penalty-free weight: production's penalty, one byte past it, stays
-/// inside `u128`. The penalty's product only falls as the excess grows, so
-/// one byte decides every weight. Where it does not, production's template
+/// Whether the penalty's product can price a body one byte past the
+/// penalty-free weight. The product only falls as the excess grows, so one
+/// byte decides every weight. Where it overflows, production's template
 /// refuses every body past the median as [`Refusal::Unpriced`]: the
 /// reward's domain edge (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.37.1),
 /// which only a median of terabytes reaches.
+///
+/// On the shipped maximum that byte is [`EmissionError::BlockTooBig`] once
+/// the penalty-free weight meets the maximum. That refusal is the cap, and
+/// this function does not report it: the fold keeps pricing blocks the
+/// maximum still admits. The arithmetic edge is [`EmissionError::Overflow`].
 pub(crate) fn penalty_zone_prices(
     medians: EffectiveMedian,
     already_generated: u64,

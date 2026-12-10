@@ -324,6 +324,10 @@ macro_rules! stage2_common {
             read("economic.staker_emission_decay", 850_000),
             read("economic.block_weight_surge_factor", 6),
             read("economic.block_weight_limit_multiple", 3_000_000),
+            // The smallest maximum the shipped zone and multiple accept, so
+            // a median above the zone is capped. The probe value, not the
+            // shipped 4 000 000.
+            read("economic.block_weight_max_bytes", 600_000),
             read("archival.bond_floor_atomic", 800_000_000),
             read("archival.settlement_epoch_blocks", 8_000),
             read("archival.max_claim_age_w", 30),
@@ -346,7 +350,7 @@ pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
         read("relay.ref_tx_weight", 4_000),
         read("relay.standard_over_economy", 5),
     ];
-    let mut all = [read("", 0); 26];
+    let mut all = [read("", 0); 27];
     let mut i = 0;
     while i < common.len() {
         all[i] = common[i];
@@ -369,7 +373,7 @@ pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
 /// reach no `--esr10` figure, on every scenario, and are not listed.
 pub const ESR10_READS: &[Reader] = &{
     let stage2 = STAGE2_PRODUCTION_READS;
-    let mut all = [read("", 0); 23];
+    let mut all = [read("", 0); 24];
     let mut i = 0;
     let mut j = 0;
     while i < stage2.len() {
@@ -414,7 +418,7 @@ pub fn esr10_reach() -> (&'static str, &'static [Reader]) {
 /// the High factor, which prices no rung they send demand to.
 pub const INSTRUMENT_READS: &[Reader] = &{
     let esr10 = ESR10_READS;
-    let mut all = [read("", 0); 22];
+    let mut all = [read("", 0); 23];
     let mut i = 0;
     let mut j = 0;
     while i < esr10.len() {
@@ -819,8 +823,8 @@ mod tests {
         write_header(&mut header, &[]).expect("String sink");
         assert_eq!(
             header,
-            "baseline params digest:    9aded74c2c705bfc3dacdfc26e68f89a8df12e19cdd78a4d6029088dfeec036b\n\
-             baseline consensus digest: 62a95a90866f76029eee435168c529fd142d584830abdb3e1227f22d3806eff6\n\
+            "baseline params digest:    131f64f3acb03a5dfe22793b07e7d2524a75e0836a0cade4e264e3d8255fbba3\n\
+             baseline consensus digest: e7695d86740f94c6ddad9d83e877c808daa139329444068bcf9cf037841c5f0a\n\
              baseline relay digest:     ac865b99bf2914f7087fe8d9b96b7ffc2d53a42e32e1d645e7b75de6bc3eac85\n\
              overrides: (none)\n\
              \n"

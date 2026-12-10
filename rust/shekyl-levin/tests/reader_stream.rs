@@ -16,15 +16,25 @@
 
 use shekyl_levin::{
     fragmented_notify, ingress_payload_cap, invoke, noise_notify, notify, response, BucketReader,
-    Error, Flags, Received, CAP_NOISE_CLASS, COMMAND_HANDSHAKE, DEFAULT_MAX_PACKET_SIZE,
-    HEADER_SIZE, INITIAL_MAX_PACKET_SIZE,
+    Error, Flags, Received, CAP_BEFORE_SESSION, CAP_NOISE_CLASS, COMMAND_HANDSHAKE, HEADER_SIZE,
+    LARGEST_ADMITTED_PAYLOAD, RECEIVE_BUFFER_BEFORE_SESSION, RECEIVE_BUFFER_BYTES,
 };
 
-/// Feed a whole stream, then pull exactly one message and assert it is the
-/// only one. Used where the point of the test is *what* is delivered.
+/// A reader on an established session: each bucket takes its command's
+/// cap. Before the session every bucket is held to the handshake's cap,
+/// so a test of what a session reads starts here.
+fn established() -> BucketReader {
+    let mut reader = BucketReader::new();
+    reader.complete_handshake();
+    reader
+}
+
+/// Feed a whole stream on an established session, then pull exactly one
+/// message and assert it is the only one. Used where the point of the test
+/// is *what* is delivered.
 #[track_caller]
 fn only_message(stream: &[u8]) -> Received {
-    let mut reader = BucketReader::new();
+    let mut reader = established();
     reader.feed(stream).expect("stream within limits");
     let message = reader
         .next_message()
@@ -103,7 +113,10 @@ fn a_multi_message_feed_decodes_one_message_per_pull() {
         stream.extend_from_slice(&one);
     }
 
-    let mut reader = BucketReader::new();
+    // Sixteen transaction notices are session traffic. A reader that has
+    // not completed the handshake holds one handshake bucket, and this
+    // feed is the pull API, not that cap.
+    let mut reader = established();
     reader.feed(&stream).unwrap();
 
     for remaining in (0..16).rev() {
@@ -125,7 +138,8 @@ fn a_multi_message_feed_decodes_one_message_per_pull() {
 #[test]
 fn a_message_completed_before_a_bad_bucket_is_still_delivered() {
     let mut stream = notify(2002, b"good-one");
-    // A second header claiming 400 KiB — over the 256 KiB pre-handshake cap.
+    // A second header claiming 400 KiB — over the handshake's cap, which
+    // holds every bucket before the session.
     let oversize = notify(2002, b"");
     stream.extend_from_slice(&oversize[..HEADER_SIZE]);
     let claimed = 400 * 1024_u64;
@@ -146,7 +160,7 @@ fn a_message_completed_before_a_bad_bucket_is_still_delivered() {
         reader.next_message(),
         Err(Error::OversizePacket {
             claimed,
-            limit: INITIAL_MAX_PACKET_SIZE,
+            limit: CAP_BEFORE_SESSION,
         })
     );
 }
@@ -240,7 +254,7 @@ fn fragment_restart_on_second_begin_mirrors_cpp() {
         .collect();
     let stream = fragmented_notify(1024, 2002, &payload).unwrap();
 
-    let mut reader = BucketReader::new();
+    let mut reader = established();
     // First fragment (BEGIN) fed once...
     reader.feed(&stream[..1024]).unwrap();
     assert_eq!(reader.next_message().unwrap(), None);
@@ -267,14 +281,16 @@ fn wrong_signature_rejected_at_eight_bytes() {
     );
 }
 
-/// The packet limit only moves at handshake completion, and there is no way
-/// to move it any earlier: a fresh reader caps an unauthenticated peer at
-/// 256 KiB no matter what the caller does first.
+/// The cap in force only moves at handshake completion, and there is no
+/// way to move it any earlier: a fresh reader holds a peer with no session
+/// to the Levin handshake's cap (`PWD-T6`) no matter what the caller does
+/// first.
 #[test]
 fn oversize_header_rejected_pre_handshake_accepted_post() {
-    // 300 KiB payload claim: above the 256 KiB pre-handshake limit, below
-    // the 100 MB post-handshake one.
+    // 300 KiB payload claim: above the handshake's cap, below the
+    // transaction notice's.
     let claimed = 300 * 1024_u64;
+    assert!(claimed > CAP_BEFORE_SESSION);
     let message = notify(2002, &vec![0u8; usize::try_from(claimed).unwrap()]);
 
     let mut pre = BucketReader::new();
@@ -285,34 +301,138 @@ fn oversize_header_rejected_pre_handshake_accepted_post() {
         pre.next_message(),
         Err(Error::OversizePacket {
             claimed,
-            limit: INITIAL_MAX_PACKET_SIZE,
+            limit: CAP_BEFORE_SESSION,
         })
     );
 
     let mut post = BucketReader::new();
-    post.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+    post.complete_handshake();
     post.feed(&message).unwrap();
     assert!(post.next_message().unwrap().is_some());
 }
 
-/// The buffered-bytes cap is the pre-handshake one until the handshake
-/// raises it — the property that stops an unauthenticated peer from parking
-/// 100 MB of node memory per connection.
+/// Before the session, every bucket is held to the handshake's cap, not to
+/// a packet limit: one byte over it is refused from the header whatever
+/// the command, and the handshake at its cap is admitted.
+///
+/// Red edit: give the reader a packet limit before the session again (the
+/// inherited 256 KiB). The one-byte-over 2002 is then admitted.
 #[test]
-fn buffered_bytes_capped_by_packet_limit() {
+fn a_peer_with_no_session_is_held_to_the_handshake_cap() {
+    for (command, flags) in [
+        (2002, Flags::REQUEST),
+        (2014, Flags::REQUEST),
+        (COMMAND_HANDSHAKE, Flags::RESPONSE),
+        (0, Flags::BEGIN.union(Flags::END)),
+    ] {
+        let over =
+            shekyl_levin::BucketHead::make(command, CAP_BEFORE_SESSION + 1, flags, false).write();
+        let mut reader = BucketReader::new();
+        reader.feed(&over).unwrap();
+        assert_eq!(
+            reader.next_message(),
+            Err(Error::OversizePacket {
+                claimed: CAP_BEFORE_SESSION + 1,
+                limit: CAP_BEFORE_SESSION,
+            }),
+            "{command} {flags:?} one byte over the handshake's cap"
+        );
+    }
+    let at = invoke(
+        COMMAND_HANDSHAKE,
+        &vec![0u8; usize::try_from(CAP_BEFORE_SESSION).unwrap()],
+    );
     let mut reader = BucketReader::new();
-    let oversized = vec![0u8; usize::try_from(INITIAL_MAX_PACKET_SIZE).unwrap() + 1];
+    reader.feed(&at).unwrap();
+    assert!(reader.next_message().unwrap().is_some());
+}
+
+/// The buffered-bytes ceiling follows the cap in force. Before the session
+/// it is one handshake bucket; after it, one largest payload beside one
+/// transaction notice. A feed one byte past the ceiling in force is
+/// refused, and nothing of it is copied. A delivery between the two is
+/// refused before the handshake and taken after it.
+#[test]
+fn buffered_bytes_follow_the_cap_in_force() {
     assert_eq!(
-        reader.feed(&oversized),
+        RECEIVE_BUFFER_BEFORE_SESSION,
+        u64::try_from(HEADER_SIZE).unwrap() + CAP_BEFORE_SESSION
+    );
+    assert_eq!(
+        RECEIVE_BUFFER_BYTES,
+        u64::try_from(HEADER_SIZE).unwrap() + LARGEST_ADMITTED_PAYLOAD + CAP_NOISE_CLASS
+    );
+    let before = usize::try_from(RECEIVE_BUFFER_BEFORE_SESSION).unwrap();
+    let mut pre = BucketReader::new();
+    pre.feed(&vec![0u8; before]).unwrap();
+    assert_eq!(pre.buffered_bytes(), RECEIVE_BUFFER_BEFORE_SESSION);
+    let mut refused = BucketReader::new();
+    assert_eq!(
+        refused.feed(&vec![0u8; before + 1]),
         Err(Error::BufferLimit {
-            limit: INITIAL_MAX_PACKET_SIZE,
+            limit: RECEIVE_BUFFER_BEFORE_SESSION,
         })
     );
-
-    // The same bytes are within the cap once the handshake has completed.
+    assert_eq!(refused.buffered_bytes(), 0, "a refused feed copies nothing");
+    let between = vec![0u8; before + 1];
     let mut post = BucketReader::new();
-    post.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
-    assert_eq!(post.feed(&oversized), Ok(()));
+    post.complete_handshake();
+    post.feed(&between).unwrap();
+    let oversized = vec![0u8; usize::try_from(RECEIVE_BUFFER_BYTES).unwrap() + 1];
+    let mut established = BucketReader::new();
+    established.complete_handshake();
+    assert_eq!(
+        established.feed(&oversized),
+        Err(Error::BufferLimit {
+            limit: RECEIVE_BUFFER_BYTES,
+        })
+    );
+    assert_eq!(
+        established.buffered_bytes(),
+        0,
+        "a refused feed copies nothing"
+    );
+}
+
+/// A transport delivery larger than the pre-session ceiling still yields
+/// the handshake at its front. `feed` refuses the whole slice; `feed_pending`
+/// takes one handshake bucket, the handshake parses, and the suffix stays
+/// with the caller until the ceiling lifts.
+#[test]
+fn a_delivery_past_the_pre_session_ceiling_keeps_its_handshake() {
+    let body = vec![0x11u8; 32];
+    let handshake = invoke(COMMAND_HANDSHAKE, &body);
+    let ceiling = usize::try_from(RECEIVE_BUFFER_BEFORE_SESSION).unwrap();
+    assert!(handshake.len() <= ceiling);
+    let mut delivery = handshake;
+    delivery.resize(ceiling + 64, 0x5A);
+    assert_eq!(
+        BucketReader::new().feed(&delivery),
+        Err(Error::BufferLimit {
+            limit: RECEIVE_BUFFER_BEFORE_SESSION,
+        })
+    );
+    let mut pending = delivery;
+    let mut reader = BucketReader::new();
+    reader.feed_pending(&mut pending).unwrap();
+    assert_eq!(
+        pending.len(),
+        64,
+        "the suffix past the ceiling stays with the caller"
+    );
+    match reader.next_message().unwrap() {
+        Some(Received::Request { command, payload }) => {
+            assert_eq!(command, COMMAND_HANDSHAKE);
+            assert_eq!(payload, vec![0x11u8; 32]);
+        }
+        other => panic!("the handshake must parse out of the prefix: {other:?}"),
+    }
+    reader.complete_handshake();
+    reader.feed_pending(&mut pending).unwrap();
+    assert!(
+        pending.is_empty(),
+        "the suffix fits once the session exists"
+    );
 }
 
 #[test]
@@ -445,13 +565,13 @@ fn reassembled_response_classifies_by_inner_protocol_version() {
 #[test]
 fn per_command_limit_caps_below_packet_limit() {
     // The handshake (1001) has a tight derived cap. One byte over it is
-    // under the 256 KiB packet limit and over the command's own cap —
-    // rejected on the header, as in the C++.
+    // over the command's own cap on an established session — rejected on
+    // the header, as in the C++.
     let cap = ingress_payload_cap(COMMAND_HANDSHAKE, Flags::REQUEST).unwrap();
     let over = usize::try_from(cap).unwrap() + 1;
-    assert!(u64::try_from(over).unwrap() < INITIAL_MAX_PACKET_SIZE);
     let message = invoke(COMMAND_HANDSHAKE, &vec![0u8; over]);
     let mut reader = BucketReader::new();
+    reader.complete_handshake();
     reader.feed(&message[..HEADER_SIZE]).unwrap();
     assert_eq!(
         reader.next_message(),
@@ -464,6 +584,7 @@ fn per_command_limit_caps_below_packet_limit() {
     // The same size on 2002, whose cap is a notice of one largest
     // transaction (PWD-B12), passes.
     let mut reader = BucketReader::new();
+    reader.complete_handshake();
     reader.feed(&invoke(2002, &vec![0u8; over])).unwrap();
     assert!(reader.next_message().unwrap().is_some());
 }
@@ -596,8 +717,11 @@ fn a_bucket_with_the_retired_compression_bit_is_refused() {
     };
     for bucket in [notify(2002, &[7u8; 4096]), noise_notify(256).unwrap()] {
         let (bucket, flags) = with_bit(bucket);
+        // The 4 096-byte body does not fit in a pre-session buffer. The
+        // prefix does, and the flag is refused from that header.
+        let mut pending = bucket;
         let mut reader = BucketReader::new();
-        reader.feed(&bucket).unwrap();
+        reader.feed_pending(&mut pending).unwrap();
         assert_eq!(
             reader.next_message().unwrap_err(),
             Error::UnknownFlags { flags }
@@ -628,14 +752,15 @@ const MIDDLE: Flags = Flags::from_bits(0);
 ///
 /// Red edit: judge the inner header only when the train ends (call
 /// `judge_inner_header` under `if ends`). The second fragment then returns
-/// `Ok(None)` and the train may grow to the packet limit unjudged.
+/// `Ok(None)` and the train may grow to the largest admitted bucket
+/// unjudged.
 #[test]
 fn an_inner_length_over_its_cap_is_refused_when_the_inner_header_completes() {
     let cap = ingress_payload_cap(2002, Flags::REQUEST).unwrap();
     let inner = shekyl_levin::BucketHead::make(2002, cap + 1, Flags::REQUEST, false).write();
 
     let mut reader = BucketReader::new();
-    reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+    reader.complete_handshake();
     reader.feed(&fragment(Flags::BEGIN, &inner[..20])).unwrap();
     assert_eq!(
         reader.next_message(),
@@ -652,20 +777,20 @@ fn an_inner_length_over_its_cap_is_refused_when_the_inner_header_completes() {
     );
 }
 
-/// The same refusal for 2002 on an established session, where the packet
-/// limit is 100 MB and the command's cap is what refuses: a train cannot
-/// carry a 2002 larger than a bucket can.
+/// The same refusal for 2002 on an established session, where the
+/// command's cap is what refuses: a train cannot carry a 2002 larger than a
+/// bucket can.
 ///
-/// Red edit: as above, or give the inner header the packet limit in place
-/// of `limit_for`.
+/// Red edit: as above, or give the inner header the largest admitted
+/// payload in place of `limit_for`.
 #[test]
 fn an_inner_2002_over_its_cap_is_refused_at_the_first_fragment() {
     let cap = ingress_payload_cap(2002, Flags::REQUEST).unwrap();
-    assert!(cap < DEFAULT_MAX_PACKET_SIZE);
+    assert!(cap < LARGEST_ADMITTED_PAYLOAD);
     let inner = shekyl_levin::BucketHead::make(2002, cap + 1, Flags::REQUEST, false).write();
 
     let mut reader = BucketReader::new();
-    reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+    reader.complete_handshake();
     reader.feed(&fragment(Flags::BEGIN, &inner)).unwrap();
     assert_eq!(
         reader.next_message(),
@@ -688,7 +813,7 @@ fn an_inner_2002_over_its_cap_is_refused_at_the_first_fragment() {
 /// Red edit: delete the `FragmentOverrun` check in
 /// `absorb_noise_or_fragment`. The refused fragment then returns `Ok(None)`,
 /// and a peer can append fragments that never end until the buffer reaches
-/// the packet limit.
+/// its cap.
 #[test]
 fn a_fragment_that_does_not_end_the_train_may_not_complete_the_inner_message() {
     let inner = notify(2002, &[0x5A; 100]);
@@ -734,7 +859,7 @@ fn a_first_fragment_that_holds_the_whole_inner_message_is_refused() {
     let inner_len = u64::try_from(body.len()).unwrap();
     body.extend_from_slice(&[0u8; 4096]);
 
-    let mut reader = BucketReader::new();
+    let mut reader = established();
     reader.feed(&fragment(Flags::BEGIN, &body)).unwrap();
     assert_eq!(
         reader.next_message(),
@@ -830,13 +955,13 @@ fn an_inner_message_of_the_noise_class_is_refused_when_its_header_arrives() {
 }
 
 /// PWD-B12, the class cap: one bucket of the noise / fragment class claims
-/// at most a transaction notice and its inner header, on a session whose
-/// packet limit is 100 MB. A dummy and each kind of fragment are refused
+/// at most a transaction notice and its inner header, on an established
+/// session, where the largest admitted payload is far larger. A dummy and each kind of fragment are refused
 /// one byte over the cap, from the header alone, and admitted at it.
 ///
-/// Red edit: answer the packet limit (or `u64::MAX`, as the inherited code
-/// did) for the class in `ingress_payload_cap`. The over-cap headers are
-/// then admitted, and each can make the session wait on 100 MB.
+/// Red edit: answer the largest admitted payload (or `u64::MAX`, as the
+/// inherited code did) for the class in `ingress_payload_cap`. The over-cap headers are
+/// then admitted, and each can make the session wait on that payload.
 #[test]
 fn a_noise_class_bucket_over_the_class_cap_is_refused_from_its_header() {
     assert_eq!(
@@ -844,7 +969,7 @@ fn a_noise_class_bucket_over_the_class_cap_is_refused_from_its_header() {
         ingress_payload_cap(2002, Flags::REQUEST).unwrap() + u64::try_from(HEADER_SIZE).unwrap(),
         "one transaction notice and its inner header"
     );
-    const { assert!(CAP_NOISE_CLASS < DEFAULT_MAX_PACKET_SIZE) };
+    const { assert!(CAP_NOISE_CLASS < LARGEST_ADMITTED_PAYLOAD) };
     for flags in [
         Flags::BEGIN.union(Flags::END),
         Flags::BEGIN,
@@ -853,7 +978,7 @@ fn a_noise_class_bucket_over_the_class_cap_is_refused_from_its_header() {
     ] {
         let over = shekyl_levin::BucketHead::make(0, CAP_NOISE_CLASS + 1, flags, false).write();
         let mut reader = BucketReader::new();
-        reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+        reader.complete_handshake();
         reader.feed(&over).unwrap();
         assert_eq!(
             reader.next_message(),
@@ -866,7 +991,7 @@ fn a_noise_class_bucket_over_the_class_cap_is_refused_from_its_header() {
 
         let at = shekyl_levin::BucketHead::make(0, CAP_NOISE_CLASS, flags, false).write();
         let mut reader = BucketReader::new();
-        reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+        reader.complete_handshake();
         reader.feed(&at).unwrap();
         assert_eq!(
             reader.next_message(),
@@ -907,7 +1032,7 @@ fn a_train_whose_inner_message_is_not_the_transaction_notice_is_refused() {
                 shekyl_levin::BucketHead::make(command, 0, inner_flags, expect_response).write();
             for train_flags in [Flags::BEGIN, Flags::END] {
                 let mut reader = BucketReader::new();
-                reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+                reader.complete_handshake();
                 reader.feed(&fragment(train_flags, &inner)).unwrap();
                 assert_eq!(
                     reader.next_message(),

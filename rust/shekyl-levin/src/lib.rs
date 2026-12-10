@@ -99,8 +99,8 @@
 //!
 //! 5. **emit refuses an oversize bucket** — [`noise_notify`] /
 //!    [`fragmented_notify`] reject when the bucket they would write has
-//!    `m_cb` above [`DEFAULT_MAX_PACKET_SIZE`] (the payload limit the
-//!    reader already enforces). Detected before any allocation. The
+//!    `m_cb` above [`CAP_NOISE_CLASS`] (the class cap the reader
+//!    already enforces). Detected before any allocation. The
 //!    deleted C++ allocated first and left the peer to drop it. The bound
 //!    is on each on-wire body's `m_cb`, not on the inner payload that
 //!    fragmentation exists to split. Unreachable for a conforming sender
@@ -172,18 +172,22 @@ mod reader;
 pub use error::Error;
 pub use fragment::{fragmented_notify, noise_notify};
 pub use header::{
-    AfterFrame, BucketHead, Flags, FrameHeads, HandshakeFrame, HandshakeKind,
-    DEFAULT_MAX_PACKET_SIZE, HEADER_SIZE, INITIAL_MAX_PACKET_SIZE, LEVIN_SIGNATURE,
-    PROTOCOL_VERSION_1,
+    AfterFrame, BucketHead, Flags, FrameHeads, HandshakeFrame, HandshakeKind, HEADER_SIZE,
+    LEVIN_SIGNATURE, PROTOCOL_VERSION_1,
 };
 pub use ingress::{
-    ingress_payload_cap, Command, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, CAP_NOISE_CLASS,
-    FLAGS_DEFINED, HANDSHAKE_FIXED_MAX_BYTES, MAX_OBJECT_REQUEST_COUNT,
-    PEERLIST_ENTRY_MAX_ENCODED_BYTES,
+    ingress_payload_cap, Command, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, CAP_BEFORE_SESSION,
+    CAP_NOISE_CLASS, FLAGS_DEFINED, HANDSHAKE_FIXED_MAX_BYTES, LARGEST_ADMITTED_PAYLOAD,
+    MAX_OBJECT_REQUEST_COUNT, PEERLIST_ENTRY_MAX_ENCODED_BYTES,
 };
 pub use message::{invoke, notify, response};
 pub use payload::Error as PayloadError;
 pub use payload::{body_budget_bytes, plan_bodies, BodiesFormFault, BodyPlan, BodyPlanner};
+pub use payload::{
+    missing_tx_request_len, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, MAX_BLOCK_TXS,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+};
 pub use payload::{
     BasicNodeData, BlockCompleteEntry, CoreSyncData, GetTxpoolComplement, HandshakeRequest,
     HandshakeResponse, NetworkAddress, NewCompactBlock, NewTransactions, NewTransactionsSize,
@@ -203,7 +207,4 @@ pub use payload::{
     CAP_REQUEST_BUNDLE_BODIES, CAP_RESPONSE_BUNDLE_BODIES, MAX_BUNDLE_BODY_REQUEST_COUNT,
     NOTIFY_NEW_BUNDLE, NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES,
 };
-pub use payload::{
-    ResponseTxpoolComplement, CAP_RESPONSE_TXPOOL_COMPLEMENT, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
-};
-pub use reader::{BucketReader, Received};
+pub use reader::{BucketReader, Received, RECEIVE_BUFFER_BEFORE_SESSION, RECEIVE_BUFFER_BYTES};

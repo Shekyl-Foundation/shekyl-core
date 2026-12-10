@@ -95,6 +95,22 @@ impl From<TerminalErrorKind> for shekyl_engine_state::pending_post_block::Termin
     }
 }
 
+/// What the watchdog does with a retryable refusal of a send the journal
+/// already holds (`DAEMON_SUBMIT_VERDICT.md` §2.6).
+///
+/// A first refusal is a different write: the reservation returns to
+/// `consumer_held`. This answer is only the probe of bytes already saved
+/// on the row. One match, so a new cause cannot grow a second policy in
+/// the probe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldProbe {
+    /// The reference left the daemon's chain. Stop re-offering those bytes
+    /// and ask. The send ends when its end date is final.
+    StopResubmits,
+    /// The daemon has not reached the reference. Offer the same bytes again.
+    OfferAgain,
+}
+
 /// Retryable daemon-rejection sub-discriminant
 /// (`docs/design/DAEMON_SUBMIT_VERDICT.md` §2.5).
 ///
@@ -105,50 +121,60 @@ impl From<TerminalErrorKind> for shekyl_engine_state::pending_post_block::Termin
 /// resubmits after the per-cause wait. This is the third lifecycle
 /// class next to [`TerminalErrorKind`] (reservation gone) and
 /// [`AmbiguousErrorKind`] (reservation held awaiting a verdict).
+///
+/// A send the journal already holds is not that write.
+/// [`Self::held_probe`] is what the watchdog does with the same cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RetryableRejectCause {
-    /// The FCMP++ reference is no longer canonical / the curve-tree
-    /// root moved (reorg). Disposition (§2.5): rebuild the **proof**
-    /// over the same input selection against a fresh root — the CT-5d
-    /// re-anchor path — then resubmit. This is the formerly-deferred
-    /// `ProofStale` signal, now daemon-attested.
+    /// The FCMP++ reference is no longer the daemon's canonical root.
+    ///
+    /// A first refusal returns the reservation to `consumer_held`, so the
+    /// next submit can re-anchor the same inputs. A probe of a send the
+    /// journal already holds does not rebuild ([`HeldProbe::StopResubmits`]).
     StaleRoot,
 
-    /// The reference block is canonical but younger than the FCMP++
-    /// reference minimum age (the wallet built too close to the tip).
-    /// Disposition: timed backoff, then resubmit the same bytes.
+    /// The reference block is canonical but younger than the minimum age.
+    /// The first submit and a held send's probe both offer the same bytes
+    /// again after the wait ([`HeldProbe::OfferAgain`]).
     ReferenceTooRecent,
 
-    /// The reference block hash is unknown to this daemon (typically:
-    /// daemon not yet synced to it). Disposition: sync-gated — consult
-    /// daemon health context; wait for sync and resubmit-same-bytes,
-    /// or treat as [`Self::StaleRoot`] if the daemon is synced and
-    /// still does not know the reference (§2.5, own-daemon-gated per
-    /// §7.2).
+    /// The daemon does not know the reference block yet. The first submit
+    /// and a held send's probe both offer the same bytes again once it does
+    /// ([`HeldProbe::OfferAgain`]). A daemon that is synced and still does
+    /// not know the reference is the same answer.
     ReferenceNotFound,
+}
+
+impl RetryableRejectCause {
+    /// The watchdog's answer for a send the journal already holds.
+    #[must_use]
+    pub(crate) const fn held_probe(self) -> HeldProbe {
+        match self {
+            Self::StaleRoot => HeldProbe::StopResubmits,
+            Self::ReferenceTooRecent | Self::ReferenceNotFound => HeldProbe::OfferAgain,
+        }
+    }
 }
 
 /// Ambiguous submit-side daemon-rejection sub-discriminant. R9
 /// Finding 2 closure per `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.4:
 /// the daemon round-trip did not produce a definitive outcome
-/// (timeout, transport failure). The reservation **remains** in
-/// `in_flight` because the daemon may still relay the transaction —
-/// auto-releasing the `output_locks` here would race the daemon's
-/// eventual mempool-accept.
+/// (timeout, transport failure). The inputs stay locked, because the
+/// daemon may still relay the transaction — releasing them here would
+/// race the daemon's eventual mempool-accept.
 ///
-/// The consumer cannot force-discard an `AmbiguousErrorKind`
-/// reservation per the F2 ownership-boundary adjudication; the R8
-/// TTL safety-net is the eventual release path. Stage 4's actor
-/// migration adds the V3.x `MempoolMonitorActor` consumer pattern
-/// that observes daemon-mempool state and calls `signal_mempool_evicted`
-/// on confirmed-evicted reservations (G1 per §5.6.10).
+/// The lock moves from the reservation to the send journal: the row
+/// takes its F14 lock at its dispatch height before the reservation lets
+/// go, and the §5.3 submit watchdog re-offers the same bytes on its next
+/// tick until a verdict settles the send (`DAEMON_SUBMIT_VERDICT.md`
+/// §2.5). The consumer's handle is spent; the send is the wallet's to
+/// settle, as one sent before a restart is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum AmbiguousErrorKind {
     /// The daemon RPC did not return within the submit-path timeout.
-    /// The reservation stays in `in_flight`; the daemon may still
-    /// have accepted the transaction.
+    /// The daemon may still have accepted the transaction.
     DaemonTimeout,
 
     /// The daemon RPC failed at the transport layer (connection
@@ -203,16 +229,17 @@ pub enum SubmitError {
     },
 
     /// R9: the daemon round-trip completed with an ambiguous outcome.
-    /// The rid **stays** in `in_flight`; `output_locks` are retained
-    /// until either the daemon resolves (mempool-accept or
-    /// mempool-evict) or the R8 TTL safety-net fires. Consumer-explicit
-    /// discard is blocked per F2 ownership-boundary — see
-    /// [`PendingTxError::DiscardBlockedPendingDaemonAck`](super::PendingTxError::DiscardBlockedPendingDaemonAck).
-    #[error("daemon submit ambiguous: {kind:?} (reservation {reservation_id:?} retained)")]
+    /// The send is handed to the send journal: its row's F14 lock holds
+    /// the inputs, placed before the reservation lets go, and the submit
+    /// watchdog re-offers the same bytes until a verdict settles it. The
+    /// handle is spent, so a discard or a second submit of it is
+    /// [`SubmitError::ReservationNotFound`]; the send itself stays in
+    /// flight ([`ReservationAfterSubmit::InFlight`]).
+    #[error("daemon submit ambiguous: {kind:?} (reservation {reservation_id:?} handed to the send journal)")]
     DaemonAmbiguous {
         /// The ambiguous sub-discriminant.
         kind: AmbiguousErrorKind,
-        /// The reservation that remains `in_flight`.
+        /// The reservation whose send the journal now holds.
         reservation_id: ReservationId,
     },
 
@@ -334,9 +361,11 @@ pub enum ReservationAfterSubmit {
     /// to discard. A consumer that forgets it leaves its inputs locked
     /// with no handle to release them.
     Held,
-    /// `in_flight`: the daemon may have it. The engine holds it until the
-    /// daemon's verdict or the R8 TTL; the caller's discard is refused
-    /// meanwhile (F2), and a second submit is refused as pending.
+    /// The daemon may have it, and the engine holds it until a verdict:
+    /// a submit still running (`in_flight`; the caller's discard is
+    /// refused meanwhile (F2), and a second submit as pending), or a send
+    /// whose verdict was lost, which the send journal holds and the submit
+    /// watchdog re-offers. The caller lets go and never discards it.
     InFlight,
     /// Dropped, its locks released, or never issued.
     Gone,
@@ -364,7 +393,7 @@ impl SubmitError {
             | Self::ReanchorUnavailable { .. }
             // Preserved for review before the consumer discards it.
             | Self::ReselectionRequired { .. } => ReservationAfterSubmit::Held,
-            // Ambiguous: `in_flight` until the daemon resolves or the TTL.
+            // Ambiguous: the send journal holds it until a verdict.
             Self::DaemonAmbiguous { .. }
             // The first submit is still `in_flight`.
             | Self::SubmitAlreadyPending { .. } => ReservationAfterSubmit::InFlight,

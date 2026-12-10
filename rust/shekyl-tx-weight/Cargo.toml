@@ -45,6 +45,8 @@ shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
 rand_core = { version = "0.6", features = ["std"] }
 serde_json = "1"
 shekyl-economics = { path = "../shekyl-economics" }
+# The emission input's codec, for the floor's emission-claim case.
+shekyl-archival-retention = { path = "../shekyl-archival-retention" }
 
 [lints]
 workspace = true

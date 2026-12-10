@@ -12,6 +12,7 @@ use std::time::Instant;
 use shekyl_chain_rules::{
     target_claim, AtHeight, Fault, FormAttempt, FormedHeader, HeaderView, OpenHeader, RuleSet,
 };
+use shekyl_levin::MAX_BLOCK_TXS;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 use shekyl_wire::{Block, BlockBody, PowBlob};
 
@@ -377,6 +378,13 @@ where
         let listed = Block::from_bytes(&body.block)
             .map(|block| block.transaction_hashes.len())
             .unwrap_or(0);
+        // More than any valid block lists: asking for its transactions
+        // would send a request the server must refuse, and the answer
+        // could only be a block that does not bind.
+        if listed > MAX_BLOCK_TXS {
+            self.close(session, CloseCause::Oversize, out);
+            return;
+        }
         if body.txs.len() < listed {
             let start = u64::try_from(body.txs.len()).unwrap_or(0);
             let end = u64::try_from(listed).unwrap_or(start);

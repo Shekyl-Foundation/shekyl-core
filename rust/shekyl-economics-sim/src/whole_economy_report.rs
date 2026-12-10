@@ -319,7 +319,7 @@ fn write_row(out: &mut impl Write, row: &Row, scope: Scope) -> fmt::Result {
     }
     writeln!(out, "{predictability}")?;
     for (i, year) in ADVERSARY_YEARS.iter().enumerate() {
-        let pick = |f: &dyn Fn(&Adversaries) -> f64| -> String {
+        let mean = |f: &dyn Fn(&Adversaries) -> f64| -> String {
             let v: Vec<f64> = row
                 .folds
                 .iter()
@@ -328,19 +328,37 @@ fn write_row(out: &mut impl Write, row: &Row, scope: Scope) -> fmt::Result {
                 .collect();
             mr(&v, 3)
         };
+        let quarters: Vec<Option<&QuarterOver>> = row
+            .folds
+            .iter()
+            .filter_map(|fo| fo.adversaries.get(i))
+            .map(|a| a.quarter_over.as_ref())
+            .collect();
+        let priced: Vec<&QuarterOver> = quarters.iter().copied().flatten().collect();
+        let show = |values: Vec<f64>| -> String {
+            if priced.is_empty() {
+                return "not a block".to_string();
+            }
+            let text = mr(&values, 3);
+            if priced.len() == quarters.len() {
+                text
+            } else {
+                format!("{text} ({}/{})", priced.len(), quarters.len())
+            }
+        };
         writeln!(
             out,
             "   adversaries y{year}: ratchet cost/production at f 0/5/20/33% {} / {} / {} / {} (production {} SKL) | inducer net/penalty at 0.5/5/20% {} / {} / {} | shard advance cost {} gain {} SKL",
-            pick(&|a| a.ratchet_ratio[0]),
-            pick(&|a| a.ratchet_ratio[1]),
-            pick(&|a| a.ratchet_ratio[2]),
-            pick(&|a| a.ratchet_ratio[3]),
-            pick(&|a| a.ratchet_cost),
-            pick(&|a| a.inducer_net[0]),
-            pick(&|a| a.inducer_net[1]),
-            pick(&|a| a.inducer_net[2]),
-            pick(&|a| a.shard_advance_cost),
-            pick(&|a| a.shard_advance_gain)
+            show(priced.iter().map(|q| q.ratchet_ratio[0]).collect()),
+            show(priced.iter().map(|q| q.ratchet_ratio[1]).collect()),
+            show(priced.iter().map(|q| q.ratchet_ratio[2]).collect()),
+            show(priced.iter().map(|q| q.ratchet_ratio[3]).collect()),
+            show(priced.iter().map(|q| q.ratchet_cost).collect()),
+            show(priced.iter().map(|q| q.inducer_net[0]).collect()),
+            show(priced.iter().map(|q| q.inducer_net[1]).collect()),
+            show(priced.iter().map(|q| q.inducer_net[2]).collect()),
+            mean(&|a| a.shard_advance_cost),
+            mean(&|a| a.shard_advance_gain)
         )?;
     }
     Ok(())

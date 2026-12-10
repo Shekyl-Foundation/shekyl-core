@@ -71,26 +71,35 @@
 //!   [`WatchdogAlarmReason::HeldBytesMissing`].
 //! - **Retryable probe rejection.** The daemon can reject the resubmit
 //!   with a *retryable* cause (stale root / reference too recent /
-//!   reference not found). The bytes are neither admitted nor terminally
-//!   dead; recovery needs a fresh reference, which is a human-authorized
-//!   rebuild (§7.1). The kernel's [`ProbeOutcome`] has no retryable arm
-//!   by construction, so the driver alarms directly
-//!   ([`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`]).
+//!   reference not found). While the bytes may still be in their window
+//!   they are neither admitted nor terminally dead. The kernel's
+//!   [`ProbeOutcome`] has no retryable arm by construction, so the driver
+//!   asks the cause (`RetryableRejectCause::held_probe`). A stale root
+//!   stops the re-offer until the user resends and raises
+//!   [`WatchdogAlarmReason::ReferenceStaleNeedsRebuild`]: the same bytes
+//!   would only be refused again, and the probe does not rebuild them. A
+//!   reference too recent, or one the daemon does not know yet, is a daemon
+//!   behind the bytes: the same bytes can still be admitted once it catches
+//!   up, so the watchdog keeps re-offering them and raises no alarm. A
+//!   refusal ends nothing (Rick, 2026-12-07). A send ends when its end date
+//!   is final on the wallet's own chain (`WalletLedger::end_final_sends`),
+//!   and by then it is no longer held.
 
 use std::collections::{HashMap, HashSet};
 
-use shekyl_rpc_client::Rejection;
 use shekyl_types::{BlockHash, BlockHeight, TxHash};
 
 use super::diagnostics::{PendingTxDiagnostic, WatchdogAlarmReason, WatchdogProbeOutcome};
 use super::dispatch_durability::LedgerCommit;
 pub(crate) use super::dispatch_durability::ReleasePersistence;
+use super::error::HeldProbe;
 use super::local_pending_tx::RescanRequest;
 use super::submit_watchdog::{
     apply_probe_outcome, escape_ladder_step, AlarmReason, HeldSubmit, ProbeDisposition,
     ProbeOutcome, WatchdogConfig, WatchdogStep,
 };
 use super::traits::{DaemonEngine, DaemonHealth, TxSubmitOutcome};
+use super::transaction_submitter::{classify_rejection, ClassifiedRejection};
 
 /// One held send, read once for the user-facing list.
 ///
@@ -108,6 +117,9 @@ pub(crate) struct HeldSendFact {
     pub has_bytes: bool,
     /// This session dispatched the send, or the user resent it.
     pub dispatched_this_session: bool,
+    /// A stale refusal stopped the watchdog's resubmits of it this session,
+    /// until the user resends it.
+    pub resubmits_stopped: bool,
     /// The alarm the watchdog has latched for it this session.
     pub latched: Option<WatchdogAlarmReason>,
 }
@@ -117,8 +129,10 @@ pub(crate) struct HeldSendFact {
 /// One order, shared by the probe and by [`HeldSends::list`](super::held_sends::HeldSends::list):
 /// a row with no bytes asks for those bytes, even when the send is also
 /// from an earlier session; an earlier-session row that has bytes asks the
-/// user; a row this session owns is the watchdog's, and the user sees it
-/// only once an alarm is latched.
+/// user; a row whose resubmits a stale root stopped asks the user, whatever
+/// alarm was latched before; a row this session owns is the watchdog's, and
+/// the user sees it only once an alarm is latched. A daemon that has not
+/// reached the reference raises no alarm, so the row stays off the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeldSendAttention {
     /// This session may re-offer the bytes.
@@ -134,12 +148,15 @@ pub(crate) enum HeldSendAttention {
 pub(crate) fn held_send_attention(
     has_bytes: bool,
     dispatched_this_session: bool,
+    resubmits_stopped: bool,
     latched: Option<WatchdogAlarmReason>,
 ) -> HeldSendAttention {
     if !has_bytes {
         HeldSendAttention::Ask(WatchdogAlarmReason::HeldBytesMissing)
     } else if !dispatched_this_session {
         HeldSendAttention::Ask(WatchdogAlarmReason::DispatchedBeforeThisSession)
+    } else if resubmits_stopped {
+        HeldSendAttention::Ask(WatchdogAlarmReason::ReferenceStaleNeedsRebuild)
     } else {
         HeldSendAttention::Automatic { latched }
     }
@@ -177,6 +194,22 @@ pub(crate) trait WatchdogHost: Send + Sync {
     /// saved at dispatch). `None` when the row holds none.
     fn held_bytes_for(&self, tx_hash: &TxHash) -> Option<Vec<u8>>;
 
+    /// What the journal says about `tx_hash` when it is not in the held
+    /// projection. The resend's answer for an id the projection does not
+    /// hold: a send the end step released is not an unknown id.
+    fn unheld_send(&self, tx_hash: &TxHash) -> super::held_sends::UnheldSend;
+
+    /// Stop the watchdog's resubmits of `tx_hash` until the user resends it
+    /// (a stale refusal: the same bytes would be refused again). Returns
+    /// `true` the first time, the edge on which the alarm is emitted. Cleared
+    /// by [`Self::adopt_into_session`] and when the send leaves the held
+    /// projection ([`Self::release_alarms`]).
+    fn stop_resubmits(&self, tx_hash: TxHash) -> bool;
+
+    /// Whether a stale refusal stopped the watchdog's resubmits of `tx_hash`
+    /// ([`Self::stop_resubmits`]).
+    fn resubmits_stopped(&self, tx_hash: &TxHash) -> bool;
+
     /// Drop the saved bytes of every send that has settled. The rule
     /// reads each row's state, never the held projection: a send awaiting
     /// its verdict is outside the projection and still needs its bytes.
@@ -193,8 +226,8 @@ pub(crate) trait WatchdogHost: Send + Sync {
     /// it and a resend clears it.
     fn latch_alarm(&self, tx_hash: TxHash, reason: WatchdogAlarmReason) -> bool;
 
-    /// Clear the alarm latch of every send not in `live` (it left the
-    /// held projection: confirmed, or released).
+    /// Clear the alarm latch, and the resubmit stop, of every send not in
+    /// `live` (it left the held projection: confirmed, or released).
     fn release_alarms(&self, live: &HashSet<TxHash>);
 
     /// Clear the alarm latch of `tx_hash` (its wait ended by verdict).
@@ -222,7 +255,8 @@ pub(crate) trait WatchdogHost: Send + Sync {
     fn held_send_facts(&self) -> Vec<HeldSendFact>;
 
     /// The user resent the held send `tx_hash`: this session owns it from
-    /// here (the watchdog's rung 1 applies again) and its alarm clears.
+    /// here (the watchdog's rung 1 applies again), and its alarm and its
+    /// resubmit stop clear.
     fn adopt_into_session(&self, tx_hash: TxHash);
 
     /// Emit one diagnostic event onto the wallet's sink (observability
@@ -554,11 +588,12 @@ impl SubmitLifecycleDriver {
         match held_send_attention(
             bytes.is_some(),
             host.dispatched_this_session(&held.tx_hash),
+            host.resubmits_stopped(&held.tx_hash),
             None,
         ) {
-            // No bytes, or dispatched before a restart: re-offering is not
-            // this watchdog's to do (A19). The same order the user-facing
-            // list uses.
+            // No bytes, dispatched before a restart, or refused stale:
+            // re-offering is not this watchdog's to do (A19). The same order
+            // the user-facing list uses.
             HeldSendAttention::Ask(reason) => {
                 raise_alarm(host, held.tx_hash, reason);
                 return;
@@ -587,17 +622,10 @@ impl SubmitLifecycleDriver {
             outcome: probe_trace(&verdict),
         });
 
-        match verdict {
-            ProbeVerdict::ReferenceStale => {
-                raise_alarm(
-                    host,
-                    held.tx_hash,
-                    WatchdogAlarmReason::ReferenceStaleNeedsRebuild,
-                );
-            }
-            ProbeVerdict::Kernel(kernel_outcome) => {
-                self.apply_kernel_outcome(host, commit, held, kernel_outcome, synced, health);
-            }
+        if let ClassifiedProbe::Kernel(kernel_outcome) =
+            settle_classified(host, held.tx_hash, verdict)
+        {
+            self.apply_kernel_outcome(host, commit, held, kernel_outcome, synced, health);
         }
     }
 
@@ -667,16 +695,11 @@ impl SubmitLifecycleDriver {
         outcome: TxSubmitOutcome,
     ) -> ReportedVerdict {
         let synced = host.synced_height().to_raw();
-        match classify_probe(outcome) {
-            ProbeVerdict::ReferenceStale => {
-                raise_alarm(
-                    host,
-                    held.tx_hash,
-                    WatchdogAlarmReason::ReferenceStaleNeedsRebuild,
-                );
-                ReportedVerdict::ReferenceStale
+        match settle_classified(host, held.tx_hash, classify_probe(outcome)) {
+            ClassifiedProbe::StaleRoot | ClassifiedProbe::NotYetServed => {
+                ReportedVerdict::Retryable
             }
-            ProbeVerdict::Kernel(kernel_outcome) => {
+            ClassifiedProbe::Kernel(kernel_outcome) => {
                 match self.record_verdict(host, commit, held, kernel_outcome, synced) {
                     RecordedVerdict::Continued(_) => ReportedVerdict::Continued,
                     RecordedVerdict::Released(persistence) => {
@@ -703,8 +726,35 @@ pub(crate) enum ReportedVerdict {
     /// A terminal refusal. The persistence says whether the inputs are
     /// confirmed free.
     Released(ReleasePersistence),
-    /// The bytes need a fresh reference. The alarm is latched.
-    ReferenceStale,
+    /// A retryable refusal. The send stays held. A stale root has stopped
+    /// the watchdog's resubmits; a daemon behind the bytes has not.
+    Retryable,
+}
+
+/// What [`settle_classified`] did with a [`ProbeVerdict`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClassifiedProbe {
+    /// A kernel fact. The caller records it.
+    Kernel(ProbeOutcome),
+    /// A stale root. Resubmits are stopped and the rebuild alarm is raised.
+    StaleRoot,
+    /// The daemon has not reached the reference. Nothing was stopped and
+    /// no alarm was raised; the next tick offers the same bytes.
+    NotYetServed,
+}
+
+/// Stop the watchdog's resubmits of `tx_hash` after a stale refusal and raise
+/// the alarm (Rick, 2026-12-07: a daemon's stale verdict only stops
+/// resubmits and raises the alarm). The stop, not the first-write latch,
+/// carries the alarm's edge, so a send that was already latched for another
+/// reason (overdue, published unmined) still reports the stale refusal, and
+/// the user-facing list shows it ([`held_send_attention`]).
+fn stop_resubmits(host: &dyn WatchdogHost, tx_hash: TxHash) {
+    let reason = WatchdogAlarmReason::ReferenceStaleNeedsRebuild;
+    host.latch_alarm(tx_hash, reason);
+    if host.stop_resubmits(tx_hash) {
+        host.emit(PendingTxDiagnostic::WatchdogAlarm { tx_hash, reason });
+    }
 }
 
 /// Emit a watchdog alarm for `tx_hash`, edge-triggered on the host's latch:
@@ -719,11 +769,17 @@ fn raise_alarm(host: &dyn WatchdogHost, tx_hash: TxHash, reason: WatchdogAlarmRe
 }
 
 /// The daemon-verdict classification the driver acts on: either a fact
-/// the kernel can branch (`Kernel`), or the retryable-rejection
-/// condition the kernel cannot represent (`ReferenceStale`).
+/// the kernel can branch (`Kernel`), or one of the two retryable-rejection
+/// conditions the kernel cannot represent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProbeVerdict {
     Kernel(ProbeOutcome),
+    /// A stale root: the bytes' reference left the daemon's chain. Only a
+    /// rebuild against a fresh reference can be admitted.
     ReferenceStale,
+    /// A reference too recent, or unknown, to this daemon: it has not
+    /// caught up to the bytes. The same bytes can be admitted once it does.
+    ReferenceNotYetServed,
 }
 
 /// Project the daemon [`TxSubmitOutcome`] onto the kernel's presence
@@ -740,20 +796,35 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
         TxSubmitOutcome::AlreadyInChain { .. } => {
             ProbeVerdict::Kernel(ProbeOutcome::ConfirmedInChain)
         }
-        TxSubmitOutcome::Rejected { cause, .. } => match cause {
-            // Terminal: under single-egress a definite terminal verdict
-            // proves the bytes are in neither pool nor chain (§7.1).
-            Rejection::Malformed
-            | Rejection::FeeTooLow
-            | Rejection::DoubleSpendConflict
-            | Rejection::ConsensusRule(_)
-            | Rejection::Unrecognized => ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal),
-            // Retryable: needs a fresh reference — a human-authorized
-            // rebuild, not an automatic one.
-            Rejection::StaleRoot | Rejection::ReferenceTooRecent | Rejection::ReferenceUnknown => {
-                ProbeVerdict::ReferenceStale
+        // One map from the daemon's cause. A retryable cause answers the probe.
+        TxSubmitOutcome::Rejected { cause, .. } => match classify_rejection(&cause) {
+            ClassifiedRejection::Terminal(_) => {
+                ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal)
             }
+            ClassifiedRejection::Retryable(cause) => match cause.held_probe() {
+                HeldProbe::StopResubmits => ProbeVerdict::ReferenceStale,
+                HeldProbe::OfferAgain => ProbeVerdict::ReferenceNotYetServed,
+            },
         },
+    }
+}
+
+/// Apply a classified probe's retryable side effects. A refusal never ends
+/// a send: the merge's end step does, and a send it has ended is not held.
+/// A stale root stops the resubmits and asks the user. A daemon that has
+/// not reached the reference is offered the same bytes again, with no alarm.
+fn settle_classified(
+    host: &dyn WatchdogHost,
+    tx_hash: TxHash,
+    verdict: ProbeVerdict,
+) -> ClassifiedProbe {
+    match verdict {
+        ProbeVerdict::ReferenceStale => {
+            stop_resubmits(host, tx_hash);
+            ClassifiedProbe::StaleRoot
+        }
+        ProbeVerdict::ReferenceNotYetServed => ClassifiedProbe::NotYetServed,
+        ProbeVerdict::Kernel(outcome) => ClassifiedProbe::Kernel(outcome),
     }
 }
 
@@ -772,7 +843,9 @@ fn probe_trace(verdict: &ProbeVerdict) -> WatchdogProbeOutcome {
         ProbeVerdict::Kernel(ProbeOutcome::RejectedTerminal) => {
             WatchdogProbeOutcome::RejectedTerminal
         }
-        ProbeVerdict::ReferenceStale => WatchdogProbeOutcome::RejectedRetryable,
+        ProbeVerdict::ReferenceStale | ProbeVerdict::ReferenceNotYetServed => {
+            WatchdogProbeOutcome::RejectedRetryable
+        }
     }
 }
 

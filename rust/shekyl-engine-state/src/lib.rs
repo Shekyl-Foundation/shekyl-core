@@ -90,8 +90,9 @@ pub use safety_constants::{
     ReorgDepthBelowLockWindow, ReorgDepthOverride, WalletSafetyConstants, MIN_REORG_DEPTH,
 };
 pub use send_journal_block::{
-    AbandonEdge, InFlightSpendLocks, JournalPayee, JournalRecipient, SendDestination, SendInputRef,
-    SendJournalBlock, SendRecipient, SendRecord, SendState, SEND_JOURNAL_BLOCK_VERSION,
+    AbandonEdge, DispatchHeights, InFlightSpendLocks, JournalPayee, JournalRecipient,
+    SendDestination, SendEndRule, SendInputRef, SendJournalBlock, SendRecipient, SendRecord,
+    SendState, SEND_JOURNAL_BLOCK_VERSION,
 };
 pub use staking_block::{StakingBlock, STAKING_BLOCK_VERSION};
 pub use sync_state_block::{SyncStateBlock, SYNC_STATE_BLOCK_VERSION};
@@ -102,4 +103,4 @@ pub use tx_meta_block::{
     check_tx_note_len, PriorNote, ScannedPoolTx, SetTxNoteOutcome, TxMetaBlock, TxNoteTooLong,
     TxSecretKey, TxSecretKeys, TX_META_BLOCK_VERSION, TX_NOTE_MAX_BYTES,
 };
-pub use wallet_ledger::{SetNoteError, WalletLedger, WALLET_LEDGER_FORMAT_VERSION};
+pub use wallet_ledger::{AbandonSend, SetNoteError, WalletLedger, WALLET_LEDGER_FORMAT_VERSION};

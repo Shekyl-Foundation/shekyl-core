@@ -340,12 +340,12 @@ Request-surface trims relative to `COMMAND_RPC_SEND_RAW_TX`:
 | `Rejected{Malformed}` | Release locks, surface, **one-shot rebuild**: if the rebuilt tx also returns `Malformed`, escalate to operator alarm — two independent builds rejected as malformed is a systematic wallet/daemon rule disagreement, not a bad tx; a third silent build burns fees and multiplies linking-tag artifacts (§7.1). Never loop. |
 | `Rejected{FeeTooLow}` | Release, re-estimate fee, rebuild — **once** (F37; the F28 logic applies verbatim): a second consecutive `FeeTooLow` on the rebuilt tx is a systematic fee-model disagreement (a KAT gap on P2, or sustained pool pressure the wallet's estimate never meets) → operator alarm, never loop. The bound is privacy-load-bearing, not just liveness hygiene: unlike `Malformed`, a fee-driven rebuild can *change the input set* — covering a higher fee may pull in an additional input, so each iteration broadcasts a new tx sharing the original key image **and** revealing a newly co-owned input (F30 linkage plus wallet-clustering, once per loop, under the malicious-relay case of §7.1). Covers the relay floor when the offer is taken, the floor re-checked at admission, and the full pool; under single-egress this verdict carries proof the tx is in neither pool nor chain, so release is safe. |
 | `Rejected{DoubleSpendConflict}` | Terminal release. A different tx spends the input; refresh will surface which. |
-| `Rejected{StaleRoot}` | Rebuild the **proof** over the same input selection against a fresh root. This constructs the wallet's deferred `ProofStale` path and closes the `fcmp_root_stale` FOLLOWUPS criterion (its named reopen was exactly "a daemon-side stale-root signal"). |
+| `Rejected{StaleRoot}` | A first refusal returns the reservation to `consumer_held`, so the next submit can re-anchor the same inputs. A probe of a send the journal already holds does not rebuild: it stops resubmits and raises the alarm, and the send ends at its end date (§2.6, Rick 2026-12-07). |
 | `Rejected{ReferenceTooRecent}` | Timed backoff (min-age is 5 blocks; the wallet built too close to the tip), then resubmit-same-bytes. |
-| `Rejected{ReferenceNotFound}` | Sync-gated: consult daemon health context (§5.2). If the daemon is behind, wait for sync and resubmit-same-bytes; if the daemon is synced and still does not know the reference, treat as `StaleRoot`. Own-daemon-gated branching per §7.2. |
+| `Rejected{ReferenceNotFound}` | The daemon has not reached the reference. Offer the same bytes again once it has, on the first submit and on a held send's probe. A synced daemon that still does not know the reference is the same answer (§2.6, Rick 2026-12-07). WITHDRAWN: the earlier instruction to treat that case as `StaleRoot`. |
 | `Rejected{ConsensusRule, row}` | Terminal release; no rebuild (the bytes are sound; the chain's state refused them under the named row, and a rebuild meets the same state). BD-Q3 Rule 2 holds the record and its funding to the end date; the wallet records the row (`TerminalCause::ConsensusRule { row }`, pending-post v14) and tells its user "the chain refused it under consensus rule CEN-J15". A premise that moved under the refusal (a competing spend, a duplicate, a stale root) is classified first, in the race order of §3.1 and with its concealment, so a double spend the door refuses as CEN-I7 is still `DoubleSpendConflict`; the row is the verdict only when nothing else moved. Added at 3.63 (the flip; Rick, 2026-10-29): before it, a chain-bound refusal at the pool's commit reached the wallet as an internal fault, a retryable class, and the wallet resent a post the chain refuses every time. |
 | `Rejected{Unrecognized}` | Release + one-shot rebuild (the F28 loop-breaker applies). |
-| `Err(RpcError)` | The ambiguous case. Hold locks, TTL, resubmit-same-bytes; the next definite verdict resolves. |
+| `Err(RpcError)` | The ambiguous case. The journal locks the inputs at the dispatch height and the watchdog re-offers the same bytes. The reservation does not stay in flight (§2.6). |
 
 **Idempotent resubmission is the status query.** Under identity-first
 ordering, resubmitting held bytes yields a definite verdict for every stable
@@ -376,7 +376,7 @@ privacy. Binding invariant, enforced by PR-4 and tested in §10 item 8:
    submit returns. A send whose verdict never arrived — the process ended
    between the two saves — is locked at open at its dispatch height, as an
    accept would have locked it.
-2. **Two release paths, both required.**
+2. **Three release paths, all required.**
    - *Confirmed-present:* refresh observes the tx in the chain → outputs
      transition to refresh-authoritative spent. (The path everyone
      remembers.)
@@ -385,12 +385,31 @@ privacy. Binding invariant, enforced by PR-4 and tested in §10 item 8:
      to the watchdog's probe (§5.3), not a separate timer. The status
      probe runs on the next chain advance and converts absence into a
      definite verdict (re-offered → the wait restarts on a fresh hold;
-     `Rejected{*}` → release per this table; ref aged past the FCMP++
-     max-age window → `StaleRoot`, a natural terminal for same-bytes
-     liveness). When the daemon cannot be asked, the alarm rung carries
-     the decision to the operator. No block-count timer releases by
-     itself. No path strands silently: every exit is
-     release-by-verdict, release-by-confirmation, or operator alarm.
+     a terminal `Rejected{*}` → release per this table). A `StaleRoot`
+     refusal of the re-offered bytes is not a release: it stops the
+     watchdog's resubmits of them and raises the operator alarm, and the
+     send stays held (Rick, 2026-12-07). A `ReferenceTooRecent` or
+     `ReferenceUnknown` refusal is a daemon behind the bytes, not stale
+     bytes (`RetryableRejectCause`'s dispositions): it raises no alarm
+     and does not ask the user, and the watchdog keeps re-offering the
+     same bytes on later advances, since they can be admitted once the
+     daemon catches up.
+     When the daemon cannot be asked,
+     the alarm rung carries the decision to the operator.
+   - *Ended:* one height releases without any daemon's word: the send's
+     WR-Q3 end date, `end_date(reference_height,
+     FCMP_REFERENCE_BLOCK_MAX_AGE)`, final on the wallet's own chain, the
+     session's `max_reorg_depth` past it (Rick, 2026-12-07). Past it no
+     block on any chain the wallet tolerates can include the transaction.
+     The send's record carries its bytes' reference height for this
+     (`SendRecord::reference_height`), and the merge that reaches the
+     height ends the send (`WalletLedger::end_final_sends`), after the
+     scan's confirm edge, so a send whose key image landed is spent, not
+     ended. A send no daemon ever answered ends at the same height. A
+     verdict that places a lock runs the same end step in the write that
+     places it, so a round trip that outlasted the end date ends there.
+     No path strands silently: every exit is release-by-verdict,
+     release-by-confirmation, release-by-end-date, or operator alarm.
 3. **Release is not rebuild authorization.** Releasing outputs makes them
    selectable; it does not authorize an automatic rebuild. For a tx that
    was ever network-exposed (`Accepted`/`AlreadyInPool` at any point), any
@@ -1023,7 +1042,8 @@ de-risking the multi-daemon reopen in advance.
   returns first). This is desirable: on-demand origin re-announcement of a
   pool-resident tx would be an origin-fingerprinting signal, the opposite of
   what a privacy coin wants. The resubmit's value is the definite verdict
-  (`AlreadyInChain` / `DoubleSpendConflict` / `StaleRoot` resolve the wait);
+  (`AlreadyInChain` / `DoubleSpendConflict` resolve the wait; `StaleRoot`
+  stops the resubmits and alarms, and the end date ends the send, §2.6);
   only when the tx is *absent* (evicted, never landed) does resubmission
   re-offer through full admission and fresh relay. Relay re-attempts for a
   pool-resident tx are wholly daemon-owned (periodic loop + embargo). The
@@ -1141,7 +1161,7 @@ with trust classification:
 | --- | --- | --- | --- |
 | `SubmitVerdict` itself | lock lifecycle | trusted (single-egress theorem) | `Rejected ⇒ safe-release` **dissolves**; cool-off knob activates |
 | Peer/connection count | watchdog: tx-stuck vs daemon-peerless | trusted | **untrusted** — a lying "I'm healthy" makes the wallet wait on a non-propagating tx |
-| Current vs target height | `ReferenceNotFound` sync-gating; watchdog | trusted | **untrusted** — a lying sync height flips backoff/terminal at will |
+| Current vs target height | watchdog published-unmined alarm (§5.3). Not the reference-unknown probe | trusted | **untrusted** — a lying sync height can raise or withhold that alarm. It cannot turn a reference-unknown refusal into a stale root: that probe offers the same bytes again either way (§2.6) |
 | Fee params (fee-per-byte, quantization mask) | fee estimation; the `FeeTooLow` re-estimate rung | trusted | **untrusted** — a lying fee oracle griefs: overpay, or an induced `FeeTooLow` loop (bounded by the F37 loop-breaker) |
 | Curve-tree roots / chain view consumed at proof-construction time | tx builder (`shekyl-tx-builder`) | trusted | **untrusted** — a lying chain view yields proofs honest daemons reject (`StaleRoot`-shaped griefing); it cannot forge membership, since consensus verifies against canonical roots |
 | `AlreadyInChain.height` (F40) | lock release-path routing (§2.5) | trusted (but R1/R2-bounded even here) | **untrusted** — but damage-capped in both directions: lie-high routes to path-1 waiting, and the status probe still runs, because an unread sight does not read the baseline, so the claim cannot park it (bounded liveness cost); the persisted baseline is clamped to a height the wallet has reached. Lie-low routes to a targeted re-scan that finds nothing, **never releases** (F40-R1), falls through to the F31 status query, and is breaker-bounded against repetition (F40-R2 — a lie-low spam campaign is a wallet-work amplifier otherwise; the breaker converts it to an operator alarm). Neither lie can force a linkage event: the lock is placed in **both** branches, so no lie makes the inputs selectable. Categorically a *metadata* row, not a verdict row — the verdict (`AlreadyInChain` itself) is the §7.1-class claim; the height only routes its release |

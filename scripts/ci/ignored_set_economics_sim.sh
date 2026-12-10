@@ -6,11 +6,12 @@
 #
 # The economics sim's `#[ignore]`d tests, run by nightly.yml's
 # economics-sim-ignored job, one leg per lane. The set lives here, in the
-# tree under test, and not in the workflow file: a scheduled workflow runs the default
-# branch's copy of nightly.yml over every branch in its matrix, so a set
-# written there judged `dev` by `main`'s list (#1110: a test deleted on dev
-# on 2026-10-15 stayed named on main's copy). Each branch now judges
-# itself, and the `workflow_dispatch` `ref` input proves a branch's own set.
+# tree under test, and not in the workflow file: the copy of nightly.yml
+# that runs a leg need not be the tested tree's own (a dispatch with `ref`
+# runs one branch's file over another's tree), so a set written there would
+# judge one branch by another's list (#1110: a test deleted on dev on
+# 2026-10-15 stayed named in main's copy). Each branch judges itself, and
+# the `workflow_dispatch` `ref` input proves a branch's own set.
 #
 # The tests run here are the narration pins, the steady control's pins, the
 # ESR-11 timing set and the per-mode reader test (each field a mode declares moves its report). The
@@ -70,9 +71,8 @@
 #   --economies  the whole-economy table's nightly slice: 34 folds to year
 #             135, 645 to 936 s on the same host (#1476), and 621 s
 #             (a 13.5-minute leg) on a GitHub runner at ddf679f89c.
-# With no lane it runs the whole nightly set, as the jobs did before the
-# split; the schedule runs main's copy of nightly.yml, which calls it that
-# way until the split reaches main.
+# With no lane it runs the whole nightly set: main's copy of nightly.yml,
+# from before the split, calls it that way until the split reaches main.
 #
 # The crate is a binary with no library target: the tests are in
 # `--bin shekyl-economics-sim`.
@@ -147,6 +147,7 @@ growth_trace::tests::regen_growth_trace_narration_fixture
 whole_economy::tests::regen_economies_nightly_fixtures
 whole_economy::tests::regen_economies_full_fixtures
 whole_economy::tests::regen_economies_table_fixture
+whole_economy::purse::regenerate_eup3_purse
 whole_economy::tests::regen_economies_full_narration_digest'
 on_demand='esr10::tests::esr10_narration_matches_the_committed_fixture
 eup4::tests::eup4_narration_matches_the_committed_fixture

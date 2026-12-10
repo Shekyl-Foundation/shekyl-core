@@ -1,7 +1,7 @@
 //! Canonical [`EconomicParams`] digest (fixture lineage + snapshot
 //! sub-digest).
 //!
-//! This Blake2b-256 over the eighteen `EconomicParams` fields is
+//! This Blake2b-256 over the nineteen `EconomicParams` fields is
 //! **EconomicParams-scoped** and serves two roles:
 //!
 //! - the **C4 `RecordedChainFixture` lineage guard** — the committed
@@ -43,7 +43,7 @@
 //! round-trip test and the C4 fixtures (which call this same function —
 //! there is no second encoder).
 //!
-//! # Canonical byte layout (format version `0x06`)
+//! # Canonical byte layout (format version `0x07`)
 //!
 //! **`0x01` → `0x02` (Stage 3a):** the D2 escalation added
 //! `escalation_knee_n` and `escalation_asymptote_share`. They are appended, so
@@ -78,12 +78,18 @@
 //! calibration stamp while admitting different blocks. Offsets up to 121
 //! are unchanged.
 //!
-//! The preimage is exactly **145 bytes** (`1` version tag + `18 × 8` u64
+//! **`0x06` → `0x07` (block-weight ceiling, ruled 2026-12-07):**
+//! `block_weight_max_bytes` appended. It bounds the block-weight limit, so a
+//! digest that omitted it would let two nodes agree on a calibration stamp
+//! while admitting different blocks once the limit reaches it. Appended, so
+//! every prior offset is unchanged.
+//!
+//! The preimage is exactly **153 bytes** (`1` version tag + `19 × 8` u64
 //! fields), hashed with `Blake2b<U32>`:
 //!
 //! | Offset | Width | Field                              | Notes               |
 //! |--------|-------|------------------------------------|---------------------|
-//! | 0      | 1     | format version tag                 | `0x06`              |
+//! | 0      | 1     | format version tag                 | `0x07`              |
 //! | 1      | 8     | `release_min`                      | u64 LE              |
 //! | 9      | 8     | `release_max`                      | u64 LE              |
 //! | 17     | 8     | `tx_volume_baseline`               | u64 LE              |
@@ -102,6 +108,7 @@
 //! | 121    | 8     | `block_weight_surge_factor`        | u64 LE              |
 //! | 129    | 8     | `block_weight_limit_multiple`      | u64 LE              |
 //! | 137    | 8     | `long_term_weight_clamp`           | u64 LE              |
+//! | 145    | 8     | `block_weight_max_bytes`           | u64 LE              |
 //!
 //! The field order is the [`EconomicParams`] declaration order.
 //! Format `0x03` appended `full_reward_zone` and left every earlier offset
@@ -124,10 +131,10 @@ use crate::params::EconomicParams;
 /// Format-version tag prefixed to the digest preimage. Bump on any
 /// change to the field set, order, or widths in the [module
 /// docs](self) byte-layout table.
-pub const DIGEST_FORMAT_VERSION: u8 = 0x06;
+pub const DIGEST_FORMAT_VERSION: u8 = 0x07;
 
 /// Length in bytes of the canonical digest preimage (`1` version tag +
-/// `18 × 8` u64 fields = **145**). Exposed for the round-trip test's
+/// `19 × 8` u64 fields = **153**). Exposed for the round-trip test's
 /// fixed-buffer assertion.
 ///
 /// **Kept honest by `preimage_length_matches_the_documented_layout`**, which
@@ -137,7 +144,7 @@ pub const DIGEST_FORMAT_VERSION: u8 = 0x06;
 /// building a second node from a stale table computes a different digest than
 /// the running network, which is the exact failure the version tag exists to
 /// prevent.
-pub const DIGEST_PREIMAGE_LEN: usize = 1 + 18 * 8;
+pub const DIGEST_PREIMAGE_LEN: usize = 1 + 19 * 8;
 
 /// Serialize `params` to the canonical fixed-width little-endian
 /// preimage documented in the [module docs](self).
@@ -170,6 +177,7 @@ fn canonical_preimage(params: &EconomicParams) -> [u8; DIGEST_PREIMAGE_LEN] {
     put(params.block_weight_surge_factor);
     put(params.block_weight_limit_multiple);
     put(params.long_term_weight_clamp);
+    put(params.block_weight_max_bytes);
     debug_assert_eq!(off, DIGEST_PREIMAGE_LEN);
     buf
 }
@@ -216,6 +224,7 @@ mod tests {
             block_weight_surge_factor: 0xF1F2_F3F4_F5F6_F7F8,
             block_weight_limit_multiple: 0x0A0B_0C0D_0E0F_1011,
             long_term_weight_clamp: 0x1A1B_1C1D_1E1F_2021,
+            block_weight_max_bytes: 0x2A2B_2C2D_2E2F_3031,
         };
         let buf = canonical_preimage(&p);
         assert_eq!(buf[0], DIGEST_FORMAT_VERSION);
@@ -227,6 +236,7 @@ mod tests {
         assert_eq!(&buf[97..105], &0xC1C2_C3C4_C5C6_C7C8u64.to_le_bytes());
         assert_eq!(&buf[121..129], &0xF1F2_F3F4_F5F6_F7F8u64.to_le_bytes());
         assert_eq!(&buf[137..145], &0x1A1B_1C1D_1E1F_2021u64.to_le_bytes());
+        assert_eq!(&buf[145..153], &0x2A2B_2C2D_2E2F_3031u64.to_le_bytes());
     }
 
     #[test]
@@ -268,8 +278,8 @@ mod tests {
     /// message names the obligation: change the layout, update the table.
     #[test]
     fn preimage_length_matches_the_documented_layout() {
-        const DOCUMENTED_FIELDS: usize = 18;
-        const DOCUMENTED_LEN: usize = 145;
+        const DOCUMENTED_FIELDS: usize = 19;
+        const DOCUMENTED_LEN: usize = 153;
 
         assert_eq!(
             DIGEST_PREIMAGE_LEN, DOCUMENTED_LEN,
@@ -284,7 +294,7 @@ mod tests {
         );
 
         // The last documented offset plus its width must land exactly on the end.
-        const LAST_FIELD_OFFSET: usize = 137; // long_term_weight_clamp
+        const LAST_FIELD_OFFSET: usize = 145; // block_weight_max_bytes
         assert_eq!(
             LAST_FIELD_OFFSET + 8,
             DIGEST_PREIMAGE_LEN,
@@ -295,8 +305,8 @@ mod tests {
         let buf = canonical_preimage(&EconomicParams::default());
         assert_eq!(buf.len(), DOCUMENTED_LEN);
         assert_eq!(
-            buf[0], 0x06,
-            "the byte-layout table advertises 0x06; the encoder must write it"
+            buf[0], 0x07,
+            "the byte-layout table advertises 0x07; the encoder must write it"
         );
     }
 }

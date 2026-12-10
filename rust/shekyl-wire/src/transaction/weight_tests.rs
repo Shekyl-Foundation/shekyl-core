@@ -10,7 +10,7 @@ use shekyl_fcmp_proofs::FcmpPlusPlus;
 use super::weight::{
     fcmp_proof_len, heaviest_legal_release_weight, is_legal_shape, max_buildable_inputs,
     max_inputs_at, max_spends_beside, pqc_auth_weight, release_input_len, spend_weight,
-    spend_weight_beside, BesideSpend, NonCoinbaseOutputs, TREE_DEPTH_FLOOR,
+    spend_weight_beside, BesideSpend, NonCoinbaseOutputs, MIN_TX_WEIGHT, TREE_DEPTH_FLOOR,
 };
 use super::{MAX_FCMP_INPUTS, PQC_HYBRID_SINGLE_KEY_LEN, TX_WEIGHT_LIMIT};
 use shekyl_curve_generators::{ProofLayers, SpendLayers, MAX_TREE_DEPTH};
@@ -134,6 +134,47 @@ fn the_derived_cap_and_depth_at_todays_weight_limit() {
         per_depth,
         [22, 22, 22, 21, 21, 20, 20, 20, 19, 19, 18, 18, 18]
     );
+}
+
+/// The lightest legal transaction, written out so a change to the model or to
+/// a size it reads is a reviewed change here too: a one-spend transfer of two
+/// outputs at a one-byte fee, at its lightest depth, without the `0x01`
+/// transaction pubkey. The built spend carries that field and is heavier by
+/// exactly it. Built-bytes coverage of every class the writers emit is
+/// `shekyl-tx-weight`'s `weight_gate`.
+#[test]
+fn the_lightest_transaction_omits_the_optional_tx_pubkey() {
+    use super::weight::EXTRA_PUBKEY_FIELD_WEIGHT;
+    assert_eq!(MIN_TX_WEIGHT, 13_198);
+    let built = SpendLayers::each()
+        .map(|layers| {
+            spend_weight(
+                1,
+                NonCoinbaseOutputs::FEWEST.get(),
+                layers.as_proof(),
+                0,
+                pqc_auth_weight(),
+                0,
+            )
+        })
+        .min();
+    assert_eq!(built, Some(MIN_TX_WEIGHT + EXTRA_PUBKEY_FIELD_WEIGHT));
+}
+
+/// CEN-I19's general subject admits a listed extra with no `0x01`. That is
+/// why the floor above omits the field: a block can carry a spend this light.
+#[test]
+fn a_listed_extra_without_a_tx_pubkey_passes_the_general_shape() {
+    use crate::tx_extra::{
+        check_tx_extra_shape, conforming_pqc_leaf_blob, ExtraSubject, TxExtraField,
+        HYBRID_KEM_CT_BYTES,
+    };
+    let n = NonCoinbaseOutputs::FEWEST.get();
+    let fields = vec![
+        TxExtraField::PqcKemCiphertext(vec![0u8; HYBRID_KEM_CT_BYTES * n]),
+        TxExtraField::PqcLeafEntries(conforming_pqc_leaf_blob(n)),
+    ];
+    assert!(check_tx_extra_shape(&fields, n, ExtraSubject::General).is_ok());
 }
 
 /// The count [`max_inputs_at`] answers is the whole boundary: it fits, and no

@@ -9,14 +9,16 @@
 //! here, beside the ids they follow. The C++ ingress does not admit them:
 //! the router hands them to chain sync's owner.
 
+use shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
 use shekyl_portable_storage::{varint_len, Section, Value, HEADER};
+use shekyl_wire::transaction::weight::MIN_TX_WEIGHT;
 use shekyl_wire::transaction::MAX_TX_SIZE;
 
 use super::block::BlockCompleteEntry;
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
+use super::sync::cap_usize;
 use super::PortableMap;
-use crate::header::DEFAULT_MAX_PACKET_SIZE;
 
 /// `NOTIFY_NEW_TRANSACTIONS`.
 pub const NOTIFY_NEW_TRANSACTIONS: u32 = 2002;
@@ -108,6 +110,57 @@ const FLUFF_FIELD_BYTES: u64 = key_bytes(KEY_FLUFF) + TYPE_TAG_BYTES + BOOL_BYTE
 /// tag. Written only when there is an entry.
 const TXS_FIELD_BYTES: u64 = key_bytes(KEY_TXS) + TYPE_TAG_BYTES;
 
+/// A list of length-prefixed blobs, counted without building it.
+///
+/// [`NewTransactionsSize`] and [`ResponseTxpoolComplementSize`] each compose
+/// one. The envelopes differ; the list does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BlobList {
+    /// How many blobs.
+    count: u64,
+    /// Their bytes, each with its length varint.
+    entries: u64,
+}
+
+impl BlobList {
+    const EMPTY: Self = Self {
+        count: 0,
+        entries: 0,
+    };
+
+    /// This list with one more blob of `blob_len` bytes.
+    const fn with(self, blob_len: usize) -> Self {
+        let blob_len = blob_len as u64;
+        Self {
+            count: self.count.saturating_add(1),
+            entries: self
+                .entries
+                .saturating_add(varint_len(blob_len))
+                .saturating_add(blob_len),
+        }
+    }
+
+    /// The `txs` member when the list is written: one section member, and
+    /// its field bytes. An empty list omits the key, so both are zero.
+    const fn txs_member(self) -> (u64, u64) {
+        if self.count == 0 {
+            (0, 0)
+        } else {
+            (
+                1,
+                TXS_FIELD_BYTES
+                    .saturating_add(varint_len(self.count))
+                    .saturating_add(self.entries),
+            )
+        }
+    }
+}
+
+/// A portable-storage section of `members` whose field bytes are `fields`.
+const fn section_len(members: u64, fields: u64) -> u64 {
+    (HEADER.len() as u64 + varint_len(members)).saturating_add(fields)
+}
+
 /// The encoded size of a [`NewTransactions`] with no padding, counted
 /// without building it.
 ///
@@ -118,30 +171,21 @@ const TXS_FIELD_BYTES: u64 = key_bytes(KEY_TXS) + TYPE_TAG_BYTES;
 /// holds the count to the encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewTransactionsSize {
-    /// How many blobs.
-    count: u64,
-    /// Their bytes, each with its length varint.
-    entries: u64,
+    blobs: BlobList,
 }
 
 impl NewTransactionsSize {
     /// A notice with no transaction.
     pub const EMPTY: Self = Self {
-        count: 0,
-        entries: 0,
+        blobs: BlobList::EMPTY,
     };
 
     /// This notice with one more blob of `blob_len` bytes: the blob and
     /// the varint of its length.
     #[must_use]
     pub const fn with(self, blob_len: usize) -> Self {
-        let blob_len = blob_len as u64;
         Self {
-            count: self.count.saturating_add(1),
-            entries: self
-                .entries
-                .saturating_add(varint_len(blob_len))
-                .saturating_add(blob_len),
+            blobs: self.blobs.with(blob_len),
         }
     }
 
@@ -154,23 +198,16 @@ impl NewTransactionsSize {
     /// member when the notice is a stem.
     #[must_use]
     pub const fn encoded_len(self, dandelionpp_fluff: bool) -> u64 {
-        let has_txs = self.count > 0;
+        let (tx_members, tx_fields) = self.blobs.txs_member();
         let writes_flag = dandelionpp_fluff != FLUFF_DEFAULT;
+        let flag_members = if writes_flag { 1 } else { 0 };
         // The padding member is always there.
-        let mut members: u64 = 1;
-        let mut fields = EMPTY_PADDING_FIELD_BYTES;
-        if has_txs {
-            members += 1;
-            fields = fields
-                .saturating_add(TXS_FIELD_BYTES)
-                .saturating_add(varint_len(self.count))
-                .saturating_add(self.entries);
-        }
+        let members = 1 + tx_members + flag_members;
+        let mut fields = EMPTY_PADDING_FIELD_BYTES.saturating_add(tx_fields);
         if writes_flag {
-            members += 1;
             fields = fields.saturating_add(FLUFF_FIELD_BYTES);
         }
-        (HEADER.len() as u64 + varint_len(members)).saturating_add(fields)
+        section_len(members, fields)
     }
 }
 
@@ -208,7 +245,6 @@ const _: () = assert!(
         + FLUFF_FIELD_BYTES
         == CAP_NEW_TRANSACTIONS
 );
-const _: () = assert!(CAP_NEW_TRANSACTIONS < DEFAULT_MAX_PACKET_SIZE);
 
 /// `NOTIFY_NEW_TRANSACTIONS` body.
 ///
@@ -248,6 +284,82 @@ impl PortableMap for NewTransactions {
     }
 }
 
+/// The most transactions besides its coinbase a valid block lists: the
+/// maximum block weight over the lightest transaction's. A block's weight is
+/// at least the sum of its transactions' weights, each at least
+/// [`MIN_TX_WEIGHT`], and at most [`BLOCK_WEIGHT_MAX_BYTES`].
+///
+/// A missing-transactions request names at most this many indices, and an
+/// announced body that lists more is no valid block.
+pub const MAX_BLOCK_TXS: usize = cap_usize(BLOCK_WEIGHT_MAX_BYTES) / MIN_TX_WEIGHT;
+
+// The figure at the provisional maximum block weight: 4,000,000 / 13,198.
+const _: () = assert!(MAX_BLOCK_TXS == 303);
+
+/// The key of [`RequestCompactMissingTx::block_hash`].
+const KEY_BLOCK_HASH: &str = "block_hash";
+/// The key of [`RequestCompactMissingTx::current_blockchain_height`].
+const KEY_HEIGHT: &str = "current_blockchain_height";
+/// The key of [`RequestCompactMissingTx::missing_tx_indices`].
+const KEY_INDICES: &str = "missing_tx_indices";
+/// One index: a little-endian `u64` in the POD blob.
+const INDEX_BYTES: u64 = 8;
+/// A `u64` value's eight bytes.
+const U64_BYTES: u64 = 8;
+
+/// The payload bytes [`PortableMap::store`] writes for a
+/// [`RequestCompactMissingTx`] naming `indices` transactions, counted
+/// without building it.
+///
+/// Line by line: the storage header; the varint of the member count; the
+/// block hash (key, tag, the varint of 32, the hash); the height (key, tag,
+/// eight bytes); and, when there is an index, the index blob (key, tag, the
+/// varint of its length, eight bytes per index). `tests/notify_kats.rs`
+/// holds the count to the encoder.
+#[must_use]
+pub const fn missing_tx_request_len(indices: usize) -> u64 {
+    let hash = HASH_SIZE as u64;
+    let mut members: u64 = 2;
+    let mut fields = key_bytes(KEY_BLOCK_HASH)
+        + TYPE_TAG_BYTES
+        + varint_len(hash)
+        + hash
+        + key_bytes(KEY_HEIGHT)
+        + TYPE_TAG_BYTES
+        + U64_BYTES;
+    if indices > 0 {
+        let blob = (indices as u64).saturating_mul(INDEX_BYTES);
+        members += 1;
+        fields = fields
+            .saturating_add(key_bytes(KEY_INDICES) + TYPE_TAG_BYTES)
+            .saturating_add(varint_len(blob))
+            .saturating_add(blob);
+    }
+    (HEADER.len() as u64 + varint_len(members)).saturating_add(fields)
+}
+
+/// Encoded cap of [`RequestCompactMissingTx`] (2009): a request naming
+/// [`MAX_BLOCK_TXS`] indices. Derived from the maximum block weight and the
+/// lightest transaction, not chosen.
+pub const CAP_REQUEST_COMPACT_MISSING_TX: u64 = missing_tx_request_len(MAX_BLOCK_TXS);
+
+// 2,536 bytes: 9 storage header, 1 member count, 45 block hash, 35 height,
+// 20 index key and tag, 2 of blob length and 2,424 of indices. One cell.
+const _: () = assert!(CAP_REQUEST_COMPACT_MISSING_TX == 2_536);
+
+/// Refuse an index list past [`MAX_BLOCK_TXS`]: the codec checks it on both
+/// sides, not its callers.
+fn check_indices(indices: &[u64]) -> Result<(), Error> {
+    if indices.len() > MAX_BLOCK_TXS {
+        Err(Error::TooManyIndices {
+            got: indices.len(),
+            max: MAX_BLOCK_TXS,
+        })
+    } else {
+        Ok(())
+    }
+}
+
 /// `NOTIFY_REQUEST_COMPACT_MISSING_TX` body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestCompactMissingTx {
@@ -255,38 +367,101 @@ pub struct RequestCompactMissingTx {
     pub block_hash: [u8; HASH_SIZE],
     /// Advertised chain height.
     pub current_blockchain_height: u64,
-    /// Missing indices, `CONTAINER_POD_AS_BLOB` of `uint64`.
+    /// Missing indices, `CONTAINER_POD_AS_BLOB` of `uint64`. At most
+    /// [`MAX_BLOCK_TXS`], checked at this codec.
     pub missing_tx_indices: Vec<u64>,
 }
 
 impl PortableMap for RequestCompactMissingTx {
     fn to_section(&self) -> Result<Section, Error> {
+        check_indices(&self.missing_tx_indices)?;
         let mut section = Section::new();
-        section.insert("block_hash", Value::Bytes(self.block_hash.to_vec()));
-        section.insert(
-            "current_blockchain_height",
-            Value::UInt64(self.current_blockchain_height),
-        );
-        get::insert_pod_u64s(&mut section, "missing_tx_indices", &self.missing_tx_indices);
+        section.insert(KEY_BLOCK_HASH, Value::Bytes(self.block_hash.to_vec()));
+        section.insert(KEY_HEIGHT, Value::UInt64(self.current_blockchain_height));
+        get::insert_pod_u64s(&mut section, KEY_INDICES, &self.missing_tx_indices);
         Ok(section)
     }
 
     fn from_section(section: &Section) -> Result<Self, Error> {
+        let missing_tx_indices = get::pod_u64s(section, KEY_INDICES)?;
+        check_indices(&missing_tx_indices)?;
         Ok(Self {
-            block_hash: get::blob(section, "block_hash")?,
-            current_blockchain_height: get::u64_val(section, "current_blockchain_height")?,
-            missing_tx_indices: get::pod_u64s(section, "missing_tx_indices")?,
+            block_hash: get::blob(section, KEY_BLOCK_HASH)?,
+            current_blockchain_height: get::u64_val(section, KEY_HEIGHT)?,
+            missing_tx_indices,
         })
     }
 }
 
-/// Encoded cap of [`ResponseTxpoolComplement`]: one 2002's worth. One answer
-/// is then within what one source may hold at the asker's pool, so the
-/// asker's next request waits only for its pool, never for room.
-pub const CAP_RESPONSE_TXPOOL_COMPLEMENT: u64 = CAP_NEW_TRANSACTIONS;
-
 /// The `more` member's key.
 const KEY_MORE: &str = "more";
+/// The `more` member: its key, its type tag and the boolean. Always written.
+const MORE_FIELD_BYTES: u64 = key_bytes(KEY_MORE) + TYPE_TAG_BYTES + BOOL_BYTES;
+
+/// The encoded size of a [`ResponseTxpoolComplement`], counted without
+/// building it: what the answering node fills one batch by, against
+/// [`CAP_RESPONSE_TXPOOL_COMPLEMENT`]. `tests/notify_kats.rs` holds the
+/// count to the encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResponseTxpoolComplementSize {
+    blobs: BlobList,
+}
+
+impl ResponseTxpoolComplementSize {
+    /// An answer with no transaction.
+    pub const EMPTY: Self = Self {
+        blobs: BlobList::EMPTY,
+    };
+
+    /// This answer with one more blob of `blob_len` bytes: the blob and the
+    /// varint of its length.
+    #[must_use]
+    pub const fn with(self, blob_len: usize) -> Self {
+        Self {
+            blobs: self.blobs.with(blob_len),
+        }
+    }
+
+    /// The payload bytes [`PortableMap::store`] writes for this answer.
+    ///
+    /// Line by line: the storage header; the varint of the member count;
+    /// the `txs` member when there is an entry (its key and tag, the varint
+    /// of the entry count, the entries); the `more` member, always.
+    #[must_use]
+    pub const fn encoded_len(self) -> u64 {
+        let (tx_members, tx_fields) = self.blobs.txs_member();
+        // The `more` member is always there.
+        section_len(1 + tx_members, MORE_FIELD_BYTES.saturating_add(tx_fields))
+    }
+}
+
+/// Encoded cap of [`ResponseTxpoolComplement`] (2018): an answer that
+/// carries one transaction of [`MAX_TX_SIZE`] bytes.
+///
+/// Derived from the answer's own encoding, as [`CAP_NEW_TRANSACTIONS`] is
+/// from the notice's: nothing a node may relay is refused for size, so an
+/// answer of one largest transaction always fits, and the answering node
+/// fills its batch by exact encoded size against this figure. It is within
+/// one 2002's worth, so one answer is within what one source may hold at
+/// the asker's pool, and the asker's next request waits only for its pool,
+/// never for room.
+pub const CAP_RESPONSE_TXPOOL_COMPLEMENT: u64 = ResponseTxpoolComplementSize::EMPTY
+    .with(MAX_TX_SIZE)
+    .encoded_len();
+
+// 1,000,000 bytes of transaction, 4 of its length varint and 23 of
+// envelope (9 storage header, 1 member count, 6 `txs` key, tag and count,
+// 7 `more` member).
+const _: () = assert!(CAP_RESPONSE_TXPOOL_COMPLEMENT == 1_000_027);
+// Tight to the transaction: one more byte of it does not fit.
+const _: () = assert!(
+    ResponseTxpoolComplementSize::EMPTY
+        .with(MAX_TX_SIZE + 1)
+        .encoded_len()
+        > CAP_RESPONSE_TXPOOL_COMPLEMENT
+);
+// Within one 2002's worth.
+const _: () = assert!(CAP_RESPONSE_TXPOOL_COMPLEMENT <= CAP_NEW_TRANSACTIONS);
 
 /// `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` body: one batch of the transactions
 /// the asker lacks, from those the answering node shows, and whether more

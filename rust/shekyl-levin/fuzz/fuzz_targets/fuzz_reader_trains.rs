@@ -21,8 +21,8 @@
 //!   or out of a train;
 //! - a train whose first 29 bytes are in has an inner header the reader
 //!   was right to accept (a request or a response, the transaction
-//!   notice and no other command, a length within its cap and the packet
-//!   limit), and the
+//!   notice and no other command, a length within its cap, and within the
+//!   handshake's cap before the session), and the
 //!   reassembly buffer holds fewer bytes than that inner message while
 //!   the train is unfinished.
 //!
@@ -36,7 +36,7 @@
 use libfuzzer_sys::fuzz_target;
 use shekyl_levin::{
     ingress_payload_cap, noise_notify, BucketHead, BucketReader, Command, Error, Flags, Received,
-    DEFAULT_MAX_PACKET_SIZE, HEADER_SIZE, INITIAL_MAX_PACKET_SIZE, NOTIFY_NEW_TRANSACTIONS,
+    CAP_BEFORE_SESSION, HEADER_SIZE, NOTIFY_NEW_TRANSACTIONS,
 };
 
 /// The input, read front to back. A read past the end answers zero, so
@@ -74,7 +74,8 @@ impl<'a> Script<'a> {
 
 /// The largest fragment or bucket body this target frames. Small, so one
 /// input holds many buckets and a train's bound is reached in a few of
-/// them, and under the pre-handshake packet limit with room to spare.
+/// them. Before the session a body over [`CAP_BEFORE_SESSION`] is
+/// refused, so a run that frames one ends there.
 const MAX_BODY: usize = 2048;
 
 /// Middle fragments set neither train flag.
@@ -110,13 +111,18 @@ impl Train {
 }
 
 /// Feed one bucket in pieces of `piece` bytes and pull everything it
-/// completes. `Err` is the reader's first error.
+/// completes. A piece may be larger than the room left under the ceiling;
+/// the prefix is taken, what it completes is pulled, and the suffix follows.
+/// `Err` is the reader's first error.
 fn feed(reader: &mut BucketReader, wire: &[u8], piece: usize) -> Result<Vec<Received>, Error> {
     let mut delivered = Vec::new();
     for part in wire.chunks(piece.max(1)) {
-        reader.feed(part)?;
-        while let Some(message) = reader.next_message()? {
-            delivered.push(message);
+        let mut pending = part.to_vec();
+        while !pending.is_empty() {
+            reader.feed_pending(&mut pending)?;
+            while let Some(message) = reader.next_message()? {
+                delivered.push(message);
+            }
         }
     }
     Ok(delivered)
@@ -139,7 +145,10 @@ fn check_delivered(message: &Received) {
 }
 
 /// What must be true of an unfinished train the reader has not refused.
-fn check_unfinished(reader: &BucketReader, train: &Train, packet_limit: u64) {
+///
+/// `before_session` is the cap that holds every bucket before the session
+/// is established, and `None` once it is.
+fn check_unfinished(reader: &BucketReader, train: &Train, before_session: Option<u64>) {
     let held = u64::try_from(train.held).expect("a small train");
     assert_eq!(
         reader.buffered_bytes(),
@@ -166,7 +175,7 @@ fn check_unfinished(reader: &BucketReader, train: &Train, packet_limit: u64) {
     let cap = ingress_payload_cap(inner.command, inner.flags)
         .expect("the reader took a train whose inner header ingress refuses");
     assert!(
-        inner.payload_len <= cap.min(packet_limit),
+        inner.payload_len <= before_session.map_or(cap, |held_to| cap.min(held_to)),
         "the reader took an inner length {} over its limit",
         inner.payload_len
     );
@@ -180,10 +189,10 @@ fn check_unfinished(reader: &BucketReader, train: &Train, packet_limit: u64) {
 fuzz_target!(|data: &[u8]| {
     let mut script = Script { rest: data };
     let mut reader = BucketReader::new();
-    let mut packet_limit = INITIAL_MAX_PACKET_SIZE;
+    let mut before_session = Some(CAP_BEFORE_SESSION);
     if script.byte() & 1 == 1 {
-        reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
-        packet_limit = DEFAULT_MAX_PACKET_SIZE;
+        reader.complete_handshake();
+        before_session = None;
     }
     let mut train = Train::default();
 
@@ -269,7 +278,7 @@ fuzz_target!(|data: &[u8]| {
                         train = Train::default();
                     }
                 }
-                check_unfinished(&reader, &train, packet_limit);
+                check_unfinished(&reader, &train, before_session);
             }
             Err(_) => {
                 // Every framing error is fatal and latches.

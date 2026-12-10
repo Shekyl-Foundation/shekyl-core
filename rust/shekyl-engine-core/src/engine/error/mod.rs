@@ -80,6 +80,7 @@ pub(crate) use pipeline_failure::{
 pub(crate) use refresh::LedgerError;
 pub use refresh::{CurveTreeIngestFault, FinalityBreach, FinalityStop, RefreshError};
 pub use send::{PendingTxError, SendError};
+pub(crate) use submit::HeldProbe;
 pub use submit::{
     AmbiguousErrorKind, CenRowName, OutputSelectorError, ReservationAfterSubmit,
     RetryableRejectCause, SignerError, SignerFault, SubmitError, TerminalErrorKind,

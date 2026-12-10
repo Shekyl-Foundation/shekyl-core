@@ -68,6 +68,7 @@ fn journal_row(
         txid,
         shekyl_engine_state::SendRecord {
             dispatched_at_height: shekyl_types::BlockHeight::from_raw(3_999),
+            reference_height: shekyl_types::BlockHeight::from_raw(3_999),
             fee: 1,
             recipients: Vec::new(),
             change_amount: 0,
@@ -192,6 +193,7 @@ fn release_confirmed_absent_clears_only_the_named_tx() {
             txid.to_bytes(),
             shekyl_engine_state::SendRecord {
                 dispatched_at_height: shekyl_types::BlockHeight::from_raw(3_999),
+                reference_height: shekyl_types::BlockHeight::from_raw(3_999),
                 fee: 1,
                 recipients: Vec::new(),
                 change_amount: 0,

@@ -135,6 +135,11 @@ pub const HOLDINGS_COMPLETE_TREE: u8 = 1;
 /// the oversized *transaction* independently.
 pub const ARCHIVAL_EMISSION_VIN_MAX_BYTES: usize = 1024 * 1024;
 
+/// The shortest emission `canonical_bytes` blob the transport admits: the
+/// leading wire tag and one byte after it. `shekyl-archival-retention`'s parse
+/// asks far more of a blob; this is only the guard this crate applies.
+pub const ARCHIVAL_EMISSION_VIN_MIN_BYTES: usize = 2;
+
 /// The largest point vector a legitimate read allocates up front.
 const MAX_BRANCH_SCALARS: usize = 256;
 
@@ -441,14 +446,18 @@ pub enum Input {
 
 /// The emission-blob transport guard (`cryptonote_basic.h` at `ac3836de90`
 /// (lines 308–311)): length in
-/// `2..=`[`ARCHIVAL_EMISSION_VIN_MAX_BYTES`], leading byte echoing the wire tag.
+/// [`ARCHIVAL_EMISSION_VIN_MIN_BYTES`]`..=`[`ARCHIVAL_EMISSION_VIN_MAX_BYTES`], leading
+/// byte echoing the wire tag.
 /// One source for the two sites that must agree — [`Input::read`] (accept/reject
 /// parity with the C++ deserializer) and `validate_context_free_pruned`'s per-arm
 /// pass (the in-memory gate that keeps a hand-built tx round-trippable).
 fn check_emission_blob(canonical_bytes: &[u8]) -> io::Result<()> {
-    if canonical_bytes.len() < 2 || canonical_bytes.len() > ARCHIVAL_EMISSION_VIN_MAX_BYTES {
+    if canonical_bytes.len() < ARCHIVAL_EMISSION_VIN_MIN_BYTES
+        || canonical_bytes.len() > ARCHIVAL_EMISSION_VIN_MAX_BYTES
+    {
         return Err(io::Error::other(format!(
-            "shekyl-wire: emission canonical_bytes length {} outside 2..={ARCHIVAL_EMISSION_VIN_MAX_BYTES}",
+            "shekyl-wire: emission canonical_bytes length {} outside \
+             {ARCHIVAL_EMISSION_VIN_MIN_BYTES}..={ARCHIVAL_EMISSION_VIN_MAX_BYTES}",
             canonical_bytes.len()
         )));
     }

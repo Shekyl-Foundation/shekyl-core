@@ -39,14 +39,22 @@
 //!
 //! Each [`Command`] arm has a named cap. The handshake peerlist's
 //! derivation terminates on its length bound. 2008 / 2009 / 2010 keep their
-//! inherited envelopes until a tighter bound exists on this seam — they do
-//! **not** take the packet limit. 2002 is bounded by PWD-B12's release
-//! cap, [`CAP_NEW_TRANSACTIONS`]: a notice of one largest transaction,
-//! which is also what the relay's flush fills a notice to. The body
-//! response 2014 and the bundle relay and bundle-body response 2015 / 2017
-//! sit at [`DEFAULT_MAX_PACKET_SIZE`](crate::DEFAULT_MAX_PACKET_SIZE): a
-//! bundle's size grows with the drawable pairs `D`, which is chain state
+//! inherited envelopes until a tighter bound exists on this seam. 2002 is
+//! bounded by PWD-B12's release cap, [`CAP_NEW_TRANSACTIONS`]: a notice of
+//! one largest transaction, which is also what the relay's flush fills a
+//! notice to. The body response 2014 and the bundle relay and bundle-body
+//! response 2015 / 2017 carry bundle bodies, whose size grows with the
+//! drawable pairs `D`: chain state, with no bound at arrival yet. They sit
+//! at [`SECTION_ENVELOPE`] until that bound exists
 //! (`crate::CAP_NEW_BUNDLE`).
+//!
+//! # No packet limit
+//!
+//! There is no packet limit beside these caps (`PWD-T6`). Before the
+//! session is established the only legal message is the Levin handshake,
+//! so every bucket is held to [`CAP_BEFORE_SESSION`]; after it, to its
+//! command's cap. The largest bucket a reader admits is derived from the
+//! caps ([`LARGEST_ADMITTED_PAYLOAD`]).
 //!
 //! # Retired
 //!
@@ -64,12 +72,13 @@ use shekyl_peer_bounds::DISCLOSE_COUNT;
 use crate::header::{Flags, HEADER_SIZE};
 use crate::{
     Error, CAP_NEW_BUNDLE, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES, CAP_REQUEST_BUNDLE_BODIES,
-    CAP_REQUEST_HEADERS, CAP_RESPONSE_BODIES, CAP_RESPONSE_BUNDLE_BODIES, CAP_RESPONSE_HEADERS,
-    CAP_RESPONSE_TXPOOL_COMPLEMENT, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, HASH_SIZE,
-    NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_BUNDLE, NOTIFY_NEW_COMPACT_BLOCK,
-    NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_BUNDLE_BODIES,
-    NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
-    NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS, CAP_RESPONSE_BODIES,
+    CAP_RESPONSE_BUNDLE_BODIES, CAP_RESPONSE_HEADERS, CAP_RESPONSE_TXPOOL_COMPLEMENT,
+    COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, HASH_SIZE, NOTIFY_GET_TXPOOL_COMPLEMENT,
+    NOTIFY_NEW_BUNDLE, NOTIFY_NEW_COMPACT_BLOCK, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES,
+    NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS,
+    NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 
 /// The four defined Levin flag bits. Bits outside this mask are unknown at
@@ -121,15 +130,19 @@ pub(crate) const fn hash_list_cap(count: u64) -> u64 {
 const CAP_HANDSHAKE: u64 =
     DISCLOSE_COUNT as u64 * PEERLIST_ENTRY_MAX_ENCODED_BYTES + HANDSHAKE_FIXED_MAX_BYTES;
 
-/// Inherited 4 MiB compact-announce envelope until `entry_max` can take
-/// consensus state. Not the packet limit — PWD-B3 refused that 25× jump.
-const CAP_NEW_COMPACT_BLOCK: u64 = 1024 * 1024 * 4;
+/// The cap the commands that carry bundle bodies (2014, 2015, 2017) take
+/// until a bundle section has a byte bound at arrival: 100,000,000, the
+/// inherited packet limit's value. A bundle body's length is
+/// `3,193 + 1,397 ×` its passes, and its draw count is a wire `u32` bounded
+/// only by the count cap at its epoch's `D`
+/// (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.4), which a node that has not
+/// connected the epoch's opening block does not hold. No reader applies it
+/// as a packet limit: it is these three caps' value and nothing else.
+pub(crate) const SECTION_ENVELOPE: u64 = 100_000_000;
 
-/// Inherited 1 MiB envelope for `NOTIFY_REQUEST_COMPACT_MISSING_TX` (2009).
-/// Consensus `CRYPTONOTE_MAX_TX_PER_BLOCK` is `0x10000000` and is not a
-/// useful framing bound; the index-list cap stays this envelope until a
-/// tighter block-tx-count bound exists on this seam.
-const CAP_COMPACT_MISSING_TX: u64 = 1024 * 1024;
+/// Inherited 4 MiB compact-announce envelope until `entry_max` can take
+/// consensus state. Not [`SECTION_ENVELOPE`] — PWD-B3 refused that 25× jump.
+const CAP_NEW_COMPACT_BLOCK: u64 = 1024 * 1024 * 4;
 
 /// Inherited 4 MiB envelope for `NOTIFY_GET_TXPOOL_COMPLEMENT` (2010).
 /// There is no pool-cardinality bound on the framing seam.
@@ -246,15 +259,15 @@ impl Command {
         }
     }
 
-    /// Payload cap for this command, applied together with the packet-size
-    /// limit at ingress.
+    /// Payload cap for this command, applied at ingress once the session
+    /// is established ([`CAP_BEFORE_SESSION`] before it).
     #[must_use]
     pub const fn payload_cap(self) -> u64 {
         match self {
             Self::Handshake | Self::TimedSync => CAP_HANDSHAKE,
             Self::NewTransactions => CAP_NEW_TRANSACTIONS,
             Self::NewCompactBlock => CAP_NEW_COMPACT_BLOCK,
-            Self::RequestCompactMissingTx => CAP_COMPACT_MISSING_TX,
+            Self::RequestCompactMissingTx => CAP_REQUEST_COMPACT_MISSING_TX,
             Self::GetTxpoolComplement => CAP_TXPOOL_COMPLEMENT,
             Self::RequestHeaders => CAP_REQUEST_HEADERS,
             Self::ResponseHeaders => CAP_RESPONSE_HEADERS,
@@ -276,9 +289,34 @@ impl Command {
 /// [`CAP_NEW_TRANSACTIONS`], not chosen.
 pub const CAP_NOISE_CLASS: u64 = CAP_NEW_TRANSACTIONS + HEADER_SIZE as u64;
 
+/// The cap on every bucket before the session is established (`PWD-T6`):
+/// the Levin handshake's, the only legal message in that state.
+pub const CAP_BEFORE_SESSION: u64 = CAP_HANDSHAKE;
+
+/// The largest payload any bucket is admitted with once the session is
+/// established: the largest command cap, or the noise class's. Derived
+/// from the caps, so a cap that moves moves it.
+pub const LARGEST_ADMITTED_PAYLOAD: u64 = largest_admitted_payload();
+
+const fn largest_admitted_payload() -> u64 {
+    let mut largest = CAP_NOISE_CLASS;
+    let mut i = 0;
+    while i < Command::ALL.len() {
+        let cap = Command::ALL[i].payload_cap();
+        if cap > largest {
+            largest = cap;
+        }
+        i += 1;
+    }
+    largest
+}
+
+const _: () = assert!(CAP_BEFORE_SESSION < CAP_NOISE_CLASS);
+const _: () = assert!(LARGEST_ADMITTED_PAYLOAD == SECTION_ENVELOPE);
+
 /// Admit one parsed bucket header at ingress (PWD-B3a / PWD-B4).
 ///
-/// Returns the payload cap to apply together with the packet-size limit.
+/// Returns the payload cap to apply once the session is established.
 /// Every class has one: the noise / fragment class takes
 /// [`CAP_NOISE_CLASS`], a dispatch its command's cap. No path answers
 /// "unlimited".
@@ -417,7 +455,7 @@ mod tests {
             ingress_payload_cap(NOTIFY_NEW_COMPACT_BLOCK, Flags::REQUEST).unwrap(),
             CAP_NEW_COMPACT_BLOCK
         );
-        assert_ne!(CAP_NEW_COMPACT_BLOCK, crate::DEFAULT_MAX_PACKET_SIZE);
+        assert_ne!(CAP_NEW_COMPACT_BLOCK, SECTION_ENVELOPE);
     }
 
     /// The inherited block and chain requests are retired (CS-5): a peer

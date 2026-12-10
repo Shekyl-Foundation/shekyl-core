@@ -43,6 +43,14 @@ pub enum Error {
         /// Observed blob width.
         got: usize,
     },
+    /// `missing_tx_indices` named more transactions than a block can list.
+    #[error("missing_tx_indices holds {got} indices, max {max}")]
+    TooManyIndices {
+        /// Observed count.
+        got: usize,
+        /// `MAX_BLOCK_TXS`.
+        max: usize,
+    },
     /// `bundle_references` named more references than one section holds.
     #[error("bundle_references holds {got} references, max {max}")]
     TooManyReferences {

@@ -9,9 +9,12 @@
 //! unpruned `txs`, and the bundle-references transport cap.
 
 use shekyl_levin::{
-    notify, BlockCompleteEntry, BucketReader, GetTxpoolComplement, NewCompactBlock,
-    NewTransactions, PayloadError, PortableMap, Received, RequestCompactMissingTx, TxBlobEntry,
-    HASH_SIZE, MAX_BUNDLE_REFERENCES, NOTIFY_NEW_TRANSACTIONS,
+    missing_tx_request_len, notify, BlockCompleteEntry, BucketReader, Command, GetTxpoolComplement,
+    NewCompactBlock, NewTransactions, PayloadError, PortableMap, Received, RequestCompactMissingTx,
+    ResponseTxpoolComplement, ResponseTxpoolComplementSize, TxBlobEntry,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, HASH_SIZE, MAX_BLOCK_TXS,
+    MAX_BUNDLE_REFERENCES, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_COMPACT_MISSING_TX,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_portable_storage::{store_to_binary, Array, Section, Value};
 
@@ -242,4 +245,99 @@ fn txpool_complement_hashes_round_trip() {
     round_trip(&GetTxpoolComplement {
         hashes: vec![[0xee; HASH_SIZE]],
     });
+}
+
+fn missing_request(count: usize) -> RequestCompactMissingTx {
+    RequestCompactMissingTx {
+        block_hash: [0x5A; HASH_SIZE],
+        current_blockchain_height: u64::MAX,
+        missing_tx_indices: (0..u64::try_from(count).expect("fits")).collect(),
+    }
+}
+
+fn stored_len<T: PortableMap>(value: &T) -> u64 {
+    u64::try_from(value.store().expect("store").len()).expect("fits")
+}
+
+/// The 2009 cap is exactly what the encoder writes for a request naming
+/// `MAX_BLOCK_TXS` indices, and the count matches the encoder at every
+/// length, the empty list (whose key is omitted) included. It is one
+/// cell: the request no longer counts toward K.
+///
+/// Red edit: set `CAP_REQUEST_COMPACT_MISSING_TX` to any other figure (the
+/// inherited 1 MiB), or add a member to `to_section` without counting it.
+#[test]
+fn the_missing_tx_request_cap_is_a_request_for_a_full_block() {
+    for count in [0, 1, 7, 8, 63, MAX_BLOCK_TXS] {
+        assert_eq!(
+            stored_len(&missing_request(count)),
+            missing_tx_request_len(count),
+            "{count} indices"
+        );
+    }
+    assert_eq!(
+        stored_len(&missing_request(MAX_BLOCK_TXS)),
+        CAP_REQUEST_COMPACT_MISSING_TX
+    );
+    assert_eq!(
+        Command::from_wire(NOTIFY_REQUEST_COMPACT_MISSING_TX).map(Command::payload_cap),
+        Some(CAP_REQUEST_COMPACT_MISSING_TX)
+    );
+    const { assert!(CAP_REQUEST_COMPACT_MISSING_TX <= 65_522, "one cell body") };
+}
+
+/// `MAX_BLOCK_TXS` indices pass both ways; one more is refused on either
+/// side of the codec. Red edit: drop either check — the side without it
+/// accepts the oversized list.
+#[test]
+fn missing_tx_indices_over_a_block_are_refused() {
+    round_trip(&missing_request(MAX_BLOCK_TXS));
+    let refused = PayloadError::TooManyIndices {
+        got: MAX_BLOCK_TXS + 1,
+        max: MAX_BLOCK_TXS,
+    };
+    assert_eq!(
+        missing_request(MAX_BLOCK_TXS + 1).to_section(),
+        Err(refused.clone())
+    );
+    let mut section = missing_request(MAX_BLOCK_TXS)
+        .to_section()
+        .expect("section");
+    let over: Vec<u8> = (0..u64::try_from(MAX_BLOCK_TXS + 1).expect("fits"))
+        .flat_map(u64::to_le_bytes)
+        .collect();
+    section.insert("missing_tx_indices", Value::Bytes(over));
+    assert_eq!(
+        RequestCompactMissingTx::from_section(&section),
+        Err(refused)
+    );
+}
+
+/// The 2018 counter is the encoder, with and without transactions and
+/// with `more` either way.
+///
+/// Red edit: drop the `more` member, or the `txs` member's count, from
+/// `ResponseTxpoolComplementSize::encoded_len`.
+#[test]
+fn the_complement_answer_counter_is_the_encoder() {
+    for lens in [&[][..], &[1], &[100, 200, 63, 64], &[16_384, 1]] {
+        let txs: Vec<Vec<u8>> = lens.iter().map(|len| vec![0xC3; *len]).collect();
+        let counted = lens
+            .iter()
+            .fold(ResponseTxpoolComplementSize::EMPTY, |size, len| {
+                size.with(*len)
+            })
+            .encoded_len();
+        for more in [false, true] {
+            let answer = ResponseTxpoolComplement {
+                txs: txs.clone(),
+                more,
+            };
+            assert_eq!(stored_len(&answer), counted, "{lens:?} more={more}");
+        }
+    }
+    assert_eq!(
+        Command::from_wire(NOTIFY_RESPONSE_TXPOOL_COMPLEMENT).map(Command::payload_cap),
+        Some(CAP_RESPONSE_TXPOOL_COMPLEMENT)
+    );
 }

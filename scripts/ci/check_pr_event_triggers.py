@@ -79,6 +79,16 @@ the daily T5 latency gate and the native-arm run would have gone dark
 at the promotion that carried the file to main. A tree where no workflow
 compares the schedule is a missing subject.
 
+The crons now live in the scheduled callers (`schedule-<body>.yml`), which
+call each scheduled workflow once per branch at that branch's own ref, so
+the comparisons this rule reads are a caller's: its `cadence` maps the
+cron that fired to the run it names (`github.event.schedule == '11 5 * * *'
+&& 'daily'`). A body compares `inputs.cadence`, never the cron; a body that
+still compared `github.event.schedule` would declare no cron of its own and
+fail here. That each value a body compares `inputs.cadence` with is one the
+call that runs it passes — in this tree, and on main against the body that
+ref selects — is check_scheduled_callers.py's.
+
 The eleven workflows that had the branches filter are named below. A tree
 with none of them, or with no `pull_request` workflow at all, is a missing
 subject (rule 47), not a pass.
@@ -449,6 +459,15 @@ def selftest() -> int:
          {"on": {"schedule": [{"cron": "11 5 * * *"}]}, "jobs": {"a": {**_job(), "env": {
              "N": "${{ github.event.schedule != '0 5 * * *' && '32' || '16' }}"}}}}, True),
         ("a comparison in a workflow with no schedule", _doc(job={**_job(), "if": "github.event.schedule == '0 5 * * *'"}), True),
+        ("a caller mapping each of its crons to a cadence",
+         {"on": {"schedule": [{"cron": "11 5 * * *"}, {"cron": "13 6 * * 1"}]}, "jobs": {"main": {
+             "uses": "o/r/.github/workflows/b.yml@main", "with": {"cadence":
+                 "${{ github.event.schedule == '11 5 * * *' && 'daily' || "
+                 "github.event.schedule == '13 6 * * 1' && 'weekly' || '' }}"}}}}, False),
+        ("a caller mapping a cron it does not declare",
+         {"on": {"schedule": [{"cron": "11 5 * * *"}]}, "jobs": {"main": {
+             "uses": "o/r/.github/workflows/b.yml@main", "with": {"cadence":
+                 "${{ github.event.schedule == '0 5 * * *' && 'daily' || '' }}"}}}}, True),
         ("a schedule read with no comparison", scheduled(["11 5 * * *"], "github.event_name == 'schedule'"), False),
         ("a stale cron named in prose only",
          {"on": {"schedule": [{"cron": "11 5 * * *"}]}, "jobs": {"a": {**_job(), "steps": [
