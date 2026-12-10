@@ -266,16 +266,19 @@ jobs:
   chain-m:
     name: "chain forge: Chain M forges its pinned chain (nightly)"
     # Not a step of x86_64. That job's limit is 300 minutes on a 4-core
-    # hosted runner. Chain M's publish on this runner took 6 h 20 min at 8
-    # hashers (run 48408475653, the build included). This check forges at 4
-    # hashers and, only when that disagrees with the pin, again at 2
-    # (CHAIN_FORGE.md §9). Scaling the 380-minute publish by those counts
-    # is about 760 and 1,520; 2,280 is their sum, so the disagreement is
-    # named rather than cancelled. The success path ends after the first
-    # forge. One job per throwaway container, the same runner the chain was
-    # published from, with no route to the Foundation's own network.
+    # hosted runner. Chain M's publish took 6 h 20 min (run 48408475653, the
+    # build included) on a 6-CPU gate slot. This check forges at 4 hashers
+    # and, only when that disagrees with the pin, again at 2 (CHAIN_FORGE.md
+    # §9). Scaling the 380-minute publish by those counts is about 760 and
+    # 1,520; 2,280 is their sum, so the disagreement is named rather than
+    # cancelled. The success path ends after the first forge.
+    # On the forge runner (runner04), where the chain is published: a gate
+    # runner's slot serves one repository, so this job needs a shekyl-core
+    # slot there carrying `shekyl-forge`, as the test-chains slot does for
+    # publish.yml's forge job. If none is online, the job queues. One job per
+    # throwaway container, with no route to the Foundation's own network.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, shekyl-gate]
+    runs-on: [self-hosted, shekyl-gate, shekyl-forge]
     timeout-minutes: 2280
     permissions:
       contents: read
@@ -291,13 +294,16 @@ jobs:
           workspaces: rust
           key: chain-forge-chain-m
       - name: the determinism environment
-        # The pin check forges under Pacific/Chatham and tr_TR.UTF-8. A
-        # throwaway container that has not generated that locale fails here,
-        # before the forging.
+        # The pin check forges under Pacific/Chatham and tr_TR.UTF-8. The
+        # gate's job image must carry both: its jobs run with no new
+        # privileges, so sudo is refused and nothing is installed here. A
+        # job image without them fails here, before the forging.
         run: |
           if ! locale -a | grep -qiE '^tr_TR\.utf-?8$'; then
-            sudo locale-gen tr_TR.UTF-8
+            echo "::error::the job image has no tr_TR.UTF-8 locale; it goes into the gate's image"
+            exit 1
           fi
+          test -e /usr/share/zoneinfo/Pacific/Chatham || { echo "::error::the job image has no Pacific/Chatham zone"; exit 1; }
           TZ=Pacific/Chatham date
       - name: the Chain M plan forges its pinned hosted chain
         run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_chain_m_plan_forges_its_pinned_chain
