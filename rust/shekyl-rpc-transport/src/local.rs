@@ -1485,12 +1485,17 @@ mod tests {
                 if let Ok(mut stream) = stream {
                     use std::io::{Read, Write};
                     // A re-check sends nothing and closes; a call sends a
-                    // request and waits for the reply.
+                    // request and waits for the reply. The rest of the
+                    // request is read before the close: a Unix socket
+                    // closed with bytes unread resets its peer, whose read
+                    // of the reply would then fail.
                     let mut head = [0_u8; 1];
                     if stream.read(&mut head).unwrap_or(0) > 0 {
                         drop(stream.write_all(
                             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
                         ));
+                        drop(stream.shutdown(std::net::Shutdown::Write));
+                        drop(stream.read_to_end(&mut Vec::new()));
                     }
                 }
             }

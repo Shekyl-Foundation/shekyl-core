@@ -1124,7 +1124,7 @@ fn a_builder_error_cannot_be_stringified_at_the_assembly_boundary() {
 /// with a node of this account now answering behind it, and the withdrawal
 /// is `Withdrawn` with no connection made to it. A withdrawal that asked
 /// the node anything would be refused by the latch, and fail. Red edit: in
-/// `unstake`, read the fee estimate before resolving the target.
+/// `unstake`'s withdraw arm, ask the node its height first.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_planned_stake_is_withdrawn_behind_a_latched_refusal_without_a_dial() {
