@@ -12,9 +12,9 @@ use shekyl_engine_core::engine::error::{
 };
 use shekyl_engine_core::engine::{ResendError, SubmitError};
 use shekyl_engine_core::{
-    CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError, OpenError, PScanStartError,
-    PendingTxError, PersistenceError, RefreshError, SendError, ServingStartError, SetTxNoteError,
-    SignFault, StoreOpenFault, MAX_OUTPUTS,
+    CompleteTreeFillError, CurveTreeIngestFault, DrainToPrincipalError, FirstStakeError, IoError,
+    KeyError, OpenError, PScanStartError, PendingTxError, PersistenceError, RefreshError,
+    SendError, ServingStartError, SetTxNoteError, SignFault, StoreOpenFault, MAX_OUTPUTS,
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
 use shekyl_engine_state::WalletLedgerError;
@@ -3093,6 +3093,135 @@ impl From<PendingTxError> for WalletRpcError {
             // is named above, so inside one workspace build this is unreachable.
             other => internal_detail("pending-tx variant unmapped at the RPC boundary", other),
         }
+    }
+}
+
+/// The answer for a refused `stake`, the one mapping every front end uses
+/// (the wallet RPC and the desktop wallet), so each refusal answers the
+/// same code wherever it is made.
+impl From<FirstStakeError> for WalletRpcError {
+    fn from(error: FirstStakeError) -> Self {
+        use FirstStakeError as E;
+        match error {
+            E::BondInFlight => WalletRpcError::StakeInFlight,
+            E::EndedStakeReturning => WalletRpcError::StakeFundsReturning,
+            // The amount cannot pay the cheapest bond and its two fees:
+            // `-29546`, which names the shortfall (§3.7).
+            E::AmountCannotBond { amount, required } => WalletRpcError::StakeAmountCannotBond {
+                required,
+                shortfall: required.saturating_sub(amount),
+            },
+            // Building the funding is an ordinary transfer build: its
+            // refusals answer the send path's codes (funds, fee, sync).
+            E::FundingBuild(e) => e.into(),
+            // The daemon refused the funding, or it could not be sent: the
+            // submit's own code. The plan ended unfunded (SV-Q2), so a
+            // later `stake` takes the next slot.
+            E::FundingNotSent(e) => e.into(),
+            // Category-only on the wire: the overflow's Display carries the
+            // stake and its cover, which never leave the wallet's own log.
+            E::RngSourceFailed(e) => {
+                tracing::warn!(error = %e, "stake: entropy source unavailable");
+                WalletRpcError::InternalError(
+                    "entropy source unavailable for the cover draw".into(),
+                )
+            }
+            e @ E::CoverOverflow { .. } => {
+                tracing::warn!(error = %e, "stake: cover arithmetic overflow");
+                WalletRpcError::InternalError("stake cover arithmetic overflow".into())
+            }
+            // A failed fee query: the build path's mapping, so the same
+            // cause answers the same code — never the "fund and retry"
+            // misdiagnosis (rule 82).
+            E::Daemon(fault) => from_daemon_fault(fault, "stake"),
+            E::FeeEstimate(e) => e.into(),
+            // The daemon ANSWERED and the wallet refused the answer. The
+            // same -29102/-29109 split the send path draws, for the same
+            // reason: "check the connection and retry" is the wrong
+            // remedy when the connection worked (rule 82). The bond fee
+            // is charged to persona working capital with no user-facing
+            // control, so this refusal is the only place the operator
+            // ever learns the daemon quoted an absurd rate — it has to
+            // say which check fired and what the bound was.
+            E::FeeUnreasonable(v) => WalletRpcError::DaemonFeeUnreasonable {
+                reason: v.reason(),
+                rate: v.rate(),
+                bound: v.bound(),
+            },
+            // W1-clean internal failures: state file / persona-id reads.
+            E::State(d) => WalletRpcError::InternalError(format!(
+                "stake preflight failed ({d}); nothing durable was written"
+            )),
+            E::NoStakeEngine => {
+                WalletRpcError::InternalError("stake: no stake engine after intent open".into())
+            }
+            E::RecoveredPendingReopen => WalletRpcError::StakeRecoveredPendingReopen,
+            // NOT an internal fault: the slot above is read from the engine
+            // BEFORE the credentialed reopen, and that reopen runs the SP-R0
+            // open-time reconcile — which can GC the picked slot as a phantom
+            // (arm #3) or burn the cursor past it for a retired persona
+            // (arm #2), either of which moves the record out from under the
+            // read. The engine refuses fail-closed; the operator's remedy is to
+            // call `stake` again, which reads the reconciled record. Rule 82: a
+            // legitimate domain state gets a domain code, never `-32603`.
+            E::WrongSlot { .. } => WalletRpcError::StakeRecordMoved,
+            // The plan's seal was not confirmed on disk: the funding was
+            // not sent and its inputs were released (SV-Q2 W1), and the
+            // save's cause answers (Rick, 2026-11-19).
+            E::SealNotSaved(error) => from_unsaved_send(&error, SaveOf::Staking),
+            // Nothing was sent and the funding's inputs were released.
+            E::Persist(d) | E::Engine(d) => WalletRpcError::InternalError(format!(
+                "stake failed before the funding was sent ({d}); nothing was sent"
+            )),
+            // A designed refusal with a named remedy, not an internal
+            // fault and not a funding problem: shard assignment is an
+            // unbuilt round, so market staking has nothing to bond over
+            // yet. Its own code, because funding is not what is missing
+            // (rule 82).
+            E::NoShardsAvailable => WalletRpcError::StakeNoShardsAvailable,
+            // Fill first (WSS-Q4, WSS-Q15): each refusal names its own
+            // remedy, so each has its own code (rule 82). All are
+            // W1-clean: the fill runs before the durable point.
+            E::Fill(fill) => stake_fill_error(fill),
+        }
+    }
+}
+
+/// The contract code for a refused fill: each refusal its own remedy.
+fn stake_fill_error(fill: CompleteTreeFillError) -> WalletRpcError {
+    use shekyl_engine_core::FillFailure as F;
+    use CompleteTreeFillError as C;
+    match fill {
+        C::ScanBehind { scanned, needed } => WalletRpcError::StakeScanBehind {
+            scanned: scanned.to_raw(),
+            needed: needed.to_raw(),
+        },
+        // A plain miss is this verb's unreachable code. A fault that names
+        // its own remedy uses the shared catalog, so enrollment is not
+        // reported as "the node could not be read".
+        C::Fill(F::Daemon {
+            fault: shekyl_rpc_client::DaemonFault::Unreachable,
+            detail,
+        }) => WalletRpcError::StakeDaemonUnreachable { detail },
+        C::Fill(F::Daemon { fault, detail }) => from_daemon_fault(fault, &detail),
+        C::Fill(F::DaemonSyncing) => WalletRpcError::StakeDaemonSyncing,
+        C::Fill(F::Discarded { shard }) => WalletRpcError::StakeShardDiscarded {
+            shard: shard.to_raw(),
+        },
+        C::Fill(F::DaemonMismatch { shard, detail }) => WalletRpcError::StakeDaemonMismatch {
+            shard: shard.to_raw(),
+            detail,
+        },
+        C::Fill(F::StoreFailed { shard, detail }) => WalletRpcError::StakeBodyStoreFailed {
+            shard: shard.to_raw(),
+            detail,
+        },
+        // A staker's scan state loaded when the wallet opened (it does not
+        // open without it), so failing to read it now is a fault of this
+        // process, not a state the operator can act on.
+        C::Fill(F::ScanStateUnreadable { detail }) => WalletRpcError::InternalError(format!(
+            "stake: the persona scan state could not be read for the fill ({detail})"
+        )),
     }
 }
 
