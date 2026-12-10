@@ -297,7 +297,12 @@ FOLLOWUPS row.
   Release once J16 admits it: a cooldown not elapsed waits for the next
   close, a slash still settling or a transient fault waits for the next
   advance, and it yields to a foreground send.
-- Claims, Release and drain take the persona they act for.
+- Claims, Release and drain take the persona they act for. The claim leg
+  claims for the serving persona and for every stopped persona whose exit
+  the scan has not yet observed, each by its own slot, so a stopped
+  persona's served epochs are still claimed through its cooldown. Epochs
+  held by a persona that has left the claimants are forfeited at the
+  window floor.
 
 ## 5. Tests
 
@@ -339,5 +344,6 @@ Filled as the build commits land on this pull request.
 | SV-Q4: the post waits for `Ready`; the ref-age walk moves to the `tor` lane | `14ef9c6c3b` |
 | SV-Q4: the post waits for `Found` | after `TSR-W3` (§3.1) |
 | SV-Q5: `unstake` saves the stop and takes the onion down | `a9cdbf4cc6` |
-| SV-Q5: the cadence sends a stopped persona's Release; `-29517..-29522` retired | "engine: send a stopped persona's Release on the cadence" |
-| SV-Q5, SV-Q6: the drain and claims, per persona | not yet built |
+| SV-Q5: the cadence sends a stopped persona's Release; `-29517..-29522` retired | `2d59b9db16` |
+| SV-Q5, SV-Q6: a stopped persona's funds drain once its exit is observed | `5b646f2b55` |
+| SV-Q5, SV-Q6: the epoch claim per persona, a stopped one until its exit is observed | "engine: claim each serving or stopped persona's epochs" |

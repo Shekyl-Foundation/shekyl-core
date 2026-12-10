@@ -418,4 +418,4 @@ fn log_fault(
 
 #[cfg(test)]
 #[path = "release_tests.rs"]
-mod tests;
+pub(super) mod tests;

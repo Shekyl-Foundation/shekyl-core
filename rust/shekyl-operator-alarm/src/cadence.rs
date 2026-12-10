@@ -92,8 +92,9 @@ pub enum ClaimObservation {
 ///
 /// Arms [`AlarmCondition::EpochClaim`] only. The forfeit floor is a different
 /// evaluation: [`record_forfeit`] raises it, and the claim leg arms the row
-/// when a completed evaluation has swept it (`claim_complete`). A faulted
-/// fire reaches here without that sweep, and must not read as checked.
+/// when an evaluation every claimant completed has swept it
+/// (`evaluation_complete`). A faulted fire reaches here without that sweep,
+/// and must not read as checked.
 pub fn apply_claim(alarms: &OperatorAlarms, observation: ClaimObservation) {
     alarms.arm(AlarmCondition::EpochClaim);
     match observation {

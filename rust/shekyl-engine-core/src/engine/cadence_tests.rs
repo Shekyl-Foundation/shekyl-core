@@ -10,11 +10,15 @@
 //! the sibling file exists so the decomposition ratchet counts the
 //! workflow file, not its test suite (the `proofs_tests.rs` pattern).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 
 use shekyl_operator_alarm::{AlarmCondition, Arming, CadencePark, OperatorAlarm, WatchedRows};
 
+use shekyl_engine_state::pscan_state::PScanState;
+use shekyl_types::{PCanonicalId, PSlot};
+
+use super::release::tests::bonded;
 use super::*;
 
 /// A scripted tip source: pops one poll result per call and reports
@@ -778,12 +782,12 @@ fn claim_classify_maps_the_refusal_taxonomy() {
     ));
 }
 
-/// §4 evaluate-and-forfeit: a completed evaluation forfeits a
+/// §4 evaluate-and-forfeit: a claimant's completed evaluation forfeits a
 /// previously-held epoch only when it is missing from both new sets
 /// *and* expired — an unexpired missing epoch is next close's problem,
 /// and a still-held epoch is never a forfeit.
 #[test]
-fn claim_complete_forfeits_only_expired_missing_epochs() {
+fn claimant_complete_forfeits_only_expired_missing_epochs() {
     let settled = 1_000;
     let floor = shekyl_archival_retention::claim_window_floor(
         settled,
@@ -792,17 +796,22 @@ fn claim_complete_forfeits_only_expired_missing_epochs() {
     assert!(floor > 1, "test needs room below the claim window");
     let expired = floor - 1;
     let unexpired = settled - 1;
+    let slot = PSlot::from_raw(3);
 
     let alarms = OperatorAlarms::new();
     let state = std::sync::Mutex::new(ClaimLegState {
-        evaluated_at_epoch: None,
-        held: vec![(expired, 111), (unexpired, 222), (settled - 2, 333)],
+        held: [(
+            slot,
+            vec![(expired, 111), (unexpired, 222), (settled - 2, 333)],
+        )]
+        .into(),
         consecutive_faults: 2,
-        forfeited_total: 0,
+        ..ClaimLegState::default()
     });
     // The new evaluation claims one held epoch, re-defers nothing, and
     // drops the other two: one expired (forfeit), one not (no record).
-    claim_complete(&state, &alarms, settled, &[settled - 2], Vec::new());
+    claimant_complete(&state, &alarms, settled, slot, &[settled - 2], Vec::new());
+    evaluation_complete(&state, &alarms, settled, &[slot].into());
 
     let s = state.lock().expect("state");
     assert_eq!(s.forfeited_total, 111, "only the expired epoch's reward");
@@ -834,6 +843,65 @@ fn claim_complete_forfeits_only_expired_missing_epochs() {
     );
 }
 
+/// A persona that stopped claiming can no longer claim what it held, so each
+/// held epoch is forfeited at the window floor and the rest are kept until
+/// they reach it. A claimant's own held set is its own evaluation's to sweep.
+/// Red edit: drop the departed sweep from `evaluation_complete`, and slot 5's
+/// expired epoch is never recorded.
+#[test]
+fn a_departed_persona_forfeits_what_it_held_at_the_floor() {
+    let settled = 1_000;
+    let floor = shekyl_archival_retention::claim_window_floor(
+        settled,
+        shekyl_archival_retention::archival_params(),
+    );
+    let (expired, unexpired) = (floor - 1, settled - 1);
+    let (serving, departed) = (PSlot::from_raw(3), PSlot::from_raw(5));
+
+    let alarms = OperatorAlarms::new();
+    let state = std::sync::Mutex::new(ClaimLegState {
+        held: [
+            (serving, vec![(unexpired, 40)]),
+            (departed, vec![(expired, 7), (unexpired, 9)]),
+        ]
+        .into(),
+        completed: [(departed, settled - 1)].into(),
+        ..ClaimLegState::default()
+    });
+    evaluation_complete(&state, &alarms, settled, &[serving].into());
+
+    let s = state.lock().expect("state");
+    assert_eq!(s.forfeited_total, 7, "only the departed expired epoch");
+    assert_eq!(
+        s.held,
+        BTreeMap::from([
+            (serving, vec![(unexpired, 40)]),
+            (departed, vec![(unexpired, 9)]),
+        ])
+    );
+    assert!(s.completed.is_empty(), "a departed claimant's mark goes");
+}
+
+/// A refusal that repeats on every advance is warned once per claimant and
+/// wording; a new wording, or the same wording for another claimant, warns
+/// again. Red edit: warn on every call, and the second call returns true.
+#[test]
+fn a_repeated_claim_refusal_is_warned_once() {
+    let state = std::sync::Mutex::new(ClaimLegState::default());
+    let (a, b) = (Some(PSlot::from_raw(3)), Some(PSlot::from_raw(5)));
+    assert!(log_claim_fault(&state, a, &"no route"));
+    assert!(
+        !log_claim_fault(&state, a, &"no route"),
+        "the repeat is debug"
+    );
+    assert!(log_claim_fault(&state, b, &"no route"), "another claimant");
+    assert!(log_claim_fault(&state, a, &"refused"), "a new wording");
+    assert!(
+        log_claim_fault(&state, None, &"refused"),
+        "a leg-wide fault"
+    );
+}
+
 /// Fault accounting: the backlog alarm raises only at the threshold,
 /// and one completed evaluation clears both the streak and the board.
 #[test]
@@ -844,7 +912,7 @@ fn claim_fault_threshold_raises_and_complete_clears() {
 
     let below = CLAIM_FAULT_ALARM_THRESHOLD - 1;
     for _ in 0..below {
-        claim_fault(&state, &alarms, settled, &"transport refused");
+        claim_fault(&state, &alarms, settled, None, &"transport refused");
     }
     assert!(
         alarms
@@ -855,7 +923,7 @@ fn claim_fault_threshold_raises_and_complete_clears() {
         "below the threshold the board stays quiet"
     );
 
-    claim_fault(&state, &alarms, settled, &"transport refused");
+    claim_fault(&state, &alarms, settled, None, &"transport refused");
     match alarms
         .board()
         .condition(AlarmCondition::EpochClaim)
@@ -882,7 +950,7 @@ fn claim_fault_threshold_raises_and_complete_clears() {
         "a fault does not sweep the forfeit floor, so that row stays unreported"
     );
 
-    claim_complete(&state, &alarms, settled, &[], Vec::new());
+    evaluation_complete(&state, &alarms, settled, &BTreeSet::new());
     assert!(
         alarms
             .board()
@@ -1002,4 +1070,96 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
         1,
         "a new settled epoch must re-open the evaluation gate"
     );
+}
+
+/// Seal `scan` of the persona at `slot`'s id as the engine's P-scan, and
+/// return the id.
+async fn seal_scan(
+    engine: &Engine<crate::engine::SoloSigner>,
+    slot: PSlot,
+    scan: impl FnOnce(PCanonicalId) -> PScanState,
+) -> PCanonicalId {
+    let id = engine
+        .stake_handle()
+        .expect("staker")
+        .persona_canonical_id(slot)
+        .await
+        .expect("persona id");
+    let bytes = scan(id).to_postcard_bytes().expect("encode");
+    engine
+        .persistence()
+        .save_pscan_state(engine.state_wrap_key().as_bytes(), &bytes)
+        .expect("seal the scan");
+    id
+}
+
+/// SV-Q5: a stopped persona keeps claiming the epochs it served until its
+/// exit is observed, by its own slot, with no persona serving. Observable on
+/// this rig as the fire reaching the unreachable daemon. Red edit: take only
+/// the serving persona as a claimant, and the first fire does nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_persona_claims_until_its_exit_is_observed() {
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 61).await;
+    let slot = PSlot::from_raw(3);
+    let id = seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
+    engine.persist_stop(slot).expect("save the stop");
+    let arc = Arc::new(RwLock::new(engine));
+    let tip = 10 * shekyl_archival_retention::effective_settlement_epoch_blocks();
+
+    let fire = |arc: &Arc<RwLock<Engine<crate::engine::SoloSigner>>>| {
+        let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+        let mut leg = EpochClaimLeg {
+            engine: Arc::downgrade(arc),
+            alarms: Arc::new(OperatorAlarms::new()),
+            state: Arc::clone(&state),
+        };
+        async move {
+            leg.fire(tip).await;
+            let s = state.lock().expect("state");
+            (s.consecutive_faults, s.evaluated_at_epoch)
+        }
+    };
+    assert_eq!(
+        fire(&arc).await,
+        (1, None),
+        "the stopped, still-bonded persona is a claimant"
+    );
+
+    seal_scan(&*arc.read().await, slot, |_| bonded(&[], &[id])).await;
+    assert_eq!(
+        fire(&arc).await,
+        (0, None),
+        "once its exit is observed it claims nothing"
+    );
+}
+
+/// A fire retried because one claimant faulted does not evaluate again a
+/// claimant that completed this close; with none left due, the evaluation
+/// completes without a daemon read. Red edit: drop the `completed` filter,
+/// and the retry reaches the unreachable daemon and faults again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claimant_completed_this_close_is_not_evaluated_again() {
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 67).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
+    let arc = Arc::new(RwLock::new(engine));
+    let tip = 10 * shekyl_archival_retention::effective_settlement_epoch_blocks();
+    let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
+
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState {
+        completed: [(PSlot::from_raw(3), settled)].into(),
+        consecutive_faults: 1,
+        ..ClaimLegState::default()
+    }));
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::new(OperatorAlarms::new()),
+        state: Arc::clone(&state),
+    };
+    leg.fire(tip).await;
+    let s = state.lock().expect("state");
+    assert_eq!(
+        s.consecutive_faults, 0,
+        "nothing was due, so nothing faulted"
+    );
+    assert_eq!(s.evaluated_at_epoch, Some(settled));
 }

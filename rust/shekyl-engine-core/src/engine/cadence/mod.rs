@@ -77,7 +77,8 @@ use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 pub(crate) use self::claim::EpochClaimLeg;
 #[cfg(test)]
 pub(crate) use self::claim::{
-    claim_complete, claim_fault, ClaimLegState, CLAIM_FAULT_ALARM_THRESHOLD,
+    claim_fault, claimant_complete, evaluation_complete, log_claim_fault, ClaimLegState,
+    CLAIM_FAULT_ALARM_THRESHOLD,
 };
 
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).

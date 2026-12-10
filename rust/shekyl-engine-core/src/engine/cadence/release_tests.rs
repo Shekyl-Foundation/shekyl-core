@@ -36,7 +36,10 @@ fn persona(b: u8) -> PCanonicalId {
     PCanonicalId::from_bytes([b; 32])
 }
 
-fn bonded(ids: &[PCanonicalId], exited: &[PCanonicalId]) -> PScanState {
+pub(in crate::engine::cadence) fn bonded(
+    ids: &[PCanonicalId],
+    exited: &[PCanonicalId],
+) -> PScanState {
     pooled(ids, exited, &[])
 }
 
