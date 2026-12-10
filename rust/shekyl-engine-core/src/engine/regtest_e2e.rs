@@ -5433,6 +5433,18 @@ async fn stake_persona_and_submit_bond(
         plan_persona,
     } = plan_persona_stake(daemon, seed, slot_raw, funding, stake_entry, wallet).await;
 
+    // The due is anchored on the funding's leaf being in the tree at the
+    // canonical reference (BD-Q2), and the sign below skips only the draw,
+    // so the chain is first mined to that anchor.
+    mine_until_funding_at_reference(
+        daemon,
+        &arc,
+        shekyl_types::PSlot::from_raw(slot_raw),
+        MINE_BATCH_BLOCKS,
+        MAX_MINE_BATCHES,
+    )
+    .await;
+
     // Sign the plan as the dispatch driver does at its due block
     // (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3), through the production
     // `sign_bond_at_due`, without waiting out the drawn delay: the delay's
@@ -5541,6 +5553,43 @@ async fn pending_block(
         .read(Clone::clone)
         .await
         .expect("pending-post read")
+}
+
+/// Mine until a funding output of the persona at `p_slot`, as the sealed
+/// persona scan holds it, is in the tree at the canonical reference for the
+/// daemon-claimed tip: the sweep's own eligibility test
+/// (`in_tree_at_reference`), so a plan signed without its draw still signs
+/// no earlier than its funding allows.
+async fn mine_until_funding_at_reference(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    p_slot: shekyl_types::PSlot,
+    batch: u64,
+    max_batches: usize,
+) {
+    for _ in 0..=max_batches {
+        let daemon_client = { arc.read().await.daemon().clone() };
+        let tip = super::pscan::block_source::daemon_claimed_tip(&daemon_client)
+            .await
+            .expect("claimed tip");
+        let state = super::pscan::start::load_pscan_state_for_engine(arc.clone())
+            .await
+            .expect("pscan seal")
+            .expect("the persona scan has sealed its state");
+        let at_reference = super::bond_plan::canonical_reference(tip).is_some_and(|reference| {
+            state.funding_outputs().iter().any(|r| {
+                r.p_slot == p_slot
+                    && shekyl_curve_tree::in_tree_at_reference(r.spendable_height, reference)
+            })
+        });
+        if at_reference {
+            return;
+        }
+        eprintln!("the persona's funding is not in the tree at the reference yet; mining more");
+        daemon.generate_blocks(batch).await;
+        refresh(arc).await;
+    }
+    panic!("the persona's funding did not reach the reference tree in {max_batches} batches");
 }
 
 /// The count `persona`'s plan is due at, as the dispatch driver computes it
