@@ -78,6 +78,34 @@ pub(crate) trait BondPlanSigner: Send + Sync + 'static {
     fn resend_funding(&self, tx: TxHash) -> impl std::future::Future<Output = ()> + Send;
 }
 
+/// The funding sends still awaited (`SINGLE_STAKE_ENTRY.md` SV-Q2), judged
+/// from the journal before the plan pass, with each one's fate.
+///
+/// A send saved in an earlier session that may still land is offered to the
+/// daemon again, once per session: its bytes are durable and nothing else
+/// re-offers a send this session did not dispatch (W2). A send that landed
+/// or can no longer land is not.
+pub(crate) async fn funding_fates_resending<S: PendingSealStore, G: BondPlanSigner>(
+    store: &PendingPostStore<S>,
+    signer: &G,
+    resent_this_session: &mut BTreeSet<TxHash>,
+) -> Result<BTreeMap<TxHash, FundingFate>, DispatchError> {
+    let awaiting = store
+        .read(PendingPostBlock::awaiting_funding_txs)
+        .await
+        .map_err(|e| DispatchError::Store(Box::new(e)))?;
+    if awaiting.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let fates = signer.funding_fates(awaiting).await;
+    for (tx, fate) in &fates {
+        if *fate == FundingFate::Pending && resent_this_session.insert(*tx) {
+            signer.resend_funding(*tx).await;
+        }
+    }
+    Ok(fates)
+}
+
 /// A post never sent whose reference is no longer the canonical one for
 /// `tip`: it is signed again before its first send (BD-Q3 Rule 1), never
 /// sent at an older age. Only once it is due ([`is_due`]): a tip a reorg

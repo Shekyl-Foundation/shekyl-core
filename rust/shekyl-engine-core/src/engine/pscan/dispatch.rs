@@ -32,9 +32,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_archival_retention::ARCHIVAL_REORG_DEPTH_BLOCKS;
-use shekyl_engine_state::pending_post_block::{
-    EndedRelease, FundingFate, PendingPostBlock, RecordKind, TerminalCause,
-};
+use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind, TerminalCause};
 
 pub(crate) use super::end_date::{terminal_cause, REFERENCE_MAX_AGE};
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
@@ -77,7 +75,9 @@ pub(crate) use super::pending_store::{PendingPostStore, PendingSealStore};
 use super::dispatch_select::select_dispatch_candidate;
 // The plan half of the tick (BD-Q3): the signing seam, what to sign, the
 // endings decided from the scan's evidence.
-use super::plan_tick::{plan_pass, report_plan_endings, sign_due, PlanPass};
+use super::plan_tick::{
+    funding_fates_resending, plan_pass, report_plan_endings, sign_due, PlanPass,
+};
 pub(crate) use super::plan_tick::{BondPlanSigner, TickOutcome};
 
 // ---------------------------------------------------------------------------
@@ -453,26 +453,9 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
         // transition land in the same atomic seal — R2-2/R2-4 single-blob
         // discipline). Session sets are read inside, mutated after (the
         // closure is sync; the sets are this driver's own fields).
-        // The funding sends still awaited (SV-Q2), judged from the journal
-        // before the pass. A send saved in an earlier session that may still
-        // land is offered to the daemon again once: its bytes are durable
-        // and nothing else re-offers a send this session did not dispatch
-        // (W2). A send that landed or can no longer land is not.
-        let awaiting = self
-            .store
-            .read(PendingPostBlock::awaiting_funding_txs)
-            .await
-            .map_err(|e| DispatchError::Store(Box::new(e)))?;
-        let fates = if awaiting.is_empty() {
-            BTreeMap::new()
-        } else {
-            self.signer.funding_fates(awaiting).await
-        };
-        for (tx, fate) in &fates {
-            if *fate == FundingFate::Pending && self.resent_this_session.insert(*tx) {
-                self.signer.resend_funding(*tx).await;
-            }
-        }
+        let fates =
+            funding_fates_resending(&self.store, &self.signer, &mut self.resent_this_session)
+                .await?;
 
         let reservation_alarmed = &self.alarmed_reservations;
         let horizon = self.config.alarm_horizon_blocks;
