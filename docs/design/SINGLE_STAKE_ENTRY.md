@@ -192,6 +192,18 @@ gives the wallet's serving host a reachability check that yields
 `Found` for its own onion, from the same client-crate core the daemon
 uses. The post is sent only with both as arguments.
 
+**Where `Found` comes from — RULED 2026-12-10 (Rick): `TSR-W3` first.**
+The daemon does not drive the check itself; it runs it inside
+`shekyl-tor-supervisor`'s `Instance`. `TSR-W3` (`TOR_SUPERVISOR_LIFT_ROUND.md`,
+index row `TSR-W1…TSR-WN`) puts the persona host on that driver and
+deletes the wallet's own supervisor. A narrow check built here would be a
+second home for the same job until `TSR-W3` deleted it, so `TSR-W3` lands
+first, as its own round and pull requests, and this build's gate takes
+`Found` from it. This pull request builds the `Ready` half and merges
+after `TSR-W3`, with `Found` wired. Falsify the wait by `git grep -n
+'shekyl_tor_supervisor::Instance' rust/shekyl-p-host` on `dev`: the
+serving host runs the shared driver.
+
 ### 3.2 The funding send's resubmit at open is a named exception
 
 `DAEMON_SUBMIT_VERDICT.md` §5.3 says a held send's bytes are resent after
