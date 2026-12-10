@@ -730,18 +730,88 @@ fn decode_chunked(body: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
     }
 }
 
+/// A target's latched refusal: a failed peer check or a service at this
+/// computer, as the wallet's [`RpcError`]. Every clone of a [`LocalRpc`]
+/// shares one, and so does its [`LatchKeeper`].
+type Latch = Arc<std::sync::Mutex<Option<RpcError>>>;
+
+/// Read a latch. A poisoned lock still holds the last refusal written.
+fn latched(latch: &Latch) -> Option<RpcError> {
+    latch
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// Write a latch.
+fn latch(latch: &Latch, refusal: Option<RpcError>) {
+    *latch
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = refusal;
+}
+
 /// "This computer" behind the async [`Rpc`] trait: the wallet engine's
 /// daemon when no address is named (RT-W10 step 5). Each call is one
 /// connection on the blocking pool, bounded by its deadline; a blocking task
 /// is not a cancellation point, so a call in flight at shutdown drains
 /// within that bound.
+///
+/// **One latch per target.** A failed peer check or a service at this
+/// computer is latched: every later call on this client and its clones
+/// returns it without a dial. Nothing on a `LocalRpc` clears it. Only the
+/// [`LatchKeeper`] that [`Self::kept`] returns does, through a passing
+/// re-check (Rick, 2026-12-08). A client made with [`Self::new`] or
+/// [`Self::within`] has no keeper: its latch stands for its life.
 #[derive(Clone, Debug)]
 pub struct LocalRpc {
     target: Arc<LocalTarget>,
     within: Duration,
-    /// A failed peer check or a service at this computer. The target does
-    /// not change, so a later call on this client returns it without dialing.
-    refused: Arc<std::sync::Mutex<Option<RpcError>>>,
+    refused: Latch,
+}
+
+/// The one clearer of a [`LocalRpc`]'s latch, made with it by
+/// [`LocalRpc::kept`]. It is neither `Clone` nor an [`Rpc`], so whoever
+/// holds it alone can clear the latch: a program's node manager, never its
+/// engine, which is given the `LocalRpc`.
+#[derive(Debug)]
+pub struct LatchKeeper {
+    target: Arc<LocalTarget>,
+    within: Duration,
+    refused: Latch,
+}
+
+impl LatchKeeper {
+    /// One fresh dial of the target, with its peer check, and nothing sent.
+    /// It is the only dial of a kept target that does not meet the latch.
+    ///
+    /// - The check passes: the latch is cleared, and every clone dials
+    ///   again.
+    /// - The target refuses (a failed peer check, a service): the fresh
+    ///   refusal is latched in place of the old one.
+    /// - Any other fault (no node there, not answering) is no passing
+    ///   check: the latch is left as it was.
+    ///
+    /// # Errors
+    ///
+    /// The dial's [`LocalFault`], so a caller can tell "no node here" from
+    /// "something answers that is not ours".
+    pub async fn recheck(&self) -> Result<(), LocalFault> {
+        let target = Arc::clone(&self.target);
+        let deadline = Instant::now() + self.within;
+        let dialled = tokio::task::spawn_blocking(move || target.dial_by(Some(deadline)).map(drop))
+            .await
+            .unwrap_or_else(|e| Err(LocalFault::Unreachable(format!("the re-check's task: {e}"))));
+        match &dialled {
+            Ok(()) => latch(&self.refused, None),
+            Err(fault) => {
+                let refusal = rpc_error(fault.clone());
+                if refusal.fault().is_target_refusal() {
+                    latch(&self.refused, Some(refusal));
+                }
+            }
+        }
+        dialled
+    }
 }
 
 impl LocalRpc {
@@ -757,8 +827,29 @@ impl LocalRpc {
         Self {
             target: Arc::new(target),
             within,
-            refused: Arc::new(std::sync::Mutex::new(None)),
+            refused: Latch::default(),
         }
+    }
+
+    /// `target`, each call bounded by `within`, and the one keeper of its
+    /// latch. The client and its clones share the latch; only the keeper
+    /// clears it ([`LatchKeeper::recheck`]).
+    #[must_use]
+    pub fn kept(target: LocalTarget, within: Duration) -> (Self, LatchKeeper) {
+        let rpc = Self::within(target, within);
+        let keeper = LatchKeeper {
+            target: Arc::clone(&rpc.target),
+            within,
+            refused: Arc::clone(&rpc.refused),
+        };
+        (rpc, keeper)
+    }
+
+    /// The latched refusal, if one stands, read without a dial: what a page
+    /// says while every call is refused.
+    #[must_use]
+    pub fn refused(&self) -> Option<RpcError> {
+        latched(&self.refused)
     }
 
     /// This client with each later call bounded by `within`: the same
@@ -789,11 +880,7 @@ impl Rpc for LocalRpc {
         let within = self.within;
         let refused = Arc::clone(&self.refused);
         async move {
-            if let Some(error) = refused
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
-            {
+            if let Some(error) = latched(&refused) {
                 return Err(error);
             }
             let result = tokio::task::spawn_blocking(move || target.post(&body, within))
@@ -803,9 +890,7 @@ impl Rpc for LocalRpc {
                 .map_err(rpc_error);
             if let Err(error) = &result {
                 if error.fault().is_target_refusal() {
-                    *refused
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.clone());
+                    latch(&refused, Some(error.clone()));
                 }
             }
             result
@@ -1322,6 +1407,121 @@ mod tests {
         std::fs::write(target.path().expect("a named directory"), b"not a socket").unwrap();
         let fault = target.dial().unwrap_err();
         assert!(fault.is_security_failure(), "{fault:?}");
+    }
+
+    /// **One latch, cleared only by its keeper's passing re-check** (Rick,
+    /// 2026-12-08). A file that is not a socket at the rendezvous fails the
+    /// peer check, and the client latches it.
+    /// - A clone's next call (the engine's, say) returns it without a dial.
+    /// - A re-check that meets the same thing keeps the latch, with the
+    ///   fresh fault.
+    /// - A re-check that meets no node keeps it: that is no passing check.
+    /// - While it stands, this account's socket listening there sees no
+    ///   call.
+    /// - A re-check there passes and clears it for every clone, and each
+    ///   one's next call dials.
+    ///
+    /// Red edits, one assertion each:
+    /// - clear the latch on any re-check outcome (the failing re-check);
+    /// - treat a fault that is no refusal as a pass (the no-node
+    ///   re-check);
+    /// - leave the latch on a pass (the last calls);
+    /// - give `kept`'s keeper a latch of its own (the last calls).
+    #[cfg(unix)]
+    #[test]
+    fn only_a_passing_recheck_clears_the_latch_for_every_clone() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = LocalTarget::test_override(
+            Network::Regtest,
+            &Instance::Default,
+            Some(dir.path()),
+            None,
+        );
+        let path = target.path().expect("a named directory").to_path_buf();
+        std::fs::write(&path, b"not a socket").unwrap();
+        let (client, keeper) = LocalRpc::kept(target, Duration::from_secs(5));
+        let engine = client.clone();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let peer_check = |e: Option<RpcError>| matches!(e, Some(RpcError::PeerCheck(_)));
+
+        let first = rt.block_on(client.post(b"{}".to_vec())).unwrap_err();
+        assert!(matches!(first, RpcError::PeerCheck(_)), "{first:?}");
+        assert!(peer_check(engine.refused()), "a clone shares the latch");
+
+        let failing = rt.block_on(keeper.recheck());
+        assert!(
+            matches!(failing, Err(LocalFault::PeerCheck(_))),
+            "{failing:?}"
+        );
+        assert!(
+            peer_check(engine.refused()),
+            "a failing re-check keeps the latch"
+        );
+
+        std::fs::remove_file(&path).unwrap();
+        let nothing = rt.block_on(keeper.recheck());
+        assert!(
+            matches!(
+                nothing,
+                Err(LocalFault::NoPlace { .. } | LocalFault::NotRunning { .. })
+            ),
+            "{nothing:?}"
+        );
+        assert!(
+            peer_check(engine.refused()),
+            "no node there is no passing check"
+        );
+
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&connections);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                if let Ok(mut stream) = stream {
+                    use std::io::{Read, Write};
+                    // A re-check sends nothing and closes; a call sends a
+                    // request and waits for the reply.
+                    let mut head = [0_u8; 1];
+                    if stream.read(&mut head).unwrap_or(0) > 0 {
+                        drop(stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                        ));
+                    }
+                }
+            }
+        });
+        let latched = rt.block_on(engine.post(b"{}".to_vec())).unwrap_err();
+        assert!(matches!(latched, RpcError::PeerCheck(_)), "{latched:?}");
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            0,
+            "a latched call never dials"
+        );
+
+        rt.block_on(keeper.recheck())
+            .expect("this account's socket passes the check");
+        assert_eq!(client.refused(), None, "the pass clears the latch");
+        assert_eq!(engine.refused(), None, "for every clone");
+        assert_eq!(
+            rt.block_on(engine.post(b"{}".to_vec()))
+                .expect("the call dials"),
+            b"{}"
+        );
+        assert_eq!(
+            rt.block_on(client.post(b"{}".to_vec()))
+                .expect("the call dials"),
+            b"{}"
+        );
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            3,
+            "the re-check, then one dial per call"
+        );
     }
 
     /// A socket of this account answered by a process of this account
