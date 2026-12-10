@@ -230,8 +230,10 @@ table's pins
 **The allocations are final and published.** The founders' recipient
 wallets were generated with fresh operating-system entropy, restore-verified
 from their written seeds, and their addresses committed to the recipients
-files above; the seed nodes' wallets were generated on 2026-12-09 and their
-addresses committed the same way.
+files above. The seed nodes' wallets were generated on 2026-12-09, and each
+was restore-verified from its written seed through the shipped wallet's
+restore (`shekyl-wallet-rpc` `restore_wallet`) before its address was
+committed.
 Every genesis address, amount, and block identity — together with the exact
 commands to rebuild and check the pinned bytes yourself — is published in
 [`GENESIS_ALLOCATIONS.md`](GENESIS_ALLOCATIONS.md). No seed material has ever
