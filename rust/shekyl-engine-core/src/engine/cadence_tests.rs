@@ -703,15 +703,14 @@ async fn serving_liveness_leg_stops_the_host_of_a_persona_that_stopped() {
         .await
         .expect("stop serving persona 3");
     tick.send(()).expect("loop alive");
+    // The leg takes the handle out of the slot before it awaits the
+    // shutdown, so the lane is released after the slot empties.
+    let lane = arc.read().await.open_slots.serving.clone();
     eventually(
-        || slot.lock().expect("slot").is_none(),
-        "leg 2 to stop the host of the persona that stopped serving",
+        || slot.lock().expect("slot").is_none() && !lane.is_claimed(),
+        "leg 2 to stop the host of the persona that stopped serving and release the lane",
     )
     .await;
-    assert!(
-        !arc.read().await.open_slots.serving.is_claimed(),
-        "the stopped host released the engine's serving slot"
-    );
 
     // A further fire with no serving persona starts nothing.
     tick.send(()).expect("loop alive");
