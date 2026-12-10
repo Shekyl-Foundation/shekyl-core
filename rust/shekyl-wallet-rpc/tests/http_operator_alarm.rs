@@ -129,7 +129,7 @@ async fn an_unchecked_wallet_reads_every_row_not_checked() {
 
     let reply = rpc(&state, "operator_alarm", json!({})).await;
     let rows = reply["conditions"].as_array().expect("conditions");
-    assert_eq!(rows.len(), 10, "every condition has a row: {reply}");
+    assert_eq!(rows.len(), 11, "every condition has a row: {reply}");
     for row in rows {
         assert!(
             row["arming"].get("disarmed").is_some(),
@@ -139,6 +139,10 @@ async fn an_unchecked_wallet_reads_every_row_not_checked() {
     }
     assert_eq!(
         row(&reply, "onion-reachability")["arming"],
+        json!({"disarmed": "unreported"})
+    );
+    assert_eq!(
+        row(&reply, "serve-persona")["arming"],
         json!({"disarmed": "unreported"})
     );
     assert_eq!(reply["unacknowledged"], json!([]));

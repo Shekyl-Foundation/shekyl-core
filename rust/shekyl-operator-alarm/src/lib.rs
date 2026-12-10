@@ -101,6 +101,7 @@ pub mod cadence;
 pub mod disk;
 pub mod serve_health;
 pub mod serve_set;
+pub mod serving_persona;
 pub mod tor_posture;
 
 /// A condition the wallet watches on the operator's behalf.
@@ -204,6 +205,14 @@ pub enum AlarmCondition {
     /// key. Its own condition: every other staking row is about timeliness
     /// or a counterparty, and this one is about the key.
     PendingFundsIntegrity,
+    /// Whether the wallet knows which one persona serves
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4): the bonded persona with no matched
+    /// Release and no persisted stop.
+    ///
+    /// When the record names two, the wallet serves neither, because two
+    /// onions from one wallet link its personas, and says so here rather
+    /// than leaving a staked wallet silently idle.
+    ServingPersona,
 }
 
 /// Who watches a row.
@@ -226,6 +235,10 @@ pub enum RowWatch {
     Health,
     /// The persona's tor translator. Transport liveness and the guard set.
     Tor,
+    /// The wallet's open, which reads the sealed record once. No task runs
+    /// it, so no [`CheckGuard`] covers it, and a host going down does not
+    /// change which persona the record names.
+    Open,
 }
 
 /// Which cadence leg parks a cadence row when that leg panics.
@@ -277,6 +290,7 @@ impl AlarmCondition {
         Self::EpochClaim,
         Self::ClaimForfeiture,
         Self::PendingFundsIntegrity,
+        Self::ServingPersona,
     ];
 
     /// How many conditions there are: the length of [`Self::ALL`], and the
@@ -301,6 +315,7 @@ impl AlarmCondition {
             Self::EpochClaim => 7,
             Self::ClaimForfeiture => 8,
             Self::PendingFundsIntegrity => 9,
+            Self::ServingPersona => 10,
         }
     }
 
@@ -318,11 +333,13 @@ impl AlarmCondition {
             Self::ServingDiskHeadroom => Some(RowWatch::Disk),
             Self::ServeHealth => Some(RowWatch::Health),
             Self::TransportLiveness | Self::VanguardIntegrity => Some(RowWatch::Tor),
+            Self::ServingPersona => Some(RowWatch::Open),
             Self::OnionReachability => None,
         }
     }
 
-    /// The guard that covers this row, or `None` when [`Self::watch`] is.
+    /// The guard that covers this row, or `None` when [`Self::watch`] is
+    /// `None` or [`RowWatch::Open`], which no task runs.
     #[must_use]
     pub const fn check_owner(self) -> Option<CheckOwner> {
         match self.watch() {
@@ -331,7 +348,7 @@ impl AlarmCondition {
             Some(RowWatch::Disk) => Some(CheckOwner::Disk),
             Some(RowWatch::Health) => Some(CheckOwner::Health),
             Some(RowWatch::Tor) => Some(CheckOwner::Tor),
-            None => None,
+            Some(RowWatch::Open) | None => None,
         }
     }
 
@@ -345,7 +362,7 @@ impl AlarmCondition {
     pub const fn covered_when_host_down(self) -> bool {
         match self.watch() {
             Some(RowWatch::ServeSet | RowWatch::Disk | RowWatch::Health | RowWatch::Tor) => true,
-            Some(RowWatch::Cadence(_)) | None => false,
+            Some(RowWatch::Cadence(_) | RowWatch::Open) | None => false,
         }
     }
 }
@@ -775,6 +792,16 @@ pub enum OperatorAlarm {
         /// Accept-loop errors this tick.
         accept_errors: u64,
     },
+    /// The wallet's record names more than one persona to serve: each is
+    /// bonded, none has a matched Release, and none has a persisted stop
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4). The wallet serves none of them. No
+    /// correct history reaches it: a second persona's post waits for the
+    /// first's onion to drop (SV-Q7), which follows the first's persisted
+    /// stop, so the record is defective and the operator reports it.
+    ServingPersonaAmbiguous {
+        /// How many personas the record names.
+        candidates: u64,
+    },
 }
 
 impl OperatorAlarm {
@@ -838,7 +865,11 @@ impl OperatorAlarm {
             // them from the counters alone.
             | Self::ServeSigningRefused { .. }
             | Self::ServeLookupsFailing { .. }
-            | Self::ServeListenerFailing { .. } => AlarmLifetime::Episode,
+            | Self::ServeListenerFailing { .. }
+            // Nothing was damaged: the wallet served neither persona. Each
+            // open re-derives it from the sealed record, and the reading
+            // after a stop is persisted clears it.
+            | Self::ServingPersonaAmbiguous { .. } => AlarmLifetime::Episode,
         }
     }
 
@@ -864,6 +895,7 @@ impl OperatorAlarm {
             Self::ServeSigningRefused { .. }
             | Self::ServeLookupsFailing { .. }
             | Self::ServeListenerFailing { .. } => AlarmCondition::ServeHealth,
+            Self::ServingPersonaAmbiguous { .. } => AlarmCondition::ServingPersona,
         }
     }
 }

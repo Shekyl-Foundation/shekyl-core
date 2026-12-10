@@ -721,7 +721,10 @@ info:
   # entry. -29500 STAKE_NOT_READY, -29502 ALREADY_STAKED and -29512
   # STAKE_FUNDING_FRAGMENTED are retired, never reused; a staker may stake
   # again (SV-Q6), and a reconcile that adopts a chain-proven bond answers
-  # -29503 like every other moved record. api_version stays 1.
+  # -29503 like every other moved record. operator_alarm gains the
+  # condition serve-persona and its alarm serve-persona-ambiguous
+  # {persona_count} (SV-Q4: more than one persona may serve, so none does).
+  # api_version stays 1.
   version: 0.37.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -2970,7 +2973,7 @@ components:
       enum: [transport-liveness, onion-reachability, vanguard-integrity,
              serve-set-integrity, serve-disk-headroom, serve-health,
              chain-progress, epoch-claim, claim-forfeiture,
-             pending-funds-integrity]
+             pending-funds-integrity, serve-persona]
       description: >
         transport-liveness: the persona's Tor is up and staying up (the
         principal runs no Tor; its traffic goes through its daemon).
@@ -2984,6 +2987,9 @@ components:
         epoch-claim: settled epochs are claimed. claim-forfeiture: no
         claimable value was let expire. pending-funds-integrity: reserved
         staking funds were spent only by their own records.
+        serve-persona: the wallet's record names at most one persona to
+        serve (SINGLE_STAKE_ENTRY.md SV-Q4); read once at open, unreported
+        in a wallet that does not stake.
 
     AlarmArming:
       description: >
@@ -3043,7 +3049,8 @@ components:
         units forfeited this session. reservation-spent-elsewhere
         {record_count, held_count}. serve-signing-refused {pre_flight,
         late}. serve-lookup-failing {count}. serve-listener-failing
-        {count}.
+        {count}. serve-persona-ambiguous {persona_count}: more than one
+        persona may serve, so none does.
       additionalProperties: true
 
     OperatorAlarmAcknowledgeParams:

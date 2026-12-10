@@ -149,6 +149,11 @@ fn lifetime_classification_is_pinned_per_variant() {
         AlarmLifetime::Episode,
         "same window; a tick in which every accept succeeded ends it",
     );
+    assert_eq!(
+        OperatorAlarm::ServingPersonaAmbiguous { candidates: 2 }.lifetime(),
+        AlarmLifetime::Episode,
+        "nothing served, so nothing outlives the reading; each open re-derives it",
+    );
 }
 
 /// Serve health is its own row, not a serve-set reading: a persona can
@@ -232,6 +237,7 @@ fn every_condition_is_listed_once() {
             AlarmCondition::EpochClaim => 7,
             AlarmCondition::ClaimForfeiture => 8,
             AlarmCondition::PendingFundsIntegrity => 9,
+            AlarmCondition::ServingPersona => 10,
         }
     }
     for (at, condition) in AlarmCondition::ALL.iter().copied().enumerate() {
@@ -366,6 +372,7 @@ fn host_down_covers_the_serving_rows_only() {
             | AlarmCondition::EpochClaim
             | AlarmCondition::ClaimForfeiture
             | AlarmCondition::PendingFundsIntegrity
+            | AlarmCondition::ServingPersona
             | AlarmCondition::OnionReachability => Arming::Armed,
         };
         assert_eq!(arming, expect, "{condition:?}");

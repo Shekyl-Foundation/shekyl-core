@@ -127,6 +127,7 @@ fn condition_view(condition: AlarmCondition) -> AlarmConditionView {
         AlarmCondition::EpochClaim => AlarmConditionView::EpochClaim,
         AlarmCondition::ClaimForfeiture => AlarmConditionView::ClaimForfeiture,
         AlarmCondition::PendingFundsIntegrity => AlarmConditionView::PendingFundsIntegrity,
+        AlarmCondition::ServingPersona => AlarmConditionView::ServePersona,
     }
 }
 
@@ -235,6 +236,9 @@ fn alarm_view(alarm: OperatorAlarm) -> AlarmView {
         }
         OperatorAlarm::ServeListenerFailing { accept_errors } => AlarmView::ServeListenerFailing {
             count: accept_errors,
+        },
+        OperatorAlarm::ServingPersonaAmbiguous { candidates } => AlarmView::ServePersonaAmbiguous {
+            persona_count: candidates,
         },
     }
 }

@@ -146,6 +146,7 @@ fn condition_name(condition: AlarmConditionView) -> &'static str {
         AlarmConditionView::EpochClaim => "Claiming staking rewards",
         AlarmConditionView::ClaimForfeiture => "Expired staking rewards",
         AlarmConditionView::PendingFundsIntegrity => "Funds reserved for staking",
+        AlarmConditionView::ServePersona => "Which stake is serving",
     }
 }
 
@@ -258,6 +259,11 @@ fn alarm_sentence(alarm: AlarmView) -> String {
         AlarmView::ServeListenerFailing { count } => format!(
             "the staking service failed to accept {count} connections. If it keeps happening, \
              reopen the wallet."
+        ),
+        AlarmView::ServePersonaAmbiguous { persona_count } => format!(
+            "the wallet holds {persona_count} stakes that could each be serving, so none is: \
+             serving two at once would show they belong to one wallet. This should not happen; \
+             report it."
         ),
     }
 }

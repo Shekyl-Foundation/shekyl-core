@@ -759,6 +759,8 @@ pub enum AlarmConditionView {
     ClaimForfeiture,
     /// Reserved staking funds were spent only by their own records.
     PendingFundsIntegrity,
+    /// The wallet's record names at most one persona to serve.
+    ServePersona,
 }
 
 /// Why a condition is not being checked right now (`operator_alarm`).
@@ -932,6 +934,11 @@ pub enum AlarmView {
     ServeListenerFailing {
         /// Accept errors in the last window.
         count: u64,
+    },
+    /// The record names more than one persona to serve, so none serves.
+    ServePersonaAmbiguous {
+        /// How many personas it names.
+        persona_count: u64,
     },
 }
 
