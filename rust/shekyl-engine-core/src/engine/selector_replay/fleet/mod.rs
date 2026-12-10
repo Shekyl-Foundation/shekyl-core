@@ -35,6 +35,8 @@
 //! slot's sender or its kind. [`replay`] asserts that no value is created or
 //! lost. [`report`] prints the tables.
 
+#![cfg(test)]
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -127,12 +129,14 @@ struct Outcome {
     /// At the end: wallets from which largest-first cannot build the
     /// smallest payment.
     no_send: u64,
-    /// At the end: outputs held, those under the wallet's dust threshold and
-    /// their value, and those under a one-input send's fee.
+    /// At the end: outputs held. `dust` is the scanner's threshold, not the
+    /// send filter. `below_send_fee` is a one-input send's fee. `under_marginal`
+    /// is one more input's fee at the reference rate, the filter's threshold.
     outputs: u64,
     dust: u64,
     dust_value: u64,
     below_send_fee: u64,
+    under_marginal: u64,
     /// Fees paid by delivered sends.
     fees: u64,
     /// Delivered sends by input count.
@@ -268,6 +272,7 @@ impl<'a> Fleet<'a> {
     fn close(mut self) -> Outcome {
         let dust_limit =
             dust_threshold(&self.rates.reference.rate, marginal_input_weight_at_d_ref());
+        let marginal = self.rates.reference.marginal(1, 2);
         for wallet in &self.wallets {
             self.outcome.outputs += count(wallet.len());
             for &amount in wallet {
@@ -276,6 +281,7 @@ impl<'a> Fleet<'a> {
                     self.outcome.dust_value += amount;
                 }
                 self.outcome.below_send_fee += u64::from(amount < self.send_fee);
+                self.outcome.under_marginal += u64::from(amount <= marginal);
             }
             self.outcome.no_large_output +=
                 u64::from(!wallet.iter().any(|&amount| amount >= self.send_fee));

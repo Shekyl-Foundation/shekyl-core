@@ -103,7 +103,7 @@ impl Quote {
 
     /// The most inputs a transfer to `recipients` selects at this depth.
     fn derived_cap(&self, recipients: usize) -> usize {
-        transfer_input_limit(recipients, Some(self.layers))
+        transfer_input_limit(recipients, Some(self.layers), &[])
     }
 }
 

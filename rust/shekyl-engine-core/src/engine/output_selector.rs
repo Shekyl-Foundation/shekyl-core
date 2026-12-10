@@ -48,7 +48,8 @@
 //! [`super::fee_convergence::converge_transfer`]: an output worth no more
 //! than one input's marginal fee is not offered to `select_outputs`, and a
 //! change under the high rung's marginal fee takes one more input after the
-//! cover. The trait's arguments do not change.
+//! cover when that input lifts the change to the floor. The trait's
+//! arguments do not change.
 //!
 //! # F4 caller-side subset re-verification discipline
 //!
@@ -401,12 +402,43 @@ pub trait OutputSelector: Send + Sync + 'static {
 /// tree with nothing to spend). Selection then uses the consensus count cap.
 /// It does not invent the shallowest tree: that path classifies sync and does
 /// not assemble. A resolved depth uses [`max_buildable_inputs`](shekyl_tx_weight::max_buildable_inputs), which falls
-/// as the tree deepens. The with-change shape is the heavier one.
+/// as the tree deepens. The with-change shape is the heavier one. A group
+/// payee's `0x0D` entry is weight that solo cap does not include, so the
+/// count is walked down until the shape still fits [`TX_WEIGHT_LIMIT`](shekyl_wire::transaction::TX_WEIGHT_LIMIT)
+/// at the widest fee. The selector and the change floor both stop at this
+/// count, so neither builds a spend the weight limit refuses.
 #[must_use]
-pub(crate) fn transfer_input_limit(recipients: usize, layers: Option<SpendLayers>) -> usize {
+pub(crate) fn transfer_input_limit(
+    recipients: usize,
+    layers: Option<SpendLayers>,
+    group_payees: &[shekyl_tx_weight::GroupSize],
+) -> usize {
     let output_count = NonCoinbaseOutputs::new(recipients.saturating_add(1))
         .expect("check_recipients bounds the payment-plus-change count");
-    shekyl_tx_weight::selectable_input_limit(output_count, layers)
+    let solo = shekyl_tx_weight::selectable_input_limit(output_count, layers);
+    if group_payees.is_empty() {
+        return solo;
+    }
+    let Some(layers) = layers else {
+        return solo;
+    };
+    let outputs = shekyl_tx_weight::OutputCount::clamped(output_count.get());
+    let proof = layers.as_proof();
+    let mut n_in = solo;
+    while n_in > 0 {
+        let shape = shekyl_tx_weight::SpendShape {
+            n_in: shekyl_tx_weight::InputCount::clamped(n_in),
+            n_out: outputs,
+            layers: proof,
+            signer: shekyl_tx_weight::Signer::Solo,
+            group_payees,
+        };
+        match shekyl_tx_weight::predict_spend_weight(&shape, u64::MAX) {
+            Some(weight) if weight <= shekyl_wire::transaction::TX_WEIGHT_LIMIT => return n_in,
+            _ => n_in -= 1,
+        }
+    }
+    0
 }
 
 /// V3.0 default [`OutputSelector`] implementor.
@@ -716,7 +748,10 @@ mod tests {
     #[test]
     fn an_unresolved_depth_is_the_count_cap() {
         assert!(SpendLayers::new(1).is_none());
-        assert_eq!(transfer_input_limit(1, None), shekyl_tx_builder::MAX_INPUTS);
+        assert_eq!(
+            transfer_input_limit(1, None, &[]),
+            shekyl_tx_builder::MAX_INPUTS
+        );
         assert!(NonCoinbaseOutputs::new(1).is_none());
         assert_eq!(
             NonCoinbaseOutputs::new(MIN_NON_COINBASE_OUTPUTS),
@@ -724,9 +759,44 @@ mod tests {
         );
         // One recipient plus the change output is the fewest a transfer carries.
         assert_eq!(
-            transfer_input_limit(1, Some(SpendLayers::DEEPEST)),
+            transfer_input_limit(1, Some(SpendLayers::DEEPEST), &[]),
             max_buildable_inputs(NonCoinbaseOutputs::FEWEST, SpendLayers::DEEPEST)
         );
+    }
+
+    /// A group payee's entry is weight the solo cap does not carry. The
+    /// limit is the greatest count whose widest-fee shape still fits, and
+    /// one more input does not.
+    #[test]
+    fn a_group_payee_lowers_the_input_limit() {
+        use shekyl_tx_weight::{
+            predict_spend_weight, GroupSize, InputCount, OutputCount, Signer, SpendShape,
+        };
+
+        let layers = SpendLayers::known(4);
+        let solo = transfer_input_limit(1, Some(layers), &[]);
+        assert_eq!(
+            solo,
+            max_buildable_inputs(NonCoinbaseOutputs::FEWEST, layers)
+        );
+        let group = [GroupSize::new(5, 3).expect("a 3-of-5 group")];
+        let limited = transfer_input_limit(1, Some(layers), &group);
+        assert!(limited < solo, "group {limited}, solo {solo}");
+        let weight_at = |n_in: usize| {
+            predict_spend_weight(
+                &SpendShape {
+                    n_in: InputCount::clamped(n_in),
+                    n_out: OutputCount::clamped(NonCoinbaseOutputs::FEWEST.get()),
+                    layers: layers.as_proof(),
+                    signer: Signer::Solo,
+                    group_payees: &group,
+                },
+                u64::MAX,
+            )
+            .expect("the shape has an output per group")
+        };
+        assert!(weight_at(limited) <= shekyl_wire::transaction::TX_WEIGHT_LIMIT);
+        assert!(weight_at(limited + 1) > shekyl_wire::transaction::TX_WEIGHT_LIMIT);
     }
 
     /// The constructor's bound is the limit it is handed. The global cap

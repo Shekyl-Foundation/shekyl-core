@@ -11,6 +11,7 @@
 //! still fill the header, and a later separator in a label would shift every
 //! column after it.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
@@ -25,6 +26,25 @@ const PER_THOUSAND_PER_PERCENT: u64 = 10;
 
 /// The input count that covers this percentage of delivered sends.
 const P95_PERCENT: u64 = 95;
+
+/// The smallest input count whose cumulative sends reach `percent` of the
+/// delivered sends, by the ceiling of that rank. A count that lands exactly
+/// on the rank is the one that covers it.
+fn input_count_covering(inputs: &BTreeMap<usize, u64>, percent: u64) -> usize {
+    let sends: u64 = inputs.values().sum();
+    if sends == 0 {
+        return 0;
+    }
+    let rank = sends.saturating_mul(percent).saturating_add(PERCENT - 1) / PERCENT;
+    let mut seen = 0;
+    inputs
+        .iter()
+        .find_map(|(&count, &n)| {
+            seen += n;
+            (seen >= rank).then_some(count)
+        })
+        .unwrap_or(0)
+}
 
 /// One hundred, for a percentage.
 const PERCENT: u64 = 100;
@@ -114,7 +134,9 @@ fn write_preamble(out: &mut String) {
          same way; the other input-count shares pool the seeds. The reference rate is \
          {REFERENCE_RATE} atomic units per weight \
          unit, and the high rung is that rate scaled by the shipped ladder's high over standard \
-         at the neutral state. A released send holds its inputs for {RELEASE_AFTER_SLOTS} slots.\n"
+         at the neutral state. Scanner dust is the wallet's dust threshold. Under marginal is an \
+         output worth no more than one more input's fee at the reference rate, which the send \
+         filter does not offer. A released send holds its inputs for {RELEASE_AFTER_SLOTS} slots.\n"
     )
     .expect("a string");
     out.push_str(
@@ -148,8 +170,9 @@ fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
     out.push_str(
         "| workload | fees | held sends | input cap | selector | completed | over cap | short \
          | unaffordable | unplanned | held | released | no large output | no send | outputs \
-         | dust | dust SKL | under 1-input fee | fees SKL | fees vs baseline |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+         | scanner dust | scanner dust SKL | under 1-input fee | under marginal | fees SKL \
+         | fees vs baseline |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for cell in cells {
         let mut baseline_fees = None;
@@ -173,7 +196,7 @@ fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
             writeln!(
                 out,
                 "| {workload} | {fee_label} | {held} | {cap} | {:?} | {} | {} | {} | {} | {} \
-                 | {} | {} | {} | {} | {} | {} | {} | {} | {} | {against} |",
+                 | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {against} |",
                 row.strategy,
                 row.band(|run| run.completed),
                 row.band(|run| run.over_cap),
@@ -188,6 +211,7 @@ fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
                 row.band(|run| run.dust),
                 skl_band(row, |run| run.dust_value),
                 row.band(|run| run.below_send_fee),
+                row.band(|run| run.under_marginal),
                 skl_band(row, |run| run.fees),
             )
             .expect("a string");
@@ -208,14 +232,7 @@ fn write_input_counts(out: &mut String, cells: &[Cell], rows: &[Row]) {
             percent(inputs.range(low..=high).map(|(_, &n)| n).sum(), sends)
         };
         let weighted: u64 = inputs.iter().map(|(&k, &n)| count(k) * n).sum();
-        let mut seen = 0;
-        let p95 = inputs
-            .iter()
-            .find_map(|(&k, &n)| {
-                seen += n;
-                (seen > sends * P95_PERCENT / PERCENT).then_some(k)
-            })
-            .unwrap_or(0);
+        let p95 = input_count_covering(&inputs, P95_PERCENT);
         let modal = inputs
             .iter()
             .max_by_key(|&(&k, &n)| (n, std::cmp::Reverse(k)))
@@ -281,6 +298,22 @@ fn entropy_of(counts: impl IntoIterator<Item = u64>, total: u64) -> f64 {
 }
 
 /// `mean (min–max)` of the per-seed figures.
+#[test]
+fn the_95th_send_is_the_count_that_covers_it() {
+    assert_eq!(
+        input_count_covering(&BTreeMap::from([(1, 19), (2, 1)]), 95),
+        1
+    );
+    assert_eq!(
+        input_count_covering(&BTreeMap::from([(1, 95), (2, 5)]), 95),
+        1
+    );
+    assert_eq!(
+        input_count_covering(&BTreeMap::from([(1, 94), (2, 6)]), 95),
+        2
+    );
+}
+
 fn spread(values: &[f64]) -> String {
     let mean = values.iter().sum::<f64>() / real(count(values.len()).max(1));
     let low = values.iter().copied().fold(f64::MAX, f64::min);

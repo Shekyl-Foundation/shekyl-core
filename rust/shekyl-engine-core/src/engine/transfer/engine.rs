@@ -388,7 +388,8 @@ where
         // candidate set is a selector-contract violation.
         let resolve_insufficiency =
             |needed_raw: u64| -> SendError { partition.refusal(needed_raw, horizon) };
-        let max_inputs = transfer_input_limit(request.recipients.len(), layers);
+        let group_payees = request.group_payee_sizes();
+        let max_inputs = transfer_input_limit(request.recipients.len(), layers, &group_payees);
         let map_select_err =
             |err: OutputSelectorError, needed_raw: u64| -> (SendError, BuildErrorKind) {
                 match err {
@@ -429,7 +430,6 @@ where
 
         let ledger_snapshot = self.ledger.with_ledger_block(LedgerSnapshot::from_ledger);
         let payment_count = request.recipients.len();
-        let group_payees = request.group_payee_sizes();
         let rate = fee_snapshot.rate(request.priority);
 
         // A spend depth prices the fee. No spend depth is the formula's

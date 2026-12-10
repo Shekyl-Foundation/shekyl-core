@@ -772,29 +772,52 @@ mod tests {
         assert_eq!(built.selection.indices.as_slice(), &[0]);
     }
 
-    /// A change under the high rung takes the largest remaining output when
-    /// that output lifts the change to the floor. Red: leave the floor off,
-    /// and the send stays one input.
+    /// A change above the paid rung and under the high rung takes the largest
+    /// remaining output when that output lifts the change to the high rung.
+    /// The rules are [`DustRules::for_transfer`]. Red: leave the floor off,
+    /// and the send stays one input. A floor judged at the paid rung also
+    /// stays one input, because the change is already past that rung.
     #[test]
     fn a_change_under_the_high_rung_takes_one_more_input() {
         let one = fee_at(RATE, 1);
-        let marginal = marginal_at(RATE, 1);
+        let paid_marginal = marginal_at(RATE, 1);
         let high = marginal_at(super::high_rung_per_weight(RATE), 1);
-        let extra = high + marginal;
+        let change = paid_marginal.saturating_mul(2);
+        assert!(
+            paid_marginal < change && change < high,
+            "the change is past the paid rung and under the high rung"
+        );
+        let extra = high + paid_marginal;
         let large = extra + SKL;
-        let payments = large - one - 1_000;
-        let built = transfer(
+        let payments = large - one - change;
+        let rules = DustRules::for_transfer(
+            &FeeRate::new(RATE).expect("non-zero"),
+            &FeeRate::new(super::high_rung_per_weight(RATE)).expect("non-zero"),
+            OutputCount::clamped(2),
+            ProofLayers::known(4),
+            &[],
+        )
+        .expect("the rungs quote");
+        let built = transfer(&[(0, large), (1, extra)], payments, rules).expect("covered");
+        assert_eq!(built.selection.indices.as_slice(), &[0, 1]);
+        let left = change_left(
+            built.selection.covered(),
+            AtomicUnits::from_raw(payments),
+            built.fee,
+        )
+        .expect("the cover reaches the payments and the fee");
+        assert!(left >= high, "the added input reaches the high rung");
+        let paid_floor = transfer(
             &[(0, large), (1, extra)],
             payments,
-            rules_at(DustRules::both),
+            DustRules::floor_only(paid_marginal),
         )
         .expect("covered");
-        assert_eq!(built.selection.indices.as_slice(), &[0, 1]);
-        assert!(built.selection.covered().to_raw() > payments + built.fee.to_raw());
+        assert_eq!(paid_floor.selection.indices.as_slice(), &[0]);
         let no_floor = transfer(
             &[(0, large), (1, extra)],
             payments,
-            DustRules::filter_only(marginal),
+            DustRules::filter_only(paid_marginal),
         )
         .expect("covered");
         assert_eq!(no_floor.selection.indices.as_slice(), &[0]);

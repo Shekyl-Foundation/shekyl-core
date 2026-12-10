@@ -365,7 +365,10 @@ ARMED_SLOW=(
   # `a_change_under_the_high_rung_takes_one_more_input` goes red on. The
   # new-change check goes red on
   # `a_fallback_whose_largest_remainder_cannot_reach_the_floor_keeps_the_cover`.
-  # This gate is those rules on a live regtest daemon.
+  # Observed at 1e57ef45da: green, 1 passed in 292.61s. Deleting the economic
+  # pass stayed 1 passed in 273.87s (the dust cannot lift the change to the
+  # high rung). Returning the cover before the floor failed: left 1, right 2,
+  # in 268.25s. This gate is those rules on a live regtest daemon.
   engine::regtest_e2e::dust::a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
