@@ -24,8 +24,8 @@ budget schedule source; gate 2 retention-proof **construction** bytes (interface
 
 **Upstream:** [`V3_STAKER_ARCHIVAL.md`](../V3_STAKER_ARCHIVAL.md) §*Pay-for-service
 rebasing*; [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) §2.4;
-[`FOUNDATION_GENESIS_IDENTITY_SET.md`](FOUNDATION_GENESIS_IDENTITY_SET.md) §4
-(`HoldingsDescriptor`).
+[`ARCHIVAL_BOND_GATE4.md`](ARCHIVAL_BOND_GATE4.md) §3.4.1 (`holdings_kind`:
+`ShardSetCompact` or `CompleteTree`).
 
 ---
 

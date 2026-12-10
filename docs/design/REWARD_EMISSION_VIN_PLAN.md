@@ -204,8 +204,8 @@ first consumer") and `15-deletion-and-debt.mdc` (no unused surface). Disposition
 
 ### 1.7 `HybridPublicKey` wire (the `P_pubkey` field)
 
-`FOUNDATION_GENESIS_IDENTITY_SET.md` §5 — canonical 1996-byte
-`to_canonical_bytes()`. On-chain precedent: `txin_archival_bond_post`
+`HybridPublicKey::to_canonical_bytes()` (`rust/shekyl-crypto-pq/src/signature.rs`),
+canonical 1996 bytes. On-chain precedent: `txin_archival_bond_post`
 `hybrid_public_key` is a length-bounded `std::vector<uint8_t>`
 (`PQC_HYBRID_SINGLE_KEY_LEN`). The emission vin's `P_pubkey` is the same
 canonical bytes (not a `ShekylAddress`).
@@ -1206,4 +1206,4 @@ is unblocked — its wire freeze is (A).**
 | [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md) | gate 2/3 schema + `W`; §3.5 accumulator + §4 invariant 2 (M-2 as-of-E sourcing) |
 | [`ARCHIVAL_SIM_ECONOMICS_VERDICT.md`](../completed/ARCHIVAL_SIM_ECONOMICS_VERDICT.md) | economics validation track; PR 1.5 integer-sweep gate (M-1) |
 | [`ARCHIVAL_REWARD_ARITHMETIC.md`](ARCHIVAL_REWARD_ARITHMETIC.md) | canonical `reward_arithmetic` Q-format + KAT bands (R1.B, M-3) |
-| [`FOUNDATION_GENESIS_IDENTITY_SET.md`](FOUNDATION_GENESIS_IDENTITY_SET.md) | `HybridPublicKey` wire (§5) |
+| `rust/shekyl-crypto-pq/src/signature.rs` | `HybridPublicKey` wire (`to_canonical_bytes`, 1996 bytes) |
