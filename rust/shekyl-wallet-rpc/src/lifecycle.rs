@@ -876,10 +876,16 @@ fn first_stake_rpc_error(error: shekyl_engine_core::FirstStakeError) -> WalletRp
         // submit's own code. The plan ended unfunded (SV-Q2), so a
         // later `stake` takes the next slot.
         E::FundingNotSent(e) => e.into(),
-        E::RngSourceFailed(e) => WalletRpcError::InternalError(format!(
-            "stake: entropy source unavailable for the cover draw ({e})"
-        )),
-        e @ E::CoverOverflow { .. } => WalletRpcError::InternalError(e.to_string()),
+        // Category-only on the wire: the overflow's Display carries the
+        // stake and its cover, which never leave the wallet's own log.
+        E::RngSourceFailed(e) => {
+            tracing::warn!(error = %e, "stake: entropy source unavailable");
+            WalletRpcError::InternalError("entropy source unavailable for the cover draw".into())
+        }
+        e @ E::CoverOverflow { .. } => {
+            tracing::warn!(error = %e, "stake: cover arithmetic overflow");
+            WalletRpcError::InternalError("stake cover arithmetic overflow".into())
+        }
         // A failed fee query: the build path's mapping, so the same
         // cause answers the same code — never the "fund and retry"
         // misdiagnosis (rule 82).
@@ -899,7 +905,6 @@ fn first_stake_rpc_error(error: shekyl_engine_core::FirstStakeError) -> WalletRp
             bound: v.bound(),
         },
         // W1-clean internal failures: state file / persona-id reads.
-        // Funding cannot fix these, so they are not `-29500`.
         E::State(d) => WalletRpcError::InternalError(format!(
             "stake preflight failed ({d}); nothing durable was written"
         )),
@@ -930,9 +935,8 @@ fn first_stake_rpc_error(error: shekyl_engine_core::FirstStakeError) -> WalletRp
         // A designed refusal with a named remedy, not an internal
         // fault and not a funding problem: shard assignment is an
         // unbuilt round, so market staking has nothing to bond over
-        // yet. Its own code rather than a reused one — `-29500`'s
-        // remedy is "fund and retry", which would send an operator to
-        // top up a wallet that is funded fine (rule 82).
+        // yet. Its own code, because funding is not what is missing
+        // (rule 82).
         E::NoShardsAvailable => WalletRpcError::StakeNoShardsAvailable,
         // Fill first (WSS-Q4, WSS-Q15): each refusal names its own
         // remedy, so each has its own code (rule 82). All are
@@ -1125,7 +1129,7 @@ async fn reopen_with_first_stake_intent(
     };
 
     // On-demand P-scan under intent (fail-closed: without the scan the
-    // `stake_in` funding can never validate, so a dark scan here is a
+    // persona never finds its funding, so a dark scan here is a
     // guaranteed-stuck stake, not a degraded one). On a start failure the
     // wallet stays open with the actor resident and NO parked scan — the
     // exact state the `stake` entry's `has_pscan` check routes back through
@@ -1630,7 +1634,7 @@ mod tests {
     /// existed no RPC-level test could reach the daemon-touching pre-persist
     /// step at all. Against the never-connecting daemon that step is the fee
     /// estimate, mapped to `-29102` — the code whose remedy matches, never
-    /// the `-29500` "fund and retry" misdiagnosis (rule 82).
+    /// an internal fault (rule 82).
     ///
     /// This also proves the acknowledgment is *plumbed*, not merely
     /// accepted: reaching a daemon fault at all means `first_stake` ran with
@@ -1976,6 +1980,27 @@ mod tests {
                 }
             ),
             "{err:?}"
+        );
+    }
+
+    /// A cover overflow is an internal fault whose wire message names no
+    /// amount: the cover is what hides the stake on-chain, so it stays in
+    /// the wallet's own log. Red edit: render the error's Display into the
+    /// `InternalError`.
+    #[test]
+    fn a_cover_overflow_keeps_the_amounts_off_the_wire() {
+        use shekyl_engine_core::FirstStakeError;
+        use shekyl_wallet_contract::error::WalletRpcErrorCode;
+
+        let err = super::first_stake_rpc_error(FirstStakeError::CoverOverflow {
+            stake: 7_000_001,
+            cover: 3_000_003,
+        });
+        assert_eq!(err.code(), WalletRpcErrorCode::InternalError);
+        let message = err.message();
+        assert!(
+            !message.contains("7000001") && !message.contains("3000003"),
+            "amounts must not reach the wire: {message}"
         );
     }
 }

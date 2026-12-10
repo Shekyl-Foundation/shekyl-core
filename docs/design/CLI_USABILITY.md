@@ -239,8 +239,9 @@ The command language, completion, status line, and script stdin are
 specified in the `feat/cli-shell` work and live in `rust/shekyl-cli/`
 (`catalog.rs`, `grammar.rs`, `status.rs`). Three forms: bare noun,
 subject plus verb, product verb. Retired spellings diagnose and do not
-run. CompleteTree is the startup option `archival-complete-tree`, not
-`stake foundation`. `shard list all` reads `get_archival_shard_coverage`.
+run. CompleteTree is the flag `--archival-complete-tree` on
+`stake add <amount>`, not `stake foundation` (moved from a startup option
+2026-12-09, `SINGLE_STAKE_ENTRY.md` SV-Q1). `shard list all` reads `get_archival_shard_coverage`.
 `stake join` names shard ids and does not post until wallet-RPC `stake`
 accepts a shard set.
 
@@ -285,8 +286,8 @@ the JSON transcript. `wallet password` refuses in a script: the password
 prompt would read the script. `wallet open` in a script takes its
 password from `wallet-password-file`, and so does `wallet-file` at start.
 
-`archival-complete-tree` prints its terms on stderr when stdout is
-JSON, and its result is an envelope named `archival-complete-tree`.
+`stake add --archival-complete-tree` prints its terms on stderr when
+stdout is JSON, and its result is the `stake add` envelope.
 
 The terminal bond exit is `stake release`. `stake exit` and `unstake`
 are retired spellings that name `stake release` and do not run. The

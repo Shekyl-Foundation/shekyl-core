@@ -38,7 +38,7 @@ bonded `P` service is hard to connect to its funding transaction.
 
 ## 1. The defect
 
-### 1.1 What the code does
+### 1.1 What the code did at Round 0 (2026-10-15) — the two-step entry REPLACED 2026-12-09 by one `stake` verb (`SINGLE_STAKE_ENTRY.md` SV-Q1)
 
 | Fact | Where |
 | --- | --- |
@@ -474,7 +474,7 @@ built:**
   reason: `STAKE_FUNDS_RETURNING` (-29545), not the in-flight -29501. The
   consequence: a drain has no maximum, so while its fee stays above the
   funding it holds, the wallet cannot stake until the fee falls. The
-  `stake_in` gate (§3.7) makes that rare.
+  amount gate (§3.7) makes that rare.
 - **The market posture can be planned** (`PlannedPosture::Market`), and
   `fill_market` is in production builds, so the emission walk's market-bond
   fixture keeps running; the production request still refuses the market
@@ -500,7 +500,7 @@ own weight, `CEN_I4_INPUT_CAP_DERIVATION.md`'s P-lane fee ruling,
 2026-11-23) removes that mark. This slice lands ahead of PR A, so until PR
 A lands an ended plan's drain is recognisable by its fee.
 
-### 3.7 The `stake_in` fee gate — RULED 2026-11-27 and 2026-11-28 (Rick); built with PR A
+### 3.7 The `stake_in` fee gate — RULED 2026-11-27 and 2026-11-28 (Rick); built with PR A; on `stake` since 2026-12-09 (`stake_in` REJECTED, `SINGLE_STAKE_ENTRY.md` SV-Q1)
 
 `stake_in` accepts any amount today, zero included (`wallet_rpc.yaml`,
 `stake_in`). A persona funded below what can bond never bonds: the staker
@@ -511,7 +511,7 @@ pays for a funding transfer and then for its drain, and gets nothing.
   which skews the cover distribution; the cover design already guards
   against that.
 - **The amount required** is the cheapest bond, the bond post's fee at
-  today's floor, and the exit fee (`stake_in_requirement`). The cheapest
+  today's floor, and the exit fee (`stake_requirement`; `stake_in_requirement` before 2026-12-09). The cheapest
   bond is one floor: a CompleteTree bond and a one-shard market bond both
   post it, and the CompleteTree input is the lighter. The post spends the
   one output `stake_in` creates. The post splits its change across the

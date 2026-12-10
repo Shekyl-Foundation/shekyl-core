@@ -14,7 +14,7 @@ use shekyl_engine_core::engine::{ResendError, SubmitError};
 use shekyl_engine_core::{
     CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError, OpenError, PScanStartError,
     PendingTxError, PersistenceError, RefreshError, SendError, ServingStartError, SetTxNoteError,
-    SignFault, StakeInError, StoreOpenFault, MAX_OUTPUTS,
+    SignFault, StoreOpenFault, MAX_OUTPUTS,
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
 use shekyl_engine_state::WalletLedgerError;
@@ -387,14 +387,15 @@ wallet_rpc_error_codes! {
     ProofDaemonSyncing = -29305 => "PROOF_DAEMON_SYNCING",
     /// `get_transfer_by_id`: no match.
     UnknownTransferId = -29400 => "UNKNOWN_TRANSFER_ID",
-    /// Stake: funding not ready (W1-clean refusal — fund the persona /
-    /// let the scan catch up, then retry).
-    StakeNotReady = -29500 => "STAKE_NOT_READY",
+    // -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
+    // whose persona was not yet funded, and `stake_in`'s funding of an
+    // existing persona. `stake` now funds the persona itself
+    // (`SINGLE_STAKE_ENTRY.md` SV-Q1), so neither refusal has a producer.
     /// Stake: a stake is already in flight (a plan waiting for its due
     /// block, or a signed post awaiting its send).
     StakeInFlight = -29501 => "STAKE_IN_FLIGHT",
-    /// Stake: the wallet already holds a confirmed bond (idempotency).
-    AlreadyStaked = -29502 => "ALREADY_STAKED",
+    // -29502 ALREADY_STAKED is RETIRED (never reuse): a staker may stake
+    // again, each stake a new persona (`SINGLE_STAKE_ENTRY.md` SV-Q6).
     /// Stake: the wallet's persona record moved during the credentialed
     /// reopen; nothing was written — re-invoke `stake`.
     StakeRecordMoved = -29503 => "STAKE_RECORD_MOVED",
@@ -407,14 +408,11 @@ wallet_rpc_error_codes! {
     /// Stake: the foundation posture was requested without the
     /// acknowledgment; the refusal message is the warning itself (D-4).
     StakeFoundationUnacknowledged = -29506 => "STAKE_FOUNDATION_UNACKNOWLEDGED",
-    /// Stake: the persona's spendable funding is fragmented across more
-    /// outputs than one bond post's vin headroom carries (the consensus
-    /// vin cap minus the post's own bond input). W1-clean; funding is
-    /// intact — neither "fund and retry" nor an internal fault.
-    StakeFundingFragmented = -29512 => "STAKE_FUNDING_FRAGMENTED",
+    // -29512 STAKE_FUNDING_FRAGMENTED is RETIRED (never reuse): a stake's
+    // funding is one structured output to its new persona
+    // (`SINGLE_STAKE_ENTRY.md` SV-Q1), so it cannot arrive fragmented.
     /// Drain: this wallet runs no stake engine — it is not an archival
-    /// staker, and the drain path does not exist here (WI-RPC-5;
-    /// `stake_in`'s equivalent refusal is `-29500`).
+    /// staker, and the drain path does not exist here (WI-RPC-5).
     DrainNotStaker = -29507 => "DRAIN_NOT_STAKER",
     /// Drain: the wallet is a staker but no persona is currently active.
     /// The façade resolves the LIVE active persona from actor state — there
@@ -552,7 +550,7 @@ wallet_rpc_error_codes! {
     /// returning to the principal balance; staking again waits until they
     /// arrive (`ARCHIVAL_BOND_POST_DELAY.md` §3.6).
     StakeFundsReturning = -29545 => "STAKE_FUNDS_RETURNING",
-    /// `stake_in`: the amount cannot bond — it is below the cheapest bond
+    /// `stake`: the amount cannot bond — it is below the cheapest bond
     /// plus its post's fee and the exit's fee at today's network fee
     /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). Local; nothing was built.
     StakeAmountCannotBond = -29546 => "STAKE_AMOUNT_CANNOT_BOND",
@@ -1202,51 +1200,22 @@ pub enum WalletRpcError {
     /// `get_transfer_by_id`: no match.
     #[error("unknown transfer id")]
     UnknownTransferId,
-    /// Stake: funding not ready — a W1-clean refusal (nothing durable was
-    /// written): fund the persona and/or wait for the wallet's persona scan
-    /// to catch up, then call `stake` again.
-    #[error("stake not ready: fund the wallet's staking balance and retry once synced")]
-    StakeNotReady {
-        /// Server-side detail (`error.data.detail`) — operational cause, no
-        /// secrets or amounts.
-        detail: String,
-    },
     /// Stake: a stake is already in flight — a plan waiting for its due
     /// block, or a signed post awaiting its send; no action needed.
     #[error("a stake is already in flight: its bond is signed and sent at its due time")]
     StakeInFlight,
-    /// Stake: the persona's spendable funding is fragmented across more
-    /// outputs than one bond post can carry (W1-clean; the funding is
-    /// intact). Carries the public headroom constant, never the wallet's
-    /// record count.
-    #[error(
-        "stake refused: persona funding is fragmented across more than {max} spendable \
-         outputs — more than one bond post can carry; avoid splitting persona funding \
-         across more than {max} stake_in transfers"
-    )]
-    StakeFundingFragmented {
-        /// The per-transaction funding-input headroom (public constant).
-        max: usize,
-    },
-    /// Stake: the wallet already staked (a confirmed bond exists).
-    #[error("already staking")]
-    AlreadyStaked,
     /// Stake: the wallet's own persona record advanced between the request
     /// and the credentialed reopen, so the slot chosen before it is stale.
     ///
-    /// Two SP-R0 open-time reconcile outcomes reach this code:
+    /// Three SP-R0 open-time reconcile outcomes reach this code:
     /// - **arm #3 (phantom GC)** collected the slot the request had picked,
     ///   while other bonded slots survive;
     /// - **arm #2 (retired burn)** advanced the monotone cursor past the
-    ///   pre-read value.
-    ///
-    /// **Arm #4 adoption does NOT reach this code**, and the distinction is
-    /// load-bearing: adoption re-arms `staking_enabled` and puts a slot with a
-    /// matching bond post into `bonded_slots`, so `first_stake`'s
-    /// already-staked scan fires first and the answer is
-    /// [`Self::AlreadyStaked`] (`-29502`) — which is the correct one, since the
-    /// wallet just proved it holds a confirmed bond. Do not "fix" that
-    /// precedence.
+    ///   pre-read value;
+    /// - **arm #4 (adoption)** raised the cursor past a chain-proven bond at
+    ///   the picked slot. A staker may stake again, each stake a new persona
+    ///   (`SINGLE_STAKE_ENTRY.md` SV-Q6), so no already-staked refusal
+    ///   answers first, and the re-invoke funds the slot after the adopted one.
     ///
     /// A **domain** refusal, not a fault: nothing durable was written and a
     /// plain re-invoke picks up the reconciled record. Deliberately carries
@@ -1270,8 +1239,8 @@ pub enum WalletRpcError {
     /// `stake` (`-29505`): market staking bonds over an **assigned** shard
     /// subset, and the assignment mechanism is its own unbuilt round — so
     /// there is nothing for a market bond to cover yet. A domain refusal
-    /// with a named remedy, kept off `-29500` because "fund and retry" is
-    /// the wrong instruction for a wallet whose funding is fine (rule 82).
+    /// with a named remedy, its own code because "fund and retry" is the
+    /// wrong instruction for a wallet whose funding is fine (rule 82).
     /// Nothing durable was written.
     #[error(
         "market staking assigns a shard automatically, and shard assignment \
@@ -1293,9 +1262,8 @@ pub enum WalletRpcError {
 
     /// `drain` (`-29507`): this wallet runs no stake engine — the drain
     /// path does not exist here. Permanent for this wallet, not transient
-    /// (rule 82: "you are not a staker" is a different sentence from
-    /// "fund and retry", which is why `stake_in`'s no-persona refusal
-    /// stays on `-29500` while this one gets its own code).
+    /// (rule 82: "you are not a staker" is its own sentence, so its own
+    /// code).
     #[error("this wallet is not a staker: there is no staking balance to drain")]
     DrainNotStaker,
     /// `drain` (`-29508`): the wallet is a staker but no persona is
@@ -1732,10 +1700,7 @@ impl WalletRpcError {
             Self::ProofTxUnconfirmed => WalletRpcErrorCode::ProofTxUnconfirmed,
             Self::ProofDaemonSyncing => WalletRpcErrorCode::ProofDaemonSyncing,
             Self::UnknownTransferId => WalletRpcErrorCode::UnknownTransferId,
-            Self::StakeNotReady { .. } => WalletRpcErrorCode::StakeNotReady,
             Self::StakeInFlight => WalletRpcErrorCode::StakeInFlight,
-            Self::StakeFundingFragmented { .. } => WalletRpcErrorCode::StakeFundingFragmented,
-            Self::AlreadyStaked => WalletRpcErrorCode::AlreadyStaked,
             Self::StakeRecordMoved => WalletRpcErrorCode::StakeRecordMoved,
             Self::StakeRecoveredPendingReopen => WalletRpcErrorCode::StakeRecoveredPendingReopen,
             Self::StakeNoShardsAvailable => WalletRpcErrorCode::StakeNoShardsAvailable,
@@ -1802,8 +1767,7 @@ impl WalletRpcError {
             Self::AbandonStateForbids { state } => Some(json!({ "state": state.as_str() })),
             Self::ContentGenMismatch { content_gen } => Some(json!({ "content_gen": content_gen })),
             Self::SubmitRejected { data } => Some(data.clone()),
-            Self::StakeNotReady { detail }
-            | Self::RescanBlocked { detail }
+            Self::RescanBlocked { detail }
             | Self::DrainUnanchorable { detail }
             | Self::UnstakeNotReady { detail }
             | Self::UnstakeNotFundable { detail }
@@ -1843,8 +1807,7 @@ impl WalletRpcError {
             } => Some(json!({ "file": file, "found": found, "expected": expected })),
             // The `-29511` pair shares one code with two remedies; the
             // structured discriminant is what lets automation branch
-            // wait-vs-retry without parsing prose (the -29500 `data.detail`
-            // precedent, F-2).
+            // wait-vs-retry without parsing prose (F-2).
             Self::DrainInFlight | Self::CollectPassInFlight => Some(json!({ "cause": "pending" })),
             Self::DrainInputRaced | Self::CollectInputRaced => Some(json!({ "cause": "raced" })),
             Self::UnstakeRetryTransient { cause, detail } => {
@@ -2902,41 +2865,6 @@ fn from_store_open_fault(fault: StoreOpenFault, detail: &str) -> WalletRpcError 
     }
 }
 
-impl From<StakeInError> for WalletRpcError {
-    /// The no-persona refusals reuse `-29500` (`STAKE_NOT_READY` — the
-    /// remedy really is "get a funded persona, then retry"), the
-    /// transfer-build failures reuse the `-291xx` send codes via the
-    /// [`SendError`] mapping, an amount that cannot bond is `-29546`, its own
-    /// code (§3.7 supersedes WI-RPC-5 F-2's "stake_in mints no new codes"),
-    /// and everything else is an internal fault with server-side detail.
-    fn from(err: StakeInError) -> Self {
-        match err {
-            // The engine arm's own Display IS the wire `data.detail` (one
-            // body — a hardcoded copy here drifted the moment the engine
-            // rewords; the HTTP suite pins the current spelling).
-            e @ (StakeInError::NotStaking | StakeInError::NoActivePersona) => Self::StakeNotReady {
-                detail: e.to_string(),
-            },
-            // The -291xx family: recipient (unreachable here — the address
-            // is engine-derived), funds, fee, and their internal residue.
-            StakeInError::Send(e) => e.into(),
-            StakeInError::StakeEngine(detail) => internal_detail("stake engine", detail),
-            StakeInError::RngSourceFailed(e) => {
-                internal_detail("entropy source unavailable for the cover draw", e)
-            }
-            // The Display carries the offending amounts; category-only on
-            // the wire, full detail server-side (`message()` contract).
-            e @ StakeInError::CoverOverflow { .. } => {
-                internal_detail("stake_in cover arithmetic overflow", e)
-            }
-            StakeInError::AmountCannotBond { amount, required } => Self::StakeAmountCannotBond {
-                required,
-                shortfall: required.saturating_sub(amount),
-            },
-        }
-    }
-}
-
 impl From<DrainToPrincipalError> for WalletRpcError {
     /// The `drain` code table (WI-RPC-5 F-2): `-29507..-29511` for the five
     /// named drain refusals; the fee arms reuse the send path's
@@ -3800,7 +3728,7 @@ mod tests {
     /// `-29507..-29511` exactly, and the two `-29511` arms (in-flight seal
     /// vs. input race) share the code while keeping distinct remedies in
     /// their messages. Bites against a re-numbering or an accidental reuse
-    /// of the live `-29500..-29506` stake codes; it does NOT exercise the
+    /// of the live `-29501..-29506` stake codes; it does NOT exercise the
     /// engine paths that produce these errors (the façade suite does).
     #[test]
     fn drain_refusals_carry_the_pinned_code_table() {
@@ -3853,7 +3781,7 @@ mod tests {
         );
         assert!(WalletRpcError::DrainInputRaced.message().contains("retry"));
 
-        // The transient arm carries its cause in data, like -29500 does.
+        // The transient arm carries its cause in data.
         let err = WalletRpcError::DrainUnanchorable {
             detail: "tree behind tip".into(),
         };
@@ -3923,21 +3851,6 @@ mod tests {
         }
         .into();
         assert_eq!(wire.code().as_i32(), -32603);
-    }
-
-    /// The fragmented-funding stake refusal mints `-29512` and renders the
-    /// public headroom constant, never the wallet's record count (which the
-    /// arm does not even carry) — the classification whose absence routed
-    /// this condition to `-32603` "internal error" (review #601 r5).
-    #[test]
-    fn stake_funding_fragmented_is_29512_and_count_free() {
-        let err = WalletRpcError::StakeFundingFragmented { max: 7 };
-        assert_eq!(err.code().as_i32(), -29512);
-        assert!(err.to_string().contains('7'), "the headroom renders");
-        assert!(
-            err.to_string().contains("fragmented"),
-            "names the condition"
-        );
     }
 
     /// This bites against any `unstake` refusal falling through to `-32603`
@@ -4101,51 +4014,6 @@ mod tests {
         assert_eq!(pending.data().expect("data")["cause"], "pending");
         let raced: WalletRpcError = E::InputRaced.into();
         assert_eq!(raced.data().expect("data")["cause"], "raced");
-    }
-
-    /// `stake_in`'s codes: the no-persona arms are `-29500` (with
-    /// distinguishing `data.detail`), the transfer-build arms are the
-    /// `-291xx` family, internal arms are category-only `-32603`, and an
-    /// amount that cannot bond is `-29546`, which names the shortfall.
-    #[test]
-    fn stake_in_reuses_send_and_stake_not_ready_codes() {
-        let err: WalletRpcError = StakeInError::NotStaking.into();
-        assert_eq!(err.code().as_i32(), -29500);
-
-        let err: WalletRpcError = StakeInError::NoActivePersona.into();
-        assert_eq!(err.code().as_i32(), -29500);
-        assert_eq!(
-            err.data().expect("data")["detail"],
-            "no active persona to fund"
-        );
-
-        let err: WalletRpcError = StakeInError::Send(SendError::InsufficientFunds {
-            needed: 10,
-            available: 5,
-        })
-        .into();
-        assert_eq!(err.code(), WalletRpcErrorCode::InsufficientFunds);
-
-        // Internal arm: category-only on the wire, no amounts.
-        let err: WalletRpcError = StakeInError::CoverOverflow { stake: 7, cover: 3 }.into();
-        assert_eq!(err.code(), WalletRpcErrorCode::InternalError);
-        assert!(
-            !err.message().contains('7') && !err.message().contains('3'),
-            "amounts must not reach the wire: {}",
-            err.message()
-        );
-
-        // An amount that cannot bond: its own code, the requirement and the
-        // shortfall in data as decimal strings, as every amount is.
-        let err: WalletRpcError = StakeInError::AmountCannotBond {
-            amount: 400,
-            required: 1_000,
-        }
-        .into();
-        assert_eq!(err.code().as_i32(), -29546);
-        let data = err.data().expect("data");
-        assert_eq!(data["required"], "1000");
-        assert_eq!(data["shortfall"], "600");
     }
 
     /// The drain façade's fee arms preserve the send path's remedy split:

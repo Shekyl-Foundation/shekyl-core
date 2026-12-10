@@ -260,15 +260,11 @@ pub mod params {
         pub new_password: &'a str,
     }
 
-    /// `stake` (market posture — the default).
+    /// `stake`: the amount (decimal atomic units), the posture, D-4's
+    /// acknowledgment, and the password (`SINGLE_STAKE_ENTRY.md` SV-Q1).
     #[derive(Serialize)]
     pub struct Stake<'a> {
-        pub password: &'a str,
-    }
-
-    /// `stake` with the Foundation posture and D-4's acknowledgment.
-    #[derive(Serialize)]
-    pub struct StakeFoundation<'a> {
+        pub amount: String,
         pub password: &'a str,
         pub posture: &'a str,
         pub acknowledge_non_earning_unbounded: bool,

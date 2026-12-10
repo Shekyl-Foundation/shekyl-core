@@ -4519,7 +4519,7 @@ pub(super) async fn staker_wallet(
 /// the wallet expands its seed into. The production wallet derives the identical bundle
 /// at open (`prepare_stake_engine_if_staker` → `derive_archival_p_keys`); the
 /// harness takes only its public keys, for the one walk that pays a persona
-/// outside `stake_in` (the emission claim's post-bond fee input).
+/// outside a stake's own funding (the emission claim's post-bond fee input).
 pub(super) fn persona_destination(
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     slot: u32,
@@ -6231,10 +6231,9 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // structurally, `BackingSet::fee_sweep`) and at least one fee input.
     // The sweep-all bond leaves exactly ONE (the `BondPostChange` change),
     // so fund the persona once more post-bond — an ordinary rung-1
-    // ExternalTransfer to the persona's payment keys, not `stake_in`: a bonded
-    // persona's funding is the one event before its bond, and `stake_in` is to
-    // refuse a bonded persona once the production activation path lands
-    // (`docs/FOLLOWUPS.md`). Then re-run the production P-scan so the sealed
+    // ExternalTransfer to the persona's payment keys, not a stake: a stake
+    // funds the cursor slot's new persona, never a bonded one
+    // (`SINGLE_STAKE_ENTRY.md` SV-Q1). Then re-run the production P-scan so the sealed
     // state carries both records before the claim reads it.
     transfer_to(
         &daemon,

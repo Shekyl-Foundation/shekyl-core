@@ -11,6 +11,52 @@
 //! counts the workflow file, not its test suite (the
 //! `transfer/transfer_pending_tx_tests.rs` pattern).
 
+/// The funding carries `amount + cover` with the cover strictly inside one
+/// rung (`ARCHIVAL_COVER_DRAW.md` §8): never the amount verbatim, never a
+/// full rung on top. The invariant, not a value: the draw is random. Red
+/// edit: return `Ok(amount)` from `funded_with_cover` and the first
+/// assertion fails.
+#[test]
+fn the_funding_carries_a_sub_rung_cover_on_top_of_the_amount() {
+    let rung = shekyl_archival_retention::archival_params().bond_floor_atomic;
+    let amount = AtomicUnits::from_raw(50_000);
+    for _ in 0..64 {
+        let funded = super::funded_with_cover(amount).expect("a live entropy source");
+        assert!(funded > amount, "{funded:?}: the cover must be positive");
+        assert!(
+            funded < AtomicUnits::from_raw(50_000 + rung),
+            "{funded:?}: the cover must stay under one rung"
+        );
+    }
+}
+
+/// The funding is one output to the persona being staked, carrying the
+/// funded amount, so its bond post spends one input from it (GF4b-2,
+/// `SINGLE_STAKE_ENTRY.md` SV-Q1). Red edit: push a second recipient in
+/// `stake_funding_request` and the count assertion fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_funding_is_one_output_to_the_persona_being_staked() {
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 7).await;
+    let stake = engine.stake_handle().expect("a staker");
+    let handle = stake.mint_handle(PSlot::from_raw(3)).await.expect("mint");
+    let destination = stake
+        .persona_payment_destination(handle)
+        .await
+        .expect("the persona's payment keys");
+    let funded = AtomicUnits::from_raw(50_123);
+
+    let request = super::stake_funding_request(destination.clone(), funded);
+
+    assert_eq!(request.recipients.len(), 1, "one funding output");
+    assert_eq!(
+        request.recipients[0].destination,
+        TxDestination::OwnPersona(destination),
+        "the output pays the persona's keys, not an address"
+    );
+    assert_eq!(request.recipients[0].amount_atomic_units, funded);
+    assert_eq!(request.recipients[0].rid, None);
+}
+
 /// The stake error surface never carries persona funding amounts or
 /// gindexes (the most-logged-surface discipline): every numeric-bearing
 /// arm is reduced to its name, on BOTH the preflight sanitizer and the
@@ -635,8 +681,7 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
 /// AbsentWithinCovered — and (b) a post that did not re-mine loses its
 /// row (its adopted slot stays for the open-time sweep, and a later
 /// re-mine is re-adopted), while (c) rows below the fork survive
-/// untouched. Also the in-session healing edge for the first-stake
-/// AlreadyStaked guard: the orphaned row no longer wedges it.
+/// untouched.
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
     let tmp = tempfile::tempdir().expect("tempdir");

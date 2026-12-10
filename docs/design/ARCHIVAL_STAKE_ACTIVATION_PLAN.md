@@ -6,7 +6,9 @@ the production path by which a wallet **becomes a staker**. It is the **genesis 
 entire archival-`P` subsystem: nothing downstream runs in production until it lands.
 
 **Status:** ROUND 0 (scoping) + **ROUND 1 (per-SA-DQ design, §5 — source-grounded; SA-R1-a/c/d
-ratified, SA-R1-b ratified-with-crash-taxonomy, §5.7, 2026-07-18)** — for review; no code. Rounds
+ratified, SA-R1-b ratified-with-crash-taxonomy, §5.7, 2026-07-18)**; built 2026-07-18 (§5.8). The entry it
+built is replaced by [`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) (RULED 2026-12-09): one `stake` verb that
+funds and plans, SA-R1-b's sweep removed; SA-R1-a's intent open stays the path. Rounds
 accrete in this one doc. **Process rule:**
 [`126-sub-pr-design-discipline`](../../.cursor/rules/126-sub-pr-design-discipline.mdc) (the
 first-stake bootstrap derives persona key material — getting the derive boundary wrong is a
@@ -229,7 +231,7 @@ first-stake to `persist_bond_record`, skip/crash the dispatch, advance the scan 
 assert arm #3 collects the phantom `bonded_slots[S]` — through the real production path, no
 `for_test()` (SP-R0 DQ-F Guard 1). This is the *one* fixture both rounds share.
 
-### 5.4 SA-DQ-4 — the input-count invariant (owned here) realized by `stake_in`'s shape
+### 5.4 SA-DQ-4 — the input-count invariant (owned here) realized by `stake_in`'s shape — the funding half SUPERSEDED 2026-12-09: `stake` funds its persona with one output and `stake_in` is REJECTED (`SINGLE_STAKE_ENTRY.md` SV-Q1)
 
 - **Ground truth:** the bond post **sweeps the entire eligible funding set** (`sweep_funding_outputs`,
   `bond_assembly.rs:363-384`, no subset), so the first bond's input count = the number of
@@ -300,7 +302,7 @@ uses `AssembleBond`→pending-store (never a bespoke send).
   first-stake-intent (re)open. Confirm this over a create-time-only first-stake (which would forbid
   staking an existing wallet — likely too restrictive).
 
-### 5.7 Ratifications + pins (maintainer review, 2026-07-18)
+### 5.7 Ratifications + pins (maintainer review, 2026-07-18) — SA-R1-b's sweep and its W1/W2/W3 table SUPERSEDED 2026-12-09 by `SINGLE_STAKE_ENTRY.md` SV-Q2's windows; SA-R1-a, -c and -d stand
 
 **SA-R1-a — RATIFIED, with a pin.** Equivalence is stronger than §5.2 stated: `derive_archival_p_keys`
 has *one* production caller (`lifecycle.rs:934`); the others are `#[cfg(test)]`. So the gate relaxation
@@ -361,7 +363,7 @@ freeze-the-frozen-primitive obligation is **met**, not outstanding. (2) §5.5's 
 **bond** dispatch driver specifically (`claim_dispatch.rs:14` is a separate reward-claim broadcast); the
 no-inline-broadcast-from-first-stake property that GF-7 rests on is unaffected.
 
-### 5.8 BUILD RECORD — first implementation (2026-07-18, `feat/stake-activation-entry`)
+### 5.8 BUILD RECORD — first implementation (2026-07-18, `feat/stake-activation-entry`) — its preflight sweep, `-29500`/`-29502` and `stake_in` funding SUPERSEDED 2026-12-09 (`SINGLE_STAKE_ENTRY.md` SV-Q1/SV-Q2)
 
 Landed exactly as ratified, plus one composition fact §5.0 left implicit:
 

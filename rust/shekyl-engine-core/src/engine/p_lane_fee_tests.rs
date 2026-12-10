@@ -81,7 +81,7 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
     }
 }
 
-/// What a `stake_in` must carry (§3.7) is the cheapest bond, its post's fee
+/// What a stake must carry (§3.7) is the cheapest bond, its post's fee
 /// over one funding input, and the exit's fee over the post's change beside
 /// the `Release`, each the lane's own-weight fee at that rate and depth. The
 /// post splits its change across the consensus minimum of outputs
@@ -90,8 +90,8 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
 /// dropped, the post being priced over a heavier bond, or the exit being
 /// priced over one funding input (Bugbot, #1570).
 #[test]
-fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
-    use super::{stake_in_requirement, PLaneLeg, PLaneShape};
+fn a_stake_must_carry_the_cheapest_bond_and_both_fees() {
+    use super::{stake_requirement, PLaneLeg, PLaneShape};
     use crate::engine::tx_fee_model::{InputCount, ProofLayers};
 
     let estimates = estimates(27_306);
@@ -118,7 +118,7 @@ fn a_stake_in_must_carry_the_cheapest_bond_and_both_fees() {
         let post_leg = PLaneLeg::bond_post(&cheapest).expect("the cheapest bond posts");
         let post = fee(post_leg, one, layers);
         let exit = fee(PLaneLeg::exit(floor), post_change, layers);
-        let required = stake_in_requirement(estimates, layers).expect("a requirement");
+        let required = stake_requirement(estimates, layers).expect("a requirement");
         assert_eq!(
             required.to_raw(),
             floor + post.to_raw() + exit.to_raw(),

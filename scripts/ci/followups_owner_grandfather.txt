@@ -32,7 +32,6 @@ Round-2 stressnet re-pin of the failure-window `m`/`n` — must be JOINT with re
 Forfeited-claim record does not survive a wallet restart.
 Q11 zero-fee-input emission claim has no settlement evidence
 Enumerate the greenfield pending set: items whose only callers are tests
-GF-7 `stake_in` change-co-presence residual — shipped with a warning, not closed.
 Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.
 Wallet thin-market entry disclosure — the §13.2 re-disposition's build item.
 Solo address registry: decide (a registration tx type is genesis-only)
@@ -41,7 +40,6 @@ Daemon Axum: onion-as-remote-RPC docs + operator story
 Rust wallet stack: no Windows support (blocks Windows wallet [`WINDOWS_WALLET_SUPPORT.md`](design/WINDOWS_WALLET_SUPPORT.md)
 Phase 4c: no way to abandon an unconfirmed submitted transaction, so a never-mined tx can wedge `rescan`
 Phase 4b: build concurrency permit stays 1 — raising it is a rule-21 reopen gated on anonymized segment fetch.
-GF4b-2 genesis gate — bond-post funding-input-count leak; `stake_in` single-structured-output funding must land before genesis.
 Block-height representation unification at the WI-2 anchoring seam
 External cryptographic review of the `FcmpMembershipOnly` soundness [`completed/FCMP_MEMBERSHIP_ONLY.md`](./completed/FCMP_MEMBERSHIP_ONLY.md)
 Emission leg: verify reward→identity binding is structural, not [`design/ARCHIVAL_FIREWALL_GATE6.md`](./design/ARCHIVAL_FIREWALL_GATE6.md)

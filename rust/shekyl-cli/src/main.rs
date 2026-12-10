@@ -396,9 +396,8 @@ fn run_session(
     )
 }
 
-/// `wallet-file`: open the wallet before the first command, and post the
-/// archival bond when `archival-complete-tree` is set. A failure ends the
-/// session here.
+/// `wallet-file`: open the wallet before the first command. A failure ends
+/// the session here.
 fn open_at_start(
     rpc: rpc_client::RpcSession,
     presentation: &Presentation,
@@ -416,13 +415,6 @@ fn open_at_start(
             ),
         );
     }
-    if options.archival_complete_tree {
-        if let Err(error) =
-            commands::accept_foundation_terms(presentation, options.archival_acknowledge)
-        {
-            stop_session(rpc, presentation, "archival-complete-tree", error);
-        }
-    }
     let password = match &options.password {
         Some(source) => match source.read() {
             Ok(password) => password,
@@ -438,18 +430,11 @@ fn open_at_start(
             ),
         },
     };
-    if !commands::publish_wallet_open(presentation, &rpc, filename, &password) {
-        drop(password);
+    let opened = commands::publish_wallet_open(presentation, &rpc, filename, &password);
+    drop(password);
+    if !opened {
         rpc_client::exit_if_output_closed(rpc.shutdown());
         std::process::exit(EXIT_FAILED);
-    }
-    if options.archival_complete_tree {
-        let sealed = commands::publish_foundation_stake(presentation, &rpc, &password);
-        drop(password);
-        if !sealed {
-            rpc_client::exit_if_output_closed(rpc.shutdown());
-            std::process::exit(EXIT_FAILED);
-        }
     }
     rpc
 }

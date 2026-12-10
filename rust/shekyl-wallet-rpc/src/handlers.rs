@@ -84,7 +84,6 @@ pub async fn dispatch(
         }
         // WI-RPC-5 archival principal staking actions + PR-C exit pair.
         // `unstake` / `collect_unstaked` shipped; the wire never names a slot.
-        "stake_in" => staking_actions::stake_in(tenants, params).await,
         "get_drain_balance" => staking_actions::get_drain_balance(tenants, params).await,
         "drain" => staking_actions::drain(tenants, params).await,
         "unstake" => staking_actions::unstake(tenants, params).await,
@@ -259,6 +258,27 @@ mod tests {
         }
     }
 
+    /// `stake_in` is REJECTED: staking is one verb, `stake`, which funds
+    /// the persona itself (`SINGLE_STAKE_ENTRY.md` SV-Q1). The refusal
+    /// names `stake`, so a client knows what to call instead. Red edit:
+    /// route `stake_in` again.
+    #[tokio::test]
+    async fn stake_in_is_refused_with_its_reason() {
+        let tenants = test_tenants();
+        let err = dispatch(
+            &tenants,
+            "stake_in",
+            &json!({ "amount": "5" }),
+            KdfParams::default(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), WalletRpcErrorCode::MethodNotFound);
+        let message = err.message();
+        assert!(message.starts_with("stake_in is not offered"), "{message}");
+        assert!(message.contains("stake funds a new persona"), "{message}");
+    }
+
     /// The inverse of the RESERVED fallthrough, pinned at the moment it
     /// flipped: `unstake` and `collect_unstaked` are ROUTED — with no
     /// wallet open the answer is the wallet gate, never `-32601`. This is
@@ -406,14 +426,13 @@ mod tests {
         assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
     }
 
-    /// The three WI-RPC-5 staking actions are routed, not RESERVED: with no
+    /// The WI-RPC-5 staking actions are routed, not RESERVED: with no
     /// wallet open the answer is the wallet gate, never the `-32601`
     /// fallthrough. Params must be valid — parsing runs ahead of the gate.
     #[tokio::test]
     async fn staking_actions_without_open_wallet_are_wallet_not_open() {
         let tenants = test_tenants();
         for (method, params) in [
-            ("stake_in", json!({ "amount": "5" })),
             ("get_drain_balance", json!({})),
             ("drain", json!({ "amount": "5" })),
             ("unstake", json!({})),
@@ -427,14 +446,13 @@ mod tests {
     }
 
     /// F-1 at the dispatch surface: a client steering `drain` with `fee` /
-    /// `destination` / `p_slot` (or `stake_in` with `fee`, or any key at all
-    /// on `get_drain_balance`) is refused `-32602` — the extra key is never
+    /// `destination` / `p_slot` (or any key at all on `get_drain_balance`)
+    /// is refused `-32602` — the extra key is never
     /// silently dropped, and the refusal fires ahead of the wallet gate.
     #[tokio::test]
     async fn staking_action_extra_fields_are_invalid_params() {
         let tenants = test_tenants();
         for (method, params) in [
-            ("stake_in", json!({ "amount": "5", "fee": "1" })),
             ("drain", json!({ "amount": "5", "fee": "1" })),
             ("drain", json!({ "amount": "5", "destination": "shekyl1x" })),
             ("drain", json!({ "amount": "5", "p_slot": 0 })),

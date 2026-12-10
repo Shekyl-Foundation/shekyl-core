@@ -184,7 +184,7 @@ A term listed under two parents is one term. Part B's terms are §11; a parent a
 | blocks | epoch | a length in blocks | |
 | lag | epoch | the seed lag in blocks | |
 | settlement | dev | the archival settlement schedule | |
-| archival | dev, — | the archival layer | |
+| archival | dev, add, — | the archival layer; under `add`, the CompleteTree posture's flags (IG-Q28) | |
 | depth | reorg | a reorganization depth in blocks | |
 | max | any | qualifiers | |
 | min | any | qualifiers | |
@@ -551,8 +551,6 @@ Legend as §5: **R** rename or fold, **K** kept, **X** REJECTED row, **–** rem
 | `daemon-ca-cert` | — | | | | | X (RT-O8: the `https://` arm is deleted in RT-W12; the channel replaces TLS) |
 | `debug` | `debug` | switch | off | both | | K; prints the machine detail (`error.data`) of a failure |
 | `password-file` | `wallet-password-file` | path, or `stdin` | unset | both | | R (IG-5): one option; `stdin` reads the password from standard input; a file another account can read refuses with a typed code, as the config file does; required when stdin is not a terminal. `stdin` is refused at a terminal, which would show the password, and when standard input carries the commands |
-| `complete-tree-foundation` | `archival-complete-tree` | switch | off | both | | R (IG-Q28): a public row |
-| `acknowledge` | `archival-acknowledge` | one-of (the ruled phrase) | unset | CLI | | R (IG-Q28) |
 | `json` | `json` | switch | off | CLI | | K |
 | `script` | `script-file` | path | unset | CLI | | R |
 | — | `log-file`, `log-level`, `log-category`, `log-size-max` | as §5 | `log-file` unset: **no file**; the others as §5 | both | | N; the daemon's rows apply; `log-category` takes this binary's own subsystems (§5), `wallet` among them. A wallet's log can say which wallet ran and when, so none is written unless one is named (Rick, 2026-11-23) |
@@ -602,7 +600,8 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `uri read <uri>` | same | a `shekyl:` URI | | K |
 | `stake` | `stake status` | | | R (IG-Q33) |
 | `stake balance`, `stake outputs`, `stake available` | same | | | K |
-| `stake add <amount> [--yes]`, `stake return <amount> [--yes]` | same | amount | `--yes` | K |
+| `stake add <amount> [--yes]` | same | amount | `--archival-complete-tree`; `--archival-acknowledge <phrase>`, the rest of the line; `--yes` | K; the wallet RPC's `stake` (`SINGLE_STAKE_ENTRY.md` SV-Q1). `--archival-complete-tree` takes the CompleteTree posture (IG-Q28): at a terminal the phrase is typed at a prompt, and with stdin not a terminal `--archival-acknowledge` carries it; given without `--archival-complete-tree` it is refused |
+| `stake return <amount> [--yes]` | same | amount | `--yes` | K |
 | `stake release [--yes]`, `stake collect [--yes]` | same | | `--yes` | K |
 | `stake join <shard-id>...` | same | integer… | | K |
 | — | `stake acknowledge <kind>` | one of `stake`, `claim`, `return`, `release` | | N, RULED 2026-10-17 (Rick, #1109). Clears the endings of that kind that `stake` showed, through the newest one shown (`acknowledge_staking_outcome { kind, through_height }`, `WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2, §7.3); the kind words are the ones `stake` prints |
@@ -719,7 +718,7 @@ The four acts of the genesis ceremony tool under IG-3 (IG-Q35). `geblock` has no
 
 **IG-Q27 — the gate's scope — RULED 2026-10-14.** The gate's subject is every binary target we author, enumerated mechanically from the Cargo workspace and CMake, never from a hand-kept list; the gate asserts the set is non-empty (rule 47). Development tools are in it. The exceptions were the tools bound to LMDB or the C++ while they lasted, and `shekyl-mdb-copy`, which was LMDB's upstream tool. Those exceptions are discharged: the tools are deleted.
 
-**IG-Q28 — the CompleteTree flags — RULED 2026-10-14.** `archival-complete-tree` and `archival-acknowledge` are public rows.
+**IG-Q28 — the CompleteTree flags — RULED 2026-10-14; moved onto `stake add` 2026-12-09.** `archival-complete-tree` and `archival-acknowledge` are public. They were §12.1 options until Rick moved them onto the verb on 2026-12-09 (`SINGLE_STAKE_ENTRY.md`, SV-Q1): an option staked at every launch, and a stake is one act, so they are `stake add`'s flags (§12.3) and no launch can stake. A fold, so the options leave no X row.
 
 **IG-Q29 — the wallet binaries' file and credentials — RULED 2026-10-14.** The config file lives in the account root, found through the OS interface, never the environment (IG-13): the passwd entry's home plus `.shekyl/<binary>-<network>.toml` on Linux, FreeBSD and macOS; `SHGetKnownFolderPath(FOLDERID_LocalAppData)` plus `Shekyl\<binary>-<network>.toml` on Windows, never Roaming AppData, which copies the wallet and its config to domain servers (rule 36). The wallet directory and the daemon's data directory sit under the same root, one rule. `rpc-username` and `rpc-password` are file-only secrets; `--disable-rpc-login` goes (IG-4).
 

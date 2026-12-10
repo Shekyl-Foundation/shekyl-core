@@ -473,7 +473,7 @@ where
         if selection.records.len() > 1 {
             tracing::warn!(
                 swept_inputs = selection.records.len(),
-                "multi-input bond post: the common case is one structured stake_in \
+                "multi-input bond post: the common case is one structured funding \
                  output; this post reveals its funding-input count on-chain (GF4b-2 \
                  / SA-R1-c consciously-logged exception)"
             );

@@ -39,6 +39,32 @@ the original reasoning and assume it was arbitrary.
 
 ---
 
+## 2026-12-09 — Staking is one verb; `stake_in` is REJECTED
+
+**Decision.** `stake {amount, posture, acknowledge_non_earning_unbounded,
+password}` is the only way to stake. It gates the amount, the posture, an
+owed drain, a stake in flight and the fill, funds the cursor persona with
+one structured output (the amount plus the system-drawn cover), persists
+the persona and its plan, saves the funding bytes, then submits. Each call
+stakes a new persona. `stake_in` is deleted from the wallet RPC, the CLI
+and the engine; its name stays in the method registry as REJECTED, and a
+call is refused with its reason (`-32601`). The CLI's `stake add <amount>`
+calls `stake`, and the Foundation posture is that verb's
+`--archival-complete-tree` flag, not a startup option. Ruled by Rick
+(`SINGLE_STAKE_ENTRY.md` SV-Q1).
+
+**Rationale.** Two steps, a funding and then a stake, let a wallet fund a
+persona that no bond plan owned. Stressnet finding a12-18 found that no
+production path made a persona active at all. The separate funding could
+also arrive as several outputs, and the bond post that spends them all
+shows their count on chain (GF4b-2). One verb that funds and plans in one
+act closes both: no persona is funded without a plan, and its funding is
+one output by construction. The startup option staked again at every
+launch, while a stake is one act.
+
+**Reopening.** Never. A second funding entry would bring back the
+unowned persona this ruling removes.
+
 ## 2026-11-23 — The account-alone fact is one judgment, and one open is one resolution
 
 **Decision.** A directory no other account can enter is

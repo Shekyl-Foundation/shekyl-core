@@ -295,25 +295,6 @@ impl Message<ActivePersona> for StakeEngine {
     }
 }
 
-/// The currently-active persona's payment destination, or `None` when idle —
-/// the funding side of `Engine::stake_in`. The reply holds public keys only
-/// (rule 36) and is taken **in-actor** from the live bundle. Distinct from
-/// [`ActivePersona`], which reports the *identity* (`bond_id`, a signing
-/// key), not where a payment to the persona goes.
-pub(crate) struct ActivePersonaPaymentDestination;
-
-impl Message<ActivePersonaPaymentDestination> for StakeEngine {
-    type Reply = Result<Option<PersonaDestination>, StakeEngineError>;
-
-    async fn handle(
-        &mut self,
-        _msg: ActivePersonaPaymentDestination,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(self.active.map(|slot| self.payment_destination_of(slot)))
-    }
-}
-
 /// The payment destination of the persona a handle names: where a stake's
 /// funding goes (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q4: the funding is paid
 /// to the slot being staked, not to whichever persona serves). The reply

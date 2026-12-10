@@ -2,7 +2,9 @@
 
 **Status:** LIVING CONTRACT — last verified 2026-09-19 at `dev@6c41bf820`
 (the `PDM` propagation sweep, document 1 of 4 — the [`FOLLOWUPS.md`](../FOLLOWUPS.md)
-"`PDM` propagation sweep" row). This is the contract of record for the
+"`PDM` propagation sweep" row); the funding claims in §2, §3, §3.1 and DQ2/DQ4
+re-verified 2026-12-10 on `feat/single-stake-entry`, where `stake_in` is REJECTED
+and `stake` funds its persona ([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) SV-Q1). This is the contract of record for the
 **principal** (human-facing) economic staking surface: the §2 method surface
 (frozen under A1 on 2026-07-01 and since landed leg by leg — §4a), the §3
 firewall discipline it enforces, and the DQ1–DQ6 dispositions (§4), all six
@@ -119,8 +121,13 @@ replacement contract:** the signatures below froze on 2026-07-01; each body was 
 in place by the PR that owns it (§4a PR map) — no signature churn between "surface"
 and "implement." Status per method is the §4a row's.
 
-- **`stake_in(amount) -> PendingTx`** (LANDED — [`principal_stake.rs`](../../rust/shekyl-engine-core/src/engine/principal_stake.rs) L153)
-  — ordinary FCMP++ transfer principal → the active
+- ~~**`stake_in(amount) -> PendingTx`**~~ — **REJECTED 2026-12-09**
+  ([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) SV-Q1; reopening never). The
+  funding is the next bullet's: `first_stake` funds the persona it stakes with one
+  output (`stake_funding_request`, `bond_orchestrator.rs`), so no persona is funded
+  without a plan. The rules below for that funding still hold; only the separate
+  verb is gone. *(As written, landed 2026-07-18 in `principal_stake.rs`, since
+  deleted: "ordinary FCMP++ transfer principal → the active
   `P`'s stealth receive address (from `ActivePersona`/`PersonaIdentity`). No band /
   range-proof / tier / minimum (DQ1). Composes `build_pending_tx` + `KeyEngine`;
   **touches no `P` secret** (`P` appears only as a public recipient address). GF-7
@@ -130,9 +137,11 @@ and "implement." Status per method is the §4a row's.
   **Single-output funding (GF-4b support):** each admission funds `P` as **one** structured
   `bond_floor + cover` output, so the GF-4b bond-post sweep consumes a single input — keeping the
   P-public bond post's input-count from signalling funding-tranche count. Multi-tranche funding of
-  one admission is a **conscious exception**, not the default.
+  one admission is a **conscious exception**, not the default.")*
 - **`fund_bond` / `join_market(shards) -> PendingTx`** (LANDED as `StakeFacade::first_stake`,
-  wallet-RPC `stake` — §4a PR-P3) — drives the **existing**
+  wallet-RPC `stake` — §4a PR-P3) — funds the cursor persona with one output carrying
+  the amount plus the system-drawn cover, persists the plan, saves the funding bytes
+  and submits (`SINGLE_STAKE_ENTRY.md` SV-Q1, 2026-12-09); the bond post then drives the **existing**
   `StakeEngine::AssembleBond` (built; the vin-only `PlanBondPost`, né `SignBond`,
   remains for the composition KAT) + submit. Surface-A signing with `P`-identity +
   funding inputs happens **inside** `StakeEngine` at assemble (the vin itself is
@@ -195,17 +204,18 @@ and "implement." Status per method is the §4a row's.
   capital as ordinary change (§3.1), so liquidity survives — laundered through a `P`-public tx whose
   FCMP++-hidden spend is itself the churn hop; **no separate churn tx exists to fingerprint.**
   **Wargamed residual:** the input *count* on the P-public bond post weakly signals funding-tranche
-  count — mitigated because `stake_in` funds each admission as a **single structured
-  `bond_floor + cover` output** (§3.1), so the sweep consumes one input in the common case;
-  **multi-tranche funding is a conscious exception** to note in `stake_in`'s design, not the
-  default. Funding↔bond-post *timing* stays the standoff machinery's job (GF-7), unchanged.
-  **Designed in at birth, verified at source (2026-07-01; re-verified 2026-09-19):** the
-  sweep is a design constraint the funding path was built to, not a policy bolted onto
-  existing code. `stake_in` landed 2026-07-18 (`f8a1254c2`;
-  [`principal_stake.rs`](../../rust/shekyl-engine-core/src/engine/principal_stake.rs) L153)
-  and funds each admission as **one** structured output —
-  `stake_in_request_is_a_single_output_to_the_active_persona` (`principal_stake.rs` L276)
-  asserts the shape, citing GF-4b. The sweep half is `sweep_funding_outputs`
+  count — closed because the stake funds each admission as a **single structured
+  amount-plus-cover output** (§3.1), so the sweep consumes one input; since 2026-12-09 no
+  other funding entry exists (`SINGLE_STAKE_ENTRY.md` SV-Q1, `stake_in` REJECTED), so
+  one output is the only shape. Funding↔bond-post *timing* stays the standoff machinery's job (GF-7), unchanged.
+  **Designed in at birth, verified at source (2026-07-01; re-verified 2026-09-19 and
+  2026-12-10):** the sweep is a design constraint the funding path was built to, not a
+  policy bolted onto existing code. The funding is `stake_funding_request`
+  ([`bond_orchestrator.rs`](../../rust/shekyl-engine-core/src/engine/bond_orchestrator.rs)),
+  one recipient to the persona being staked;
+  `the_funding_is_one_output_to_the_persona_being_staked` (`bond_orchestrator_tests.rs`)
+  asserts the shape, citing GF4b-2. *(As of 2026-09-19 the funding was `stake_in`,
+  `principal_stake.rs`, since deleted.)* The sweep half is `sweep_funding_outputs`
   ([`bond_funding_selection.rs`](../../rust/shekyl-engine-core/src/engine/bond_funding_selection.rs) L211):
   it takes `P`'s **whole** funding-record set as an iterator and filters only by slot,
   reservation and spendability (`SpentRecordsDurablyPruned`-witness-gated) — there is
@@ -246,16 +256,16 @@ and "implement." Status per method is the §4a row's.
 - **GF-10 — within-epoch timing** now applies to bond ops, not just emission (gate-6
   §6 Round-4 re-scope).
 
-### 3.1 Cover-form cross-surface contract — `stake_in` ↔ SP-7 `CoverDiscovery`
+### 3.1 Cover-form cross-surface contract — the stake's funding ↔ SP-7 `CoverDiscovery`
 
 **Wire-frozen dissociation (GENESIS §2.0, Q11).** The bond floor is **public but
 covered-and-dissociated**: the principal sends `bond_floor + cover (+ operating capital)` to
 `P`; `P` stakes the floor and holds the **`cover`** as a **confidential change-to-`P`
-output**. So `stake_in`'s cold-start bond funding is **not an arbitrary-amount transfer** —
+output**. So the stake's cold-start bond funding is **not an arbitrary-amount transfer** —
 its amount is structured, and the `cover` output it originates **is** the SP-7 **cold-start
 cover** whose absence induces the **TM-3 re-link** and which the **built** `CoverDiscovery`
 ([`cover_discovery.rs`](../../rust/shekyl-engine-core/src/engine/pscan/cover_discovery.rs))
-detects on the `P` side. `stake_in` is the **origination** of that cover; `CoverDiscovery`
+detects on the `P` side. The stake's funding (`stake_in` until 2026-12-09, `SINGLE_STAKE_ENTRY.md` SV-Q1) is the **origination** of that cover; `CoverDiscovery`
 is its **detection** — one design split across two surfaces, which must agree by construction.
 
 **Verified at source — the contract is a recovery-path + window + entropy-draw agreement,
@@ -269,7 +279,7 @@ distinguish the funding tx). Consequently:
   consumes an **`Option<BlockHeight>`**, not a cover struct; the cover output is recovered
   **generically** by `P`'s dual-scan (`scan_output_recover_with_ml_kem_dk`) like *any* `P`
   output — SP-7 does not build or type the cover (module docs, `cover_discovery.rs`).
-- So the cross-surface invariant is that the cover `stake_in` emits must be **(a)** recoverable
+- So the cross-surface invariant is that the cover the stake's funding emits must be **(a)** recoverable
   by the same `P` dual-scan `CoverDiscovery` reads (automatic — it is an ordinary output to
   `P`'s address), **(b)** landed in the `cover_window` `CoverDiscovery` classifies over, and
   **(c)** dissociating by the **entropy of the cover-amount draw** (`shekyl-standoff`; GENESIS
@@ -280,7 +290,7 @@ distinguish the funding tx). Consequently:
 
 **Make-bad-states-unrepresentable (rule 05) — corrected target.** Because the cover has no
 special form, there is no cover struct to get wrong; the seam's robustness comes from "any
-output `stake_in` sends to `P` is recovered by the same scan," so a `stake_in` cover the scan
+output the stake sends to `P` is recovered by the same scan," so a funding cover the scan
 cannot see is nearly unrepresentable. The residual is **window/timing + the entropy draw** —
 and the built `CoverDiscovery` already forecloses the *silent* re-link: a wrong `Found` trips
 a `debug_assert` (recovered cover outside the window), and `AbsentVerified` authorizes only a
@@ -293,7 +303,7 @@ the cover-draw entropy and funding-window semantics as the shared parameters** (
 **One shared derivation, not two-plus-a-KAT (the Round-1 entry question).** The relocated
 unrepresentability is subtler than a witness type: with no cover type, the target is not
 "forbid a bad cover value" but **"forbid the send path and the scan path from drifting"** —
-the output `stake_in` builds and the output `P`'s dual-scan recovers must derive from **one
+the output the stake's funding builds and the output `P`'s dual-scan recovers must derive from **one
 shared construction**, not two that happen to agree. If they are **one** tagged-key
 constructor both sides call, the sameness is *structural* (unrepresentable); if they are two
 functions with a KAT asserting agreement, that is the *weaker* form — drift compiles clean
@@ -365,14 +375,14 @@ actor:
 
 | Method | Secret touched | Executes in | Crosses boundary as |
 |--------|----------------|-------------|---------------------|
-| `stake_in` | principal spend/view | `KeyEngine` + `PendingTxEngine` (built path) | signed principal tx; `P` = public recipient address |
+| the stake's funding (`first_stake`; `stake_in` REJECTED 2026-12-09) | principal spend/view | `KeyEngine` + `PendingTxEngine` (built path) | signed principal tx; `P` = public recipient keys |
 | `fund_bond`/`join_market` | `P`-identity + funding inputs | `StakeEngine::AssembleBond` (built; `PlanBondPost` constructs the vin only — SA-2b) | persona-bound signed tx bytes (`PBoundBytes`) |
 | ~~`partial_release`~~/`release` | `bond_spend_sk` (debit authorizer) | `StakeEngine` bond-debit op (`AssembleRelease` built; `partial_release` REJECTED 2026-09-20 with `HoldingsUpdate`, §5.3) | persona-bound exit bytes; the `pqc_auths` slot under `bond_spend_pk` |
 | `drain` | `P.view_sk` + `P` per-output spend | `StakeEngine` `P`-spend op (`submit_drain`, built), from `ScanStep` id | signed `P` spend vin(s) |
 | queries | `P.view_sk` (only `drainable_balance`) | `StakeEngine` | scalar / View struct (§DQ5) |
 
 **Refinement of the Round-0 sketch.** Round-0 said principal methods attach at the
-orchestrator "**not** on the `StakeEngine` actor." That is right for `stake_in` but
+orchestrator "**not** on the `StakeEngine` actor." That is right for the stake's funding but
 incomplete for the bond-debit and drain legs: those are **`P`-secret operations that
 must execute *inside* `StakeEngine`** (rule 36 — `P.view_sk`/`bond_spend_sk` never
 leave the actor). The correct statement: the *methods* attach at the orchestrator; the
@@ -417,7 +427,7 @@ remains is the two-regime wallet-local default this surface names — non-consen
 with the funding↔bond-post *timing* owned by the standoff machinery (§3 GF-4b):
 
 - **First join (bootstrap).** `P` has no earnings yet, so the first bond comes from
-  principal funding — `stake_in`'s single structured `bond_floor + cover` output
+  principal funding — the stake's single structured amount-plus-cover output
   (§3.1) — with **≥ 1 settlement-epoch separation** between the principal→`P` funding
   transfer and join-Market (timing-constants §7) + sourcing jitter, not a fresh
   principal output spent immediately into the bond.
@@ -426,7 +436,7 @@ with the funding↔bond-post *timing* owned by the standoff machinery (§3 GF-4b
   top-ups do not re-open the principal→`P` correlation channel each reinstate — the regime
   split 2c-2b SP-2.d confirmed (§5.2).
 
-`stake_in` (DQ1) is the wallet primitive both regimes drive; the timing/shape policy
+The stake's funding (DQ1; `stake_in` until 2026-12-09) is the wallet primitive both regimes drive; the timing/shape policy
 sits above it.
 
 ### DQ5 — query-surface secret-locality. **CLOSED.**
@@ -495,7 +505,7 @@ dated chain beneath it is the record (rule 194 §3), not the present state.
 |----|-------|--------------------|------|
 | **PR-P0** *(this doc)* | Round-1 ratification: DQ closes, frozen signatures, GF defaults as *directions*, GENESIS_TX_WIRE_FORMAT Q11 doc-sweep | design | **LANDED 2026-07-01** (Round-1 ratification; the Q11 sweep in DQ1) |
 | **PR-P1** | `shekyl-staking` **Tier-A** deletion (`registry.rs` / `rewards.rs` / `entitlement.rs`) | removal (rule 15) | **LANDED** — the whole crate went with PR #232 (2026-07-02; DQ6) |
-| **PR-P2** | `stake_in(amount)` — ordinary principal→`P` transfer; **end-test = `P` dual-scan recognizes the funded output** (GF-2, real end-test not a unit stub) | ordinary-transfer + dual-scan boundary | **LANDED — Engine + RPC + CLI (as of 2026-08-26).** Engine body landed earlier under the frozen signature; WI-RPC-5 promoted `Engine::stake_in` to `pub` and exposed it as wallet-RPC `stake_in` + the CLI command (GF-7 change-co-presence disclosure on both, per the gate-6 residual — see FOLLOWUPS). UPDATE 2026-08-26: was "frozen contract only; first unblocked code cut" |
+| **PR-P2** | `stake_in(amount)` — ordinary principal→`P` transfer; **end-test = `P` dual-scan recognizes the funded output** (GF-2, real end-test not a unit stub) | ordinary-transfer + dual-scan boundary | **REJECTED 2026-12-09, deleted (as of 2026-12-10, on `feat/single-stake-entry`)** — the funding is `stake`'s, one output to the persona it stakes (`SINGLE_STAKE_ENTRY.md` SV-Q1); the dual-scan end-test stays on `persona_payment_destination_is_recovered_by_p_dual_scan`. UPDATE 2026-12-10: was "**LANDED — Engine + RPC + CLI (as of 2026-08-26).**" Engine body landed earlier under the frozen signature; WI-RPC-5 promoted `Engine::stake_in` to `pub` and exposed it as wallet-RPC `stake_in` + the CLI command (GF-7 change-co-presence disclosure on both, per the gate-6 residual — see FOLLOWUPS). UPDATE 2026-08-26: was "frozen contract only; first unblocked code cut" |
 | **PR-P3** | `fund_bond`/`join_market` — drive built `AssembleBond`→`PBoundBytes` + submit | JoinMarket bond-post | **LANDED** — `StakeFacade::first_stake` ([`stake_facade.rs`](../../rust/shekyl-engine-core/src/engine/stake_facade.rs) L196) drives `AssembleBond` → `PBoundBytes` + submit; wallet-RPC `stake` shipped with PR #332 (staker activation; `docs/api/wallet_rpc.yaml` census), the `StakeFacade` door frozen 2026-09-02 (`6a465cbfa6`); JoinMarket verify at [`bond_post.rs`](../../rust/shekyl-archival-retention/src/bond_post.rs) L225. (Round-1 grading: lightly gated on transport/FFI wiring + activating the inert driving path — discharged) |
 | **PR-P4** | ~~`partial_release`~~ *(REJECTED 2026-09-20 with `HoldingsUpdate`, §5.3)* + `release` — NEW `StakeEngine` bond-debit ops | bond-debit wire + release cooldown | **LANDED and REACHABLE (PR-C, 2026-09-03): `unstake` (the `Release` post) + `collect_unstaked` (the terminal sweep), wallet-RPC + CLI. There is no `HoldingsUpdate` producer to build (§5.3 — the kind is REJECTED); the open producer is `Reinstate` (§5 item 2).** *Dated chain:* **Re-graded 2026-08-25 (Round 2): the `Release` POST is unblocked; the composed `release()` method is not.** All three Round-1 blockers were re-checked at source. (1) *non-JoinMarket connect-path code* — **discharged**: `verify_release_bond_post` ([`bond_post.rs`](../../rust/shekyl-archival-retention/src/bond_post.rs)) and `release_connect` ([`bond_connect.rs`](../../rust/shekyl-archival-retention/src/bond_connect.rs)) both exist with a full error set; `PostKindNotJoinMarket` now guards only the JoinMarket verifier, and gate-6 §12 records the landing (PR #303 `HoldingsUpdate`/`Release`, PR #307 `Reinstate`). (2) *`bond_spend_pk` debit-auth verify* — **built, and it moved; it did NOT dissolve.** **Corrected 2026-08-26** (this row previously read "dissolved by design, not built", which was wrong and is the dangerous direction — see below). What SA-2b changed is *where the authorizer travels*, not whether it is required: `bond_wire.rs` forbids `bond_spend_pk` **on the vin** for non-JoinMarket kinds (a vin-carried key would be a forgeable self-assertion), and authorization is instead the surface-A `pqc_auths` slot — whose pubkey consensus **pins against the record's committed `bond_spend_pk`** in `archival_cold_authority_pin` (renamed 2026-09-11 from `archival_debit_auth_pin`; the selector now lives in Rust as `requires_cold_authority`), run before the `Release` semantic verify. That function is explicit that the identity key never substitutes ("record's COMMITTED `bond_spend_pk` — never the identity key `P_pubkey`"; a record committing no key authorizes nothing — fail closed, not identity fallback). `verify_release_bond_post` taking no signature operand is therefore a statement about the *Rust* verifier's scope, not about the authorization requirement. The row's parenthetical "sign `bond_spend_sk`" is accurate in substance and was retired only as wire-shape wording. **Why the correction matters beyond tidiness:** `ARCHIVAL_CHALLENGE_MECHANISM.md` §hot-key closes its serving-host compromise accounting with "debit/Release under cold `bond_spend_pk`" — that line is *load-bearing* and *still true*. Had "dissolved" been believed, the natural next edit would have retired a premise that is in fact the only thing keeping a compromised serving host (which holds the identity hybrid `hybrid_sign`, and so can produce Auth-P) from authorizing a collateral-draining exit. (3) *gate-6 R4 GF-4/GF-7* — **constrains a different leg**: GF-7's verdict was withdrawn in full (2026-07-23) and R4's remaining item is F-D2's unbuilt `P`-value-out **drain-send subsystem**. §1's leg table already says bond collateral returns via the gate-4 `Release`, **not** the drain. **So the boundary is: post producer buildable now; `release()` — which composes post + drain — stays gated on R4 with PR-P5.** **UPDATE 2026-08-26 (merge from `dev`): PR-P5 LANDED** (engine `submit_drain` + the WI-RPC-5 `drain_to_principal` façade + wallet-RPC/CLI), and its row records that the emission leg and the gate-6 §12.9 ratification landed with it — so the external gate this clause named is **discharged**. What remains before `release()` is this lane's own work, not another subsystem. **UPDATE 2026-08-26: slice 2b LANDED in this PR** — `AssembleRelease` now assembles the whole persona-bound exit (typed `P`-space funding, payout to `P`'s own base address so the return never draws the P↔principal edge, and the surface-A `pqc_auths` slot signed under `bond_spend_pk`, which is what `archival_cold_authority_pin` pins). What is left is **slice 3's walk**, which must observe the wipe, the funded gate, and the seal-then-act crash ordering, and which lands as its **own PR** (ruled 2026-08-26) so a red walk can never be softened to unblock the producer sharing its branch. **SPLIT RATIFIED 2026-08-28, and the split is why this row no longer says "regtest":** the three named observables are all engine-level by nature — actor state, outcome enums, persisted store — and a daemon in the loop would obscure rather than reveal them, so slice 3's walk is an **engine walk** (`engine/retire_walk.rs`, `#[cfg(test)]`, driving the real `pscan_sweep` over a synthetic `BlockSource`). It asserts all three: the wipe and the funded gate through `persona_canonical_id` (a *different* handler reading the same `held` map, so the walk never grades `retire_bonded` by the enum `retire_bonded` returns), and seal-then-act by crashing at the seal and restarting from what it left — bite-verified by hoisting `dispatch_retires` above the seal, which turns it red. What the engine walk **structurally cannot** judge is that *the bytes we assemble are the bytes consensus accepts*: it never encodes a `Release` at all. That is the **daemon walk**, registered separately; `RF-D9` is the precedent — a wire that round-tripped in Rust and had never been through the C++ oracle. It was blocked on the Release submit fact set until 2026-08-29; the engine dispatch seam and the walk then landed together as PR-B (see the update below). **UPDATE 2026-08-29: that blocker is discharged — the Release submit fact set LANDED** (`DAEMON_SUBMIT_VERDICT.md` §8.7.1.1; `shekyl-daemon-rpc`'s battery dispatches `verify_release_bond_post`), so native `/submit_transaction` no longer refuses `Release` as `Malformed`. Two consequences this row must carry. **(1) The `bond_spend_pk` clause above is now enforced on two paths, not one, and by ONE function:** this row's correction — that SA-2b moved *where the authorizer travels*, not whether it is required — became load-bearing the moment a second verifier existed, because the obvious way to write the submit battery is to copy the credit arm's BP5 identity-key pin. It is not: the identity key is the one a compromised serving host holds. `archival_debit_auth_pin` was therefore lifted out of `blockchain.cpp` into `shekyl-archival-retention::debit_auth_pin`, C++ calls it over FFI, and the submit battery calls it natively — one copy, so the two paths cannot drift on the predicate this row already records as the only thing standing between a compromised serving host and a collateral-draining exit. **(2) The reachability gate is NOT lifted.** Two of its four conditions still hold: no RPC method, no CLI verb — the third, "nothing dispatches the assembled bytes", was narrowed (not lifted) by PR-B to "nothing user-facing dispatches": `Engine::submit_release` is `pub(crate)` and its only caller is the `#[cfg(test)]` daemon walk. What the 08-29 landing changed is only that a dispatched Release would now be *accepted* rather than refused — which is exactly why the walk that judges those bytes was the next slice and not a later one. **The reachability gate is NOT lifted by any of these:** no RPC method, no CLI verb, `unstake` RESERVED — lifting it is the RPC/CLI + composed-verb work (the submit fact set landed 2026-08-29, the dispatch seam and daemon walk landed with PR-B, and none of them lifted those conditions), which is why `IMPLEMENTATION_INDEX.md` and `docs/api/wallet_rpc.yaml` correctly still hold it closed. Nothing on this path is reachable from RPC or CLI — that unreachability is now the only thing standing between a built-and-walked exit lane and an irreversible path, so it is load-bearing rather than incidental. **UPDATE 2026-09-02 (PR-B, #601): the dispatch seam + the daemon walk LANDED, and neither lifted the gate.** `Engine::submit_release` (`release_dispatch.rs`, `pub(crate)`) is the claim/drain sibling seam — record facts fetched as one bound read view over the wallet's daemon, re-bounded for the read (RT-W12; the persona-isolated second connection is refuted) (`fetch_claim_source_for`), readiness refused via consensus's own predicates *before* any curve-tree work, the canonical P-lane floor fee (no knob), sweep-all funding through the bond path's own sweep body, `AssembleRelease` in the actor, a `PendingRelease` sealed persist-before-dispatch (**`PENDING_POST_VERSION` v8 → v9**, rule 142: the exit is deliberately NOT a `PendingBondPost` — it draws no decorrelation offset, so it must not enter WI-3's due-check, and its confirmation observable is its reservation settling, `remove_settled`, not a pscan match), then the posture→submitter choke point. The **daemon walk** (`e2e_release_accepted_and_connected`) drove that production seam against a real daemon and ran GREEN first live run: submit-accept (the §8.7.1.1 UB battery admitted the wallet-built 28 KB exit) plus block-connect (the record row read back **present with `bonded_total == 0`** — presence plus zero, the connect's own write, observed as a transition from the pre-submit floor balance). The walk runs on the **genesis schedule with the cooldown predicates vacuous by design** — the persona never serves, so `release_cooldown_elapsed(None,_)` and `slashes_settled_through(_,None)` are both true; this is the only faithful cheap point (a served persona's exit waits on the slash watermark, which advances `CHALLENGE_RESOLUTION_BLOCKS` = 10 000 *blocks* past the anchor epoch's close — the SEB lever never shortens it, and at a levered SEB the L16 pin `RELEASE_COOLDOWN_EPOCHS · SEB > CHALLENGE_RESOLUTION_BLOCKS` inverts — *that parenthetical SUPERSEDED 2026-09-30, DRS-E4: the grace is `SLASH_GRACE_EPOCHS · SEB`, the lever scales it and the pin is `RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS` on every schedule; the served exit is still not cheap, because the watermark needs an epoch's observations settled, which the unserved walk never produces*), so **"the walk ran" must never be read as "the served-exit arc is covered"** — the cooldown/watermark/interval-log arms are PR-A's unit battery. The retire-on-a-real-chain arm goes to PR-C by the recorded conditional (it rides PR-B only if the SEB lever made it cheap; it does not — the watermark is block-denominated). Producer prerequisite, and the reason this is not a one-PR item: the wallet held **none** of four verify operands — `record_bonded_total`, `record_bad_interval_count`, `last_served_epoch`, `last_settled_slash_epoch` — so a producer could only have assembled blind. The bond-record read path lands them first (this PR). **Corrected 2026-08-26: this row first said *three*, omitting `record_bad_interval_count`; the count guards the `IntervalLogFull` arm and its absent reading (`0`) is the permissive one, so the omission was the kind that does not announce itself.** **UPDATE 2026-09-03 (PR-C): the reachability gate is LIFTED — the composed verb landed as TWO named actions on `StakeFacade` (per #598's freeze), wallet-RPC + CLI.** `unstake` = the irreversible post (engine-resolved first live-bonded slot — the wire never names a slot, the `first_stake` precedent; a multi-bonded wallet re-invokes); `collect_unstaked` = the terminal sweep (engine-resolved first exited slot with a pool; reply carries `{swept, remainder}` — remainder `0` is the completion fact). **A single overloaded verb was REJECTED, and the rejection is design, not style: a verb overload is an ergonomics question until its resolution ladder can fall through to an irreversible action — with persona A exited (payouts immature) and persona B still bonded, a "finish A" call would fall through and post B's irreversible exit, firing exactly when caller mental model and engine state have diverged; multi-bonded is the routine rotation-while-bonded state, so the fallback is a trap. The sweep also could NOT land on `drain`: its active-persona resolution is a firewall pin and the collected persona is routinely not active — routing through it would have deleted the pin.** The wallet-RPC contract records the RESERVED→shipped reconciliation verbatim (`wallet_rpc.yaml`, the PR-C census block; codes `-29513..-29527`, the released-vs-held dispatch dispositions on distinct codes because they demand opposite client behavior). **THE FINDING PR-C DISCHARGES (lead: green coverage is not reachability):** the funded retirement gate (`dispatch_retires`) had **passing coverage and zero production reach** — emptying a slot needs payment = exactly `spendable − fee`, the fee is an internal quote over a live daemon estimate (never a parameter, never exposed by any read), `get_drain_balance` is gross-of-fee, and the normal exit arc always leaves outputs on the slot (BondPostChange, then the payout pair) — so the state the gate fires on was producible only by the retire engine walk's synthetic constructions (#575). *A test that constructs a gate's trigger state proves the gate works and says nothing about whether the state is reachable* — rule 47 at the state level. The fix is the sweep's shape: `DrainIntent::TerminalSweep`, reachable only under a `TerminalExitObserved` witness (minted solely from the observed-exit seal state; the seam re-resolves and refuses divergence), with the pass's payment an **output of selection** (`Σ selected − fee`, `select_for_sweep` — zero change by construction, the T-DS-6 two-output principal split firing on a produced state for the first time). **§12.3 carve posture:** `drain_amount.rs` (the F-D1 M1 guarded amount stage) is UNTOUCHED — the sweep never runs it; the per-output amounts are read where they already legitimately live (the select stage, still lineage-blind, M1 arm re-verified). The total-shaped amount is accepted BY DESIGN for a persona whose terminal exit is already public: CT keeps the amount off the wire, the collateral magnitude is public via the record delta, and F-D2 shaping is impossible here because exactness is the sweep's purpose — the funded gate needs zero and a shaped amount leaves dust forever (the named `-29525` residual). **What the exception concedes, stated completely (steering's countersign question, answered 2026-09-03):** the swept sum is collateral + residue, and the sum's components are already public per-`P` — the collateral via the record delta, and the reward component via the loud cleartext emission mints (`reward_P(E)` is §18.10 publicly-derivable) — so the marginal *value* disclosure of a total-shaped sweep is only the system-drawn funding cover (a bounded random draw; the `stake_in` cover discipline). The residual that IS conceded is *linkage*: the collected total becomes per-`P` predictable (collateral + derivable rewards ± cover noise − fees), which concedes the off-chain amount-matching channel — the §12.3 class — for this one terminal figure. Bounds, marked by kind: two are STRUCTURAL — the sweep transaction itself is unattributable on-chain (F-W10: unenumerable spend set, CT amounts), so the channel requires an adversary observing a principal-side amount off-chain and matching it against `P`'s public record + reward history; and amount-shaping relocates to its natural home, the principal side's subsequent ordinary transfers (the F-D2 UI default's territory), since no shaping is possible at the sweep itself without stranding dust and holding the retirement gate forever. The third — the cover draw's range blurring the match against the population of predictable per-`P` totals — is a magnitude claim and is **UNMEASURED here**: the neighbouring GF-7 measurement found its parameter cover-blind at the scale it was checked, so this bound is recorded as assumed, not established, and a measurement (draw range vs. per-`P` total spacing) is what would establish or retire it. This is a conscious, recorded exception scoped by the witness type, presented for countersign in PR-C review with its residual named, not silently assumed. **The retire-on-a-real-chain arm landed as the composed-arc walk** (`e2e_unstake_collect_retire_composed_arc`): the product façades drive post → connect (row present, `bonded_total == 0`) → observed exit + payouts → one-pass sweep (remainder `0`) → `NothingLeft` → rotation moves active away → claim-window expiry on-chain → funded-gated retirement observed through a different handler (`persona_canonical_id` refuses) with the chain row outliving the wallet-side retirement. The `SHEKYL_SETTLEMENT_EPOCH_BLOCKS = 2` lever is legitimate for THIS wait because claim-window expiry is epoch-denominated (the lever's own unit) and the persona never serves — the block-denominated slash watermark this row's PR-B caveat protects is untouched. **Sibling scan (green-coverage-without-reach, owner: this lane):** still exercised only synthetically — the retire token-corroboration deferred-durable arm (a low-claiming tip), the crash-at-seal restart (crash injection is engine-walk-only by nature), and `SkippedActive` (production-reachable but not walk-observed; the composed walk rotates away before expiry). None gates funds; recorded here so the class stays visible. **Residue:** `release_readiness(P)` deferred on the persona-addressing blocker (FOLLOWUPS); the dispatch-driver recovery slice is now user-visible as `-29522` with no recovery verb (FOLLOWUPS, security-coupled, deliberately not pulled in). Rule 142 non-trigger: no persisted-wire change — `PENDING_POST_VERSION` v9 at PR-C (v10 since PR #663's Unbond→Release rename, 2026-09-09). |
 | **PR-P5** | `drain` — NEW `StakeEngine` `P`-spend op → `PendingTxEngine`, multi-tx | reward-output spend | **LANDED — Engine + RPC + CLI (as of 2026-08-26).** The engine send path landed as `submit_drain` (persist-before-dispatch, engine-pinned destination per T-DS-3); WI-RPC-5 added the public `drain_to_principal` façade (no slot/fee/destination arguments; live-active-persona only; DS-4 reserve gate intact) and exposed wallet-RPC `drain` + `get_drain_balance` + the CLI commands. UPDATE 2026-08-27 (PR #572): the confirmation/prune driver is **half wired** — a drain (and an emission claim) that CONFIRMS now releases its seal, retired against its reserved inputs leaving the wallet's live funding set, and the seal carries a reservation-release generation so a stale assembly cannot be sealed against inputs a retired record already spent. **Terminal-reject prune and byte-identical resubmit remain open** (FOLLOWUPS): a transaction the network rejects terminally never spends its inputs, so it never settles and holds its one-live gate shut; a stall alarm names it in the operator log rather than leaving it silent. UPDATE 2026-08-26: was "blocked — reward-emission leg + gate-6 R4 GF-4"; the emission leg and the gate-6 §12.9 ratification landed in between |
@@ -602,8 +612,8 @@ each with its resolution:
    *verifying* the `Bonded→emit` path, never the bond-lifecycle connect paths
    ([`REWARD_EMISSION_VIN_PLAN.md`](REWARD_EMISSION_VIN_PLAN.md); C-1 = PR-E3 step 8).
 
-**Landed state (2026-09-19; item 2 re-stated 2026-09-20):** DQ1–DQ6 closed;
-`stake_in`, `first_stake`, `drain`, `unstake` and `collect_unstaked` shipped through
+**Landed state (2026-09-19; item 2 re-stated 2026-09-20; the funding re-stated 2026-12-10):** DQ1–DQ6 closed;
+`first_stake` (which funds its persona since `stake_in` was REJECTED, 2026-12-09), `drain`, `unstake` and `collect_unstaked` shipped through
 wallet-RPC and CLI (§4a); the query surface partially shipped (PR-P6). **What remains
 open on this surface is the `Reinstate` producer (item 2 — its `HoldingsUpdate` half
 is now a deletion under §5.3, not a producer owed) and `release_readiness` (PR-P6,
@@ -680,9 +690,10 @@ toward "already structural, use it," not "unify two call sites."**
   byte-identity KAT'd (`scan_output_kat.rs`). The cover rides it like any output — confirming
   §3.1's no-special-field at the code layer.
 - **The obligation *was* wiring, and it is done (2026-07-21, PR #350).** `draw_cover_amount`
-  now has its production consumer: `Engine::stake_in` (`principal_stake.rs`) imports
-  `shekyl_standoff::draw_cover_amount` and sends `stake + cover`. The earlier "no production
-  consumer yet" note is superseded. The discipline it named still holds — `stake_in`'s cover
+  has its production consumer: `funded_with_cover` (`bond_orchestrator.rs`, the stake's
+  funding since 2026-12-09; it was `Engine::stake_in` in `principal_stake.rs`, since deleted)
+  imports `shekyl_standoff::draw_cover_amount` and sends `stake + cover`. The earlier "no production
+  consumer yet" note is superseded. The discipline it named still holds — the funding's cover
   **must import `shekyl-standoff`, never an ad-hoc draw** — a discipline 2c-2b already encodes
   ([`ARCHIVAL_BOND_REQUEST_2C2B_PLAN.md`](ARCHIVAL_BOND_REQUEST_2C2B_PLAN.md): "`shekyl-standoff`,
   never an ad-hoc draw; the check forbids any inherited jitter", plus an RNG-degeneracy guard
@@ -728,7 +739,7 @@ paragraph) — both mechanism-built, neither waiting on a `C_min` number.
 this doc's DQ4 lean named: cold-start = **principal-funded** + ≥ 1-SEB-spaced + standoff-
 decorrelated; steady-state = `P`-local fund-from-earnings ramp (≥ 2 settlement epochs). The
 firewall *logic* is built + fixture-validated, and both real funding sources are now
-wired: the principal side by `stake_in` (SP-2.d; PR #350, 2026-07-21) and the `P` side by
+wired: the principal side by `stake_in` (SP-2.d; PR #350, 2026-07-21; `first_stake`'s funding since 2026-12-09) and the `P` side by
 the pscan funding ledger (`PFundingOutputRecord`, SP-2.e) that `sweep_funding_outputs`
 consumes (§3 GF-4b).
 

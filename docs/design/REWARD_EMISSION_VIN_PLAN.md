@@ -1083,7 +1083,10 @@ is unblocked — its wire freeze is (A).**
   test; witness-token zero-production-constructors confirmation) — the rule-21 shape this
   guard requires. Launch-window note: GF4b-2 (funding-input-count leak) does **not** gate
   C-1 merge but **does** gate genesis readiness on `stake_in` single-structured-output
-  funding (FOLLOWUPS V3.0 pre-genesis queue, 2026-07-08).
+  funding (FOLLOWUPS V3.0 pre-genesis queue, 2026-07-08). **That gate CLOSED 2026-12-10**:
+  `stake` funds its persona with one structured output (`SINGLE_STAKE_ENTRY.md` SV-Q1,
+  `stake_in` REJECTED), pinned by a test, and the FOLLOWUPS row is removed
+  (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.5).
 
 1. **ML-DSA vin auth shape (F-E4) — RESOLVED 2026-07-01; PR-E2 wire freeze unblocked.**
    Binding message pinned in R1.A (cSHAKE family). Auth *count* = **two** (Q1 ratified,

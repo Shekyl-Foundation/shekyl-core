@@ -360,8 +360,8 @@ pub enum TxDestination {
     /// selection, and the sign pass decodes it again for the keys it
     /// builds the output to.
     Address(String),
-    /// This wallet's own active staking persona (`stake_in`): the payment
-    /// keys the stake engine hands over. A persona has no address, so
+    /// This wallet's own staking persona (a stake's funding): the payment
+    /// keys the stake engine hands over for the slot being staked. A persona has no address, so
     /// nothing here is encoded or parsed.
     OwnPersona(PersonaDestination),
     /// A multisig group, its address read from the group's address file
@@ -581,7 +581,7 @@ impl TxRecipient {
 #[derive(Clone, Debug)]
 pub struct TxRecipientSummary {
     /// Destination, as [`TxDestination::recorded`] gives it: the address
-    /// verbatim, or for a `stake_in` only that it funds this wallet's own
+    /// verbatim, or for a stake's funding only that it funds this wallet's own
     /// persona.
     pub destination: SendDestination,
     /// Amount the caller asked to send to this destination, in atomic

@@ -1485,7 +1485,7 @@ fn content_fingerprint_is_order_invariant_and_amount_sensitive() {
     );
 }
 
-/// CT-5d (§4 F-G) for `stake_in`'s destination: a persona destination is
+/// CT-5d (§4 F-G) for a stake's funding destination: a persona destination is
 /// compared by its payment keys, so paying a different persona is a content
 /// change, paying the same persona again is not, and a persona never compares
 /// equal to an address.

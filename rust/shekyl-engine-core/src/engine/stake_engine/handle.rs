@@ -26,9 +26,8 @@ use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::persona::{
-    ActivatePersona, ActivePersona, ActivePersonaPaymentDestination, DeactivateEndedPersona,
-    MintPersonaHandle, PersonaIdentityOf, PersonaOnionIdentityOf, PersonaPaymentDestination,
-    PlanBondPost, SignReceiptTranscript,
+    ActivatePersona, ActivePersona, DeactivateEndedPersona, MintPersonaHandle, PersonaIdentityOf,
+    PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost, SignReceiptTranscript,
 };
 use super::release::{AssembleRelease, AssembledReleasePost};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
@@ -238,18 +237,6 @@ impl StakeEngineHandle {
     pub(crate) async fn active_persona(&self) -> Result<Option<PersonaIdentity>, StakeEngineError> {
         self.actor
             .ask(ActivePersona)
-            .await
-            .map_err(collapse_send_error)
-    }
-
-    /// The currently-active persona's payment destination, or `None` when
-    /// idle — the funding side of `Engine::stake_in`. Public keys only
-    /// (rule 36).
-    pub(crate) async fn active_persona_payment_destination(
-        &self,
-    ) -> Result<Option<PersonaDestination>, StakeEngineError> {
-        self.actor
-            .ask(ActivePersonaPaymentDestination)
             .await
             .map_err(collapse_send_error)
     }

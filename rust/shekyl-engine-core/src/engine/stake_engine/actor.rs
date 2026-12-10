@@ -218,7 +218,7 @@ impl StakeEngine {
     /// ML-KEM encapsulation keys, taken from the already-live bundle (never
     /// re-derived). The reply type holds public keys only, so **no `P`
     /// secret leaves the actor** (rule 36). The orchestrator uses this only
-    /// to pay a funding transfer *to* `P` (`Engine::stake_in`).
+    /// to pay a stake's funding *to* `P` (`first_stake`).
     pub(crate) fn payment_destination_of(&self, slot: PSlot) -> PersonaDestination {
         self.held
             .get(&slot)

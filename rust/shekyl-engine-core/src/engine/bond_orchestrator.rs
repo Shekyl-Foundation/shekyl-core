@@ -18,6 +18,7 @@ use rand_core::RngCore as _;
 use shekyl_archival_retention::{
     bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet, ShardSetError,
 };
+use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_curve_tree::{
     select_reference_height, should_reanchor, BlockHash, CurveTreeRoot, ReferenceBlock,
 };
@@ -40,7 +41,7 @@ use super::fee_estimator::FeePriority;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::p_lane_fee::{
-    p_lane_estimates, stake_in_requirement, BondFunding, BondPostFeeError, PLaneLeg, PLaneShape,
+    p_lane_estimates, stake_requirement, BondFunding, BondPostFeeError, PLaneLeg, PLaneShape,
 };
 use super::pending::{TxDestination, TxRecipient, TxRequest};
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
@@ -112,7 +113,7 @@ async fn refuse_unbondable(
         shekyl_tx_weight::ProofLayers::ONE,
         shekyl_tx_weight::SpendLayers::as_proof,
     );
-    let required = stake_in_requirement(estimates, layers).map_err(|e| match e {
+    let required = stake_requirement(estimates, layers).map_err(|e| match e {
         BondPostFeeError::Fee(e) => FirstStakeError::FeeEstimate(e),
         BondPostFeeError::Holdings(e) => FirstStakeError::State(funding_refusal_detail(&e)),
     })?;
@@ -151,6 +152,22 @@ fn funded_with_cover(amount: AtomicUnits) -> Result<AtomicUnits, FirstStakeError
             stake: amount.to_raw(),
             cover: cover.to_raw(),
         })
+}
+
+/// A stake's funding: one output to the persona, carrying `funded`.
+///
+/// One recipient, so the persona's funding is one output and its bond
+/// post spends one input from it (GF4b-2, `SINGLE_STAKE_ENTRY.md` SV-Q1).
+/// A second recipient here would put that count on chain.
+fn stake_funding_request(destination: PersonaDestination, funded: AtomicUnits) -> TxRequest {
+    TxRequest {
+        recipients: vec![TxRecipient {
+            destination: TxDestination::OwnPersona(destination),
+            amount_atomic_units: funded,
+            rid: None,
+        }],
+        priority: FeePriority::Standard,
+    }
 }
 
 /// What a stake reports back to its caller (public identity only).
@@ -944,14 +961,7 @@ where
             .persona_payment_destination(handle)
             .await
             .map_err(|e| FirstStakeError::Engine(engine_failure_detail(&e)))?;
-        let request = TxRequest {
-            recipients: vec![TxRecipient {
-                destination: TxDestination::OwnPersona(destination),
-                amount_atomic_units: funded,
-                rid: None,
-            }],
-            priority: FeePriority::Standard,
-        };
+        let request = stake_funding_request(destination, funded);
         let pending = self_arc
             .read()
             .await

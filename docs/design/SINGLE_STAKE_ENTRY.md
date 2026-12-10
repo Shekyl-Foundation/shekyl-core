@@ -59,7 +59,8 @@ does the whole entry: a credentialed open with intent at the cursor slot
 `shekyl-engine-state/src/staking_block.rs:327`). Before anything is
 durable it runs every gate:
 
-- the amount (`stake_in_requirement`, `engine/p_lane_fee.rs:370`;
+- the amount (`stake_in_requirement` at the ground, `engine/p_lane_fee.rs:370`,
+  renamed `stake_requirement` by the build;
   `-29546 STAKE_AMOUNT_CANNOT_BOND`);
 - the posture (`-29505`, `-29506`);
 - an owed drain (`-29545 STAKE_FUNDS_RETURNING`);

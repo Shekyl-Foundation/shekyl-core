@@ -311,7 +311,7 @@ impl From<BuiltWeightFault> for BondAssemblyError {
 
 /// The wire length of the JoinMarket input a bond over `holdings` carries,
 /// for the fee to price a bond post before it is built — before the persona
-/// is funded, in the `stake_in` gate. The vin is `build_join_market_vin`'s
+/// is funded, in the stake's bond gate. The vin is `build_join_market_vin`'s
 /// over placeholder keys of their canonical lengths (the writer reads only
 /// their lengths) and a zero endpoint, bonded at `holdings`'s floor; the
 /// floor's varint and the shard ids are the parts that vary.
@@ -344,7 +344,7 @@ pub(crate) fn join_market_input_len(
         .ok_or_else(|| BondAssemblyError::build("bond-post input", "does not encode"))
 }
 
-/// What a `stake_in` must carry for its persona to bond at all
+/// What a stake must carry for its persona to bond at all
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7, ruled 2026-11-27 and 2026-11-28): the
 /// cheapest bond, its post's fee and the exit's fee, both at today's rate on
 /// their own weight at `layers`.
@@ -352,7 +352,7 @@ pub(crate) fn join_market_input_len(
 /// - **The cheapest bond** is one bond floor: a CompleteTree bond and a
 ///   one-shard market bond both post it, and the CompleteTree input, which
 ///   carries no shard ids, is the lighter of the two.
-/// - **The post** spends the one output `stake_in` creates.
+/// - **The post** spends the one output the stake's funding creates.
 /// - **The exit** is a `Release` of that bond. It sweeps every eligible `P`
 ///   record, and after the post those are the post's outputs, all change to
 ///   `P`, so it spends as many funding inputs as the post has outputs.
@@ -367,7 +367,7 @@ pub(crate) fn join_market_input_len(
 /// refusals, and `DaemonResponseInvalid` for a sum that does not fit in
 /// `u64`, as the fees answer it; [`BondPostFeeError::Holdings`] if the
 /// cheapest bond's input does not encode.
-pub(crate) fn stake_in_requirement(
+pub(crate) fn stake_requirement(
     estimates: ValidatedFeeEstimates,
     layers: ProofLayers,
 ) -> Result<AtomicUnits, BondPostFeeError> {

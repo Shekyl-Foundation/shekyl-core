@@ -3,8 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Archival principal staking **actions**: WI-RPC-5's `stake_in`,
-//! `get_drain_balance`, `drain`, PR-C's exit pair `unstake` /
+//! Archival principal staking **actions**: WI-RPC-5's
+//! `get_drain_balance` and `drain`, PR-C's exit pair `unstake` /
 //! `collect_unstaked`, and WR-Q2's `acknowledge_staking_outcome`.
 //!
 //! Its own module rather than growth on [`crate::staking`] (which stays the
@@ -15,13 +15,8 @@
 //! having the extra key silently dropped. That rejection is the *actual
 //! enforcement* of the contract's `additionalProperties: false`; the yaml
 //! alone enforces nothing.
-//!
-//! GF-7 disclosure (`stake_in`): the funding transfer appends the
-//! principal's own change output co-present with the `P`-output in the same
-//! tx — an open linkage question shipped with a disclosure warning (the
-//! contract description and the CLI pre-confirm print carry it), not
-//! resolved here. Carrier: the bond-funding-separation work, per
-//! `docs/FOLLOWUPS.md`.
+//! The stake verb itself is `stake` (`crate::lifecycle`, `SINGLE_STAKE_ENTRY.md`
+//! SV-Q1).
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -33,24 +28,12 @@ use shekyl_units::AtomicUnitsString;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object};
-use crate::project::pending_tx_result;
 use crate::tenant::{require_open_engine, TenantState};
 use crate::types::{
     AcknowledgeStakingOutcomeParams, AcknowledgeStakingOutcomeResult, CollectUnstakedResult,
     DrainResult, DrainVerdictView, GetDrainBalanceResult, StakingRecordKind, UnstakeResult,
 };
 use shekyl_engine_state::pending_post_block::RecordKind;
-
-/// Params for `stake_in`: `{ amount }` only. The `P` receive address is
-/// engine-derived (never on the wire) and the cover is system-drawn (never a
-/// parameter); unknown keys are `-32602` (F-1).
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StakeInParams {
-    /// Decimal atomic-units string — the stake amount, before the
-    /// system-drawn cover.
-    amount: AtomicUnitsString,
-}
 
 /// Params for `drain`: `{ amount }` only — **no `fee`, no `destination`, no
 /// `p_slot`**, and `deny_unknown_fields` is what makes those absences
@@ -72,34 +55,6 @@ struct DrainParams {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GetDrainBalanceParams {}
-
-/// `stake_in` — fund the active persona's staking balance with an ordinary
-/// principal→`P` transfer. Returns the same `BuildPendingTxResult` shape as
-/// `build_pending_tx`: the client confirms and fires it through the existing
-/// `submit_pending_tx` / `discard_pending_tx` lifecycle (it **is** a
-/// principal transfer; no parallel submit path).
-pub(crate) async fn stake_in(
-    tenants: &tokio::sync::Mutex<TenantState>,
-    params: &Value,
-) -> Result<Value, WalletRpcError> {
-    let p: StakeInParams = parse_required_object(params, "stake_in")?;
-    let amount = p.amount.to_atomic_units();
-
-    let shared = require_open_engine(tenants).await?;
-    // Read guard, exactly like `build_pending_tx`'s W-B step-1 build (which
-    // IS this call's body after the address projection): the slow FCMP++
-    // assembly is serialized by the pending-tx implementor's own permit, so
-    // concurrent read RPCs (`get_balance` polls, `get_height`) proceed while
-    // the funding build runs. A write guard here would queue every reader
-    // behind a daemon round trip + proving build — tokio's RwLock is FIFO,
-    // so one `stake_in` would hang the whole read surface — for exclusivity
-    // that binds nothing (`Engine::stake_in` is `&self`).
-    let engine = shared.read().await;
-    let pending = engine.stake().stake_in(amount).await?;
-    let result = pending_tx_result(&pending);
-    serde_json::to_value(result)
-        .map_err(|e| WalletRpcError::InternalError(format!("serialize stake_in: {e}")))
-}
 
 /// `get_drain_balance` — the aggregate drainable `P` scalar, **scoped to
 /// the live active persona** (the same slot-scoped set `drain` can spend,
@@ -165,8 +120,8 @@ pub(crate) async fn drain(
     // (`-32602`) before the wallet gate or any engine/daemon work. Folding
     // it into `-29101` would hand out an unsatisfiable remedy ("lower the
     // payment" has no answer at zero — rule 82); the engine façade carries
-    // its own `EmptyRequest` arm for direct embedder callers. `stake_in`
-    // has NO such check here: its floor is the engine's bond gate (`-29546`,
+    // its own `EmptyRequest` arm for direct embedder callers. `stake`
+    // has NO such check: its floor is the engine's bond gate (`-29546`,
     // `ARCHIVAL_BOND_POST_DELAY.md` §3.7), which knows the fee, and
     // `AtomicUnitsString` keeps accepting `"0"`.
     if payment.is_zero() {
@@ -329,16 +284,11 @@ mod tests {
     #[test]
     fn extra_params_are_rejected_not_dropped() {
         for (method, bad) in [
-            ("stake_in", json!({ "amount": "5", "fee": "1" })),
             ("drain", json!({ "amount": "5", "destination": "shekyl1x" })),
             ("drain", json!({ "amount": "5", "p_slot": 3 })),
             ("drain", json!({ "amount": "5", "fee": "1" })),
         ] {
-            let err = if method == "stake_in" {
-                parse_required_object::<StakeInParams>(&bad, method).expect_err("must reject")
-            } else {
-                parse_required_object::<DrainParams>(&bad, method).expect_err("must reject")
-            };
+            let err = parse_required_object::<DrainParams>(&bad, method).expect_err("must reject");
             assert!(
                 matches!(err, WalletRpcError::InvalidParams(_)),
                 "{method} {bad}: {err:?}"
@@ -368,8 +318,6 @@ mod tests {
         }
 
         // And the well-formed shapes still parse.
-        parse_required_object::<StakeInParams>(&json!({ "amount": "5" }), "stake_in")
-            .expect("well-formed stake_in params");
         parse_required_object::<DrainParams>(&json!({ "amount": "5" }), "drain")
             .expect("well-formed drain params");
         parse_optional_object::<GetDrainBalanceParams>(&Value::Null, "get_drain_balance")

@@ -4,8 +4,9 @@
 // BSD-3-Clause
 
 //! Staking commands over the WI-RPC-1 staking surface (WI-RPC-2b):
-//! `stake`, `staked_balance`, `staked_outputs`, `staking_info` — plus the
-//! WI-RPC-5 archival principal actions `stake_in`, `drain_balance`, `drain`.
+//! `stake`, `staked_balance`, `staked_outputs`, `staking_info` — plus
+//! `stake add` (the one staking entry, `SINGLE_STAKE_ENTRY.md` SV-Q1) and
+//! the WI-RPC-5 archival principal actions `drain_balance`, `drain`.
 //!
 //! The user asks to stake; the protocol dance (persona derivation, P-scan,
 //! bond assembly, dispatch) stays hidden per rule 81. Read commands surface
@@ -15,13 +16,13 @@
 //! the wire, and the copy talks about "staking funds" and "this wallet",
 //! never personas or slots (rule 81).
 
-use crate::outcome::{failed, refusal, CommandFailed, CommandResult, Presentation};
+use crate::outcome::{failed, nothing_sent, refusal, CommandFailed, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_wallet_rpc::types::{
     CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, UnstakeResult,
 };
 
-use super::{format_amount, opt_amount, require_open, transfers};
+use super::{format_amount, opt_amount, require_open};
 use crate::rpc_client::{params, RpcSession};
 
 #[path = "staking_lines.rs"]
@@ -39,29 +40,28 @@ use staking_lines::{kind_word, print_staking_work};
 /// Compared after trimming surrounding whitespace only — a trailing space
 /// or a stray newline from a terminal is not a different intent, while any
 /// other difference is.
-pub const FOUNDATION_PHRASE: &str = "serve without reward";
+const FOUNDATION_PHRASE: &str = "serve without reward";
 
 /// The operator has accepted the Foundation terms.
 ///
 /// A terminal run types [`FOUNDATION_PHRASE`] after the warning. A script
-/// passes the same phrase as `--archival-acknowledge`. Either way this returns before
-/// the wallet is opened, so a refusal writes nothing.
-pub fn accept_foundation_terms(
+/// passes the same phrase as `--archival-acknowledge`. Either way this
+/// returns before anything is sent, so a refusal costs nothing.
+fn accept_foundation_terms(
     presentation: &Presentation,
     acknowledge: Option<&str>,
 ) -> Result<(), CommandFailed> {
-    // The terms print before either check, and before the wallet opens.
-    // A script that already passed `--archival-acknowledge` still has to say them.
-    // JSON stdout is the command transcript, so the disclosure is not an
-    // envelope line.
+    // The terms print before either check. A script that already passed
+    // `--archival-acknowledge` still has to say them. JSON stdout is the
+    // command transcript, so the disclosure is not an envelope line.
     presentation.disclose(shekyl_wallet_rpc::FOUNDATION_POSTURE_WARNING);
     if !presentation.interactive() {
-        return if acknowledge == Some(FOUNDATION_PHRASE) {
+        return if acknowledge.map(str::trim) == Some(FOUNDATION_PHRASE) {
             Ok(())
         } else {
-            Err(refusal(format!(
-                "A script must pass --archival-acknowledge \"{FOUNDATION_PHRASE}\" with \
-                 --archival-complete-tree. Nothing was written."
+            Err(nothing_sent(format!(
+                "A script must end the line with --archival-acknowledge {FOUNDATION_PHRASE} \
+                 to stake with --archival-complete-tree. Nothing was sent."
             )))
         };
     }
@@ -69,96 +69,106 @@ pub fn accept_foundation_terms(
     let _flushed = std::io::Write::flush(&mut std::io::stderr());
     let mut typed = String::new();
     if std::io::stdin().read_line(&mut typed).is_err() || typed.trim() != FOUNDATION_PHRASE {
-        return Err(refusal(
-            "Foundation staking cancelled. Unbounded disk, no reward. Nothing was written.",
+        return Err(nothing_sent(
+            "Foundation staking cancelled. Unbounded disk, no reward. Nothing was sent.",
         ));
     }
     Ok(())
 }
 
-/// Post the Foundation CompleteTree bond. The caller checked the phrase and
-/// still holds the password. One `stake` call; the password is the caller's.
-pub fn post_foundation_stake(rpc: &RpcSession, password: &str) -> CommandResult {
-    match rpc.call(
-        "stake",
-        params::StakeFoundation {
-            password,
-            posture: "support_complete_tree",
-            acknowledge_non_earning_unbounded: true,
-        },
-    ) {
-        Ok(_) => Ok(json!({"sealed": true})),
-        Err(e) => Err(rpc.report("Failed to stake", &e)),
-    }
+/// What `stake add` serves: the market, or the Foundation's whole corpus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StakePosture {
+    /// Ordinary staking, the bounded obligation.
+    Market,
+    /// `--archival-complete-tree`, with the phrase a script passed
+    /// (`--archival-acknowledge`), if any.
+    CompleteTree { acknowledge: Option<String> },
 }
 
-pub(crate) fn show_foundation(_val: &Value) {
-    crate::out_line!("Foundation CompleteTree stake sealed.");
-    crate::out_line!("This node owes the whole frozen corpus and earns nothing for it.");
-}
-
-/// `stake_in <amount>` — fund the staking balance with an ordinary principal
-/// transfer (WI-RPC-5).
+/// `stake add <amount>` — stake `amount` (`SINGLE_STAKE_ENTRY.md` SV-Q1).
 ///
-/// The GF-7 change-co-presence disclosure prints BEFORE anything is built:
-/// the transaction carries this wallet's own change output next to the
-/// staking fund, an open linkage question this PR ships with a warning
-/// rather than a fix (carrier: bond-funding-separation, `docs/FOLLOWUPS.md`).
-/// The user must see it before deciding, not on a receipt.
+/// One shot: the server funds the stake and plans its bond in the one
+/// `stake` call, so everything the user decides on is shown and confirmed
+/// BEFORE it fires. The GF-7 change-co-presence note is part of that: the
+/// funding carries this wallet's own change next to the staking funds
+/// (carrier: bond-funding-separation, `docs/FOLLOWUPS.md`).
 ///
-/// After the disclosure the flow IS the transfer flow — `stake_in` returns a
-/// `build_pending_tx`-shaped reservation, confirmed with the actual fee and
-/// then submitted or discarded through the shared helpers.
-pub fn cmd_stake_in(
+/// Only the cover's BOUND is shown, from the enforcing constant: the
+/// draw is the protocol's and is not known before sending. The fee is set
+/// automatically, as for `stake return`.
+pub fn cmd_stake_add(
     rpc: &RpcSession,
     presentation: &Presentation,
+    source: Option<&super::scripted::PasswordSource>,
     amount: u64,
+    posture: &StakePosture,
     yes: bool,
 ) -> CommandResult {
     require_open(rpc)?;
-    presentation.say("Stake-in adds funds to your staking balance with an ordinary transfer");
-    presentation.say("from this wallet.");
+    if amount == 0 {
+        return failed("Nothing to stake: the amount must be greater than zero.");
+    }
+    if let StakePosture::CompleteTree { acknowledge } = posture {
+        accept_foundation_terms(presentation, acknowledge.as_deref())?;
+    }
+    presentation.say(format!(
+        "This stakes {} SKL from this wallet's balance.",
+        format_amount(amount)
+    ));
+    presentation.say(format!(
+        "A randomized privacy amount (less than {} SKL) is sent on top of it.",
+        format_amount(shekyl_wallet_rpc::archival_params().bond_floor_atomic)
+    ));
+    presentation.say("It stays yours: it becomes part of your staking balance. It is chosen");
+    presentation.say("automatically and cannot be shown before sending. The network fee is");
+    presentation.say("set automatically and is paid on top of both.");
     presentation.say("");
     presentation.say("Privacy note: like any send, this transaction also returns change to");
     presentation.say("this wallet. An observer who can already link that change output to");
     presentation.say("you could connect it to the staking funds in the same transaction.");
     presentation.say("");
 
-    let response = match rpc.call("stake_in", json!({ "amount": amount.to_string() })) {
-        Ok(v) => v,
-        Err(e) => {
-            return Err(rpc.report("Failed to prepare the stake-in", &e));
+    super::confirm_money(presentation, "Stake these funds?", "stake add", yes)?;
+
+    let password = match source {
+        Some(source) => source.read()?,
+        None if presentation.interactive() => super::read_password("Wallet password: ")?,
+        None => {
+            return Err(nothing_sent(
+                "A script cannot prompt for a wallet password. Set wallet-password-file \
+                 to a file or stdin. Nothing was sent.",
+            ));
         }
     };
-    let built = transfers::take_built_pending_tx(rpc, &response)?;
-
-    // The confirmation must not understate the debit: the transfer carries
-    // `amount + cover`, so a summary of Amount + Fee alone would confirm a
-    // smaller send than the one that fires. Only the BOUND is shown — from
-    // the enforcing constant, never a hardcoded figure — because disclosing
-    // the exact draw before sending would let a discard-and-rebuild loop
-    // steer the cover distribution the privacy property depends on.
-    presentation.say("Stake-in summary:");
-    presentation.say(format!("  Amount: {} SKL", format_amount(amount)));
-    presentation.say(format!("  Fee:    {} SKL", built.fee_skl));
-    presentation.say("");
-    presentation.say(format!(
-        "A randomized privacy amount (less than {} SKL) is sent on top of the",
-        format_amount(shekyl_wallet_rpc::archival_params().bond_floor_atomic)
-    ));
-    presentation.say("amount above. It stays yours: it becomes part of your staking balance.");
-    presentation.say("It is chosen automatically and cannot be shown before sending.");
-
-    if let Err(error) = super::confirm_money(
-        presentation,
-        "Fund staking with this transfer?",
-        "stake add",
-        yes,
-    ) {
-        transfers::discard_declined(rpc, &built)?;
-        return Err(error);
+    let request = match posture {
+        StakePosture::Market => params::Stake {
+            amount: amount.to_string(),
+            password: &password,
+            posture: "market",
+            acknowledge_non_earning_unbounded: false,
+        },
+        StakePosture::CompleteTree { .. } => params::Stake {
+            amount: amount.to_string(),
+            password: &password,
+            posture: "support_complete_tree",
+            acknowledge_non_earning_unbounded: true,
+        },
+    };
+    presentation.say("Sending (this may take a while)...");
+    match rpc.call("stake", request) {
+        Ok(val) => Ok(val),
+        Err(e) => Err(rpc.report("Failed to stake", &e)),
     }
-    transfers::submit_pending(rpc, &built)
+}
+
+pub(crate) fn show_stake_add(val: &Value) {
+    let funding = val.get("funding_tx").and_then(Value::as_str).unwrap_or("?");
+    crate::out_line!("Stake sent: {funding}");
+    crate::out_line!(
+        "Its bond is posted automatically once the network confirms this \
+         transaction. \"stake\" shows its progress."
+    );
 }
 
 /// `drain_balance` — how much staking money can be moved back to this
@@ -197,7 +207,7 @@ pub(crate) fn show_drain_balance(val: &Value) {
 
 /// `drain <amount>` — move staking funds back to this wallet (WI-RPC-5).
 ///
-/// One shot: unlike `transfer`/`stake_in` there is no build-then-confirm
+/// One shot: unlike `send` there is no build-then-confirm
 /// reservation on the server, so the CLI confirms BEFORE firing — a drain
 /// cannot be discarded once sent. No fee or destination is shown as a
 /// choice because none exists (rule 81 / the anti-fingerprint pin): the fee

@@ -113,15 +113,6 @@
 #       Transfer.attribution                        receives; CLI history
 #                                                   incoming --unattributed)
 #   SPECIFIED (WI-RPC-5 — archival principal staking actions):
-#     stake_in                                     (PR-P2 principal→P funding
-#                                                   leg over Engine::stake_in;
-#                                                   an ordinary transfer
-#                                                   through the pending-tx
-#                                                   confirm/submit path. Ships
-#                                                   with the GF-7
-#                                                   change-co-presence
-#                                                   disclosure — see
-#                                                   StakeInParams)
 #     get_drain_balance                            (F-D2 aggregate drainable
 #                                                   read; two-armed result —
 #                                                   never "0" while syncing)
@@ -326,6 +317,16 @@
 #       server refuses each -32601 with this reason. Reopen when: a named
 #       user job that those reservations do not cover; the re-evaluation
 #       shape is a fresh contract sub-PR citing this note.)
+#     stake_in                                     (SINGLE_STAKE_ENTRY.md
+#       SV-Q1, Rick 2026-12-09. Staking is one verb: `stake` takes the
+#       amount, builds the persona's one structured funding output (the
+#       amount plus the cover), persists the plan, saves the funding bytes
+#       and submits. A separate funding leg let a user fund a persona that
+#       no bond plan owned, and its funding could arrive in several
+#       outputs whose count the bond post then revealed on chain
+#       (stressnet a12-18). Codes -29500, -29502 and -29512, which only
+#       the two-step entry needed, are retired. Reopen when: never; a
+#       second entry would bring the unowned funding back.)
 #   SPECIFIED (PR-SM-2 — message-signing projection; formerly the
 #   "sign, verify" RESERVED entry, which sat ambiguously below the
 #   REJECTED block — it was reserved, never rejected):
@@ -351,7 +352,7 @@
 #                            operation that reaches the daemon)
 #   -29300..-29399           proofs (RESERVED range)
 #   -29400..-29499           transfers / history queries
-#   -29500..-29599           staking (-29500..-29506, -29512,
+#   -29500..-29599           staking (-29501, -29503..-29506,
 #                            -29538..-29544 (the fill, WSS-Q4) and -29545 live on
 #                            `stake`, as does -29546;
 #                            -29507..-29511 live on `drain`
@@ -715,7 +716,12 @@ info:
   # send path's codes. StakeResult loses swept_inputs and resumed and gains
   # funding_tx, the funding's transaction id. A funding that never reaches
   # the persona ends the stake as outcome `unfunded` (SV-Q2): no funds were
-  # held, and the next stake takes the next persona. api_version stays 1.
+  # held, and the next stake takes the next persona. stake_in is REJECTED
+  # (-32601 with its reason): the funding is stake's, so there is no second
+  # entry. -29500 STAKE_NOT_READY, -29502 ALREADY_STAKED and -29512
+  # STAKE_FUNDING_FRAGMENTED are retired, never reused; a staker may stake
+  # again (SV-Q6), and a reconcile that adopts a chain-proven bond answers
+  # -29503 like every other moved record. api_version stays 1.
   version: 0.37.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -787,7 +793,6 @@ x-shekyl-method-registry:
   shard_alarm: { status: SPECIFIED }
   operator_alarm: { status: SPECIFIED }
   operator_alarm_acknowledge: { status: SPECIFIED }
-  stake_in: { status: SPECIFIED }
   get_drain_balance: { status: SPECIFIED }
   drain: { status: SPECIFIED }
   unstake: { status: SPECIFIED }
@@ -813,6 +818,7 @@ x-shekyl-method-registry:
   freeze: { status: REJECTED, reason: "the wallet has no user-set hold on outputs: FCMP++ hides which outputs a spend uses, and the wallet's own reservations keep built and staking-held outputs out of selection (V3_WALLET_DECISION_LOG.md, 2026-11-15)" }
   thaw: { status: REJECTED, reason: "the wallet has no user-set hold on outputs: FCMP++ hides which outputs a spend uses, and the wallet's own reservations keep built and staking-held outputs out of selection (V3_WALLET_DECISION_LOG.md, 2026-11-15)" }
   frozen: { status: REJECTED, reason: "the wallet has no user-set hold on outputs: FCMP++ hides which outputs a spend uses, and the wallet's own reservations keep built and staking-held outputs out of selection (V3_WALLET_DECISION_LOG.md, 2026-11-15)" }
+  stake_in: { status: REJECTED, reason: "staking is one verb: stake funds a new persona and plans its bond in one call (SINGLE_STAKE_ENTRY.md SV-Q1, REJECTED 2026-12-09)" }
 
 # ── Error-code ranges (STATUS OF RECORD — rule 23) ────────────────────────
 # SPECIFIED ranges carry allocated codes (enumerated in WalletRpcErrorCode);
@@ -931,7 +937,6 @@ components:
             - shard_alarm
             - operator_alarm
             - operator_alarm_acknowledge
-            - stake_in
             - get_drain_balance
             - drain
             - unstake
@@ -1099,9 +1104,12 @@ components:
         - -29304   # PROOF_TX_UNCONFIRMED
         - -29305   # PROOF_DAEMON_SYNCING
         - -29400   # UNKNOWN_TRANSFER_ID
-        - -29500   # STAKE_NOT_READY
+        # -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
+        # whose persona was not yet funded, and stake_in's funding of an
+        # existing persona. stake funds the persona itself (SV-Q1).
         - -29501   # STAKE_IN_FLIGHT
-        - -29502   # ALREADY_STAKED
+        # -29502 ALREADY_STAKED is RETIRED (never reuse): a staker may stake
+        # again, each stake a new persona (SV-Q6).
         - -29503   # STAKE_RECORD_MOVED
         - -29504   # STAKE_RECOVERED_PENDING_REOPEN
         - -29505   # STAKE_NO_SHARDS_AVAILABLE
@@ -1111,7 +1119,8 @@ components:
         - -29509   # DRAIN_RESERVE_BREACHED
         - -29510   # DRAIN_UNANCHORABLE
         - -29511   # DRAIN_IN_FLIGHT
-        - -29512   # STAKE_FUNDING_FRAGMENTED
+        # -29512 STAKE_FUNDING_FRAGMENTED is RETIRED (never reuse): a stake's
+        # funding is one structured output to its new persona (SV-Q1).
         - -29513   # UNSTAKE_NOT_STAKER
         - -29514   # UNSTAKE_NOTHING_STAKED
         - -29515   # UNSTAKE_BOND_CONFIRMING
@@ -1765,34 +1774,33 @@ components:
           -29400 UNKNOWN_TRANSFER_ID      get_transfer_by_id: a well-formed
                                           id naming no row (a malformed id
                                           is -32602, not this)
-          -29500 STAKE_NOT_READY          stake: persona funding not ready
-                                          (W1-clean refusal — fund via
-                                          stake_in and/or let the persona
-                                          scan catch up, then retry;
-                                          data: {"detail": "..."} — never
-                                          amounts). Also stake_in's refusal
-                                          when there is no persona to fund
-                                          (not a staker, or no active
-                                          persona)
+          -29500 (RETIRED — never reuse)  was STAKE_NOT_READY. It refused
+                                          a stake whose persona was not yet
+                                          funded, and stake_in's funding of
+                                          an existing persona. stake funds
+                                          the persona itself
+                                          (SINGLE_STAKE_ENTRY.md SV-Q1); the
+                                          number is retired, not freed
           -29501 STAKE_IN_FLIGHT          stake: a stake is in flight, a
                                           plan waiting for its due block or
                                           a signed bond post awaiting its
                                           send
-          -29502 ALREADY_STAKED           stake: a confirmed bond exists
-                                          for a bonded persona (idempotent
-                                          refusal)
+          -29502 (RETIRED — never reuse)  was ALREADY_STAKED. A staker may
+                                          stake again, each stake a new
+                                          persona (SV-Q6); the number is
+                                          retired, not freed
           -29503 STAKE_RECORD_MOVED       stake: the wallet's own staking
                                           record was reconciled during the
                                           credentialed reopen (a phantom slot
-                                          collected, or the cursor burned past
-                                          a retired persona), so the slot
-                                          picked before it is stale; nothing
+                                          collected, the cursor burned past
+                                          a retired persona, or a
+                                          chain-proven bond adopted at the
+                                          picked slot), so the slot picked
+                                          before it is stale; nothing
                                           durable was written — call stake
-                                          again (no payload: persona
-                                          numbering is wallet-internal).
-                                          A reconcile that ADOPTS a
-                                          chain-proven bond returns -29502
-                                          instead, not this code
+                                          again, and it stakes the next
+                                          persona (no payload: persona
+                                          numbering is wallet-internal)
           -29504 STAKE_RECOVERED_PENDING_REOPEN
                                           stake: this session's scan recovered
                                           a staked slot; staking becomes
@@ -1802,10 +1810,7 @@ components:
                                           stake: market staking assigns a
                                           shard automatically, and shard
                                           assignment is not available yet;
-                                          nothing was written. Kept off
-                                          -29500 because "fund and retry"
-                                          is the wrong sentence for a wallet
-                                          whose funding is fine
+                                          nothing was written
           -29506 STAKE_FOUNDATION_UNACKNOWLEDGED
                                           stake: posture
                                           "support_complete_tree" was
@@ -1820,8 +1825,7 @@ components:
           -29507 DRAIN_NOT_STAKER         drain: this wallet runs no stake
                                           engine — it is not an archival
                                           staker, and the drain path does
-                                          not exist here (stake_in's
-                                          equivalent refusal is -29500)
+                                          not exist here
           -29508 DRAIN_NO_ACTIVE_PERSONA  drain: the wallet is a staker but
                                           no persona is currently active.
                                           The drain façade resolves the
@@ -1851,21 +1855,11 @@ components:
                                           renders the same condition as its
                                           `status: syncing` result
                                           discriminant, never this error
-          -29512 STAKE_FUNDING_FRAGMENTED stake: the persona's spendable
-                                          funding is fragmented across more
-                                          outputs than one bond post can
-                                          carry (the consensus vin cap
-                                          counts the post's own bond input,
-                                          so the funding headroom is 7).
-                                          W1-clean; the funding is intact —
-                                          neither -29500's "fund and retry"
-                                          (funding more worsens it) nor an
-                                          internal fault. No consolidation
-                                          verb exists yet for un-bonded
-                                          persona funding; avoid splitting
-                                          persona funding across more
-                                          stake_in transfers than the
-                                          headroom
+          -29512 (RETIRED — never reuse)  was STAKE_FUNDING_FRAGMENTED. A
+                                          stake's funding is one structured
+                                          output to its new persona (SV-Q1),
+                                          so it cannot arrive fragmented;
+                                          the number is retired, not freed
           -29511 DRAIN_IN_FLIGHT          drain: a live pending drain already
                                           exists for this persona (one live
                                           drain per persona — the sealed
@@ -2385,13 +2379,32 @@ components:
         against the chain the persona scan verified. A fill that cannot
         complete refuses with its own code (-29538..-29544), having written
         nothing.
+
+        GF-7 change-co-presence disclosure (clients MUST surface this
+        before calling): the funding transaction also creates a change
+        output back to this wallet beside the persona's funding output.
+        An observer who later links that change output to this wallet can
+        correlate the stake with it. This residual linkage is open (the
+        GF-7 row in docs/FOLLOWUPS.md); staking privacy is not degraded
+        beyond this co-presence.
       properties:
         amount:
           type: string
           description: >
             Decimal atomic units: the stake, before the cover. Below the
             cheapest bond plus its post's fee and the exit's fee at today's
-            network fee, the call refuses -29546 and builds nothing.
+            network fee, the call refuses -29546 and builds nothing. The
+            test reads `amount` alone, never the cover
+            (ARCHIVAL_BOND_POST_DELAY.md §3.7), and it is not a guarantee:
+            the fee can rise before the bond is posted. The funding output
+            carries `amount` PLUS a system-drawn privacy cover, strictly
+            positive and strictly under 0.75 SKL (the cover rung), so the
+            principal debit exceeds `amount` by that cover and by the
+            funding's fee; the cover credits the staking balance as working
+            capital (it is not a cost). Clients MUST disclose the bounded
+            cover before calling — the CLI summary does — and the exact
+            per-draw figure is deliberately never returned (a retry loop
+            could otherwise steer the submitted cover distribution).
         password:
           type: string
           description: >
@@ -3805,10 +3818,9 @@ components:
     # ── Staking reads — WI-RPC-1 ─────────────────────────────────────
     # Read-only projections of the authoritative staking view (reconcile
     # evidence + sealed pending posts + funding outputs). NEVER derived
-    # from the StakingBlock `bonded_slots` hint. Staking ACTIONS: stake_in
-    # and drain landed with WI-RPC-5, the exit pair unstake / collect_unstaked
-    # with PR-C (schemas below); claim / get_stakes are REJECTED (header
-    # registry).
+    # from the StakingBlock `bonded_slots` hint. Staking ACTIONS: stake
+    # (SV-Q1), drain (WI-RPC-5) and the exit pair unstake / collect_unstaked
+    # (PR-C); claim / get_stakes / stake_in are REJECTED (header registry).
     StakedBalance:
       type: object
       required:
@@ -4181,9 +4193,9 @@ components:
             repeated acknowledgement is harmless.
 
     # ── Archival principal staking actions — WI-RPC-5 ────────────────
-    # The principal↔P money legs that already exist in Engine: stake_in
-    # (PR-P2 funding leg), get_drain_balance (F-D2 aggregate read), drain
-    # (DS-PR-2 P→principal send). All three params schemas carry
+    # The P-side legs: get_drain_balance (F-D2 aggregate read) and drain
+    # (DS-PR-2 P→principal send); the principal→P funding is `stake`'s
+    # (SV-Q1, StakeParams above). Both params schemas carry
     # `additionalProperties: false`, and the server enforces it with
     # `#[serde(deny_unknown_fields)]` — an unknown key is -32602, never
     # silently dropped. That is load-bearing on `drain`: fee, destination,
@@ -4191,50 +4203,6 @@ components:
     # uniformity CONTRACT PIN, T-DS-3 destination pinning, type-level
     # active-persona scoping), so a client that believes it is steering
     # them must be told it is not.
-    StakeInParams:
-      type: object
-      required: [amount]
-      additionalProperties: false
-      description: >
-        Fund the active persona's staking pool from principal (liquid)
-        balance. This is an ORDINARY principal transfer through the same
-        pending-tx confirm/submit path as `build_pending_tx`: the result
-        is a reservation the client confirms with `submit_pending_tx` or
-        abandons with `discard_pending_tx`. The structured cover amount is
-        system-drawn — never a parameter — and no P-address appears on
-        the wire in either direction.
-
-        GF-7 change-co-presence disclosure (clients MUST surface this
-        before confirm): this transaction also creates a change output
-        back to this wallet in the same tx as the staking-fund output.
-        An observer who later links that change output to this wallet can
-        correlate the staking fund with it. This residual linkage is open
-        (bond-funding separation is the named carrier); staking privacy
-        is not degraded beyond this co-presence.
-      properties:
-        amount:
-          $ref: "#/components/schemas/AtomicUnits"
-          description: >
-            Principal amount to move into the staking pool. User intent
-            only — the fee is priced by the send path as usual and is NOT
-            part of this amount. The funded transfer carries amount PLUS a
-            system-drawn privacy cover, strictly positive and strictly
-            under 0.75 SKL (the cover rung): the principal debit exceeds
-            `amount` by that cover, and the cover credits the staking
-            balance as working capital (it is not a cost). Clients MUST
-            disclose the bounded cover before confirmation — the CLI
-            summary does — and the exact per-draw figure is deliberately
-            never returned (a rebuild loop could otherwise steer the
-            submitted cover distribution). The amount must carry the
-            cheapest bond, its bond post's fee and the exit's fee at
-            today's network fee; a smaller amount, zero included, is
-            refused with -29546 STAKE_AMOUNT_CANNOT_BOND, which names the
-            shortfall. The test reads `amount` alone, never the cover
-            (ARCHIVAL_BOND_POST_DELAY.md §3.7). It is not a guarantee: the
-            fee can rise before the bond is posted.
-
-    StakeInResult:
-      $ref: "#/components/schemas/BuildPendingTxResult"
 
     GetDrainBalanceParams:
       type: object

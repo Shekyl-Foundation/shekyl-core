@@ -246,7 +246,7 @@ are façade methods, never inherent `Engine::` ones.
 | Claim | Detail |
 |-------|--------|
 | **The stake workflow is** | `engine/stake_engine/` — `StakeEngine` actor + handle + types + spend helpers |
-| **Engine's role** | Owns `Option<StakeEngineHandle>`; exposes `stake()` as the product view. Pre-façade inherent methods (`first_stake`, `stake_in`, `staking_read_view`, drain, `start_*_if_staker`) still hold the bodies (GUI/CLI); `StakeFacade` forwards. Handle predicate is `has_stake_engine()`, not `stake().is_some()` |
+| **Engine's role** | Owns `Option<StakeEngineHandle>`; exposes `stake()` as the product view. Pre-façade inherent methods (`first_stake`, `staking_read_view`, drain, `start_*_if_staker`) still hold the bodies (GUI/CLI); `StakeFacade` forwards. Handle predicate is `has_stake_engine()`, not `stake().is_some()` |
 | **Layout** | `types.rs` domain values; `helpers.rs` shared funding/vout prep + P-secrets; `actor.rs` the actor struct, spawn, inherent methods and `Actor` impl; `handle.rs` `StakeEngineHandle`; one file per message family (`persona.rs`, `bond.rs`, `claim.rs`, `drain.rs`, `scan.rs`, `retire.rs`); `test_fixtures` + tests EXCLUDE'd |
 | **Do not** | Re-inflate bond/claim/drain assembly into top-level monofiles or Engine inherent soup — and do **not** add a `stake_engine/engine.rs`: actor, messages and handle are deliberately three concerns, not one file |
 | **Module surface** | `mod.rs` re-exports exactly what `crate::engine::…` consumes. Siblings and the in-tree suite import from siblings directly. No `#[allow(unused_imports)]` on the facade: a re-export that stops being consumed must fail rule 45's gate, which is what keeps the list a true statement |
@@ -266,7 +266,7 @@ has to fit `METHODS_CEILING`):
 2. **Capability accessors** — network, capability, address, ledger, daemon, `has_stake_engine`.
 3. **Façade constructors** — `stake()` (and later `transfer()` / `scan()`).
 4. **Supervisor start/stop** that is not staking-specific (refresh/rescan).
-5. **Pre-freeze inherent names** that already existed (`first_stake`, `stake_in`,
+5. **Pre-freeze inherent names** that already existed (`first_stake` (`stake_in` too, until it was REJECTED 2026-12-09),
    `staking_read_view*`, drain, `start_*_if_staker`, …). Growing those *bodies*
    with new staking behavior is the reconstitution the freeze does not count.
    New behavior lands on `StakeFacade`. Thinning a pre-freeze method to a

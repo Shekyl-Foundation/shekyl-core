@@ -113,10 +113,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **The performance budget's tooling is missing one piece: the adversarial-block builder** (`DAEMON_REDB_STORE.md` §1.3a rule 7). What exists, under `scripts/bench`: the fsync probe as a harness channel (`fsync_probe.py`, artifact schema v2), the catch-up mode (`drs_catchup.py`), the crash harness's `SIGKILL` trials over all four of PB-S1's points (`drs_crash.py`), and the transaction source its pool point needs (`drs_txsource.py` over `regtest_e2e::bench_source`, real wallet spends through the subject's RPC). The power-loss harness (`drs_powerloss.py`, PB-S2): a `dm-log-writes` capture of a sync and a switch, a mark written right after each tip `get_info` reports and every point after it held to that tip (§1.3a.8), replayed to every flush and FUA boundary and between them, each point reopened by the daemon and judged as PB-S1. The crash and power-loss oracles share one regtest session and one baseline digest walk per chain (`drs_regtest.py`). The builder builds shapes 1–7 of PB-D1's set (§1.3a.7, ruled 2026-11-01); shape 8, the serve-credit bundle, is SO-D12 4b's. The proof-of-work share read (§1.3a.6 item 8) is what the catch-up mode records, and it is required before PB-D2's first run. The power-loss harness runs on a disposable VM with root, claimed in `USAGE.md`, with no fleet daemon on it (design review, 2026-11-01). One PR on the DRS line after the flip, so the first gated release cut after CS-5 has it.
   - Owner: the DRS line — [`DAEMON_REDB_STORE.md`](design/DAEMON_REDB_STORE.md) §1.3a
   - Target: pre-genesis
-- **`stake_in` must refuse an already-bonded active persona (requirement, ruled 2026-10-18).** A persona's funding is a single event under the immutable-bond ruling (decision log 2026-09-20), so `stake_in` refuses an active persona that is bonded instead of building a second funding. Nothing activates a persona in production yet (`StakeEngineHandle::activate_persona` has test callers only), so the refusal lands with the production persona-activation path; reopen when that path gains its first production caller.
-  - Owner: [`ARCHIVAL_BOND_CONSTRUCTION.md`](design/ARCHIVAL_BOND_CONSTRUCTION.md) §10.2 (persona activation, typed contract #2)
-  - Target: pre-genesis
-
 - **An ended plan's drain is recognisable by its fee.** Every `P`-lane spend pays the fee over the `P`-lane weight ceiling (`p_lane_floor_fee`), so the drain that empties a withdrawn, waited-out or unbondable plan's persona is told apart from an ordinary transfer by its fee, and its timing is safe only once it is not. **Blocked on PR A**, the fee on each transaction's own weight (`CEN_I4_INPUT_CAP_DERIVATION.md`'s P-lane fee ruling, 2026-11-23). Falsify by a drain whose fee is the ordinary fee for its own weight.
   - Owner: the bond lane — [`ARCHIVAL_BOND_POST_DELAY.md`](design/ARCHIVAL_BOND_POST_DELAY.md) §3.6
   - Target: pre-genesis
@@ -499,7 +495,8 @@ Default. Lands before genesis if it should exist at launch.
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).
   - Target: pre-genesis
 
-- **GF-7 `stake_in` change-co-presence residual — shipped with a warning, not closed.**
+- **GF-7 `stake` change-co-presence residual — shipped with a warning, not closed.** The `stake` funding carries the principal's change beside the persona's output, the shape `stake_in` had (`SINGLE_STAKE_ENTRY.md` §3.4). Falsify by a `stake` funding with no change output, or a ruling that it keeps one.
+  - Owner: `GF-7` — [`ARCHIVAL_FIREWALL_GATE6.md`](design/ARCHIVAL_FIREWALL_GATE6.md)
   - Target: pre-genesis
 
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**
@@ -534,9 +531,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Phase 4b: build concurrency permit stays 1 — raising it is a rule-21 reopen gated on anonymized segment fetch.**
-  - Target: pre-genesis
-
-- **GF4b-2 genesis gate — bond-post funding-input-count leak; `stake_in` single-structured-output funding must land before genesis.**
   - Target: pre-genesis
 
 - **Block-height representation unification at the WI-2 anchoring seam** (surfaced 2026-07-11, WI-2 orchestrator review).
@@ -755,7 +749,7 @@ Default. Lands before genesis if it should exist at launch.
 
 - **Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.**
   - Target: pre-genesis
-  - Carries: a persona is funded once (decision log 2026-09-20), so when assignment exists the `stake_in` bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7) is sized for the whole assigned set; today it sizes for the cheapest bond, one floor (ruled 2026-11-28).
+  - Carries: a persona is funded once (decision log 2026-09-20), so when assignment exists the `stake` bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7) is sized for the whole assigned set; today it sizes for the cheapest bond, one floor (ruled 2026-11-28).
 
 - **F5 pruning inherits two constraints from the CompleteTree round** (recorded 2026-08-16; `COMPLETETREE_ACTIVATION.md` §10 item 2).
   - Target: pre-genesis

@@ -105,27 +105,30 @@ async fn persona_payment_destination_names_the_handles_slot() {
     );
 }
 
-/// GF-2 boundary (the firewall-critical half of `Engine::stake_in`): the
-/// payment destination the actor hands over for the active persona — public
+/// GF-2 boundary (the firewall-critical half of a stake's funding): the
+/// payment destination the actor hands over for a handle's persona — public
 /// keys only, taken in-actor, no re-derivation — is one `P`'s own dual-scan
 /// recovers. Construct an output to the handed-over keys, then recover it with
 /// `P`'s secret bundle (the `derive_bundle` oracle — test-side only; production
 /// never re-derives). A wrong handover (wrong keys / wrong persona) fails
 /// recovery.
 #[tokio::test]
-async fn active_persona_payment_destination_is_recovered_by_p_dual_scan() {
+async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
     use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
     use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 
     let slot = 3u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
-    let destination = stake
-        .active_persona_payment_destination()
+    let stake = spawn_over(&[slot], &[], None);
+    let handle = stake
+        .mint_handle(PSlot::from_raw(slot))
         .await
-        .expect("accessor")
-        .expect("an active persona hands over a payment destination");
+        .expect("held");
+    let destination = stake
+        .persona_payment_destination(handle)
+        .await
+        .expect("a held persona hands over a payment destination");
 
-    // The keys `stake_in` pays, used as they are: no address in between.
+    // The keys `first_stake` pays, used as they are: no address in between.
     let x25519_pk =
         ed25519_pk_to_x25519_pk(destination.view_pk().as_canonical_bytes()).expect("montgomery");
 
@@ -169,16 +172,6 @@ async fn active_persona_payment_destination_is_recovered_by_p_dual_scan() {
         &recovered.recovered_spend_key,
         keys.spend_pk.as_canonical_bytes(),
         "the output is owned by P (the handed-over spend key is P's)"
-    );
-
-    // Idle actor hands over nothing (the `NoActivePersona` path).
-    let idle = spawn_over(&[slot], &[], None);
-    assert!(
-        idle.active_persona_payment_destination()
-            .await
-            .expect("accessor")
-            .is_none(),
-        "an idle actor hands over no payment destination"
     );
 }
 

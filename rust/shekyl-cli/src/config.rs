@@ -70,10 +70,6 @@ pub struct Options {
     pub json: bool,
     /// `wallet-password-file`.
     pub password: Option<PasswordSource>,
-    /// `archival-complete-tree`.
-    pub archival_complete_tree: bool,
-    /// `archival-acknowledge`.
-    pub archival_acknowledge: Option<&'static str>,
     /// `script-file`.
     pub script_file: Option<PathBuf>,
     /// The Tor binary the hosted server runs.
@@ -86,12 +82,6 @@ fn conflict(option: &str, with: &str) -> Diagnostic {
     Diagnostic::new(Code::ValueConflict, Source::Cli)
         .option(option)
         .param("conflict", with)
-}
-
-fn requires(option: &str, requires: &str) -> Diagnostic {
-    Diagnostic::new(Code::ValueRequires, Source::Cli)
-        .option(option)
-        .param("requires", requires)
 }
 
 fn path_of(resolved: &Resolved, name: &str) -> Option<PathBuf> {
@@ -216,14 +206,6 @@ fn build(
         faults.push(conflict("script-file", "a command is given"));
     }
     let password = password_of(resolved, stdin, faults);
-    let archival_complete_tree = switch_of(resolved, "archival-complete-tree");
-    if archival_complete_tree && wallet.is_none() {
-        faults.push(requires("archival-complete-tree", "wallet-file"));
-    }
-    let archival_acknowledge = match resolved.get("archival-acknowledge") {
-        Some(Value::Word(phrase)) => Some(*phrase),
-        _ => None,
-    };
     let tor_file = tor_file_of(resolved, external, faults);
     match (daemon, tor_file) {
         (Some(daemon), Some(tor_file)) if faults.is_empty() => Some(Options {
@@ -238,8 +220,6 @@ fn build(
             debug: switch_of(resolved, "debug"),
             json: switch_of(resolved, "json"),
             password,
-            archival_complete_tree,
-            archival_acknowledge,
             script_file,
             tor_file,
             effective,
@@ -609,6 +589,8 @@ mod tests {
             "--password-file",
             "--complete-tree-foundation",
             "--acknowledge",
+            "--archival-complete-tree",
+            "--archival-acknowledge",
             "--script",
         ] {
             assert_eq!(refused(&[name, "x"]), [Code::NameUnknown], "{name}");
@@ -789,18 +771,13 @@ mod tests {
         assert_eq!(faults[0].code, Code::ValueConflict);
     }
 
-    /// A script file and a command are two sources for one session, and the
-    /// archival bond needs the wallet it posts from.
+    /// A script file and a command are two sources for one session.
     #[test]
     fn the_session_rows_are_checked() {
         let script = absolute("s.txt");
         assert_eq!(
             refused(&["--script-file", &script, "balance"]),
             [Code::ValueConflict]
-        );
-        assert_eq!(
-            refused(&["--archival-complete-tree"]),
-            [Code::ValueRequires]
         );
     }
 

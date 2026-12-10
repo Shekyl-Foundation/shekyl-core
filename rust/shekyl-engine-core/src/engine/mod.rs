@@ -352,14 +352,13 @@ pub mod network;
 pub mod output_selector;
 pub(crate) mod ownership;
 // The `P` lane's fees: the floor rate on a transaction's own weight and each
-// leg's weight from its shape (bond post, claim, drain, exit, `stake_in`).
+// leg's weight from its shape (bond post, claim, drain, exit, the funding).
 pub(crate) mod p_lane_fee;
 pub mod payment_requests;
 pub mod pending;
 // Pending-post family coordination: the seal write lock + the foreground
 // gauge the epoch-claim leg yields to (`ENGINE_CADENCE_DRIVER.md` §3).
 pub(crate) mod pending_post_gate;
-pub(crate) mod principal_stake;
 // WI-RPC-3 proof-generation bridge: the crypto bodies behind the
 // [`key_actor::KeyActor`]'s inbound-tx-proof and reserve-proof messages.
 pub(crate) mod proof_bridge;
@@ -513,14 +512,12 @@ pub use holdings_fill::{CompleteTreeFillError, FillFailure};
 pub use drain_read::DrainBalanceReadError;
 // WI-RPC-5 archival principal staking actions, re-exported flat for the
 // wallet-RPC layer (the same shape as `FirstStakeError` above): the public
-// drain façade's outcome/error pair and the `stake_in` error the handler
-// matches on for its refusal codes.
+// drain façade's outcome/error pair.
 pub use drain_facade::{DrainOutcome, DrainToPrincipalError};
 /// A group wallet's files and member file (R-30) — only under
 /// `--features multisig`.
 #[cfg(feature = "multisig")]
 pub use group_wallet::{GroupWallet, GroupWalletCreate, GroupWalletError};
-pub use principal_stake::StakeInError;
 pub use pscan::start::{PScanHandle, PScanStartError, DEFAULT_PSCAN_CADENCE};
 pub use refresh::{
     RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent, RefreshSummary,
