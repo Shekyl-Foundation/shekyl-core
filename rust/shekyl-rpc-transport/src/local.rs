@@ -50,6 +50,7 @@ use std::sync::Arc;
 use shekyl_network::Network;
 use shekyl_rpc_client::{Rpc, RpcError};
 use shekyl_rpc_rendezvous::{rendezvous_name, Instance, ServiceRecord};
+use shekyl_rpc_types::endpoint::JSON_RPC_PATH;
 use zeroize::Zeroizing;
 
 use crate::JsonRpcError;
@@ -323,10 +324,8 @@ impl LocalTarget {
         }
     }
 
-    /// POST `body` to `route` on the owner's leg and return the reply's
-    /// body: one connection, closed after the reply. `route` is relative,
-    /// with no leading slash, and is sent as `/{route}`, the join every
-    /// transport makes ([`shekyl_rpc_client::Rpc::post`]). `within` bounds the
+    /// POST `body` to the JSON-RPC path on the owner's leg and return the
+    /// reply's body: one connection, closed after the reply. `within` bounds the
     /// whole call, one deadline from before the dial to the reply's last
     /// byte: a daemon that answers slowly, or a byte at a time, cannot hold
     /// the caller past it. On Unix the connect itself returns at once
@@ -337,16 +336,10 @@ impl LocalTarget {
     ///
     /// [`LocalFault`], from the dial or the exchange; a call the deadline
     /// ends is [`LocalFault::Unreachable`].
-    pub fn post(
-        &self,
-        route: &str,
-        body: &[u8],
-        within: Duration,
-    ) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+    pub fn post(&self, body: &[u8], within: Duration) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
         let deadline = Instant::now() + within;
-        let path = format!("/{route}");
         let stream = self.dial_by(Some(deadline))?;
-        exchange(stream, &path, body, deadline, within)
+        exchange(stream, body, deadline, within)
     }
 
     /// One call of method `M`, the same envelope and checks a channel call
@@ -362,8 +355,8 @@ impl LocalTarget {
         request: &M::Request,
         within: Duration,
     ) -> Result<M::Reply, JsonRpcError<LocalFault>> {
-        crate::call_via::<M, _>(request, |route, body| {
-            self.post(route, &body, within).map(|reply| reply.to_vec())
+        crate::call_via::<M, _>(request, |body| {
+            self.post(&body, within).map(|reply| reply.to_vec())
         })
     }
 
@@ -383,8 +376,8 @@ impl LocalTarget {
         Req: serde::Serialize,
         Reply: serde::de::DeserializeOwned,
     {
-        crate::json_rpc_via(method, request, |route, body| {
-            self.post(route, &body, within).map(|reply| reply.to_vec())
+        crate::json_rpc_via(method, request, |body| {
+            self.post(&body, within).map(|reply| reply.to_vec())
         })
     }
 }
@@ -517,13 +510,12 @@ fn no_reply(within: Duration) -> LocalFault {
 #[cfg(unix)]
 fn exchange(
     stream: LocalStream,
-    path: &str,
     body: &[u8],
     deadline: Instant,
     within: Duration,
 ) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
     let mut stream = Deadlined { stream, deadline };
-    post_over(&mut stream, path, body).map_err(|e| {
+    post_over(&mut stream, body).map_err(|e| {
         if Instant::now() >= deadline {
             no_reply(within)
         } else {
@@ -599,7 +591,6 @@ impl Write for Deadlined {
 #[cfg(windows)]
 fn exchange(
     mut stream: LocalStream,
-    path: &str,
     body: &[u8],
     deadline: Instant,
     within: Duration,
@@ -609,12 +600,12 @@ fn exchange(
     /// How often a stopped call cancels the thread's I/O again.
     const CANCEL_AGAIN: Duration = Duration::from_millis(20);
 
-    let (path, body) = (path.to_owned(), Zeroizing::new(body.to_vec()));
+    let body = Zeroizing::new(body.to_vec());
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     let worker = std::thread::Builder::new()
         .name("shekyl-local-call".to_owned())
         .spawn(move || {
-            drop(send.send(post_over(&mut stream, &path, &body)));
+            drop(send.send(post_over(&mut stream, &body)));
         })
         .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
     let left = deadline.saturating_duration_since(Instant::now());
@@ -647,7 +638,8 @@ fn exchange(
 }
 
 /// The `Connection: close` HTTP/1.1 exchange the local legs speak: write
-/// the request for `path`, read to the end, and return the body of a 200.
+/// the request for the JSON-RPC path, read to the end, and return the body
+/// of a 200.
 /// The reply can carry secret material (a wallet's seed), so the buffers
 /// are wiped on drop.
 ///
@@ -657,11 +649,10 @@ fn exchange(
 /// 200; the error says which.
 pub fn post_over<S: Read + Write>(
     stream: &mut S,
-    path: &str,
     payload: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, String> {
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+        "POST {JSON_RPC_PATH} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n",
         payload.len()
     );
@@ -793,13 +784,8 @@ impl LocalRpc {
 }
 
 impl Rpc for LocalRpc {
-    fn post(
-        &self,
-        route: &str,
-        body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+    fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         let target = Arc::clone(&self.target);
-        let route = route.to_owned();
         let within = self.within;
         let refused = Arc::clone(&self.refused);
         async move {
@@ -810,7 +796,7 @@ impl Rpc for LocalRpc {
             {
                 return Err(error);
             }
-            let result = tokio::task::spawn_blocking(move || target.post(&route, &body, within))
+            let result = tokio::task::spawn_blocking(move || target.post(&body, within))
                 .await
                 .map_err(|e| RpcError::InternalError(format!("the local call's task: {e}")))?
                 .map(|reply| reply.to_vec())
@@ -1067,9 +1053,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let error = rt
-            .block_on(client.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, b"{}".to_vec()))
-            .unwrap_err();
+        let error = rt.block_on(client.post(b"{}".to_vec())).unwrap_err();
         assert!(matches!(error, RpcError::PeerCheck(_)), "{error:?}");
         assert_eq!(error.fault(), shekyl_rpc_client::DaemonFault::PeerCheck);
         assert!(!error.fault().is_retryable());
@@ -1087,18 +1071,14 @@ mod tests {
                 ));
             }
         });
-        let again = rt
-            .block_on(client.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, b"{}".to_vec()))
-            .unwrap_err();
+        let again = rt.block_on(client.post(b"{}".to_vec())).unwrap_err();
         assert!(
             matches!(again, RpcError::PeerCheck(_)),
             "a kept refusal must not dial again: {again:?}"
         );
         // The reader keeps the same refusal. Red edit: give `bounded` a
         // fresh latch, and the reader dials the socket now listening.
-        let read = rt
-            .block_on(reader.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, b"{}".to_vec()))
-            .unwrap_err();
+        let read = rt.block_on(reader.post(b"{}".to_vec())).unwrap_err();
         assert!(
             matches!(read, RpcError::PeerCheck(_)),
             "a persona read keeps the wallet's refusal: {read:?}"
@@ -1118,7 +1098,7 @@ mod tests {
         let (sent, outcome) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let started = Instant::now();
-            let result = target.post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, b"{}", within);
+            let result = target.post(b"{}", within);
             drop(sent.send((result, started.elapsed())));
         });
         outcome.recv_timeout(guard).ok()
@@ -1200,11 +1180,7 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
                 .unwrap();
         });
-        let reply = target.post(
-            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
-            b"{}",
-            Duration::from_secs(5),
-        );
+        let reply = target.post(b"{}", Duration::from_secs(5));
         daemon.join().unwrap();
         assert_eq!(&reply.expect("the reply")[..], b"{}");
     }
@@ -1305,11 +1281,7 @@ mod tests {
         });
         for _ in 0..CALLS {
             let started = Instant::now();
-            let outcome = target.post(
-                shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
-                b"{}",
-                Duration::from_millis(300),
-            );
+            let outcome = target.post(b"{}", Duration::from_millis(300));
             assert!(
                 matches!(outcome, Err(LocalFault::Unreachable(_))),
                 "{outcome:?}"

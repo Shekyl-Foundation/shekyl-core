@@ -79,7 +79,7 @@ impl ChannelDaemon {
         self.granted
     }
 
-    /// POST `body` to `route` and return the response's body.
+    /// POST `body` to the JSON-RPC path and return the response's body.
     ///
     /// # Errors
     ///
@@ -87,9 +87,8 @@ impl ChannelDaemon {
     /// [`Self::connect`]'s bound elapses. [`ChannelFault::Closed`] when the
     /// session ends and the recheck does not name a stronger fault. The body
     /// is not sent again.
-    pub fn post(&self, route: &str, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
-        self.runtime
-            .block_on(self.pool.post(route, body, self.within))
+    pub fn post(&self, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
+        self.runtime.block_on(self.pool.post(body, self.within))
     }
 
     /// One call of method `M`: the envelope and checks every target makes.
@@ -102,7 +101,7 @@ impl ChannelDaemon {
         &self,
         request: &M::Request,
     ) -> Result<M::Reply, crate::JsonRpcError<ChannelFault>> {
-        crate::call_via::<M, _>(request, |route, body| self.post(route, body))
+        crate::call_via::<M, _>(request, |body| self.post(body))
     }
 
     /// One JSON-RPC call by name, its result decoded as `Reply`.
@@ -119,6 +118,6 @@ impl ChannelDaemon {
         Req: serde::Serialize,
         Reply: serde::de::DeserializeOwned,
     {
-        crate::json_rpc_via(method, request, |route, body| self.post(route, body))
+        crate::json_rpc_via(method, request, |body| self.post(body))
     }
 }

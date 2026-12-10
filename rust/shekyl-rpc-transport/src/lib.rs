@@ -19,6 +19,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::Request;
 
 use shekyl_rpc_client::{Rpc, RpcError};
+use shekyl_rpc_types::endpoint::JSON_RPC_PATH;
 
 pub mod channel;
 #[cfg(any(test, feature = "test-override"))]
@@ -125,15 +126,11 @@ impl DaemonTransport {
 }
 
 impl Rpc for DaemonTransport {
-    fn post(
-        &self,
-        route: &str,
-        body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+    fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         async move {
             match self {
-                Self::ThisComputer(rpc) => rpc.post(route, body).await,
-                Self::Channel(rpc) => rpc.post(route, body).await.map_err(RpcError::from),
+                Self::ThisComputer(rpc) => rpc.post(body).await,
+                Self::Channel(rpc) => rpc.post(body).await.map_err(RpcError::from),
             }
         }
     }
@@ -183,8 +180,8 @@ pub(crate) fn parse_endpoint(url: String) -> Result<String, RpcError> {
     // check must run on the string.
     if parsed.query().is_some() || url.contains('#') {
         return Err(RpcError::ConnectionError(
-            "daemon URL must not carry a query or fragment — it is a base URL routes are \
-             appended to"
+            "daemon URL must not carry a query or fragment — it is a base URL the \
+             JSON-RPC path is appended to"
                 .to_string(),
         ));
     }
@@ -192,10 +189,11 @@ pub(crate) fn parse_endpoint(url: String) -> Result<String, RpcError> {
 }
 
 impl HttpRpc {
-    /// The absolute request URI for `route` (the pooled client selects the
-    /// connection from its authority; hyper sends origin-form on the wire).
-    fn request_target(&self, route: &str) -> String {
-        format!("{}/{}", self.url, route)
+    /// The absolute request URI of the JSON-RPC path under the base URL (the
+    /// pooled client selects the connection from its authority; hyper sends
+    /// origin-form on the wire).
+    fn request_target(&self) -> String {
+        format!("{}{JSON_RPC_PATH}", self.url)
     }
 
     /// A client for the view listener at `url`. Nothing is dialed here.
@@ -226,10 +224,10 @@ impl HttpRpc {
         })
     }
 
-    async fn inner_post(&self, route: &str, body: Vec<u8>) -> Result<Vec<u8>, PostFault> {
+    async fn inner_post(&self, body: Vec<u8>) -> Result<Vec<u8>, PostFault> {
         // Every daemon call is JSON-RPC (`RPC_WIRE.md` RW-Q2, RW-Q5: no
         // binary method remains).
-        let request = Request::post(self.request_target(route))
+        let request = Request::post(self.request_target())
             .header("content-type", "application/json")
             .body(Full::new(Bytes::from(body)))
             .map_err(|e| {
@@ -250,13 +248,9 @@ impl HttpRpc {
 }
 
 impl Rpc for HttpRpc {
-    fn post(
-        &self,
-        route: &str,
-        body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+    fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         async move {
-            match tokio::time::timeout(self.request_timeout, self.inner_post(route, body)).await {
+            match tokio::time::timeout(self.request_timeout, self.inner_post(body)).await {
                 Ok(result) => result.map_err(RpcError::from),
                 // `Elapsed`'s Debug is the unreadable `Elapsed(())`; say what
                 // actually happened, with the bound that was exceeded.
@@ -274,7 +268,7 @@ impl Rpc for HttpRpc {
 /// transport.
 pub(crate) fn call_via<M, T>(
     request: &M::Request,
-    post: impl FnOnce(&str, Vec<u8>) -> Result<Vec<u8>, T>,
+    post: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, T>,
 ) -> Result<M::Reply, JsonRpcError<T>>
 where
     M: shekyl_rpc_client::RpcMethod,
@@ -296,7 +290,7 @@ where
 pub(crate) fn json_rpc_via<Req, Reply, T>(
     method: &str,
     request: &Req,
-    post: impl FnOnce(&str, Vec<u8>) -> Result<Vec<u8>, T>,
+    post: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, T>,
 ) -> Result<Reply, JsonRpcError<T>>
 where
     Req: serde::Serialize,
@@ -311,7 +305,7 @@ where
 fn json_rpc_result_via<Req: serde::Serialize, T>(
     method: &str,
     request: &Req,
-    post: impl FnOnce(&str, Vec<u8>) -> Result<Vec<u8>, T>,
+    post: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, T>,
 ) -> Result<serde_json::Value, JsonRpcError<T>> {
     let body = serde_json::to_vec(&serde_json::json!({
         "jsonrpc": "2.0",
@@ -320,8 +314,7 @@ fn json_rpc_result_via<Req: serde::Serialize, T>(
         "params": request,
     }))
     .map_err(|error| JsonRpcError::Malformed(error.to_string()))?;
-    let raw =
-        post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body).map_err(JsonRpcError::Transport)?;
+    let raw = post(body).map_err(JsonRpcError::Transport)?;
     let envelope: serde_json::Value = serde_json::from_slice(&raw)
         .map_err(|_| JsonRpcError::Malformed(format!("malformed {method} reply")))?;
     if let Some(error) = envelope.get("error") {
@@ -383,21 +376,16 @@ mod tests {
     use super::*;
 
     /// The base-URL contract: a trailing '/' (or several) normalizes away so
-    /// the wire path is `/route`, never `//route`, and a path prefix is kept.
+    /// the wire path is `/json_rpc`, never `//json_rpc`, and a path prefix is
+    /// kept. Red edit: join the base and the path with another '/'.
     #[test]
-    fn a_base_url_joins_its_route_with_one_separator() {
+    fn a_base_url_joins_the_json_rpc_path_with_one_separator() {
         let rpc =
             HttpRpc::new("http://127.0.0.1:1/".to_string()).expect("trailing slash constructs");
-        assert_eq!(
-            rpc.request_target(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE),
-            "http://127.0.0.1:1/json_rpc"
-        );
+        assert_eq!(rpc.request_target(), "http://127.0.0.1:1/json_rpc");
         let rpc =
             HttpRpc::new("http://127.0.0.1:1/prefix/".to_string()).expect("path prefix constructs");
-        assert_eq!(
-            rpc.request_target(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE),
-            "http://127.0.0.1:1/prefix/json_rpc"
-        );
+        assert_eq!(rpc.request_target(), "http://127.0.0.1:1/prefix/json_rpc");
     }
 
     /// Only a plain `http://` base URL is a view listener's: `https://`,
@@ -443,7 +431,7 @@ mod tests {
                 },
                 pow: true,
             },
-            |_, _| Ok(body.into_bytes()),
+            |_| Ok(body.into_bytes()),
         )
         .expect_err("pow was asked for and the header has none");
         let message = err.to_string();

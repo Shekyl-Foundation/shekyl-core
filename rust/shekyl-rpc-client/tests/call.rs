@@ -34,7 +34,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 #[derive(Clone)]
 struct Canned {
     body: String,
-    sent: Arc<Mutex<Vec<(String, Value)>>>,
+    sent: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Canned {
@@ -45,7 +45,7 @@ impl Canned {
         }
     }
 
-    fn last(&self) -> (String, Value) {
+    fn last(&self) -> Value {
         self.sent
             .lock()
             .unwrap()
@@ -56,15 +56,11 @@ impl Canned {
 }
 
 impl Rpc for Canned {
-    fn post(
-        &self,
-        route: &str,
-        body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
-        self.sent.lock().unwrap().push((
-            route.to_owned(),
-            serde_json::from_slice(&body).expect("the client sends JSON"),
-        ));
+    fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push(serde_json::from_slice(&body).expect("the client sends JSON"));
         let reply = self.body.clone().into_bytes();
         async move { Ok(reply) }
     }
@@ -78,26 +74,17 @@ fn error(code: i64, data: &Value) -> Value {
     json!({"jsonrpc": "2.0", "id": 0, "error": {"code": code, "message": "english", "data": data}})
 }
 
-/// A call is strict JSON-RPC 2.0 on `/json_rpc`: the method's name from its
-/// type, and named params (RW-Q2). The route is relative — the transport
-/// appends it to its base URL as `{url}/{route}` — so it carries no leading
-/// slash, and joined it is the daemon's one path. Red edit: post to another
-/// route, or post `JSON_RPC_PATH` itself (the wire would carry
-/// `//json_rpc`).
+/// A call is strict JSON-RPC 2.0: the method's name from its type, and
+/// named params (RW-Q2). The path is the transport's: every one posts to
+/// `JSON_RPC_PATH`. Red edit: send the params as a positional array.
 #[test]
-fn a_call_is_json_rpc_on_one_route_with_named_params() {
+fn a_call_is_json_rpc_with_named_params() {
     let daemon = Canned::new(&result(&json!({
         "height": 9, "hash": "ab".repeat(32), "writer": {"live": null}
     })));
     let count = block_on(daemon.get_height()).expect("a tip");
     assert_eq!(count.to_raw(), 10, "the count is the tip's height plus one");
-    let (route, sent) = daemon.last();
-    assert_eq!(route, "json_rpc");
-    assert_eq!(
-        format!("/{route}"),
-        shekyl_rpc_types::endpoint::JSON_RPC_PATH,
-        "joined to a base URL, the route is the daemon's path"
-    );
+    let sent = daemon.last();
     assert_eq!(sent["jsonrpc"], "2.0");
     assert_eq!(sent["method"], "chain_height");
     assert_eq!(sent["params"], json!({}));
