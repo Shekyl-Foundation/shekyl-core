@@ -31,6 +31,36 @@ fn an_empty_store_holds_the_pinned_genesis_and_the_chain_handle_answers_it() {
     assert_eq!(node.handles().pool.broadcast_count().expect("pool"), 0);
     node.stop();
 }
+/// Every network's node opens an empty store by connecting that network's
+/// pinned genesis through the door, whatever its recipients file pays:
+/// eleven outputs on mainnet, stagenet and testnet, five on regtest. The
+/// other tests open regtest and testnet only. Red edit: a genesis rule that
+/// admits only one network's output count.
+#[test]
+fn every_networks_node_connects_its_own_pinned_genesis() {
+    for network in Network::ALL {
+        let dir = tempfile::tempdir().expect("temp");
+        let config = config_on(dir.path(), network.name(), &[]);
+        let node = Node::open(OpenArgs {
+            config: &config,
+            version: "test".to_owned(),
+            protocol_version: 1,
+            release_build: false,
+            supervisor: None,
+            request_stop: Arc::new(|| {}),
+            plan: test_plan(&config),
+        })
+        .unwrap_or_else(|e| panic!("{network}: a node opens on an empty store: {e}"));
+        let want = BlockHash::from_bytes(shekyl_rpc_types::genesis_hash_for(network));
+        let at = node
+            .handles()
+            .chain
+            .block_hash_at(BlockHeight::ZERO)
+            .expect("height 0");
+        assert_eq!(at.hash, Some(want), "{network}");
+        node.stop();
+    }
+}
 /// `Node::stop` waits, so it refuses to run inside a tokio runtime
 /// (`# Panics`); afterwards the node still stops from outside one. Red
 /// edit: drop the `debug_assert`.

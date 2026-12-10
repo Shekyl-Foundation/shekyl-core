@@ -7,9 +7,9 @@
 //!
 //! The economy vectors stay in [`super`]. These are the figures a support
 //! bit adds: the twelve-draw commitment and root with support draw 0 set,
-//! and the two root preimages this encoding must not revive. Produced by
-//! `docs/test_vectors/RPC_CHANNEL_NAMES_V1/generate.py`, whose `cshake256`
-//! shares no code with this crate. Do not recompute them here.
+//! and the two root preimages this encoding must not revive. The commitment
+//! is `scripts/kat/bundle_commitment_oracle.py`'s `support draw 0`, whose
+//! `cshake256` shares no code with this crate. Do not recompute them here.
 
 use super::{
     body, bundle_commitment, hex, kept_at, records_bytes, root, testnet, vector_refs, BundleKept,
@@ -35,7 +35,7 @@ fn a_support_bit_is_in_the_commitment_preimage() {
     let supported = twelve_with_one_support();
     assert_eq!(
         hex(bundle_commitment(&testnet(), &supported, &three).as_bytes()),
-        "9c38f67160bd04aa29dfa503736f0be3905f787debfdb1f0cf1b9ec701a2e213e6d8a7f944ef70745fa0ac0dc890400a4ca56c74eee9325148d08a7f476b4ac3"
+        "ac312ddcbcddcc7763301fa1d3aa318341eed8c918acb5d9ea4cff4598f01a372336a24f085321fbe3e4f8a469802fc828db77a8289c295ea8edea883934583e"
     );
     assert_ne!(
         bundle_commitment(&testnet(), &kept_at(H, 12, &[0x01, 0x0A]), &three),

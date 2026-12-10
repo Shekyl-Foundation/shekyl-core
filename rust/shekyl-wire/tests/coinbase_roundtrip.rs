@@ -16,9 +16,9 @@
 //! regtest's genesis, so the corpus is recaptured whenever genesis moves
 //! (`capture_coinbase.py`, against a daemon built at the same tree).
 //!
-//! Corpus shape: h0 **is** the mainnet genesis (regtest shares `GENESIS_TX`) and
-//! therefore carries five founder outputs; h1/h2 are mined regtest blocks with a
-//! single miner output, mined to the local fixture in
+//! Corpus shape: h0 is regtest's genesis, which pays its five published test
+//! wallets (`config/genesis_recipients.regtest.json`); h1/h2 are mined regtest
+//! blocks with a single miner output, mined to the local fixture in
 //! `vectors/regtest_mining_recipients.json` (vector isolation — not the genesis
 //! allocation). See `coinbase_hash.rs` and `vectors/README.md`.
 
@@ -26,8 +26,8 @@ use shekyl_wire::Block;
 
 #[test]
 fn regtest_coinbase_blocks_round_trip_byte_identical() {
-    // Output count is height-dependent: h0 = mainnet genesis (5 × 20,000 SKL);
-    // mined heights pay a single miner output.
+    // Output count is height-dependent: h0 = regtest's genesis, one output per
+    // recipient in its file (five); mined heights pay a single miner output.
     let corpus: [(u64, usize, &[u8]); 3] = [
         (0, 5, include_bytes!("vectors/regtest_coinbase_h0.block")),
         (1, 1, include_bytes!("vectors/regtest_coinbase_h1.block")),
