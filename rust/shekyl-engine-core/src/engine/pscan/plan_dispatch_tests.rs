@@ -111,6 +111,7 @@ fn a_plan(persona_byte: u8, gindex: u64, draw: u64) -> shekyl_engine_state::Pend
         funding_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(gindex)],
         funded_through: shekyl_types::BlockHeight::from_raw(1_000),
         wait: None,
+        entry_gap: None,
     }
 }
 
@@ -644,4 +645,59 @@ async fn a_plan_takes_up_the_funding_the_scan_finds_and_runs_its_due_from_it() {
     tick_funded(&mut driver, due, &funding, &BTreeSet::new()).await;
     assert_eq!(signer.signed(), vec![persona(0xA1)]);
     assert_eq!(broadcast.sent().len(), 1);
+}
+
+/// A plan that comes due while another persona serves waits for that one's
+/// stop, then takes the gap drawn at the first tick that sees it stopped,
+/// and is signed at the gap's end, not at the stop (SV-Q7).
+///
+/// **Scripted, not live:** the signer's answers are scripted
+/// (`ScriptedSigner`); the actor's refusal while another serves, and the
+/// draw once it has stopped, are `bond_due.rs` and the stake engine's.
+#[tokio::test]
+async fn a_plan_due_while_another_serves_signs_after_the_gap_from_its_stop() {
+    let (mut driver, store, broadcast, signer) =
+        driver_with_plans(vec![a_plan(0xA1, 1, 37)], vec![]);
+    let funding = one_output();
+    let due = 1_721 + 37;
+    signer.script.lock().expect("script").extend([
+        PlanAttempt::Wait(PlanWait::PredecessorServing),
+        PlanAttempt::StopGap(BlockCount::from_raw(100)),
+    ]);
+
+    tick_funded(&mut driver, due, &funding, &BTreeSet::new()).await;
+    let plan = block_of(&store).plans()[0].clone();
+    assert_eq!(plan.wait, Some(PlanWait::PredecessorServing));
+    assert_eq!(
+        plan.entry_gap,
+        Some(shekyl_engine_state::EntryGap::AwaitingDrop)
+    );
+
+    let stopped_seen = due + 5;
+    tick_funded(&mut driver, stopped_seen, &funding, &BTreeSet::new()).await;
+    let plan = block_of(&store).plans()[0].clone();
+    let gap_end = stopped_seen + 100;
+    assert_eq!(
+        plan.entry_gap,
+        Some(shekyl_engine_state::EntryGap::Until(ChainCount::from_raw(
+            gap_end
+        )))
+    );
+    assert_eq!(plan.wait, None, "it waits on its own due now");
+    assert!(broadcast.sent().is_empty());
+
+    let attempts = signer.signed().len();
+    tick_funded(&mut driver, gap_end - 1, &funding, &BTreeSet::new()).await;
+    assert_eq!(
+        signer.signed().len(),
+        attempts,
+        "not attempted before the gap ends"
+    );
+    tick_funded(&mut driver, gap_end, &funding, &BTreeSet::new()).await;
+    assert_eq!(signer.signed().len(), attempts + 1);
+    assert_eq!(
+        broadcast.sent().len(),
+        1,
+        "signed and sent at the gap's end"
+    );
 }

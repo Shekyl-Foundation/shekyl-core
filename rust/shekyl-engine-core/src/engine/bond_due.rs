@@ -15,7 +15,7 @@ use std::sync::Arc;
 use shekyl_curve_tree::{AssembleInput, ClientError, ReferenceBlock};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{
-    PendingBondPost, PendingPostState, PlanWait, PlannedPosture, SignAdmission,
+    EntryGap, PendingBondPost, PendingPostState, PlanWait, PlannedPosture, SignAdmission,
 };
 use shekyl_engine_state::{FundingFate, StakeStage};
 use shekyl_tx_builder::TreeContext;
@@ -123,14 +123,16 @@ impl DueBlock {
         }
     }
 
-    /// The actor's refusal to begin serving the due persona: another persona
-    /// still serves, so this one waits for it without limit (SV-Q4).
-    pub(crate) fn from_begin_serving(e: StakeEngineError) -> Self {
+    /// The actor's refusal of the due persona's turn to serve, at `step`
+    /// (beginning to serve, or drawing the gap after the other's stop):
+    /// another persona still serves, so this one waits for it without limit
+    /// (SV-Q4, SV-Q7).
+    pub(crate) fn from_serving_turn(step: &'static str, e: StakeEngineError) -> Self {
         match e {
             StakeEngineError::AnotherPersonaServing { .. } => {
                 Self::Wait(PlanWait::PredecessorServing)
             }
-            other => Self::assembly("begin serving", other),
+            other => Self::assembly(step, other),
         }
     }
 }
@@ -149,8 +151,13 @@ struct HeldFunding {
 enum DueRow {
     /// Nothing to sign. The signed bytes are not built.
     NotSignable,
-    /// A plan, signed for the first time at this tick's tip.
-    Plan(HeldFunding),
+    /// A plan, signed for the first time at this tick's tip. `awaiting_stop`:
+    /// it came due while another persona served and has not drawn the gap
+    /// after that one's stop (SV-Q7).
+    Plan {
+        funding: HeldFunding,
+        awaiting_stop: bool,
+    },
     /// A post never sent, signed again. `due` is the count it was signed at,
     /// which is where its maximum wait is measured.
     Unsent {
@@ -211,11 +218,14 @@ where
         // before the fill: the bytes already sealed are the bytes that send.
         let held = store
             .read(|block| match block.stake_stage(&persona) {
-                Some(StakeStage::Plan(plan)) => DueRow::Plan(HeldFunding {
-                    p_slot: plan.p_slot,
-                    posture: plan.posture.clone(),
-                    own: plan.funding_gindexes.clone(),
-                }),
+                Some(StakeStage::Plan(plan)) => DueRow::Plan {
+                    funding: HeldFunding {
+                        p_slot: plan.p_slot,
+                        posture: plan.posture.clone(),
+                        own: plan.funding_gindexes.clone(),
+                    },
+                    awaiting_stop: plan.entry_gap == Some(EntryGap::AwaitingDrop),
+                },
                 Some(StakeStage::Unsent(post)) => DueRow::Unsent {
                     funding: HeldFunding {
                         p_slot: post.p_slot,
@@ -238,10 +248,14 @@ where
             },
             post_due,
             resign,
+            awaiting_stop,
         ) = match held {
             DueRow::NotSignable => return Ok(PlanAttempt::Raced),
-            DueRow::Plan(funding) => (funding, tip, false),
-            DueRow::Unsent { funding, due } => (funding, due, true),
+            DueRow::Plan {
+                funding,
+                awaiting_stop,
+            } => (funding, tip, false, awaiting_stop),
+            DueRow::Unsent { funding, due } => (funding, due, true, false),
         };
 
         // A persona begins serving at its due, not at its funding, and at
@@ -250,10 +264,19 @@ where
         // because a reopen starts with none serving.
         let stake = { self_arc.read().await.stake_handle() }
             .ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
+        // A plan that came due while another served draws the gap after that
+        // one's stop, and begins at the gap's end, not at the stop (SV-Q7).
+        if awaiting_stop {
+            let gap = stake
+                .draw_stop_gap(p_slot)
+                .await
+                .map_err(|e| DueBlock::from_serving_turn("draw stop gap", e))?;
+            return Ok(PlanAttempt::StopGap(gap));
+        }
         stake
             .begin_serving(p_slot)
             .await
-            .map_err(DueBlock::from_begin_serving)?;
+            .map_err(|e| DueBlock::from_serving_turn("begin serving", e))?;
         let canonical = canonical_reference(tip).ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
 
         // The live fee snapshot, refused by name when unusable; the sweep

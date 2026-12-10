@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use shekyl_engine_state::pending_post_block::{EndedPlan, PlanEnding};
+use shekyl_engine_state::pending_post_block::{EndedPlan, PlanEnding, PlanWait};
 use shekyl_engine_state::{DrainedEndedPlan, FundingFate, PendingPostBlock, WaitingStake};
 use shekyl_types::{
     BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
@@ -218,11 +218,35 @@ pub(super) async fn sign_due<S: PendingSealStore, G: BondPlanSigner>(
     };
     let ended = match attempt {
         PlanAttempt::Signed | PlanAttempt::Raced => None,
+        PlanAttempt::StopGap(gap) => {
+            let until = tip.saturating_add(gap);
+            store
+                .mutate(|block| {
+                    // It no longer waits on the other persona, only on its
+                    // own later due.
+                    let mut changed = block.start_entry_gap(&target.persona(), until);
+                    changed |= block.set_sign_wait(&target.persona(), None);
+                    (changed, ())
+                })
+                .await
+                .map_err(|e| DispatchError::Store(Box::new(e)))?;
+            tracing::info!(
+                gap = gap.to_raw(),
+                "staking: the persona that served has stopped; a due stake begins after \
+                 its gap"
+            );
+            None
+        }
         PlanAttempt::Wait(wait) => {
             let waited_out = wait.is_limited() && past_max_wait(target.due(), tip);
             let ended = store
                 .mutate(|block| {
                     let mut changed = block.set_sign_wait(&target.persona(), Some(wait));
+                    // A plan that waits on another persona's serving takes
+                    // the gap after its stop (SV-Q7).
+                    if wait == PlanWait::PredecessorServing {
+                        changed |= block.await_predecessor_stop(&target.persona());
+                    }
                     let ended = waited_out
                         .then(|| block.end_plan(&target.persona(), PlanEnding::WaitedOut, at))
                         .flatten();

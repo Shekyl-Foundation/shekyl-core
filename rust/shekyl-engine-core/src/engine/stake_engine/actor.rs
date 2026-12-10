@@ -145,8 +145,8 @@ impl StakeEngine {
     /// earlier, so [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond)
     /// validates the handle and nothing else.
     ///
-    /// This is the **single definition** of a security-relevant sequence — the
-    /// RNG source preflight, the degeneracy guard and the observer emission.
+    /// The RNG preflight and the degeneracy guard are [`draw_gap_from_os`]'s;
+    /// this adds the bond delay's observer emission.
     // `self` carries the GF-7 observer the draw emits to; a build without the
     // hooks reads nothing else of it.
     #[cfg_attr(not(feature = "gf7-hooks"), allow(clippy::unused_self))]
@@ -154,28 +154,7 @@ impl StakeEngine {
         &mut self,
         handle_slot: PSlot,
     ) -> Result<BlockCount, StakeEngineError> {
-        // 3. Preflight the OS entropy source (Round 3 — source failure, fail-loud).
-        //    `GapRng::next_u64` is infallible; a source failure therefore must be
-        //    caught here via `try_fill_bytes` before calling `draw_entry_gap`.
-        //    No silent fallback: source failure → `RngSourceFailed`, not a retry
-        //    on a weaker source.
-        {
-            let mut probe = [0u8; 8];
-            rand_core::OsRng
-                .try_fill_bytes(&mut probe)
-                .map_err(StakeEngineError::RngSourceFailed)?;
-            let _ = probe; // consumed; used only to exercise the source
-        }
-
-        // 4. Entry-gap draw (S4/S5). The helper absorbs an equal pair and
-        //    returns `DegenerateDraw` only when the whole run collided.
-        //    The spread it returns is the placement.
-        let mut rng = OsRngGapAdapter;
-        let spread = draw_entry_gap_guarded(DEFAULT_ENTRY_GAP.as_blocks(), &mut rng)
-            .map_err(|DegenerateDraw| StakeEngineError::RngDegeneracy)?;
-        // S6: the session-level `certify_draw` self-cert (over `OsRngGapAdapter`,
-        // gated, at session start) is wired in `on_start` — see
-        // `run_session_self_cert` and the `conformance` feature.
+        let spread = draw_gap_from_os()?;
 
         // 5. The bond post is due `spread` blocks after its funding's anchor
         //    (BD-Q2). There is no second event to order: only the post is
@@ -476,6 +455,34 @@ impl StakeEngine {
         self.generation = self.generation.saturating_add(1);
         RetireOutcome::Retired { slot }
     }
+}
+
+/// One draw `s ~ U[0, W]` from the OS source, `W` the entry-gap window: the
+/// single definition of the RNG preflight and the degeneracy guard, shared
+/// by a plan's bond delay (BD-Q2) and the gap after another persona's stop
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7).
+pub(super) fn draw_gap_from_os() -> Result<u64, StakeEngineError> {
+    // Preflight the OS entropy source (Round 3 — source failure, fail-loud).
+    // `GapRng::next_u64` is infallible; a source failure therefore must be
+    // caught here via `try_fill_bytes` before calling `draw_entry_gap`.
+    // No silent fallback: source failure → `RngSourceFailed`, not a retry
+    // on a weaker source.
+    {
+        let mut probe = [0u8; 8];
+        rand_core::OsRng
+            .try_fill_bytes(&mut probe)
+            .map_err(StakeEngineError::RngSourceFailed)?;
+        let _ = probe; // consumed; used only to exercise the source
+    }
+
+    // Entry-gap draw (S4/S5). The helper absorbs an equal pair and returns
+    // `DegenerateDraw` only when the whole run collided. S6: the
+    // session-level `certify_draw` self-cert (over `OsRngGapAdapter`, gated,
+    // at session start) is wired in `on_start` — see `run_session_self_cert`
+    // and the `conformance` feature.
+    let mut rng = OsRngGapAdapter;
+    draw_entry_gap_guarded(DEFAULT_ENTRY_GAP.as_blocks(), &mut rng)
+        .map_err(|DegenerateDraw| StakeEngineError::RngDegeneracy)
 }
 
 /// `P`'s cleartext canonical id from its keys — `cSHAKE256` over the canonical

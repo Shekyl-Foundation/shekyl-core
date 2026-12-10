@@ -469,6 +469,50 @@ async fn one_persona_serves_at_a_time() {
     );
 }
 
+// SV-Q7 — the gap after another persona's stop is drawn only once that one
+// has stopped: while it serves the draw is refused and names it; afterwards
+// the draw lies in the window and begins nothing. An unheld slot is the
+// slot-boundary domain error.
+#[tokio::test]
+async fn the_gap_after_a_stop_is_drawn_only_once_the_other_has_stopped() {
+    let handle = spawn_over(&[0, 1], &[0, 1], Some(0));
+    let err = handle
+        .draw_stop_gap(PSlot::from_raw(1))
+        .await
+        .expect_err("slot 0 still serves");
+    assert!(
+        matches!(err, StakeEngineError::AnotherPersonaServing { serving } if serving == PSlot::from_raw(0)),
+        "expected AnotherPersonaServing{{0}}, got {err:?}"
+    );
+
+    handle
+        .end_serving(PSlot::from_raw(0))
+        .await
+        .expect("end serving 0");
+    let gap = handle
+        .draw_stop_gap(PSlot::from_raw(1))
+        .await
+        .expect("slot 0 has stopped");
+    assert!(gap.to_raw() <= DEFAULT_ENTRY_GAP.as_blocks());
+    assert!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none(),
+        "drawing the gap begins nothing"
+    );
+
+    let err = handle
+        .draw_stop_gap(PSlot::from_raw(5))
+        .await
+        .expect_err("slot 5 is not held");
+    assert!(
+        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == PSlot::from_raw(5)),
+        "expected LookaheadExhausted{{5}}, got {err:?}"
+    );
+}
+
 // Ending a slot that is not the serving one leaves the serving one serving:
 // a late end for a predecessor cannot stop its successor.
 #[tokio::test]

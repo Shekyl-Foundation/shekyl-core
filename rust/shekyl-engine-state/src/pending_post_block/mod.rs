@@ -45,7 +45,7 @@ pub use outcomes::{
 
 mod plan;
 pub use plan::{
-    DrainedEndedPlan, EndedPlan, FundingFate, PendingBondPlan, PlanEnding, PlanWait,
+    DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait,
     PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
 };
 
@@ -136,8 +136,10 @@ pub use plan::{
 /// (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q2): [`PendingBondPlan`] gains
 /// `funding_tx` and starts with no reserved funding, [`EndedPlan`] gains
 /// `awaiting_funding`, [`PlanEnding`] and [`OutcomeKind`] gain
-/// `Unfunded`, and [`PlanWait`] gains `PredecessorServing` (SV-Q4: a due
-/// stake waits while another persona serves). A v17 file is refused.
+/// `Unfunded`, [`PlanWait`] gains `PredecessorServing` (SV-Q4: a due
+/// stake waits while another persona serves), and [`PendingBondPlan`]
+/// gains `entry_gap` (SV-Q7: the gap after that persona's stop). A v17
+/// file is refused.
 /// Pre-genesis: refuse, don't migrate.
 pub const PENDING_POST_VERSION: u32 = 18;
 

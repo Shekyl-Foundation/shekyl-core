@@ -92,6 +92,41 @@ impl Message<BeginServing> for StakeEngine {
     }
 }
 
+/// Draw the gap after another persona's stop for the plan at `p_slot`
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7): the plan came due while that persona
+/// served, and the gap `U[0, W]` counts from the first tick that sees it
+/// stopped. The check and the draw are one turn of the actor: while another
+/// slot still serves this refuses with
+/// [`StakeEngineError::AnotherPersonaServing`] and draws nothing. An unheld
+/// slot is [`StakeEngineError::LookaheadExhausted`]. Nothing begins serving:
+/// [`BeginServing`] runs at the gap's end.
+pub(crate) struct DrawStopGap {
+    /// The slot whose plan awaited the stop.
+    pub p_slot: PSlot,
+}
+
+impl Message<DrawStopGap> for StakeEngine {
+    type Reply = Result<BlockCount, StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: DrawStopGap,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        if !self.held.contains_key(&msg.p_slot) {
+            return Err(StakeEngineError::LookaheadExhausted {
+                requested: msg.p_slot,
+            });
+        }
+        match self.active {
+            Some(serving) if serving != msg.p_slot => {
+                Err(StakeEngineError::AnotherPersonaServing { serving })
+            }
+            _ => super::actor::draw_gap_from_os().map(BlockCount::from_raw),
+        }
+    }
+}
+
 /// Stop the persona at `p_slot` being the one this wallet serves, if it is:
 /// its planned stake ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md`
 /// BD-Q3 as ruled 2026-11-26), so it must never receive a second funding,

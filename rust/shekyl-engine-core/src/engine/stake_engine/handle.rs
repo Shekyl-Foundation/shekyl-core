@@ -26,7 +26,7 @@ use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::persona::{
-    ActivePersona, BeginServing, EndServing, MintPersonaHandle, PersonaIdentityOf,
+    ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, PersonaIdentityOf,
     PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost, SignReceiptTranscript,
 };
 use super::release::{AssembleRelease, AssembledReleasePost};
@@ -218,6 +218,18 @@ impl StakeEngineHandle {
     ) -> Result<PersonaIdentity, StakeEngineError> {
         self.actor
             .ask(BeginServing { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Draw the gap after another persona's stop for the plan at `p_slot`
+    /// ([`DrawStopGap`]); refuses while another still serves.
+    pub(crate) async fn draw_stop_gap(
+        &self,
+        p_slot: PSlot,
+    ) -> Result<BlockCount, StakeEngineError> {
+        self.actor
+            .ask(DrawStopGap { p_slot })
             .await
             .map_err(collapse_send_error)
     }

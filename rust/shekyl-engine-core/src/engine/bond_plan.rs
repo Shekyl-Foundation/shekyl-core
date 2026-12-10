@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use shekyl_curve_tree::reference::{select_reference_height, REF_ANCHOR_AGE};
-use shekyl_engine_state::pending_post_block::PlanWait;
+use shekyl_engine_state::pending_post_block::{EntryGap, PlanWait};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_engine_state::PendingBondPlan;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
@@ -69,7 +69,9 @@ fn sweepable_from(record: &FundingPlace, reorg_depth: BlockCount) -> BlockHeight
 
 /// The plan's due count on the daemon-claimed count clock (BD-Q2):
 /// `max(a + 1 + draw, requested_at)`, where `a` is the latest
-/// [`sweepable_from`] over the reserved funding.
+/// [`sweepable_from`] over the reserved funding, and no earlier than the end
+/// of the gap after another persona's stop, if the plan took one
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7): the later of the two anchors.
 ///
 /// `None` when a reserved output has no live record: it was spent by another
 /// transaction or reorged away, and the plan cannot be signed against it.
@@ -86,7 +88,11 @@ pub(crate) fn plan_due(
     }
     let anchor = anchor?;
     let anchored = ChainCount::with_tip(anchor)?.saturating_add(plan.draw);
-    Some(anchored.max(plan.requested_at))
+    let due = anchored.max(plan.requested_at);
+    Some(match plan.entry_gap {
+        Some(EntryGap::Until(gap_end)) => due.max(gap_end),
+        Some(EntryGap::AwaitingDrop) | None => due,
+    })
 }
 
 /// Whether a stake due at `due` may be signed or first sent at `tip`: never
@@ -155,6 +161,12 @@ pub(crate) enum PlanAttempt {
     /// The shards the bond owes can no longer be bonded. The plan ends at
     /// once and its funding is drained.
     Unbondable,
+    /// The plan came due while another persona served, and that one has
+    /// now stopped: the gap after its stop was drawn (`SINGLE_STAKE_ENTRY.md`
+    /// SV-Q7, built against `DEFAULT_ENTRY_GAP_WINDOW`). The driver seals the
+    /// gap's end, this tick's tip plus the draw, and the plan is due no
+    /// earlier. Nothing was signed and nothing serves.
+    StopGap(BlockCount),
     /// The record changed under the attempt, or it was already sent (BD-Q3
     /// Rule 1): nothing to record, and the next tick reads the new state.
     Raced,
@@ -194,6 +206,7 @@ mod tests {
                 .collect(),
             funded_through: BlockHeight::from_raw(1_300),
             wait: None,
+            entry_gap: None,
         }
     }
 
@@ -232,6 +245,38 @@ mod tests {
         let funding = BTreeMap::from([(r.gindex, FundingPlace::from(&r))]);
         let due = plan_due(&plan(&[7], 5, 9_000), &funding, depth).expect("live funding");
         assert_eq!(due, ChainCount::from_raw(9_000));
+    }
+
+    /// SV-Q7: the gap after another persona's stop is a second anchor, and
+    /// the later one governs; awaiting the stop adds nothing to the due (the
+    /// sign waits instead). Red edit: return `due` for `Until` in `plan_due`.
+    #[test]
+    fn the_entry_gap_is_a_second_anchor_and_the_later_governs() {
+        let depth = BlockCount::from_raw(720);
+        let r = record(7, 1_000, 1_010);
+        let funding = BTreeMap::from([(r.gindex, FundingPlace::from(&r))]);
+        let with = |gap| PendingBondPlan {
+            entry_gap: Some(gap),
+            ..plan(&[7], 37, 1_721)
+        };
+        let own = ChainCount::from_raw(1_720 + 1 + 37);
+        let later = ChainCount::from_raw(5_000);
+        assert_eq!(
+            plan_due(&with(EntryGap::Until(later)), &funding, depth),
+            Some(later)
+        );
+        assert_eq!(
+            plan_due(
+                &with(EntryGap::Until(ChainCount::from_raw(10))),
+                &funding,
+                depth
+            ),
+            Some(own)
+        );
+        assert_eq!(
+            plan_due(&with(EntryGap::AwaitingDrop), &funding, depth),
+            Some(own)
+        );
     }
 
     /// A reserved output with no live record has no due: it was spent.

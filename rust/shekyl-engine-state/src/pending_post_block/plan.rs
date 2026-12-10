@@ -99,6 +99,23 @@ impl PlanWait {
     }
 }
 
+/// The second anchor a plan's due takes when it came due while another of
+/// the wallet's personas was serving (`SINGLE_STAKE_ENTRY.md` SV-Q7, built
+/// against `DEFAULT_ENTRY_GAP_WINDOW` while the question is proposed): the
+/// plan waits for that persona to stop, then for a fresh draw `U[0, W]`
+/// counted from the first tick that saw it stopped. A plan whose due found
+/// no other persona serving has none.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
+pub enum EntryGap {
+    /// The plan came due while another persona served, and that persona has
+    /// not been seen stopped yet.
+    AwaitingDrop,
+    /// The other persona was seen stopped and the gap was drawn: the plan's
+    /// due is no earlier than this count. Drawn once per stop: a second
+    /// sample would bias the post earlier (BD-Q2).
+    Until(ChainCount),
+}
+
 /// One durable planned stake: the persona, the send that funds it, the
 /// funding it reserves once the scan finds that send's output, and what it
 /// needs to be signed at its due block (BD-Q2, BD-Q3; `SINGLE_STAKE_ENTRY.md`
@@ -143,6 +160,9 @@ pub struct PendingBondPlan {
     pub funded_through: BlockHeight,
     /// Why the last attempt at or past due was not signed, if it was blocked.
     pub wait: Option<PlanWait>,
+    /// The gap after another persona's stop, if the plan came due while
+    /// that persona served (SV-Q7).
+    pub entry_gap: Option<EntryGap>,
 }
 
 impl std::fmt::Debug for PendingBondPlan {
@@ -607,6 +627,41 @@ impl super::PendingPostBlock {
             Some(StakeAt::Unsent(idx)) => assign_wait(&mut self.posts[idx].wait, wait),
             Some(StakeAt::Sent(_) | StakeAt::Ended(_)) | None => false,
         }
+    }
+
+    /// Record that `persona`'s plan came due while another persona served
+    /// (SV-Q7): it waits for that one's stop, and any gap drawn for an
+    /// earlier stop is void, because a new stop draws a new one. Only a plan
+    /// takes the gap; a post never sent was signed with its onion already up.
+    /// Returns `true` when the record changed.
+    #[must_use]
+    pub fn await_predecessor_stop(&mut self, persona: &PCanonicalId) -> bool {
+        let Some(StakeAt::Plan(idx)) = self.locate(persona) else {
+            return false;
+        };
+        let gap = &mut self.plans[idx].entry_gap;
+        if *gap == Some(EntryGap::AwaitingDrop) {
+            return false;
+        }
+        *gap = Some(EntryGap::AwaitingDrop);
+        true
+    }
+
+    /// Start the gap of `persona`'s plan, which was awaiting another
+    /// persona's stop and has now seen it: the due is no earlier than
+    /// `until` (SV-Q7). A plan not awaiting a stop keeps what it has, so a
+    /// gap is drawn once per stop. Returns `true` when the record changed.
+    #[must_use]
+    pub fn start_entry_gap(&mut self, persona: &PCanonicalId, until: ChainCount) -> bool {
+        let Some(StakeAt::Plan(idx)) = self.locate(persona) else {
+            return false;
+        };
+        let gap = &mut self.plans[idx].entry_gap;
+        if *gap != Some(EntryGap::AwaitingDrop) {
+            return false;
+        }
+        *gap = Some(EntryGap::Until(until));
+        true
     }
 
     /// End `persona`'s stake without a bond, in one mutation: its plan, or its

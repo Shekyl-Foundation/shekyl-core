@@ -455,6 +455,39 @@
                         }
                       }
                     }
+                  },
+                  {
+                    "name": "entry_gap",
+                    "ty": {
+                      "name": "Option<T>",
+                      "ty": {
+                        "Option": {
+                          "name": "EntryGap",
+                          "ty": {
+                            "Enum": [
+                              {
+                                "name": "AwaitingDrop",
+                                "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "Until",
+                                "ty": {
+                                  "NewtypeVariant": {
+                                    "name": "ChainCount",
+                                    "ty": {
+                                      "NewtypeStruct": {
+                                        "name": "u64",
+                                        "ty": "U64"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
                   }
                 ]
               }

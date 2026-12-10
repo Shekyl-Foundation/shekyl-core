@@ -651,6 +651,7 @@ where
             funding_gindexes: Vec::new(),
             funded_through: chain_tip,
             wait: None,
+            entry_gap: None,
         };
         let (admission, durability) = store
             .seal_reporting(

@@ -30,6 +30,7 @@ fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
         funding_gindexes: vec![GlobalOutputIndex::from_raw(u64::from(byte))],
         funded_through: BlockHeight::from_raw(1_000),
         wait: None,
+        entry_gap: None,
     };
     let seal = |block: &mut PendingPostBlock, byte: u8| {
         let g = block.generation();
@@ -120,4 +121,77 @@ async fn a_due_reference_is_the_named_one_while_the_wallet_has_reached_it() {
         reference_block_at(&tree, ahead, hash).await,
         Err(BondAssemblyError::ReferenceResyncing { .. })
     ));
+}
+
+/// A plan that came due while another persona served draws the gap after
+/// that one's stop only once it has stopped, and drawing it begins nothing:
+/// while the other serves the plan waits for it, and after its stop the
+/// attempt answers the gap, with no persona serving (SV-Q7).
+/// Red edit: drop the awaiting-stop branch of the due sign.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
+    use crate::engine::bond_plan::PlanAttempt;
+    use crate::engine::pscan::start::pending_post_store_for_engine;
+    use crate::engine::stake_timing::DEFAULT_ENTRY_GAP;
+    use crate::engine::test_support::{serve_persona, staker_engine};
+    use crate::SoloSigner;
+    use shekyl_engine_state::pending_post_block::{EntryGap, PlanWait, SealAdmission};
+    use shekyl_engine_state::{PendingBondPlan, PlannedPosture};
+    use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PSlot};
+
+    let (_tmp, engine) = staker_engine(0, 7).await;
+    serve_persona(&engine, 0).await;
+    let stake = engine.stake_handle().expect("a staker holds a StakeEngine");
+    let next = PSlot::from_raw(1);
+    let persona = stake
+        .persona_canonical_id(next)
+        .await
+        .expect("the next slot is held");
+    let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
+    let gate = arc.read().await.pending_gate.clone();
+    let admitted = pending_post_store_for_engine(arc.clone(), gate)
+        .mutate(|block| {
+            let g = block.generation();
+            let admitted = block.seal_plan(
+                PendingBondPlan {
+                    p_slot: next,
+                    persona,
+                    posture: PlannedPosture::SupportCompleteTree,
+                    draw: BlockCount::from_raw(20),
+                    requested_at: ChainCount::from_raw(1_000),
+                    funding_tx: shekyl_types::TxHash::from_bytes([0x5A; 32]),
+                    funding_gindexes: vec![GlobalOutputIndex::from_raw(9)],
+                    funded_through: BlockHeight::from_raw(1_000),
+                    wait: Some(PlanWait::PredecessorServing),
+                    entry_gap: Some(EntryGap::AwaitingDrop),
+                },
+                g,
+            );
+            (admitted == SealAdmission::Admit, admitted)
+        })
+        .await
+        .expect("seal the plan");
+    assert_eq!(admitted, SealAdmission::Admit);
+
+    let tip = ChainCount::from_raw(2_000);
+    assert_eq!(
+        Engine::<SoloSigner>::sign_bond_at_due(arc.clone(), persona, tip).await,
+        PlanAttempt::Wait(PlanWait::PredecessorServing),
+        "slot 0 still serves"
+    );
+
+    stake.end_serving(PSlot::from_raw(0)).await.expect("stop 0");
+    let attempt = Engine::<SoloSigner>::sign_bond_at_due(arc.clone(), persona, tip).await;
+    assert!(
+        matches!(attempt, PlanAttempt::StopGap(g) if g.to_raw() <= DEFAULT_ENTRY_GAP.as_blocks()),
+        "expected the gap, got {attempt:?}"
+    );
+    assert!(
+        stake
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none(),
+        "nothing begins serving at the stop"
+    );
 }

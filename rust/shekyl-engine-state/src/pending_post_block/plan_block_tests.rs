@@ -16,8 +16,8 @@ use super::super::{
     OutcomeKind, PendingBondPost, PendingDrain, PendingPostBlock, PendingPostState, SealAdmission,
 };
 use super::{
-    FundingFate, PendingBondPlan, PlanEnding, PlanWait, PlannedPosture, SignAdmission, StakeStage,
-    Withdrawal,
+    EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait, PlannedPosture, SignAdmission,
+    StakeStage, Withdrawal,
 };
 use crate::{SendDestination, SendEndRule, SendInputRef, SendRecipient, SendRecord, SendState};
 
@@ -76,6 +76,7 @@ fn plan(persona_byte: u8, gindexes: &[u64]) -> PendingBondPlan {
             .collect(),
         funded_through: BlockHeight::from_raw(1_000),
         wait: None,
+        entry_gap: None,
     }
 }
 
@@ -320,11 +321,61 @@ fn a_sign_wait_is_written_on_the_row_that_is_waiting() {
     );
 }
 
+/// A plan that came due while another persona served awaits that one's
+/// stop, and only an awaiting plan takes a gap, once: a second draw for the
+/// same stop is refused, and a later wait on a new serving persona voids the
+/// gap so the next stop draws its own (SV-Q7).
+#[test]
+fn a_plan_takes_one_gap_per_stop_it_awaited() {
+    let mut block = planned(&[plan(0xA1, &[1])]);
+    let persona = PCanonicalId::from_bytes([0xA1; 32]);
+    let gap_end = ChainCount::from_raw(1_400);
+    assert!(
+        !block.start_entry_gap(&persona, gap_end),
+        "a plan that awaited no stop takes no gap"
+    );
+    assert_eq!(block.plans()[0].entry_gap, None);
+
+    assert!(block.await_predecessor_stop(&persona));
+    assert!(!block.await_predecessor_stop(&persona));
+    assert_eq!(block.plans()[0].entry_gap, Some(EntryGap::AwaitingDrop));
+
+    assert!(block.start_entry_gap(&persona, gap_end));
+    assert_eq!(block.plans()[0].entry_gap, Some(EntryGap::Until(gap_end)));
+    assert!(
+        !block.start_entry_gap(&persona, ChainCount::from_raw(9_000)),
+        "the gap for one stop is drawn once"
+    );
+    assert_eq!(block.plans()[0].entry_gap, Some(EntryGap::Until(gap_end)));
+
+    assert!(block.await_predecessor_stop(&persona));
+    assert_eq!(
+        block.plans()[0].entry_gap,
+        Some(EntryGap::AwaitingDrop),
+        "a new serving persona voids the gap; its stop draws a new one"
+    );
+
+    let g = block.generation();
+    assert_eq!(block.sign_plan(post(0xA1, &[1]), g), SignAdmission::Signed);
+    assert!(
+        !block.await_predecessor_stop(&persona),
+        "a post never sent was signed with its onion up and takes no gap"
+    );
+    assert!(!block.start_entry_gap(&persona, gap_end));
+}
+
 /// A v18 block round-trips with a plan, a plan waiting for its funding, a
-/// post, an ended plan and an ended plan still waiting for its funding.
+/// post, an ended plan and an ended plan still waiting for its funding, and
+/// a plan's gap after another's stop.
 #[test]
 fn a_v18_block_round_trips_every_stake_stage() {
+    let mut gapped = plan(0xA6, &[6]);
+    gapped.entry_gap = Some(EntryGap::Until(ChainCount::from_raw(1_234)));
+    let mut awaiting = plan(0xA7, &[7]);
+    awaiting.entry_gap = Some(EntryGap::AwaitingDrop);
     let mut block = planned(&[
+        gapped,
+        awaiting,
         plan(0xA1, &[1]),
         plan(0xA2, &[2]),
         plan(0xA3, &[3]),
