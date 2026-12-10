@@ -36,7 +36,10 @@ output; the transparency is scoped to the allocation itself.
 ## 2. Allocations
 
 Every network's genesis is built the same way (`NETWORK_IDENTITY.md`
-NI-R4): five recipients, the transaction key derived from the network's
+NI-R4): one output for each recipient its file lists, at the amount the
+file gives (the file is the allocation; the tool checks the network, the
+addresses, the sum, and the transaction's 16-output ceiling, and sets no
+count or amount of its own), the transaction key derived from the network's
 name and its recipients, and the block header with the network's mint time
 and nonce 0 (NI-R18). The pins live in the network table,
 `rust/shekyl-network/genesis/<network>.tx.hex`, `<network>.timestamp` and

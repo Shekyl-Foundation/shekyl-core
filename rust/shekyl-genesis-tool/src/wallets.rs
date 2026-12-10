@@ -16,8 +16,10 @@
 //! never overwritten, and refused inside any git worktree so secret
 //! material cannot end up committed by accident.
 //!
-//! The ceremony always emits exactly [`GENESIS_RECIPIENT_COUNT`] wallets —
-//! the consensus allocation shape, not a tooling knob. The full set is
+//! The operator names the set: how many wallets, what genesis pays each and
+//! the label the published file gives them ([`Allocation`]). The count is
+//! bounded only by what genesis can pay, one output per wallet
+//! ([`MAX_OUTPUTS`]). The full set is
 //! written to a sibling staging directory and published with a single
 //! `rename(staging → out_dir)` so a failure never leaves a partial seed set
 //! at the operator's final path (and never wipes un-promoted seeds after
@@ -31,12 +33,19 @@ use rand::RngCore;
 use shekyl_address::{Network, ShekylAddress};
 use shekyl_crypto_pq::account::{account_from_seed, SEED_BYTES};
 use shekyl_crypto_pq::bip39::mnemonic_from_entropy;
+use shekyl_wire::transaction::MAX_OUTPUTS;
 use zeroize::Zeroizing;
 
-use crate::recipients::{
-    RecipientEntry, RecipientsFile, GENESIS_RECIPIENT_AMOUNT_ATOMIC, GENESIS_RECIPIENT_COUNT,
-};
+use crate::recipients::{RecipientEntry, RecipientsFile};
 use crate::{invalid, GenesisToolError};
+
+/// What the ceremony's recipients skeleton gives each wallet it made.
+pub struct Allocation {
+    /// What genesis pays each wallet, in atomic units (1 SKL = 10⁹ atomic).
+    pub amount_atomic: u64,
+    /// The published label; wallet `n` is labelled `"<label> <n>"`.
+    pub label: String,
+}
 
 /// Seed backup material, captured at generation (the only time it exists):
 /// the wallet's 24 BIP-39 words.
@@ -52,12 +61,21 @@ pub struct GeneratedWallet {
     pub backup: SeedBackup,
 }
 
-/// Generate exactly [`GENESIS_RECIPIENT_COUNT`] fresh wallets for `net` and
-/// return their addresses plus seed backups. Every address is round-tripped
-/// through [`ShekylAddress::decode_for_network`] before being returned.
-pub fn generate_wallets(net: Network) -> Result<Vec<GeneratedWallet>, GenesisToolError> {
-    let mut seeds = Vec::with_capacity(GENESIS_RECIPIENT_COUNT);
-    for _ in 0..GENESIS_RECIPIENT_COUNT {
+/// Generate `count` fresh wallets for `net` and return their addresses plus
+/// seed backups. Every address is round-tripped through
+/// [`ShekylAddress::decode_for_network`] before being returned.
+///
+/// # Errors
+///
+/// `count` is zero or more than genesis can pay ([`MAX_OUTPUTS`], one
+/// output per wallet), or a wallet's address does not round-trip.
+pub fn generate_wallets(
+    net: Network,
+    count: usize,
+) -> Result<Vec<GeneratedWallet>, GenesisToolError> {
+    check_count(count)?;
+    let mut seeds = Vec::with_capacity(count);
+    for _ in 0..count {
         let mut seed = Zeroizing::new([0u8; SEED_BYTES]);
         OsRng.fill_bytes(seed.as_mut());
         seeds.push(seed);
@@ -102,6 +120,17 @@ pub fn wallets_from_seeds(
         // `blob` (AllKeysBlob) is ZeroizeOnDrop; secrets are wiped here.
     }
     Ok(out)
+}
+
+/// A ceremony makes at least one wallet and no more than genesis can pay.
+fn check_count(count: usize) -> Result<(), GenesisToolError> {
+    if count == 0 || count > MAX_OUTPUTS {
+        return Err(invalid(format!(
+            "gen-wallets: {count} wallets; a ceremony makes 1 to {MAX_OUTPUTS} \
+             (genesis pays each one output, and a transaction carries at most {MAX_OUTPUTS})"
+        )));
+    }
+    Ok(())
 }
 
 /// Absolute path for `dir` without requiring the leaf to exist.
@@ -208,12 +237,10 @@ fn write_ceremony_tree(
     staging: &Path,
     net: Network,
     wallets: &[GeneratedWallet],
+    allocation: &Allocation,
 ) -> Result<(), GenesisToolError> {
     let net_name = net.name();
-    let role = match net {
-        Network::Mainnet | Network::Stagenet => "Founder allocation",
-        Network::Testnet | Network::Regtest => "Developer",
-    };
+    let role = &allocation.label;
 
     for w in wallets {
         let path = staging.join(custody_filename(net, w.index));
@@ -244,7 +271,7 @@ fn write_ceremony_tree(
             .map(|w| RecipientEntry {
                 label: format!("{role} {}", w.index),
                 address: w.address.clone(),
-                amount_atomic: GENESIS_RECIPIENT_AMOUNT_ATOMIC,
+                amount_atomic: allocation.amount_atomic,
             })
             .collect(),
     };
@@ -307,13 +334,9 @@ pub fn write_custody_files(
     dir: &Path,
     net: Network,
     wallets: &[GeneratedWallet],
+    allocation: &Allocation,
 ) -> Result<PathBuf, GenesisToolError> {
-    if wallets.len() != GENESIS_RECIPIENT_COUNT {
-        return Err(invalid(format!(
-            "gen-wallets: expected exactly {GENESIS_RECIPIENT_COUNT} wallets, got {}",
-            wallets.len()
-        )));
-    }
+    check_count(wallets.len())?;
 
     // (1) Refuse before any mkdir.
     refuse_git_worktree(dir)?;
@@ -360,7 +383,7 @@ pub fn write_custody_files(
 
     // (3) Write the complete set into staging. Any failure → wipe staging
     // (nothing has been published to out_dir).
-    if let Err(e) = write_ceremony_tree(&staging, net, wallets) {
+    if let Err(e) = write_ceremony_tree(&staging, net, wallets, allocation) {
         wipe_staging(&staging);
         return Err(e);
     }
@@ -413,6 +436,34 @@ pub fn write_custody_files(
 mod tests {
     use super::*;
 
+    /// The allocation the ceremony tests write: an amount and label no
+    /// network's file uses, so nothing here reads as a real allocation.
+    fn test_allocation() -> Allocation {
+        Allocation {
+            amount_atomic: 7_000_000_000,
+            label: "Ceremony test wallet".to_owned(),
+        }
+    }
+
+    #[test]
+    fn generate_wallets_takes_any_count_genesis_can_pay() {
+        for count in [1, 3, MAX_OUTPUTS] {
+            let wallets = generate_wallets(Network::Testnet, count).expect("generate");
+            assert_eq!(wallets.len(), count);
+        }
+        for count in [0, MAX_OUTPUTS + 1] {
+            // `GeneratedWallet` holds seed words and has no `Debug`, so the
+            // refusal is read with `err()`.
+            let err = generate_wallets(Network::Testnet, count)
+                .err()
+                .expect("refused");
+            assert!(
+                err.to_string().contains("a ceremony makes 1 to"),
+                "unexpected error for {count}: {err}"
+            );
+        }
+    }
+
     #[test]
     fn refuse_git_detects_repo_without_creating_leaf() {
         // This crate lives inside the shekyl-core git tree. A non-existent
@@ -443,10 +494,10 @@ mod tests {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
-        let err = write_custody_files(&dir, Network::Testnet, &[]).unwrap_err();
+        let err = write_custody_files(&dir, Network::Testnet, &[], &test_allocation()).unwrap_err();
         let msg = err.to_string();
         assert!(
-            msg.contains("expected exactly") || msg.contains("git tree"),
+            msg.contains("a ceremony makes 1 to") || msg.contains("git tree"),
             "unexpected error: {msg}"
         );
         assert!(!dir.exists(), "count mismatch must not create out_dir");
@@ -466,8 +517,9 @@ mod tests {
             return; // cannot exercise exists-check inside a git tree
         }
         std::fs::create_dir_all(&dir).expect("create pre-existing out_dir");
-        let wallets = generate_wallets(Network::Testnet).expect("generate");
-        let err = write_custody_files(&dir, Network::Testnet, &wallets).unwrap_err();
+        let wallets = generate_wallets(Network::Testnet, 2).expect("generate");
+        let err =
+            write_custody_files(&dir, Network::Testnet, &wallets, &test_allocation()).unwrap_err();
         assert!(
             err.to_string().contains("already exists"),
             "unexpected error: {err}"
@@ -489,8 +541,10 @@ mod tests {
                 .unwrap_or(0)
         ));
         assert!(!dir.exists());
-        let wallets = generate_wallets(Network::Testnet).expect("generate");
-        let skel = write_custody_files(&dir, Network::Testnet, &wallets).expect("write");
+        let wallets = generate_wallets(Network::Testnet, 3).expect("generate");
+        let allocation = test_allocation();
+        let skel =
+            write_custody_files(&dir, Network::Testnet, &wallets, &allocation).expect("write");
         assert!(dir.is_dir(), "out_dir must exist after success");
         assert!(skel.is_file(), "skeleton published");
         let mut custody = 0usize;
@@ -502,7 +556,22 @@ mod tests {
                 custody += 1;
             }
         }
-        assert_eq!(custody, GENESIS_RECIPIENT_COUNT);
+        assert_eq!(custody, wallets.len());
+        // The skeleton is the ceremony's allocation, wallet for wallet, and
+        // a file the build accepts as it stands.
+        let body = std::fs::read_to_string(&skel).expect("read skeleton");
+        let file: RecipientsFile = serde_json::from_str(&body).expect("parse skeleton");
+        assert_eq!(file.recipients.len(), wallets.len());
+        for (entry, wallet) in file.recipients.iter().zip(&wallets) {
+            assert_eq!(entry.address, wallet.address);
+            assert_eq!(entry.amount_atomic, allocation.amount_atomic);
+            assert_eq!(
+                entry.label,
+                format!("{} {}", allocation.label, wallet.index)
+            );
+        }
+        crate::recipients::parse_and_validate(&body, Network::Testnet)
+            .expect("the skeleton is a valid recipients file");
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

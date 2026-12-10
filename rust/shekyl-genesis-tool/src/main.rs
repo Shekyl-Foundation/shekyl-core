@@ -19,11 +19,11 @@ use std::str::FromStr;
 use clap::{Parser, Subcommand};
 use shekyl_address::Network;
 use shekyl_genesis_tool::builder::build_genesis_tx;
-use shekyl_genesis_tool::recipients::{load_and_validate, GENESIS_RECIPIENT_COUNT};
+use shekyl_genesis_tool::recipients::load_and_validate;
 use shekyl_genesis_tool::table::{
     mint_time, recorded_timestamp, verify, write_pins, write_regtest_recipients, Rebuilt,
 };
-use shekyl_genesis_tool::wallets::{generate_wallets, write_custody_files};
+use shekyl_genesis_tool::wallets::{generate_wallets, write_custody_files, Allocation};
 use shekyl_genesis_tool::GenesisToolError;
 
 /// Genesis build/verify tool — deterministic Rust replacement for the
@@ -37,13 +37,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Generate the genesis wallet set (exactly five): custody files (seeds,
-    /// 0600) plus a ready-to-commit recipients-JSON skeleton (addresses only).
-    /// Count is consensus policy (`GENESIS_RECIPIENT_COUNT`), not a flag.
+    /// Generate a set of genesis wallets: custody files (seeds, 0600) plus a
+    /// recipients-JSON skeleton (addresses only) paying each the amount
+    /// given. A network's recipients file is whatever its allocation is; this
+    /// makes the wallets for one part of it.
     GenWallets {
         /// Target network: mainnet | testnet | stagenet | regtest.
         #[arg(long, value_parser = parse_network)]
         network: Network,
+        /// How many wallets to make (genesis pays each one output).
+        #[arg(long)]
+        count: usize,
+        /// What genesis pays each wallet, in atomic units (1 SKL = 10⁹).
+        #[arg(long)]
+        amount_atomic: u64,
+        /// The published label; wallet n is labelled "<label> n".
+        #[arg(long)]
+        label: String,
         /// New output directory on user-secured storage (must not already
         /// exist). Refused inside any git tree; published atomically as 0700.
         #[arg(long)]
@@ -103,9 +113,19 @@ fn default_recipients(explicit: Option<PathBuf>, net: Network) -> PathBuf {
 
 fn run(cmd: Cmd) -> Result<(), GenesisToolError> {
     match cmd {
-        Cmd::GenWallets { network, out_dir } => {
-            let wallets = generate_wallets(network)?;
-            let skeleton = write_custody_files(&out_dir, network, &wallets)?;
+        Cmd::GenWallets {
+            network,
+            count,
+            amount_atomic,
+            label,
+            out_dir,
+        } => {
+            let wallets = generate_wallets(network, count)?;
+            let allocation = Allocation {
+                amount_atomic,
+                label,
+            };
+            let skeleton = write_custody_files(&out_dir, network, &wallets, &allocation)?;
             for w in &wallets {
                 println!("wallet {:02}: {}", w.index, w.address);
             }
@@ -116,7 +136,7 @@ fn run(cmd: Cmd) -> Result<(), GenesisToolError> {
                  - restore-verify each wallet from its seed before committing \
                  to the allocation\n\
                  - recipients skeleton (addresses only, safe to commit): {skel}",
-                count = GENESIS_RECIPIENT_COUNT,
+                count = wallets.len(),
                 net = network.name(),
                 dir = out_dir.display(),
                 skel = skeleton.display(),
