@@ -129,8 +129,10 @@ dependency, not by topic:
   and the signing frames that bind it, the genesis table. `producer` is
   the bundle producer the producer plan and its audit run: the witness
   ring and the producer task, as a node runs them. `crypto` is the seeded
-  primitives probed across architectures. `run` wherever `rust_tests` is
-  `all`; `skip` for a docs-only change.
+  primitives probed across architectures. The packages it starts from are
+  placed for chain-forge.yml's jobs (`forge_tests`), so another workflow's
+  files reach no subject; every subject runs on an input every crate
+  shares and on chain-forge.yml itself; `skip` for a docs-only change.
 
 A pull request is scoped from its merge commit's first parent, the `dev`
 the commit under test was built on (`--pr-base`). The event's
@@ -1218,9 +1220,25 @@ FORGE_REACH = {
 }
 
 
+FORGE_WORKFLOW = ".github/workflows/chain-forge.yml"
+FORGE_JOBS = frozenset({"chain-forge:scope", "chain-forge:x86_64", "chain-forge:aarch64", "chain-forge:hosted-pull"})
+
+
+def forge_tests(files, inputs, trees, workspace, owners, workflows):
+    """The packages the chain forge's reach starts from: `rust_scope` placed
+    for chain-forge.yml's jobs, as `build_scope` places build.yml's, so a
+    change to another workflow or to scripts only other jobs run reaches no
+    subject. This classifier and its ownership table are left out: they
+    widen every other scope to `all` because they decide it, and the reach
+    reads neither (FORGE_REACH is crate reach; the selftest holds it)."""
+    _, tests, _ = rust_scope([f for f in files if f not in (SELF, JOB_OWNERS)], inputs, trees, workspace,
+                             owners, workflows, jobs=FORGE_JOBS, own=FORGE_WORKFLOW, name="the chain forge")
+    return tests
+
+
 def forge_reach(files, tests, workspace):
     """{subject: `run` or `skip`} for the chain forge's subjects over the
-    changed `files` and the `rust_tests` packages `tests`."""
+    changed `files` and the packages `tests` (`forge_tests`)."""
     if tests == "all":
         return {subject: "run" for subject in FORGE_REACH}
     closure = workspace.linked_rdeps(tests) if isinstance(tests, set) else set()
@@ -1745,6 +1763,13 @@ FORGE_SELFTEST = [
     ("rust/shekyl-engine-core/src/lib.rs", {"identity": "skip", "producer": "skip", "crypto": "skip"}),
     ("rust/shekyl-p2p-transport/src/lib.rs", {"identity": "skip", "producer": "skip", "crypto": "skip"}),
     ("rust/Cargo.lock", {"identity": "run", "producer": "run", "crypto": "run"}),
+    ("config/consensus_constants.json", {"identity": "run", "producer": "run", "crypto": "run"}),
+    (FORGE_WORKFLOW, {"identity": "run", "producer": "run", "crypto": "run"}),
+    # The Rust job's files and the classifier's own two decide other scopes,
+    # not this reach.
+    (RUST_WORKFLOW, {"identity": "skip", "producer": "skip", "crypto": "skip"}),
+    (JOB_OWNERS, {"identity": "skip", "producer": "skip", "crypto": "skip"}),
+    (SELF, {"identity": "skip", "producer": "skip", "crypto": "skip"}),
 ]
 
 
@@ -1760,8 +1785,7 @@ def forge_selftest(inputs, trees, workspace, owners, workflows):
                 print(f"WRONG: forge subject {subject}: {path} is not a workspace member's directory")
                 bad += 1
     for path, want in FORGE_SELFTEST:
-        _, tests, _ = rust_scope([path], inputs, trees, workspace, owners, workflows)
-        got = forge_reach([path], tests, workspace)
+        got = forge_reach([path], forge_tests([path], inputs, trees, workspace, owners, workflows), workspace)
         ok = all(got[subject] == value for subject, value in want.items())
         print(f"[{'ok' if ok else 'WRONG'}] {path}: " + " ".join(f"forge_{k}={v}" for k, v in got.items()))
         bad += 0 if ok else 1
@@ -1828,7 +1852,7 @@ def main():
             docs = doc_pkgs(workspace, tests)
             bench = bench_rows(files, tests, workspace, read_gated_rows())
             narrations, why = sim_narrations_scope(files)
-            forge = forge_reach(files, tests, workspace)
+            forge = forge_reach(files, forge_tests(files, inputs, trees, workspace, owners, workflows), workspace)
             build, build_why = build_scope(files, inputs, trees, workspace, owners, workflows)
             more = more + [f"sim narrations {narrations}: {why}", f"OS builds {build}: {build_why}"]
     except Exception as e:  # fail closed on anything
