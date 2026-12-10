@@ -1,0 +1,289 @@
+# Single stake entry: one verb funds, plans and serves a persona
+
+**Status:** RULED 2026-12-09 (Rick) — **SV-Q1…SV-Q6 ruled; SV-Q7
+PROPOSED, not ruled**, built against a named constant
+([`126-sub-pr-design-discipline`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)).
+§3 poses two questions the rulings leave open (SV-Q5's verb surface, and
+the GF-7 residual's disposition); the build does not wait for them.
+The build lands on the same pull request as this document
+(`feat/single-stake-entry`); §7 says where each part landed.
+
+**Ground:** `shekyl-core` `dev` at `75182c5152` (the #1725 merge). Every
+`file:line` below was read at that commit. Paths under `engine/` are in
+`rust/shekyl-engine-core/src/engine/`.
+
+**Identifier family:** `SV-Q1…SV-Q7` (the rulings), registered in
+[`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 at birth. The
+prefix `SV-Q` is distinct from the shard view's `SV-D` under the index
+grammar (the `SP-`/`SP-T` precedent).
+
+**Closes:** stressnet finding a12-18, *no production path makes a persona
+active* (the alpha.12 issue set, held in `shekyl-dev`). alpha.13 waits on
+this document's build.
+
+## 1. The defect
+
+At the ground, staking is two verbs and a step neither of them takes.
+
+- `stake_in { amount }` (`engine/principal_stake.rs:166`) funds **the
+  active persona**: it reads `active_persona_payment_destination()` and
+  refuses `NoActivePersona` when there is none.
+- `stake` (`first_stake`, `engine/bond_orchestrator.rs:874`) plans a bond
+  for the persona at the cursor slot and refuses unless that persona
+  already holds funding (its preflight sweep, `bond_orchestrator.rs`
+  around `sweep_bond_funding`, `:699`).
+- The only thing that sets the active persona is `ActivatePersona`
+  (`engine/stake_engine/persona.rs:60`), reached through
+  `StakeEngineHandle::activate_persona` (`stake_engine/handle.rs:216`),
+  whose callers are tests only (`engine/test_support.rs:1200`,
+  `regtest_e2e.rs`). Open spawns the actor with `active = None`
+  (`lifecycle/assemble.rs`, `spawn_prepared_stake_engine`).
+
+So a fresh wallet cannot fund (no active persona), cannot plan (no
+funding), and nothing in production activates a persona. The seeds that
+bonded on the alpha.12 stressnet did so through state made by hand.
+
+Activating on intent (the superseded 2026-12-09 brief in `shekyl-dev`)
+would have papered over the deadlock with a second mutable "active"
+pointer. The rulings below remove the pointer's job instead: one verb
+funds and plans the persona at the cursor, and which persona serves is
+derived at open from the record, not set.
+
+## 2. The rulings (Rick, 2026-12-09)
+
+### SV-Q1 — one verb — RULED
+
+`stake { amount, posture, acknowledge_non_earning_unbounded, password }`
+does the whole entry: a credentialed open with intent at the cursor slot
+`S` (`StakingBlock::monotone_current_slot_from_record`,
+`shekyl-engine-state/src/staking_block.rs:327`). Before anything is
+durable it runs every gate:
+
+- the amount (`stake_in_requirement`, `engine/p_lane_fee.rs:370`;
+  `-29546 STAKE_AMOUNT_CANNOT_BOND`);
+- the posture (`-29505`, `-29506`);
+- an owed drain (`-29545 STAKE_FUNDS_RETURNING`);
+- a plan already in flight (`-29501`);
+- the fill at request (`WALLET_SIDE_STORE.md` WSS-Q4).
+
+It builds the funding as **one structured output to `S`**, amount plus
+cover (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` GF4b-2; the cover is
+`draw_cover_amount`, `shekyl-standoff/src/cover.rs:68`). It persists
+`bonded_slots[S]` and the plan (BD-Q2's draw `s` and the posture), saves
+the funding's bytes durably, then submits the funding. The plan waits for
+the scan to find the funding, as `plan_due` (`engine/bond_plan.rs:76`)
+already does; the due is BD-Q2's, from the funding, unchanged.
+
+`stake_in` is deleted as an RPC method, a CLI verb and an engine entry.
+It becomes **REJECTED** in `docs/api/wallet_rpc.yaml`'s method registry
+(rule 23), **reopening never**: a persona is funded once, and the funding
+is inside `stake`. `INPUT_GRAMMAR.md` Part B (the CLI) and Part C (the
+wire) change with it, and the wallet-RPC contract version bumps.
+
+### SV-Q2 — order and crash windows — RULED
+
+No funds move to `S` before `S` is persisted.
+
+- **W1, before the save.** Nothing is durable. The built funding is
+  discarded and its inputs released.
+- **W2, saved, not submitted.** The saved bytes are resubmitted at the
+  next open. Any open re-derives `S` from `bonded_slots`, so the resume
+  needs no seed. This replaces the seed-gated W2 resume of
+  [`ARCHIVAL_STAKE_ACTIVATION_PLAN.md`](ARCHIVAL_STAKE_ACTIVATION_PLAN.md)
+  §5.7.
+- **W3, sent.** The plan waits for the funding.
+- **The new ending, unfunded.** If the funding send ends unconfirmed, the
+  plan ends with nothing to drain and `S` retires. "Unconfirmed" is
+  #1721's rule: the send's end date (`SendEndRule`,
+  `shekyl-engine-state/src/send_journal_block.rs:504`) is final plus
+  `max_reorg_depth`, with its key images unspent.
+- The plan and the send's bytes live in different files (the pending-post
+  store and the wallet ledger's send journal). The plan is saved first; a
+  plan with no saved send ends unfunded at open.
+- SA-R1-b's preflight sweep goes. The amount gate and the plan's maximum
+  wait (one draw window, BD §3.6) cover what it covered.
+
+### SV-Q3 — privacy — RULED
+
+BD-Q2 is unchanged. Its reopening condition narrows: the stake request now
+coincides with the funding broadcast, and no separate stake request comes
+some 730 blocks later. GF4b-2 holds by construction: the funding is one
+structured output, and the bond spends it.
+
+### SV-Q4 — one onion key live across the wallet's personas — RULED
+
+At any moment at most one persona's onion key is published, across all
+of the wallet's personas.
+
+- Funding goes to `S` inside the operation: mint a handle for `S` and read
+  its payment keys. No active slot is involved.
+- **The serving persona at open** is the one bonded persona with no
+  matched Release and no persisted stop. If two qualify the wallet serves
+  neither and raises an operator alarm.
+- **"Start serving" consumes a token** that only the predecessor's
+  `PersonaServingHost::shutdown` (`shekyl-p-host/src/host.rs:662`) mints
+  when it returns. A wallet's first persona has no predecessor; its token
+  is `None`.
+- The actor's `active` field (`stake_engine/actor.rs:47`) becomes this
+  serving slot; `ActivatePersona`'s replace-and-wipe goes.
+- The dispatch driver sends a JoinMarket post (which carries the onion
+  key, `shekyl-wire/src/transaction.rs:122`) only with the host's `Ready`
+  (`host.rs:493`) as an argument. If `Ready` does not include the
+  directories' `Found`, the gate waits for `Found` too. At the ground it
+  does not (§3.1).
+- A persona's onion comes up at its due, not at its funding.
+
+### SV-Q5 — unstake starts the exit — RULED
+
+`unstake` runs, in order:
+
+1. persist the stop;
+2. `PersonaServingHost::shutdown`;
+3. the cooldown: CEN-J16's `RELEASE_COOLDOWN_EPOCHS` since the last-served
+   epoch, with slashes settled
+   (`shekyl-archival-retention/src/release_cooldown.rs`);
+4. the Release, posted automatically when J16 admits it;
+5. the drain, automatic.
+
+The persisted stop comes before the shutdown. `unstake` still withdraws an
+unsigned plan (BD §3.6) and still answers `-29515` for a signed post.
+`-29517 UNSTAKE_NOT_READY` goes: the wallet waits instead of refusing. A
+stopped persona's claims, Release and drain name that persona explicitly
+(at the ground `cadence/claim.rs:261` and `drain_facade.rs:354` read
+`active`).
+
+This amends `COMPLETETREE_ACTIVATION.md` Q-5 ("serving follows the bond";
+no serve-time off-switch) and its §4 invariant 4: a persisted stop ends
+serving before the bond's Release.
+
+### SV-Q6 — overlap — RULED
+
+Persona B may be staked while A is in cooldown. The invariant is the
+onion (SV-Q4), not the funding. An owed drain still blocks a new stake
+(`-29545`).
+
+### SV-Q7 — the gap after A's onion drops — PROPOSED, not ruled
+
+When B's due arrives while A's onion is up, B waits for the drop, then
+for a fresh draw `U[0, W]` from it, where `W` is the bond-post window's
+constant (BD-Q4; `DEFAULT_ENTRY_GAP_WINDOW`,
+`shekyl-standoff/src/draw.rs:80`). If A's onion was already down at B's
+due, nothing is added. It is a second, independent anchor: B goes at the
+later of its due and the gap's end.
+
+Built against a named constant. A ruling changes the constant or removes
+the anchor; nothing else.
+
+## 3. Findings at the ground, and the two open questions
+
+### 3.1 `Ready` does not include `Found` — the gate waits for `Found`
+
+The wallet's Tor supervisor publishes `TorPosture::Ready`
+(`shekyl-tor-control-wallet/src/service.rs:116`) after `ADD_ONION`
+succeeds (`service.rs:850-903`): the key is loaded and Tor answered. It
+says nothing about whether the descriptor reached the hidden-service
+directories. The directory check that counts a copy as `Found`
+(`shekyl-tor-control-client/src/supervisor/core/directories.rs:99`) is
+the daemon supervisor's; the wallet has none.
+
+So under SV-Q4 the post's gate is `Ready` **and** `Found`, and the build
+gives the wallet's serving host a reachability check that yields
+`Found` for its own onion, from the same client-crate core the daemon
+uses. The post is sent only with both as arguments.
+
+### 3.2 The funding send's resubmit at open is a named exception
+
+`DAEMON_SUBMIT_VERDICT.md` §5.3 says a held send's bytes are resent after
+a restart only on the user's decision (`tx_resend`). SV-Q2's W2 resubmits
+the funding's saved bytes at the next open without one. That is ruled
+here, for the funding send of a live plan only: offering the same bytes
+again is a status query over a record already on disk, and the plan is
+the user's decision to send them. §5.3 gains a line naming the exception.
+
+### 3.3 Open: `collect_unstaked` under an automatic drain
+
+SV-Q5 makes the exit's drain automatic. `collect_unstaked`
+(`engine/unstake_facade.rs:759`) is today the user's sweep of a released
+persona's collateral. The rulings do not say whether the verb stays as a
+manual path beside the automatic drain or is deleted. The build makes the
+drain automatic and leaves the verb as it is; the question is Rick's.
+Falsify by a ruling naming the verb's fate.
+
+### 3.4 Open: the GF-7 change-co-presence residual
+
+FOLLOWUPS' GF-7 row records that `stake_in`'s funding transfer carries the
+principal's change beside the persona's output, shipped with a warning.
+`stake`'s funding is the same shape, so the residual moves to `stake`
+unchanged. The row is renamed, not closed; whether the funding should
+leave change-free is a question for the GF-7 owner.
+
+## 4. The build
+
+### 4.1 One entry (SV-Q1, SV-Q2)
+
+- `first_stake` becomes the one entry. Its gates gain the amount gate
+  (moved from `stake_in`) and lose the preflight sweep.
+- The funding request is built for the handle at `S`: a payment
+  destination read from the held bundle at `S`, not from `active`. It is
+  one recipient, `TxDestination::OwnPersona`, amount plus cover.
+- The plan is sealed before the send with no funding yet
+  (`funding_gindexes` empty) and the funding's txid recorded. The scan
+  that finds the funding fills the gindexes; until then the plan waits.
+- The funding goes through the plain send's saved-before-sent path
+  (`engine/dispatch_durability.rs`, `commit_dispatch`), after the plan's
+  seal confirmed.
+- At open: a live plan whose funding row holds saved bytes resubmits them
+  (W2); a live plan with no saved funding row ends unfunded; a plan whose
+  funding send ended under `SendEndRule` with its inputs unspent ends
+  unfunded. `PlanEnding` gains `Unfunded`, which owes no drain, and the
+  pending-post schema version bumps (rule 142).
+- `stake_in`, `StakeInError`, `refuse_unbondable` and `stake_in_request`
+  are deleted with their facade, RPC handler, CLI verb and tests.
+
+### 4.2 Serving (SV-Q4, SV-Q7)
+
+- Open computes the serving slot from the record (§2 SV-Q4) and hands it
+  to the actor's spawn. Two candidates: serve neither, alarm.
+- `ActivatePersona`, `activate_persona` and
+  `active_persona_payment_destination` are deleted.
+- `PersonaServingHost::shutdown` returns the token; the serving start
+  takes `Option<token>`.
+- A persona's host starts at its due, behind the SV-Q7 anchor; the post
+  waits for `Ready` and `Found` (§3.1).
+
+### 4.3 The exit (SV-Q5, SV-Q6)
+
+- `unstake` on a live bond writes a persisted stop, then shuts the host
+  down, and returns. The cadence posts the Release when J16 admits it and
+  drains after it.
+- `-29517` is removed from the contract.
+- Claims, Release and drain take the persona they act for.
+
+## 5. Tests
+
+- W1, W2, W3, unfunded, the two-candidates alarm, and a crash between a
+  persisted stop and its shutdown: each with a red edit named in the test.
+- **The walk.** One real-host run through `shekyl-wallet-rpc` at
+  difficulty 1, with no persona state made by hand: `stake` once; the
+  funding is mined and found; the due arrives; A's onion comes up and
+  reaches `Ready`; the post goes out; the scan matches it; A serves; the
+  epoch claim runs; `stake` B while A serves; B's due passes and B waits;
+  `unstake` A: A's onion drops and B comes up only after the SV-Q7 gap;
+  A's cooldown, Release and drain run. At every step the count of onions
+  published through Tor's control port is asserted, never more than one.
+  The walk is not shortened. If CI cannot carry it, it runs on a
+  Foundation host under a quiet claim (rule 38).
+
+## 6. Documents swept with the build
+
+`ARCHIVAL_STAKE_ACTIVATION_PLAN.md` §5.7–§5.8, `PRINCIPAL_STAKE_LIFECYCLE.md`
+§2, `ARCHIVAL_BOND_POST_DELAY.md` §3.7, `ARCHIVAL_BOND_CONSTRUCTION.md`
+§10.2, `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.5, `COMPLETETREE_ACTIVATION.md`
+Q-5 and §4 invariant 4, `DAEMON_SUBMIT_VERDICT.md` §5.3,
+`INPUT_GRAMMAR.md` Parts B and C, `docs/api/wallet_rpc.yaml`, the index
+rows, and FOLLOWUPS (the `stake_in` must-refuse-bonded row closes: `stake`
+funds a fresh persona every time).
+
+## 7. Where each part landed
+
+Filled as the build commits land on this pull request.
