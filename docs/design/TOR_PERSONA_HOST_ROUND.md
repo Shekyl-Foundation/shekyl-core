@@ -1,0 +1,574 @@
+# TSR-W3 Round 0: the persona host on the shared Tor supervisor
+
+**Status:** OPEN, Round 0 (rule 126), 2026-12-10. Nothing here is ruled.
+It proposes answers to the seven items Rick's opening brief of 2026-12-10
+sets (§2 to §8), and the seam with the single-stake round (§1). It stops
+for Rick's reading before any build commit. Bound, not reopened:
+[`TOR_SUPERVISOR_LIFT_ROUND.md`](TOR_SUPERVISOR_LIFT_ROUND.md) §0.2 and
+§0.3.
+
+**Decision authority:** this document proposes; Rick rules. The wallet
+lane reads §1 before either lane builds on it, and reviews the build.
+
+**Pinned sha:** `641f32d66b12794394d3bf100e1465a606693c09` (`dev` tip,
+2026-12-10). Every `path:N–M` below was read at this sha. Paths are
+relative to `rust/`. The single-stake round is read at its pull request's
+head, `c17aa6bbcf` (#1790, a draft, not on `dev`).
+
+**Order (Rick, 2026-12-10):** the wake PR first, on its own (#1791). This
+PR merges before the single-stake PR. No `Found` check is added to the old
+supervisor by anyone. Tests run on real Tor, with no stand-in for
+behaviour under test (§9).
+
+---
+
+## 0. How to read this
+
+### 0.1 Identifiers
+
+Decisions continue the `TSR-Q` family at `TSR-Q24`. Findings continue
+`TSR-F` at `TSR-F28`. Both families are registered, so this document adds
+no prefix. `SV-Q` and `BD-Q` are the wallet lane's and are cited, never
+minted here.
+
+| Id | What | Section |
+| --- | --- | --- |
+| `TSR-Q24` | What `OnionConfirmed` is minted on | §1.1 |
+| `TSR-Q25` | What `OnionDropped` is minted on | §1.2 |
+| `TSR-Q26` | The persona's six host bodies | §2 |
+| `TSR-Q27` | The persona's `Start` values | §3 |
+| `TSR-Q28` | The alarm producer, and what re-reads a verdict's age | §4 |
+| `TSR-Q29` | One timeline for a persona's first publish | §6 |
+| `TSR-Q30` | The deletion list and the teardown order | §7, §8 |
+| `TSR-F28` | `Reachable` alone is not the brief's "confirmed" | §1.1 |
+| `TSR-F29` | Nothing sends `DEL_ONION` at a stop, in either supervisor | §1.2 |
+| `TSR-F30` | "The persona's challenge window" has no source | §6.2 |
+| `TSR-F31` | A shared shutdown links what a spread boot does not | §6.4 |
+
+### 0.2 What was read and found empty
+
+- **A persona-side probe table.** `shekyl-p-serve` has no `Recognised`
+  type, no slot table and no constant-time compare. Its connection task
+  goes from `read_head` to `resolve` with no step between
+  (`shekyl-p-serve/src/serve.rs:506–530`). The lift round's §4 is design
+  only.
+- **A producer for the onion row.** Nothing arms, raises or clears
+  `AlarmCondition::OnionReachability` outside tests
+  (`shekyl-operator-alarm/src/lib.rs:127–136`).
+- **A stop notice from the instance.** The shared crate has no "ended"
+  callback and no remove-onion ask. A host stops an instance through
+  `InstanceOwner::stop` and learns it has ended when `Instance::run`
+  returns (`shekyl-tor-supervisor/src/driver/inbox/mod.rs:154–178`).
+- **`VERDICT_FRESH`, `unchecked`.** In no `.rs` file.
+
+---
+
+## 1. The seam with the single-stake round
+
+The persona host exposes two witness types. Each has a private field and
+one minting site, and neither is `Clone` or `Copy`. The wallet lane's
+branch already carries the second under another name: `OnionDown`, minted
+by `PersonaServingHost::shutdown` and taken by `start`, with
+`StartFailed { error, predecessor }` handing it back
+(`shekyl-p-host/src/host.rs` at `c17aa6bbcf`). The ruled names are used
+here. `OnionDown` becomes `OnionDropped` when that branch rebases onto
+this one, and two things about it change with the name (§1.2): a shutdown
+can fail to mint one, and `start` no longer reads "no token" as "first
+persona".
+
+### 1.1 `OnionConfirmed` (`TSR-Q24`, PROPOSED)
+
+**`TSR-F28`: the core's `Reachable` is wider than "confirmed".** The brief
+says confirmed means "the node's own probe arrived and its directory check
+agrees". The core sets `Inbound::Reachable` when the probe arrived and the
+directory verdict is `Held` **or `Unmatched`**, and its own comment says of
+the second: "The probe alone (`Unmatched`) is answered from Tor's own
+cached descriptor, so it is no fact about the path"
+(`shekyl-tor-control-client/src/supervisor/core/probe.rs:697–705`). So
+"the last verdict was `Reachable`" would mint a confirmation the
+directories did not agree with. SV-Q4's `Found` needs the directories.
+
+A persona's host can tell the two apart without a new signature: in the
+fold that settles a check, the driver says `Said::DirectoriesUnmatched`
+before it calls `inbound`
+(`shekyl-tor-supervisor/src/driver/mod.rs:635–651`). That makes a bond
+gate depend on the order of two log lines, which is not a contract.
+
+**Proposal, as a rule 126 A1 reopening entry.**
+
+- **The frozen surface:** `InstanceHost::inbound`'s input, `Inbound`. A1
+  freezes dispatch inputs with the signature, so a field on a variant is
+  a change to what L2 landed.
+- **The evidence:** `TSR-F28`. The frozen shape cannot carry the fact the
+  bond gate is ruled to wait for.
+- **The amended contract:** `Inbound::Reachable` carries how the
+  directories answered, `directories: Held | Unmatched`. No method of
+  `InstanceHost` or `Beside` changes. The daemon's host ignores the field
+  and its status keeps reading `reachable` for both.
+- **The alternative that edits nothing:** the persona's host keeps the
+  last `Said::DirectoriesUnmatched` it was told and reads it at `inbound`.
+  It meets A1 as written and rests the gate on the order of two calls in
+  the driver, with a test that pins that order.
+
+This round recommends the field. Rick rules which.
+
+**The shape.**
+
+```rust
+/// This persona's onion was reachable by this instance's own evidence
+/// when this was minted: its probe came back through the onion, and the
+/// directories it asked held the descriptor it published.
+#[must_use]
+pub struct OnionConfirmed {
+    slot: PSlot,
+    _minted_by_the_host: (),
+}
+
+/// The host's hand to whoever gates on a confirmation. It shares the
+/// host's verdict and clock, and holds no witness.
+#[derive(Clone)]
+pub struct Confirmations { /* private */ }
+
+impl Confirmations {
+    /// `None` unless every condition below holds at the call.
+    pub fn confirmed(&self) -> Option<OnionConfirmed>;
+}
+
+impl<P: ServeSetPinner> PersonaServingHost<P> {
+    pub fn confirmations(&self) -> Confirmations;
+}
+```
+
+`PSlot` is `shekyl-types`'s, which `shekyl-p-host` already depends on;
+the host is given its slot at `start`.
+
+**How it crosses to the gate.** On #1790 the gate's lane reads the host's
+posture watch and matches `TorPosture::Ready`
+(`stake_engine/serving/lane.rs:147` at `c17aa6bbcf`). `Confirmations`
+takes that watch's place in the lane: a handle the serving task hands
+over at start, as it hands the posture receiver today. The witness is
+minted by the handle's one method at the moment the lane asks, and once
+the host has stopped the handle mints nothing, because the route is
+down.
+
+It is minted only when all of these hold, read at the call:
+
+1. the last verdict the instance gave is `Reachable` with `Held`;
+2. it was given on the route that is up now (the `RouteMark` of the last
+   `route_up`, with no `route_down` since);
+3. its evidence, aged on the wake PR's clock (awake time plus the sleep
+   since), is younger than `VERDICT_FRESH` (§4).
+
+The bond-post gate takes it by value, for the persona whose slot it
+names, immediately before the post. It is not stored: a confirmation held
+for an hour says nothing about now. The witness carries the slot so that
+A's confirmation cannot admit B's post.
+
+**What the staker can rely on, in one sentence (brief §4 item 4):** when
+the post goes out, this node's own probe had come back through the
+persona's onion and the directories it asked held the persona's
+descriptor, no longer ago than `VERDICT_FRESH`. It is the node's own
+evidence (the island rule, lift round §0.2 item 4). The floor-device run
+on #1615 showed a stranger on a bad link can still fail for minutes after
+it. That limit is stated in the persona's words and is not engineered
+around.
+
+### 1.2 `OnionDropped` (`TSR-Q25`, PROPOSED)
+
+**`TSR-F29`: no `DEL_ONION` is sent at a stop, today or after W3.** The
+brief's "its `DEL_ONION` answered", the old host's comment
+(`shekyl-p-host/src/host.rs:654–657`) and
+`shekyl-tor-control-wallet/src/onion_service.rs:203–205` all say the
+actor removes the onion at stop. It does not, for a Tor it launched: "An
+owned Tor ends with that connection, so it is sent nothing"
+(`shekyl-tor-control-client/src/control/actor.rs:1087–1098`), and the
+wallet always launches its Tor (`shekyl-tor-control-wallet/src/service.rs:605`).
+The shared driver sends `DEL_ONION` only as the first half of a republish.
+In both, the onion stops answering when Tor exits. This round does not add
+a `DEL_ONION` to make the wording true: an exited Tor is the stronger
+fact, and Tor's specification gives a service no way to withdraw a
+descriptor from the directories either way (§6.3).
+
+**The shape.**
+
+```rust
+/// This persona's Tor has exited, so its onion answers nobody.
+#[must_use]
+pub struct OnionDropped {
+    _minted_by_shutdown: (),
+}
+
+/// Nothing proves this persona's Tor has exited.
+pub struct StillUp { /* private */ }
+
+/// What admits a start: the first persona this process serves, or the
+/// one before it gone.
+pub enum Predecessor {
+    First(FirstInProcess),
+    Dropped(OnionDropped),
+}
+
+impl<P: ServeSetPinner> PersonaServingHost<P> {
+    pub async fn shutdown(self) -> Result<OnionDropped, StillUp>;
+    // start(.., predecessor: Predecessor) -> Result<Self, StartFailed>
+}
+```
+
+`FirstInProcess` has a private field and one minting site, a function
+that returns it once per process and `None` after. On #1790, `start`
+takes `Option<OnionDown>` and `None` means a first persona; a caller left
+with nothing after a failed shutdown would hold the same `None`. With
+`Predecessor`, that caller holds neither a `FirstInProcess` nor an
+`OnionDropped`, so no start compiles into a path that reaches it.
+`StartFailed` hands the `Predecessor` back, as it hands the token back
+today.
+
+It is minted only when `Instance::run` has returned, `Ok` or with an
+`InstanceEnd`. On every path out of its loop the driver awaits the
+control actor's shutdown, which reaps the child inside its grace and kills
+it past that (`shekyl-tor-supervisor/src/driver/mod.rs:457–493`). An
+instance that never launched a Tor returns the same way, and its onion
+was never up.
+
+**When none can be minted (rule 82).** If the instance's task panicked or
+was cancelled, `run` did not return and nothing proves the Tor is gone.
+`shutdown` returns `StillUp`. No persona can start in this process again,
+the wallet raises the operator alarm SV-Q4 already defines for "serves
+neither", and the remedy it names is to restart the wallet. A wallet's
+exit closes the owning control connection, which ends the Tor, and the
+new process mints its own `FirstInProcess`.
+
+---
+
+## 2. The persona's host bodies (`TSR-Q26`, PROPOSED)
+
+One type in `shekyl-p-host`, `PersonaHost`, implements `InstanceHost` and
+is started with `Alone`. No signature L2 landed is edited.
+
+| Method | Body |
+| --- | --- |
+| `route_up(socks)` | Records `socks` and returns a `RouteMark` from the host's own counter. Publishes the transport as ready on the host's posture watch, which the alarm board's transport rows read. |
+| `route_down(mark, cause)` | Clears the route if `mark` is the current one. Publishes restarting, or stopped for `RouteDown::Stopped`. Clears any confirmation (§1.1 condition 2). |
+| `probe_route(pair)` | `Proxy::authenticated_shared(socks, pair)` over the recorded route; `None` with no route. |
+| `mint_probe()` | Draws a 32-byte nonce, puts it in the serving endpoint's probe table, and returns the request bytes the lift round's §4.1 fixes. `Held` is the table's slot guard: dropping it empties the slot. `None` when every slot is taken. |
+| `inbound(mark, onion, verdict)` | Ignores a verdict for a route that is not the current one. Keeps the verdict for `confirmed()` and the alarm producer (§4). `onion` is read by nothing and written nowhere. |
+| `say(said)` | Renders the persona's table: each variant's kind at a fixed level, never an error's `Display` (lift round §3.5), no `TorLog` line, and `Posture` and `Progress` dropped (the wallet's surface is the alarm board). `WSS-20` covers the crate. |
+
+**Recognition** is the lift round's §4, built as ruled: after the cap, the
+connection task's first step after `read_head`, a fixed array of slots
+compared in constant time over all 32 bytes, and
+`Recognised::Probe | Request(Head)` so that `resolve` and the signer take
+only a `Head`. On a match the endpoint posts the arrival to the instance
+with the tick and the sleep total read there (the wake PR's
+`ProbeArrival::asleep`).
+
+**The table's size** is the number of probes one instance can have in
+flight, which the core holds at one, plus the nonce of a probe whose
+`Held` has not dropped yet. The build states the bound it proves and sizes
+the array from it; this round does not pick the literal.
+
+---
+
+## 3. The persona's `Start` values (`TSR-Q27`, PROPOSED)
+
+As the lift round's §3.2 lists them, with nothing added:
+
+| Value | Persona |
+| --- | --- |
+| `root` | `<wallet>.tor`, the directory the old supervisor uses (`shekyl-engine-file/src/paths.rs:192`) |
+| `dirs` | `DataDirs::Durable`, which leaves STAGED here |
+| `onion` | `OnionSource::Persistent`, the identity derived from the seed for the slot; never written to disk |
+| guards | managed, which the driver sets for any persistent onion |
+| `pin` | `PinSource::Discover` with the wallet's `tor-file` |
+| `ports` | `SERVING_VIRTUAL_PORT` and `SERVING_MAX_STREAMS` |
+| `socks_timeout` | `SocksTimeout::TorDefault`: the persona's probe dial has the core's bound and no dialer deadline of its own |
+| `engine` | the wallet process's one `EngineService` |
+| `draws` | the persona's own `SecureRelayRng` |
+| `free_space` | the serving store's probe |
+| `policy` | `Policy::default()`, the daemon's |
+
+**One thing to check in the build, named now.** The old supervisor keeps
+Tor's files directly in `<wallet>.tor`; `Durable` keeps them in
+`tor-data` under the root. An existing wallet's guard state is therefore
+not found at the first start on the new driver, and its guards are drawn
+again once. Before genesis that is acceptable, as the daemon's root move
+was (lift round §0.3 item 3). The PR body names it.
+
+---
+
+## 4. The alarm producer (`TSR-Q28`, PROPOSED)
+
+The record is the lift round's §7, agreed with the wallet lane. What this
+round adds is how it is driven.
+
+- **The row** is `AlarmCondition::OnionReachability`, an `Episode`. The
+  producer holds its `check_guard` for the instance's life, and the
+  serving task's not-serving report takes the row too.
+- **The bound.** `VERDICT_FRESH = DESCRIPTOR_LIFETIME + ROUND_WAIT +
+  PROBE_AFTER_MAX + 2 × PROBE_WITHIN`, a `const` built from the core's
+  constants and never a literal: 3 h 4 min as they stand
+  (`shekyl-tor-control-client/src/supervisor/core/mod.rs:180–232`). After
+  a wake the core's own next check is due at the wake plus its floor, so
+  the wake PR's `WAKE_FLOOR` joins the sum if its measured value is not
+  already inside it.
+- **What re-reads the age.** `inbound` is called only when the verdict
+  changes, so a verdict that goes stale produces no call, and a deadline
+  on the timing engine counts awake time, so it would fire late by any
+  sleep. The late-wait rule the driver exports (`slept`) reads the same
+  awake clock and cannot see a suspend, which is what the wake PR found.
+  So the producer keeps no deadline of its own. It re-reads the age at
+  three moments, each with the clock's sleep total read then:
+  - when the verdict changes;
+  - when the instance says `Said::Resumed` through `say`. With the wake
+    PR the driver sees a suspend by the sleep total and says so in the
+    pass that folds the wake, before the wake's own probe is scheduled.
+    So a persona that slept past the bound raises `unchecked` at the
+    wake, ahead of the next arrival;
+  - at every tick of the health probe the serving task already runs
+    (`config.refresh_cadence`, 60 s of awake time in production,
+    `shekyl-engine-core/src/engine/stake_engine/serving/task.rs:481–486`),
+    as the backstop for a verdict that goes stale with no wake.
+
+  Under `Alone` the persona never hears `Woke`, and does not need to.
+- **The age** is the verdict's evidence on the wake PR's clock: awake
+  time plus the sleep since. A persona that slept past the bound raises
+  `unchecked` at the wake and clears it when the next probe comes back.
+- **The states**, as the lift round's §7 item 8 lists them: clean only for
+  `Reachable` with `Held` younger than the bound; live for `Unreachable`
+  at any age; disarmed as "the first check is pending" for `NotOffered`
+  and a young `Publishing`; and a live alarm with the `unchecked` cause
+  past the bound. `Reachable` with `Unmatched` (§1.1) is not clean: it is
+  `unchecked` once older than the bound and pending before it.
+- **`refused`** joins `ServeHealth` as its own cause, read from the serve
+  counters the health probe already samples. The persona's words for
+  `probe-missed` point at it when it is live.
+- **The words** never say the onion is unreachable for `unchecked`, and
+  carry no address, service id or clock time on any surface.
+- **Wire.** `unchecked` is one new cause on `shekyl-tor-status`'s wire
+  type, and the pending reason one new disarm reason: a minor bump of the
+  wallet RPC, with their names brought to `INPUT_GRAMMAR.md` Part M.
+
+---
+
+## 5. What "confirmed" means
+
+§1.1 states it. It is repeated in the staker's documentation in those
+words, with the limit beside it.
+
+---
+
+## 6. One timeline for a persona's first publish (`TSR-Q29`, PROPOSED)
+
+### 6.1 The anchors, on their own clocks
+
+| Anchor | What it is | Clock | Counts a sleep |
+| --- | --- | --- | --- |
+| BD-Q2's due | `max(a + 1 + s, request)`; `s ~ U[0, W]` drawn once and persisted (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, ruled) | the daemon's claimed block count | yes: the chain moves while the machine sleeps |
+| SV-Q7's gap | the drop of A's onion, plus a fresh `U[0, W]`; `W` is `DEFAULT_ENTRY_GAP_WINDOW`, 600 blocks (proposed, not ruled) | block count | yes |
+| The launch standoff | `U[0, 10 min]` before the host starts, at every start (`shekyl-engine-core/src/engine/stake_timing.rs:165–215`, "UNDERIVED, and deliberately named as such") | a tokio sleep: awake time | no |
+| `TSR-F27`'s delay | on each instance's first publish after a boot (ruled in; shape open) | to be settled here | |
+
+Two axes, blocks and awake seconds. They are not added.
+
+### 6.2 The proposal
+
+1. **The persona's `TSR-F27` delay is the launch standoff it already
+   has.** It sits before `PersonaServingHost::start`, so before the
+   instance exists and before any publish; it is drawn per start from the
+   persona's own source; and it is already independent of the daemon. No
+   second delay is added inside the instance. The instance publishes as
+   soon as its Tor is ready.
+2. **B's first publish goes at the latest of its anchors.** The serving
+   task starts the launch standoff only when the block count has reached
+   both BD-Q2's due and the end of SV-Q7's gap. The gap's start is the
+   block count read when `OnionDropped` is minted. The standoff then runs
+   in awake time. So the order is: both block anchors reached, then the
+   standoff, then start.
+3. **What counts as a boot: every start of the process.** The persona
+   already waits at every start. For the daemon, a delay keyed on the
+   host's boot needs a boot identity on every platform, and a delay on
+   every start costs inbound reachability for the delay's length after
+   each restart while outbound dials and sync do not wait. This round
+   proposes every start for both, for one reason: the observer cannot
+   tell a host boot from a process restart either, and a rule that treats
+   them differently tells it which one happened.
+4. **The daemon's share** is a draw from its own source, of the same
+   window as the persona's standoff, taken before it starts its instance:
+   the daemon waits in its own composition, as the persona's serving task
+   does, and `Start` is not edited. Its Tor therefore starts late by the
+   draw, and with it the daemon's Tor dials, not only its onion. If Rick
+   wants the daemon's outbound Tor up at once and only the onion held,
+   that needs a value on `Start` (`first_publish_after`), which is an A1
+   reopening of what L2 landed, with `TSR-F27`'s ruling as its evidence.
+
+**What a delay at every start costs, in full.** Every daemon pays it,
+with a persona beside it or not, since a daemon cannot know a wallet will
+serve one. That includes each seed and each fleet node at every restart
+and every release, for a mean of five minutes and at most ten: no inbound
+over Tor for that long, and under the rule-meeting form no Tor dials
+either. Every test that waits on the daemon's onion sets the window to
+zero through the start value, as the persona's tests set theirs, or pays
+it. The boot-keyed form costs a boot identity read on every platform and
+leaks which kind of start happened. This is the trade the lift round left
+open, and it is Rick's.
+
+**`TSR-F30`: "the persona's challenge window" has no source.** The lift
+round sizes the persona's share against it and says "the persona cannot
+afford minutes". No document or constant defines it. The nearest constant
+is the response window W₂, 500 blocks
+(`shekyl-archival-retention/src/constants.rs`), and nothing read here
+says whether a challenger dials once or retries inside it. The code
+already makes the persona wait up to ten minutes at every start. This
+round therefore sizes nothing against a challenge window and keeps the
+ten minutes, whose own reopening criterion stands. If the wallet lane
+holds a tighter bound, it replaces this paragraph.
+
+### 6.3 The wargame
+
+The observer polls A's public onion, runs directories, and learns B's
+address when B's bond post lands on chain. Facts from Tor's specification
+(rend-spec, sections named):
+
+- A descriptor is indexed by a blinded key that changes each time period,
+  and directories "do not have access to the public key of the service"
+  ([SUBCRED]). The blinded key is `A' = h A` with
+  `h = SHA3_256(BLIND_STRING | A | s | B | N)`, where `N` carries the
+  period's number and length and `s` is "an optional secret"
+  ([KEYBLIND]): "Given only the public key and the nonce, there is a
+  function that gives pk_n." The appendix does not say whether services
+  use `s`. This round assumes the worse case for us, that they do not: a
+  directory that later learns an address can then recompute its blinded
+  keys for past periods and look for them in what it logged.
+- A service sets its descriptor's lifetime to 180 minutes and a directory
+  "SHOULD expire" it then ([DESC-OUTER], [EXPIRE-DESC]). The
+  specification states no way to withdraw one.
+- A descriptor is stored at two replicas of four directories each by
+  default ([WHERE-HSDESC]).
+
+| The observer wants | What it sees | What stands in the way |
+| --- | --- | --- |
+| To pair A's drop with B's appearance | A stops answering when its Tor exits, within seconds, to anyone polling. B's first upload is seen by B's directories, which can date it once B's address is public. | SV-Q7's gap and BD-Q2's due: B appears at the later of two draws over hundreds of blocks from A's drop. The pairing signal is one sample from that spread per succession. |
+| To pair B's appearance with B's bond post | The post is gated on `OnionConfirmed`, so it follows B's first publish by at least one check. | Nothing hides the order: publish, then post. It is forced, as principal sync before the onion is. What is blurred is the interval, by the check's own drawn delays. The staker's documentation says the post follows the onion. |
+| To pair a daemon's new onion with the persona's republish at a start | Two first uploads in one window, at different directories. | The two independent draws of §6.2. One boot gives one sample of the difference of two uniform draws; the minimum over `n` boots shrinks as `window / (n + 1)`, the same arithmetic the standoff's own doc states. |
+
+**`TSR-F31`: a shared shutdown links what a spread boot does not.** The
+daemon's onion and the persona's stop answering at the same moment when
+the host stops or loses its link. An observer that knows both addresses
+sees that, whatever the boot's spread. The lift round states shared fate
+as a residual for link loss, resume and a clock step; a stop belongs in
+the same list. So the delay keeps a daemon's onion unlinked from the
+persona while it lives, and does not keep it unlinked after it has gone.
+This round states that as the number the lift round asks for and adds no
+mechanism: the answer to shared fate is separate hosts, which the operator
+chooses.
+
+---
+
+## 7. The deletion list (`TSR-Q30`, PROPOSED)
+
+**Deleted with this PR:**
+
+- `shekyl-tor-control-wallet` as a crate: `service.rs` (1,610 lines: the
+  supervisor loop, the 300 s bootstrap kill, the backoff and
+  `SupervisorPolicy`, the per-spawn pin re-check, `WalletTorControl`,
+  `WalletTorControlConfig`, `TorBinarySource`, `ServingPosture`),
+  and `onion_service.rs` (401 lines).
+- Every `WalletTorControl` use: all are in `shekyl-p-host/src/host.rs`
+  (the field, `start`, `posture`, `shutdown`).
+- `tor_service_config` and its uses in
+  `stake_engine/serving/{tor_config,task}.rs`, replaced by the `Start`
+  values of §3.
+
+**What survives, and where:**
+
+- `tests/circuit_isolation.rs` (763 lines) is not the supervisor's test.
+  It is the per-persona circuit-isolation measurement of the persona's
+  own dials (DQ-T0.4), and it imports `shekyl-p-transport` and
+  `shekyl-tor-control-client`, nothing of the wallet supervisor's. It
+  moves whole to `shekyl-p-transport`'s tests, which owns `PTorClient`.
+- The old supervisor's stand-in in two test files, `churning_tor` (a
+  config whose binary cannot pass the pin, so a host starts with no real
+  Tor): `shekyl-p-host/tests/composition.rs`, whose
+  `the_serving_endpoint_outlives_tor_incarnations` uses it, and
+  `stake_engine/serving/task_lifecycle.rs`. Both keep their subjects (the
+  endpoint outliving its Tor; the serving task's lifecycle) on an
+  instance started with an unpinnable `PinSource`, which the shared
+  driver reports and retries the same way. Nine of `composition.rs`'s 29
+  tests start a host through it; none of them needs a Tor that runs.
+
+- `OnionIdentity`, `ServiceId` and `OnionPow` are
+  `shekyl-tor-control-client`'s already; their re-export goes.
+- `OnionServiceSpec`'s one check that is not the driver's, a loopback
+  target, is the forward listener's own: the endpoint binds loopback and
+  posts its address through `InstanceOwner::forward`.
+- The posture the alarm board's transport rows read (`TorPosture`,
+  `ServiceFailure`, `ServiceWarning`) moves to `shekyl-p-host` as the
+  persona host's own type, fed from `route_up`, `route_down` and the
+  instance's status, and `shekyl-operator-alarm`'s translator follows it.
+  `Degraded` and its failure list shrink to what the shared driver can
+  report; the build lists each state that goes and what the operator sees
+  instead.
+- The two wrong comments about `DEL_ONION` (`TSR-F29`) go with their
+  files.
+
+---
+
+## 8. Teardown order (`TSR-Q30`, PROPOSED)
+
+Today: the Tor is stopped and reaped, then the endpoint and its runtime
+(`shekyl-p-host/src/host.rs:662–667`). The purpose is that nothing reaches
+a closed port through a live onion.
+
+W3 keeps that order, and the shared driver gives it this way:
+
+1. `InstanceOwner::stop`.
+2. Await the instance's task. When `run` returns, the Tor has exited or
+   been killed (§1.2), so no circuit can reach the port.
+3. Mint `OnionDropped`.
+4. Stop the endpoint, then its runtime.
+
+The descriptor stays at the directories until it expires, as it does
+today. A caller in that time gets no introduction, not a closed port.
+
+---
+
+## 9. Tests
+
+On real Tor, as the brief's section 5 sets them:
+
+- **Isolation as production runs it:** a daemon and a wallet with a
+  persona, two processes, each with its own Tor and root; each probe
+  recognised only by its own instance; killing either Tor leaves the
+  other's root and onion untouched; both onions asserted published
+  (rule 47). Recorded outside CI where CI cannot carry it, and linked from
+  the PR body.
+- **The FOLLOWUPS falsifier, on the floor device:** a persona whose own
+  answer agrees with one of our other nodes dialing its onion.
+- **The witnesses**, each with a red edit: `OnionConfirmed` cannot be
+  minted while the verdict is `Publishing`, `Unreachable`, `Reachable`
+  with `Unmatched`, stale, or on a route that has fallen; `OnionDropped`
+  cannot be minted while the instance's task has not returned.
+- **The alarm:** `unchecked` raises after a sleep longer than the bound
+  and clears on the next arrival; its words never say unreachable.
+- **Windows and Linux** full passes before the PR leaves draft.
+
+---
+
+## 10. Closes
+
+[`FOLLOWUPS.md`](../FOLLOWUPS.md)'s row on the persona's Tor;
+`DataDirs::Durable` leaves STAGED; ruling 8's reversion clause on
+`InstanceHost` and `Beside` is discharged by the second implementer.
+
+---
+
+## 11. Surfaces examined that yielded nothing
+
+- The lift round's §3.1 persona column against today's code: each of the
+  six bodies can be filled from types that exist or that this round
+  names; none needs something only the daemon has.
+- `shekyl-wallet-rpc` and `shekyl-cli`: they read the alarm board and the
+  serve counters, never the old supervisor's types outside one test
+  import.
+- #1790's `OnionDown`: one minting site and one consumer, as here. What
+  differs is §1.2's two changes.
