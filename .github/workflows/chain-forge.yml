@@ -36,7 +36,10 @@ name: chain-forge
 # - The hosted chains (§10.4, CF-4a). Nightly, every pinned chain is forged
 #   once at dev's HEAD and held to its committed blocks.txt and to every
 #   layer its pin in chains/hosted.toml names: shard-fill on both legs,
-#   Chain L on x86_64. Once, not twice (Rick, 2026-11-28): the pin was
+#   Chain L on x86_64, Chain M on its own job on the publishing runner.
+#   Chain M's publish there took 6 h 20 min at 8 hashers (run 48408475653,
+#   the build included) and this check forges at 4, so it does not fit the
+#   hosted x86_64 job. Once, not twice (Rick, 2026-11-28): the pin was
 #   forged on another host, the publishing workflow's runner, so matching
 #   it is a stronger determinism check than two forgings on one runner,
 #   which share its CPU, its kernel and its libraries. A second forging
@@ -259,6 +262,42 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run forged_chain::chain_l_is_regtests_alone
 
+  chain-m:
+    name: "chain forge: Chain M forges its pinned chain (nightly)"
+    # Not a step of x86_64. That job's limit is 300 minutes on a 4-core
+    # hosted runner. Chain M's publish on this runner took 6 h 20 min at 8
+    # hashers (run 48408475653, the build included). This check forges at 4
+    # hashers (CHAIN_FORGE.md §9), so 960 minutes leaves that room. One job
+    # per throwaway container, the same runner the chain was published from,
+    # with no route to the Foundation's own network.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, shekyl-gate]
+    timeout-minutes: 960
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
+          submodules: recursive
+      - name: install Rust
+        uses: ./.github/actions/install-rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: chain-forge-chain-m
+      - name: the determinism environment
+        # The pin check forges under Pacific/Chatham and tr_TR.UTF-8. A
+        # throwaway container that has not generated that locale fails here,
+        # before the forging.
+        run: |
+          if ! locale -a | grep -qiE '^tr_TR\.utf-?8$'; then
+            sudo locale-gen tr_TR.UTF-8
+          fi
+          TZ=Pacific/Chatham date
+      - name: the Chain M plan forges its pinned hosted chain
+        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_chain_m_plan_forges_its_pinned_chain
+
   aarch64:
     name: "chain forge: determinism (aarch64)"
     needs: scope
@@ -303,7 +342,7 @@ jobs:
         run: python3 scripts/ci/fetch_test_chain.py --all --fresh
 
   report-dev-red:
-    needs: [scope, x86_64, aarch64, hosted-pull]
+    needs: [scope, x86_64, aarch64, chain-m, hosted-pull]
     if: ${{ !cancelled() && github.event_name == 'schedule' }}
     permissions:
       actions: read

@@ -36,6 +36,7 @@ subjects=(
   'determinism::the_producer_plan_forges_the_same_bytes_in_two_processes'
   'determinism::the_shard_fill_plan_forges_its_pinned_chain'
   'determinism::the_chain_l_plan_forges_its_pinned_chain'
+  'determinism::the_chain_m_plan_forges_its_pinned_chain'
   'forged_chain::the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt'
   'forged_chain::chain_l_is_regtests_alone'
   'producer_audit::a_live_producer_run_settles_as_the_planned_one'

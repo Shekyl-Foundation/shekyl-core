@@ -59,6 +59,10 @@ const SHARD_FILL_COMMITTED: &str = "chains/shard-fill";
 const CHAIN_L: &str = "chain-l";
 const CHAIN_L_PLAN: &str = "plans/chain-l.toml";
 const CHAIN_L_COMMITTED: &str = "chains/chain-l";
+/// Chain M (`CF-7`): hosted like Chain L.
+const CHAIN_M: &str = "chain-m";
+const CHAIN_M_PLAN: &str = "plans/chain-m.toml";
+const CHAIN_M_COMMITTED: &str = "chains/chain-m";
 
 /// The child process's switches: the directory it writes, the sources it
 /// swaps, and the ledger it stops at.
@@ -477,6 +481,15 @@ fn the_shard_fill_plan_forges_its_pinned_chain() {
 #[ignore = "a Chain L forging, tens of minutes; run by chain-forge.yml's nightly"]
 fn the_chain_l_plan_forges_its_pinned_chain() {
     forges_its_pinned_chain(CHAIN_L, CHAIN_L_PLAN, CHAIN_L_COMMITTED);
+}
+
+/// [`the_shard_fill_plan_forges_its_pinned_chain`] for Chain M (`CF-7`).
+/// Its own job on the publishing runner: at 4 hashers it does not fit the
+/// hosted x86_64 job.
+#[test]
+#[ignore = "a Chain M forging, hours; run by chain-forge.yml's nightly on the publishing runner"]
+fn the_chain_m_plan_forges_its_pinned_chain() {
+    forges_its_pinned_chain(CHAIN_M, CHAIN_M_PLAN, CHAIN_M_COMMITTED);
 }
 
 /// `plan` forged once, under the environment furthest from a publishing
