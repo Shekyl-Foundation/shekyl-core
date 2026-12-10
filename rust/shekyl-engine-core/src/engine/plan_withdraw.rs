@@ -77,3 +77,7 @@ where
         Withdrawal::NoPlan => Err(UnstakeError::ExitInProgress),
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "plan_withdraw_tests.rs"]
+mod tests;
