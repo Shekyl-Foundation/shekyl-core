@@ -23,7 +23,7 @@ use shekyl_genesis_tool::recipients::load_and_validate;
 use shekyl_genesis_tool::table::{
     mint_time, recorded_timestamp, verify, write_pins, write_regtest_recipients, Rebuilt,
 };
-use shekyl_genesis_tool::wallets::{generate_wallets, write_custody_files, Allocation};
+use shekyl_genesis_tool::wallets::{Ceremony, Cohort};
 use shekyl_genesis_tool::GenesisToolError;
 
 /// Genesis build/verify tool — deterministic Rust replacement for the
@@ -37,10 +37,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Generate a set of genesis wallets: custody files (seeds, 0600) plus a
-    /// recipients-JSON skeleton (addresses only) paying each the amount
-    /// given. A network's recipients file is whatever its allocation is; this
-    /// makes the wallets for one part of it.
+    /// Generate one uniform cohort of genesis wallets: custody files (seeds,
+    /// 0600) and a recipients-JSON skeleton carrying each address and the
+    /// amount it is paid. Seeds stay in the custody files. A network's
+    /// recipients file is its allocation; this makes the wallets for one
+    /// cohort of it.
     GenWallets {
         /// Target network: mainnet | testnet | stagenet | regtest.
         #[arg(long, value_parser = parse_network)]
@@ -120,13 +121,12 @@ fn run(cmd: Cmd) -> Result<(), GenesisToolError> {
             label,
             out_dir,
         } => {
-            let wallets = generate_wallets(network, count)?;
-            let allocation = Allocation {
-                amount_atomic,
-                label,
-            };
-            let skeleton = write_custody_files(&out_dir, network, &wallets, &allocation)?;
-            for w in &wallets {
+            // The cohort is checked before any seed is drawn. Publish then
+            // writes exactly the wallets that draw produced.
+            let cohort = Cohort::new(count, amount_atomic, label)?;
+            let ceremony = Ceremony::generate(network, cohort)?;
+            let skeleton = ceremony.publish(&out_dir)?;
+            for w in ceremony.wallets() {
                 println!("wallet {:02}: {}", w.index, w.address);
             }
             eprintln!(
@@ -135,8 +135,9 @@ fn run(cmd: Cmd) -> Result<(), GenesisToolError> {
                  offline storage now\n\
                  - restore-verify each wallet from its seed before committing \
                  to the allocation\n\
-                 - recipients skeleton (addresses only, safe to commit): {skel}",
-                count = wallets.len(),
+                 - recipients skeleton (addresses and the amount each is paid, \
+                 safe to commit; seeds stay in the custody files): {skel}",
+                count = ceremony.wallets().len(),
                 net = network.name(),
                 dir = out_dir.display(),
                 skel = skeleton.display(),

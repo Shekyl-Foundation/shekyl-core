@@ -16,16 +16,23 @@
 //! never overwritten, and refused inside any git worktree so secret
 //! material cannot end up committed by accident.
 //!
-//! The operator names the set: how many wallets, what genesis pays each and
-//! the label the published file gives them ([`Allocation`]). The count is
-//! bounded only by what genesis can pay, one output per wallet
-//! ([`MAX_OUTPUTS`]). The full set is
-//! written to a sibling staging directory and published with a single
-//! `rename(staging → out_dir)` so a failure never leaves a partial seed set
-//! at the operator's final path (and never wipes un-promoted seeds after
-//! some finals already exist).
+//! The operator names one uniform cohort ([`Cohort`]): how many wallets,
+//! what genesis pays each, and the label the published file gives them.
+//! The recipients file is the allocation and may mix cohorts; a ceremony
+//! makes one. [`Cohort::new`] is the only door onto that set. It refuses a
+//! count genesis cannot pay and an amount sum that overflows, with the
+//! same sum the recipients file uses ([`crate::recipients::checked_recipient_sum`]),
+//! before any seed is drawn and before any directory is created.
+//! [`Ceremony`] binds the cohort to the wallets that draw produced, so the
+//! files that get written are the set that was checked.
+//!
+//! The full set is written to a sibling staging directory and published
+//! with a single `rename(staging → out_dir)` so a failure never leaves a
+//! partial seed set at the operator's final path (and never wipes
+//! un-promoted seeds after some finals already exist).
 
 use std::io::Write as _;
+use std::iter::repeat_n;
 use std::path::{Path, PathBuf};
 
 use rand::rngs::OsRng;
@@ -33,23 +40,84 @@ use rand::RngCore;
 use shekyl_address::{Network, ShekylAddress};
 use shekyl_crypto_pq::account::{account_from_seed, SEED_BYTES};
 use shekyl_crypto_pq::bip39::mnemonic_from_entropy;
+use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::MAX_OUTPUTS;
 use zeroize::Zeroizing;
 
-use crate::recipients::{RecipientEntry, RecipientsFile};
+use crate::recipients::{checked_recipient_sum, RecipientEntry, RecipientsFile};
 use crate::{invalid, GenesisToolError};
 
-/// What the ceremony's recipients skeleton gives each wallet it made.
-pub struct Allocation {
-    /// What genesis pays each wallet, in atomic units (1 SKL = 10⁹ atomic).
-    pub amount_atomic: u64,
-    /// The published label; wallet `n` is labelled `"<label> <n>"`.
-    pub label: String,
+/// One uniform cohort a ceremony mints. Private fields: an unvalidated
+/// count or amount cannot reach entropy or disk. The amount is
+/// [`AtomicUnits`] inside the cohort; `amount_atomic` on [`Cohort::new`]
+/// and [`Cohort::amount_atomic`] are the CLI and JSON edges.
+pub struct Cohort {
+    /// How many wallets. `1..=MAX_OUTPUTS` — one output per wallet.
+    count: usize,
+    /// What genesis pays each wallet.
+    amount: AtomicUnits,
+    /// The published label stem. Wallet `n` is labelled `"<label> <n>"`.
+    label: String,
+}
+
+impl Cohort {
+    /// A cohort genesis can pay.
+    ///
+    /// `count` is `1..=`[`MAX_OUTPUTS`]. The amount sum is
+    /// [`checked_recipient_sum`] over `count` copies of `amount_atomic` —
+    /// the file's fold, not a separate product, because a product and a
+    /// fold can disagree about overflow and the file's amounts are not
+    /// uniform. `amount_atomic` is the `--amount-atomic` / JSON edge
+    /// ([`AtomicUnits::from_raw`]).
+    ///
+    /// # Errors
+    ///
+    /// The count is outside `1..=MAX_OUTPUTS`, or the sum overflows `u64`.
+    pub fn new(count: usize, amount_atomic: u64, label: String) -> Result<Self, GenesisToolError> {
+        if !(1..=MAX_OUTPUTS).contains(&count) {
+            return Err(invalid(format!(
+                "{count} wallets; a ceremony makes 1 to {MAX_OUTPUTS} \
+                 (genesis pays each one output, and a transaction carries at most {MAX_OUTPUTS})"
+            )));
+        }
+        let amount = AtomicUnits::from_raw(amount_atomic);
+        // Count is already bounded, so this iterates at most MAX_OUTPUTS.
+        checked_recipient_sum(repeat_n(amount, count))?;
+        Ok(Self {
+            count,
+            amount,
+            label,
+        })
+    }
+
+    /// How many wallets this cohort mints.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Atomic units, at the JSON edge (`RecipientEntry::amount_atomic`).
+    pub fn amount_atomic(&self) -> u64 {
+        self.amount.to_raw()
+    }
+
+    /// The label stem the operator gave.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// The skeleton's label for wallet `index` (1-based): `"{label} {index}"`.
+    ///
+    /// The custody-file header is a different line (`"{label} #{index}"`)
+    /// and is not this string: existing ceremony files use the `#` form.
+    pub fn wallet_label(&self, index: u32) -> String {
+        format!("{} {index}", self.label)
+    }
 }
 
 /// Seed backup material, captured at generation (the only time it exists):
-/// the wallet's 24 BIP-39 words.
-pub struct SeedBackup(pub Zeroizing<String>);
+/// the wallet's 24 BIP-39 words. The library writes it; the binary never
+/// sees it.
+pub(crate) struct SeedBackup(pub Zeroizing<String>);
 
 /// One freshly generated genesis wallet.
 pub struct GeneratedWallet {
@@ -57,36 +125,90 @@ pub struct GeneratedWallet {
     pub index: u32,
     /// Full canonical address string.
     pub address: String,
-    /// The seed backup (goes only into the custody file).
-    pub backup: SeedBackup,
+    /// The seed backup. Written by [`Ceremony::publish`]; not visible to
+    /// the `geblock` binary.
+    pub(crate) backup: SeedBackup,
 }
 
-/// Generate `count` fresh wallets for `net` and return their addresses plus
-/// seed backups. Every address is round-tripped through
-/// [`ShekylAddress::decode_for_network`] before being returned.
+/// A ceremony that has drawn its seeds: the network, the cohort that
+/// authorized the draw, and the wallets that draw produced.
 ///
-/// # Errors
-///
-/// `count` is zero or more than genesis can pay ([`MAX_OUTPUTS`], one
-/// output per wallet), or a wallet's address does not round-trip.
-pub fn generate_wallets(
-    net: Network,
-    count: usize,
-) -> Result<Vec<GeneratedWallet>, GenesisToolError> {
-    check_count(count)?;
-    let mut seeds = Vec::with_capacity(count);
-    for _ in 0..count {
-        let mut seed = Zeroizing::new([0u8; SEED_BYTES]);
-        OsRng.fill_bytes(seed.as_mut());
-        seeds.push(seed);
+/// Dropping this value drops the only copy of the seeds. [`Self::publish`]
+/// is what writes them.
+#[must_use = "the seeds exist only in this value until publish writes them"]
+pub struct Ceremony {
+    network: Network,
+    cohort: Cohort,
+    wallets: Vec<GeneratedWallet>,
+}
+
+impl Ceremony {
+    /// Draw fresh entropy for `cohort` on `network`.
+    ///
+    /// The cohort is already a set genesis can pay, so this is the first
+    /// moment any seed exists. A later failure drops the seeds with their
+    /// [`zeroize::Zeroizing`] buffers; nothing has been written.
+    ///
+    /// # Errors
+    ///
+    /// A wallet's address does not round-trip for `network`.
+    pub fn generate(network: Network, cohort: Cohort) -> Result<Self, GenesisToolError> {
+        let mut seeds = Vec::with_capacity(cohort.count);
+        for _ in 0..cohort.count {
+            let mut seed = Zeroizing::new([0u8; SEED_BYTES]);
+            OsRng.fill_bytes(seed.as_mut());
+            seeds.push(seed);
+        }
+        let wallets = wallets_from_seeds(network, &seeds)?;
+        assert_eq!(
+            wallets.len(),
+            cohort.count,
+            "wallets_from_seeds returns one wallet per seed, and the cohort named that count"
+        );
+        Ok(Self {
+            network,
+            cohort,
+            wallets,
+        })
     }
-    wallets_from_seeds(net, &seeds)
+
+    /// The wallets this ceremony drew, in output order.
+    pub fn wallets(&self) -> &[GeneratedWallet] {
+        &self.wallets
+    }
+
+    /// The cohort that authorized the draw.
+    pub fn cohort(&self) -> &Cohort {
+        &self.cohort
+    }
+
+    /// Write per-wallet custody files (0600, never overwritten) and a
+    /// ready-to-commit recipients-JSON skeleton: each address and the
+    /// amount it is paid, no secrets. Returns the skeleton path under the
+    /// published `out_dir`.
+    ///
+    /// Publish is atomic on the common path:
+    /// 1. refuse any git worktree (before creating anything);
+    /// 2. require `out_dir` does not already exist;
+    /// 3. write the full set into a sibling staging directory;
+    /// 4. `rename(staging → out_dir)` — one filesystem operation; either the
+    ///    complete ceremony appears at `out_dir` or nothing does.
+    ///
+    /// Cross-device fallback (rare for offline ceremony media): create `out_dir`,
+    /// copy the full tree, wipe staging only after every copy succeeds. A mid-copy
+    /// failure removes the incomplete `out_dir` and **leaves staging intact** so
+    /// seeds are never destroyed after a partial publish.
+    pub fn publish(&self, dir: &Path) -> Result<PathBuf, GenesisToolError> {
+        publish_ceremony(dir, self)
+    }
 }
 
 /// The wallets `seeds` give on `net`, one per seed, in order: what
-/// [`generate_wallets`] does with its fresh entropy, and what a fixture with
-/// committed test seeds (regtest's recipients, NI-R11) does with its own.
-/// Every address is round-tripped through
+/// [`Ceremony::generate`] does with its fresh entropy, and what a fixture
+/// with committed test seeds (regtest's recipients, NI-R11) does with its
+/// own. The fixture path is not a ceremony: regtest's seeds are committed
+/// and its amount lives on the fixture, so it does not pass through
+/// [`Cohort`]. Every address is round-tripped through
 /// [`ShekylAddress::decode_for_network`] before being returned.
 pub fn wallets_from_seeds(
     net: Network,
@@ -120,17 +242,6 @@ pub fn wallets_from_seeds(
         // `blob` (AllKeysBlob) is ZeroizeOnDrop; secrets are wiped here.
     }
     Ok(out)
-}
-
-/// A ceremony makes at least one wallet and no more than genesis can pay.
-fn check_count(count: usize) -> Result<(), GenesisToolError> {
-    if count == 0 || count > MAX_OUTPUTS {
-        return Err(invalid(format!(
-            "gen-wallets: {count} wallets; a ceremony makes 1 to {MAX_OUTPUTS} \
-             (genesis pays each one output, and a transaction carries at most {MAX_OUTPUTS})"
-        )));
-    }
-    Ok(())
 }
 
 /// Absolute path for `dir` without requiring the leaf to exist.
@@ -233,16 +344,12 @@ fn wipe_staging(staging: &Path) {
 }
 
 /// Write the complete ceremony set into `staging` (must already exist, empty).
-fn write_ceremony_tree(
-    staging: &Path,
-    net: Network,
-    wallets: &[GeneratedWallet],
-    allocation: &Allocation,
-) -> Result<(), GenesisToolError> {
+fn write_ceremony_tree(staging: &Path, ceremony: &Ceremony) -> Result<(), GenesisToolError> {
+    let net = ceremony.network;
     let net_name = net.name();
-    let role = &allocation.label;
+    let role = ceremony.cohort.label();
 
-    for w in wallets {
+    for w in &ceremony.wallets {
         let path = staging.join(custody_filename(net, w.index));
         let mut file = open_file_private(&path)?;
 
@@ -266,12 +373,13 @@ fn write_ceremony_tree(
 
     let skeleton = RecipientsFile {
         network: net_name.to_owned(),
-        recipients: wallets
+        recipients: ceremony
+            .wallets
             .iter()
             .map(|w| RecipientEntry {
-                label: format!("{role} {}", w.index),
+                label: ceremony.cohort.wallet_label(w.index),
                 address: w.address.clone(),
-                amount_atomic: allocation.amount_atomic,
+                amount_atomic: ceremony.cohort.amount_atomic(),
             })
             .collect(),
     };
@@ -315,28 +423,11 @@ fn copy_tree_into(staging: &Path, dest: &Path) -> Result<(), GenesisToolError> {
     Ok(())
 }
 
-/// Write per-wallet custody files (0600, never overwritten) plus a
-/// ready-to-commit recipients-JSON skeleton (addresses only — no secrets).
-/// Returns the skeleton path under the published `out_dir`.
-///
-/// Publish is atomic on the common path:
-/// 1. refuse any git worktree (before creating anything);
-/// 2. require `out_dir` does not already exist;
-/// 3. write the full set into a sibling staging directory;
-/// 4. `rename(staging → out_dir)` — one filesystem operation; either the
-///    complete ceremony appears at `out_dir` or nothing does.
-///
-/// Cross-device fallback (rare for offline ceremony media): create `out_dir`,
-/// copy the full tree, wipe staging only after every copy succeeds. A mid-copy
-/// failure removes the incomplete `out_dir` and **leaves staging intact** so
-/// seeds are never destroyed after a partial publish.
-pub fn write_custody_files(
-    dir: &Path,
-    net: Network,
-    wallets: &[GeneratedWallet],
-    allocation: &Allocation,
-) -> Result<PathBuf, GenesisToolError> {
-    check_count(wallets.len())?;
+/// The directory steps of [`Ceremony::publish`]. The cohort was checked
+/// before the seeds existed; this function does not re-decide the count
+/// or the sum.
+fn publish_ceremony(dir: &Path, ceremony: &Ceremony) -> Result<PathBuf, GenesisToolError> {
+    let net = ceremony.network;
 
     // (1) Refuse before any mkdir.
     refuse_git_worktree(dir)?;
@@ -383,7 +474,7 @@ pub fn write_custody_files(
 
     // (3) Write the complete set into staging. Any failure → wipe staging
     // (nothing has been published to out_dir).
-    if let Err(e) = write_ceremony_tree(&staging, net, wallets, allocation) {
+    if let Err(e) = write_ceremony_tree(&staging, ceremony) {
         wipe_staging(&staging);
         return Err(e);
     }
@@ -436,25 +527,26 @@ pub fn write_custody_files(
 mod tests {
     use super::*;
 
-    /// The allocation the ceremony tests write: an amount and label no
-    /// network's file uses, so nothing here reads as a real allocation.
-    fn test_allocation() -> Allocation {
-        Allocation {
-            amount_atomic: 7_000_000_000,
-            label: "Ceremony test wallet".to_owned(),
-        }
+    /// A payable cohort no network's file uses, so nothing here reads as a
+    /// real allocation. Amount is 7 SKL.
+    fn test_cohort(count: usize) -> Cohort {
+        Cohort::new(count, 7_000_000_000, "Ceremony test wallet".to_owned())
+            .expect("a count genesis can pay, at an amount that sums")
     }
 
     #[test]
-    fn generate_wallets_takes_any_count_genesis_can_pay() {
+    fn a_cohort_is_a_count_genesis_can_pay() {
         for count in [1, 3, MAX_OUTPUTS] {
-            let wallets = generate_wallets(Network::Testnet, count).expect("generate");
-            assert_eq!(wallets.len(), count);
+            let ceremony =
+                Ceremony::generate(Network::Testnet, test_cohort(count)).expect("generate");
+            assert_eq!(ceremony.wallets().len(), count);
+            assert_eq!(ceremony.cohort().count(), count);
+            assert_eq!(ceremony.cohort().wallet_label(1), "Ceremony test wallet 1");
         }
         for count in [0, MAX_OUTPUTS + 1] {
-            // `GeneratedWallet` holds seed words and has no `Debug`, so the
+            // `Cohort` holds an `AtomicUnits`, which has no `Debug`, so the
             // refusal is read with `err()`.
-            let err = generate_wallets(Network::Testnet, count)
+            let err = Cohort::new(count, 1, "refused".to_owned())
                 .err()
                 .expect("refused");
             assert!(
@@ -462,6 +554,32 @@ mod tests {
                 "unexpected error for {count}: {err}"
             );
         }
+    }
+
+    /// Copilot's case, and the case under the supply ceiling: two copies of
+    /// `u64::MAX` overflow, and the refusal happens in the constructor, so
+    /// no seed is drawn and no directory is created. One copy fits.
+    #[test]
+    fn a_cohort_whose_sum_overflows_is_refused_before_any_seed() {
+        let err = Cohort::new(2, u64::MAX, "overflow".to_owned())
+            .err()
+            .expect("refused");
+        assert!(
+            err.to_string()
+                .contains("recipient amount sum overflows u64"),
+            "{err}"
+        );
+        let one = Cohort::new(1, u64::MAX, "one".to_owned()).expect("one u64::MAX fits");
+        assert_eq!(one.amount_atomic(), u64::MAX);
+    }
+
+    /// Zero is a configured amount. Consensus accepts it at height 0, and
+    /// the ceremony does not invent a stricter floor.
+    #[test]
+    fn a_zero_amount_is_a_configured_amount() {
+        let cohort = Cohort::new(MAX_OUTPUTS, 0, "zero".to_owned()).expect("zero sums");
+        assert_eq!(cohort.amount_atomic(), 0);
+        assert_eq!(cohort.count(), MAX_OUTPUTS);
     }
 
     #[test]
@@ -485,25 +603,6 @@ mod tests {
     }
 
     #[test]
-    fn write_custody_rejects_wrong_wallet_count() {
-        let dir = std::env::temp_dir().join(format!(
-            "geblock-count-check-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let err = write_custody_files(&dir, Network::Testnet, &[], &test_allocation()).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("a ceremony makes 1 to") || msg.contains("git tree"),
-            "unexpected error: {msg}"
-        );
-        assert!(!dir.exists(), "count mismatch must not create out_dir");
-    }
-
-    #[test]
     fn write_custody_rejects_existing_out_dir() {
         let dir = std::env::temp_dir().join(format!(
             "geblock-exists-check-{}-{}",
@@ -517,9 +616,8 @@ mod tests {
             return; // cannot exercise exists-check inside a git tree
         }
         std::fs::create_dir_all(&dir).expect("create pre-existing out_dir");
-        let wallets = generate_wallets(Network::Testnet, 2).expect("generate");
-        let err =
-            write_custody_files(&dir, Network::Testnet, &wallets, &test_allocation()).unwrap_err();
+        let ceremony = Ceremony::generate(Network::Testnet, test_cohort(2)).expect("generate");
+        let err = ceremony.publish(&dir).unwrap_err();
         assert!(
             err.to_string().contains("already exists"),
             "unexpected error: {err}"
@@ -541,10 +639,8 @@ mod tests {
                 .unwrap_or(0)
         ));
         assert!(!dir.exists());
-        let wallets = generate_wallets(Network::Testnet, 3).expect("generate");
-        let allocation = test_allocation();
-        let skel =
-            write_custody_files(&dir, Network::Testnet, &wallets, &allocation).expect("write");
+        let ceremony = Ceremony::generate(Network::Testnet, test_cohort(3)).expect("generate");
+        let skel = ceremony.publish(&dir).expect("write");
         assert!(dir.is_dir(), "out_dir must exist after success");
         assert!(skel.is_file(), "skeleton published");
         let mut custody = 0usize;
@@ -556,19 +652,16 @@ mod tests {
                 custody += 1;
             }
         }
-        assert_eq!(custody, wallets.len());
-        // The skeleton is the ceremony's allocation, wallet for wallet, and
-        // a file the build accepts as it stands.
+        assert_eq!(custody, ceremony.wallets().len());
+        // The skeleton is the ceremony's cohort, wallet for wallet, and a
+        // file the build accepts as it stands.
         let body = std::fs::read_to_string(&skel).expect("read skeleton");
         let file: RecipientsFile = serde_json::from_str(&body).expect("parse skeleton");
-        assert_eq!(file.recipients.len(), wallets.len());
-        for (entry, wallet) in file.recipients.iter().zip(&wallets) {
+        assert_eq!(file.recipients.len(), ceremony.wallets().len());
+        for (entry, wallet) in file.recipients.iter().zip(ceremony.wallets()) {
             assert_eq!(entry.address, wallet.address);
-            assert_eq!(entry.amount_atomic, allocation.amount_atomic);
-            assert_eq!(
-                entry.label,
-                format!("{} {}", allocation.label, wallet.index)
-            );
+            assert_eq!(entry.amount_atomic, ceremony.cohort().amount_atomic());
+            assert_eq!(entry.label, ceremony.cohort().wallet_label(wallet.index));
         }
         crate::recipients::parse_and_validate(&body, Network::Testnet)
             .expect("the skeleton is a valid recipients file");

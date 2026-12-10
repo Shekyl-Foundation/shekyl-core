@@ -16,22 +16,22 @@ claim you have to take on trust. See [Reproducing genesis](#reproducing-genesis)
 |---|---|
 | Recipients per network | 11: five founders and six Foundation seed nodes (regtest: five test wallets) |
 | Founder allocation each | 20,000 SHEKYL (`20,000,000,000,000` atomic) |
-| Seed-node allocation each | 60 SHEKYL (`60,000,000,000` atomic) |
-| Total at genesis | 100,360 SHEKYL (`100,360,000,000,000` atomic) |
-| Share of the 2^32 supply ceiling | 0.002337% |
-| Foundation allocation | the seed nodes' 360 SHEKYL, for their archival bonds; nothing else |
+| Seed-node allocation each | 60 SHEKYL (`60,000,000,000` atomic) on mainnet, stagenet and testnet |
+| Total at genesis | 100,360 SHEKYL on mainnet, stagenet and testnet (`100,360,000,000,000` atomic); regtest 100,000 SHEKYL (`100,000,000,000,000` atomic) |
+| Share of the 2^32 supply ceiling | 0.002337% on mainnet, stagenet and testnet |
+| Foundation allocation | the seed nodes' 360 SHEKYL on mainnet, stagenet and testnet, for their archival bonds; nothing else |
 | Premine beyond the above | none |
 
 Amounts use the full currency name **SHEKYL** (the ticker SKL is not used
 in this document). Genesis is the only block whose contents are not earned
 by proof of work, and it is deliberately small and public. The five founder
 allocations are identical; there is no tiered or preferential distribution
-among them. Each Foundation seed node receives 60 SHEKYL so that it can post
+among them. Each Foundation seed node on mainnet, stagenet and testnet receives 60 SHEKYL so that it can post
 a CompleteTree archival bond from its first blocks: a daemon discards a
 shard's transaction bodies two epochs after the shard closes, and the
 chain's earliest history survives only if an archival server holds it from
-the start (`GENESIS_TRANSPARENCY.md` §5). The remaining 99.997663% of all
-SHEKYL that will ever exist must be mined.
+the start (`GENESIS_TRANSPARENCY.md` §5). On mainnet, stagenet and testnet,
+the remaining 99.997663% of all SHEKYL that will ever exist must be mined.
 
 Genesis outputs carry **cleartext amounts** (CT type Null) — unlike every
 later transaction, they are not confidential. That is intentional: the
@@ -47,7 +47,9 @@ file gives (the file is the allocation; the tool checks the network, the
 addresses, the sum, and the transaction's 16-output ceiling, and sets no
 count or amount of its own), the transaction key derived from the network's
 name and its recipients, and the block header with the network's mint time
-and nonce 0 (NI-R18). The pins live in the network table,
+and nonce 0 (NI-R18). A ceremony that writes one cohort into that file
+(`geblock gen-wallets`) runs the same sum, and the 1-to-16 count, before it
+draws a seed or creates a directory. The pins live in the network table,
 `rust/shekyl-network/genesis/<network>.tx.hex`, `<network>.timestamp` and
 `<network>.hash`.
 
@@ -227,8 +229,9 @@ Testnet's and stagenet's recipient wallets were generated on 2026-11-04,
 under the derivation salt `name_id ‖ shekyl-master-derive-v3`, with fresh
 operating-system entropy (`geblock gen-wallets`), one 32-byte
 seed per wallet, written once as its 24 BIP-39 words to custody files
-outside any repository; every address is decoded back for its network
-before it is written. Mainnet's custodians generate theirs the same way at
+outside any repository. The ceremony checks that the cohort is one genesis
+can pay before any seed is drawn, and every address is decoded back for
+its network before it is written. Mainnet's custodians generate theirs the same way at
 the genesis ceremony. The six Foundation seed nodes' wallets, one per seed
 node on each of mainnet, stagenet and testnet, were generated on 2026-12-09;
 the Foundation holds their seeds offline, and each seed node's wallet posts

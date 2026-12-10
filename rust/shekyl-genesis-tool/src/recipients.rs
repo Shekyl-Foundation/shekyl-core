@@ -16,16 +16,34 @@
 //! the tool holds no count, amount or total of its own to compare it with.
 //! It refuses only what cannot become a genesis transaction — an address
 //! that is not payable on the network, more outputs than a transaction
-//! carries ([`MAX_OUTPUTS`]), or a sum that overflows. Genesis's emission is
-//! the sum the file gives: the validator accepts block 0's amount as
-//! configured (CEN-F11) and counts it into `coins_generated`.
+//! carries ([`MAX_OUTPUTS`]), or a sum that overflows. The sum is
+//! [`checked_recipient_sum`]; a ceremony cohort calls the same function
+//! before it draws a seed. Genesis's emission is the sum the file gives:
+//! the validator accepts block 0's amount as configured (CEN-F11) and
+//! counts it into `coins_generated`.
 
 use std::path::Path;
 
 use shekyl_address::{Network, ShekylAddress, PQC_PAYLOAD_LEN};
+use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::MAX_OUTPUTS;
 
 use crate::{invalid, GenesisToolError};
+
+/// The message both amount doors return when the coinbase sum does not fit
+/// in `u64`. One string, so a ceremony and a recipients file cannot drift.
+pub(crate) const RECIPIENT_SUM_OVERFLOWS: &str = "recipient amount sum overflows u64";
+
+/// The coinbase amount sum. The recipients file and a ceremony cohort both
+/// call this, so the two doors cannot disagree about overflow. An empty
+/// iterator sums to [`AtomicUnits::ZERO`]: a leafless genesis coinbase is
+/// valid (CEN-F4 exempts block 0 from the one-output rule). A ceremony
+/// never asks for an empty set.
+pub(crate) fn checked_recipient_sum(
+    amounts: impl IntoIterator<Item = AtomicUnits>,
+) -> Result<AtomicUnits, GenesisToolError> {
+    AtomicUnits::checked_sum(amounts).ok_or_else(|| invalid(RECIPIENT_SUM_OVERFLOWS))
+}
 
 /// The recipients file, as committed at `config/genesis_recipients.<net>.json`.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
@@ -95,13 +113,17 @@ pub fn parse_and_validate(
         )));
     }
 
-    let mut out = Vec::with_capacity(file.recipients.len());
-    let mut total: u64 = 0;
-    for (i, entry) in file.recipients.into_iter().enumerate() {
-        total = total
-            .checked_add(entry.amount_atomic)
-            .ok_or_else(|| invalid("recipient amount sum overflows u64"))?;
+    // The sum is the emission. Refuse an overflow before decoding addresses:
+    // the arithmetic is the cheap check, and it is the same sum a ceremony
+    // runs before it draws a seed. `from_raw` is the JSON edge.
+    checked_recipient_sum(
+        file.recipients
+            .iter()
+            .map(|entry| AtomicUnits::from_raw(entry.amount_atomic)),
+    )?;
 
+    let mut out = Vec::with_capacity(file.recipients.len());
+    for (i, entry) in file.recipients.into_iter().enumerate() {
         let address = ShekylAddress::decode_for_network(&entry.address, expected)
             .map_err(|e| invalid(format!("recipient {i} address: {e:?}")))?;
         if address.ml_kem_encap_key.len() != PQC_PAYLOAD_LEN {
@@ -238,7 +260,20 @@ mod tests {
         let err = parse_and_validate(&file("testnet", &entries), Network::Testnet)
             .err()
             .expect("refused");
-        assert!(err.to_string().contains("overflows"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("recipient amount sum overflows u64"),
+            "{err}"
+        );
+    }
+
+    /// Block 0 may pay nobody. CEN-F4 exempts genesis from the one-output
+    /// coinbase rule, and an empty sum is zero, which fits.
+    #[test]
+    fn an_empty_file_is_a_leafless_coinbase() {
+        let recipients =
+            parse_and_validate(&file("testnet", &[]), Network::Testnet).expect("empty file");
+        assert!(recipients.is_empty());
     }
 
     #[test]
