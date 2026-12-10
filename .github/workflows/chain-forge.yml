@@ -9,7 +9,9 @@ name: chain-forge
 # that both match the tree match each other.
 #
 # - A check runs on the pull requests that can change what it tests, and
-#   nowhere else (Rick, 2026-12-10). `scope` decides it per check: `forge`
+#   nowhere else (Rick, 2026-12-10), once the pull request is out of draft:
+#   the forging jobs skip a draft, and `ready_for_review` runs them on the
+#   same head (`scope` and `hosted-pull` are unaffected). `scope` decides it per check: `forge`
 #   when the diff touches rust/shekyl-chain-forge/ (its plans and committed
 #   chains included), this file or the ignored-set script; `identity`,
 #   `producer` and `crypto` when the change reaches the code that check
@@ -61,7 +63,9 @@ name: chain-forge
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # `ready_for_review`: the forging jobs skip a draft and run when it is
+    # marked ready, as build.yml's heavy jobs do (Rick, 2026-12-10).
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'rust/**'
       - 'config/**'
@@ -158,11 +162,12 @@ jobs:
   x86_64:
     name: "chain forge: determinism (x86_64)"
     needs: scope
-    # A pull request whose change one of the steps below tests, and a manual
-    # dispatch, which runs them all. No scheduled run (CF-R30).
+    # A pull request whose change one of the steps below tests, once it is
+    # out of draft, and a manual dispatch, which runs them all. No scheduled
+    # run (CF-R30).
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'pull_request'
+      || (github.event_name == 'pull_request' && !github.event.pull_request.draft
           && (needs.scope.outputs.forge == 'true' || needs.scope.outputs.identity == 'true'
               || needs.scope.outputs.producer == 'true' || needs.scope.outputs.crypto == 'true'))
     runs-on: ubuntu-24.04
@@ -216,10 +221,10 @@ jobs:
     name: "chain forge: determinism (aarch64)"
     needs: scope
     # A pull request that touches the forge or reaches the seeded
-    # primitives, and a manual dispatch.
+    # primitives, once it is out of draft, and a manual dispatch.
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'pull_request'
+      || (github.event_name == 'pull_request' && !github.event.pull_request.draft
           && (needs.scope.outputs.forge == 'true' || needs.scope.outputs.crypto == 'true'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
