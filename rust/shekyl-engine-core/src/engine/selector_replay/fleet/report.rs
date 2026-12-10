@@ -236,7 +236,6 @@ fn write_input_counts(out: &mut String, cells: &[Cell], rows: &[Row]) {
             .map_or(0, |(&k, _)| k);
         let one_inputs: Vec<f64> = row.runs.iter().map(one_input_share).collect();
         let entropies: Vec<f64> = row.runs.iter().map(entropy_bits).collect();
-        let entropy = entropy_of(inputs.values().copied(), sends);
         let CellColumns {
             workload,
             fees,
@@ -246,7 +245,7 @@ fn write_input_counts(out: &mut String, cells: &[Cell], rows: &[Row]) {
         writeln!(
             out,
             "| {workload} | {fees} | {held} | {cap} | {:?} | {:.2} | {p95} | {} | {modal} | {}% \
-             | {:.1}% | {:.1}% | {:.1}% | {:.1}% | {:.1}% | {entropy:.2} ({}) |",
+             | {:.1}% | {:.1}% | {:.1}% | {:.1}% | {:.1}% | {} |",
             row.strategy,
             real(weighted) / real(sends.max(1)),
             inputs.keys().next_back().copied().unwrap_or(0),

@@ -331,9 +331,22 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
     let _rules = DustRules::for_transfer(&standard, OutputCount::clamped(2), layers, &[])
         .expect("the rung quotes");
     let inputs_b = build_inputs(&daemon, &arc_b, &address_b, payment_b).await;
+    // Maturity can mine more blocks before the build, and the fee can move.
+    // Two inputs shows the floor only while the largest output still covers
+    // on its own and the change it leaves is under the floor.
+    let (at_build, layers_at_build) = rungs(&arc_b).await;
+    let fee_at_build = fee_of(&at_build, 1, 2, layers_at_build);
+    let floor_at_build = marginal(&at_build, layers_at_build, 2);
+    let change_at_build = bigger.checked_sub(payment_b.saturating_add(fee_at_build));
+    assert!(
+        change_at_build.is_some_and(|change| change >= 1 && change < floor_at_build),
+        "the fee moved while the output matured, so the input count does not show the floor; \
+         change {change_at_build:?}, floor {floor_at_build}, fee {fee_at_build}, \
+         payment {payment_b}, output {bigger}"
+    );
     assert_eq!(
         inputs_b, 2,
-        "a short change did not take the other input; marginal {paid_marginal}, \
+        "a short change did not take the other input; marginal {floor_at_build}, \
          amounts {amounts_b:?}, payment {payment_b}"
     );
 }

@@ -61,6 +61,14 @@ const MIN_PIECE: u64 = 1_000_000;
 const BAND: (usize, usize) = (8, 40);
 /// How many slots the alternating rate holds each value for.
 const RATE_TURN: usize = 130;
+
+/// The alternating schedule serves the half rate on even turns. `slot`
+/// counts from 1, so the first turn is slots 1 through [`RATE_TURN`] and
+/// the fleet's slot count, a multiple of that turn, does not end mid-turn.
+fn half_turn(slot: usize) -> bool {
+    ((slot - 1) / RATE_TURN).is_multiple_of(2)
+}
+
 /// The constant input cap the selection had before it was derived.
 const LEGACY_CAP: usize = 8;
 /// How long a released send holds its inputs. An assumption: the wallet ends
@@ -186,7 +194,7 @@ impl<'a> Fleet<'a> {
             Fees::Flat => &rates.reference,
             Fees::Low => &rates.half,
             Fees::Alternating => {
-                if (slot / RATE_TURN).is_multiple_of(2) {
+                if half_turn(slot) {
                     &rates.half
                 } else {
                     &rates.double
@@ -696,6 +704,17 @@ fn report() -> String {
     report::render(&sections, &replay_all(&cells))
 }
 
+/// The first turn is slots 1 through 130 at the half rate, and the next
+/// turn is the double rate. Slot 130 divided by the turn length is the
+/// off-by-one this refuses: that slot is still the first turn.
+#[test]
+fn an_alternating_turn_holds_one_rate_for_rate_turn_slots() {
+    assert!((1..=RATE_TURN).all(half_turn));
+    assert!((RATE_TURN + 1..=2 * RATE_TURN).all(|slot| !half_turn(slot)));
+    let slots = WALLETS * SLOTS_PER_WALLET;
+    assert_eq!(slots % RATE_TURN, 0, "the fleet does not end mid-turn");
+}
+
 /// Prints the report. Minutes of CPU: run it by name, with `--ignored
 /// --nocapture`.
 #[test]
@@ -706,9 +725,9 @@ fn print_the_report() {
 
 /// One seed of the cell the research reports its headline from. The replay
 /// runs, sends, refuses over the legacy cap, and is the same run twice.
-/// The floor, on the same requests, takes no more one-input sends than
-/// largest-first: it adds an input or leaves the selection.
-/// [`replay`] asserts that value is conserved.
+/// [`replay`] asserts that value is conserved. The floor's add-or-keep is
+/// the 4,000-case test on one candidate list. The two runs here fund
+/// different wallets, so their one-input counts do not compare.
 #[test]
 fn a_replay_is_reproducible_and_reaches_its_subjects() {
     let cell = cell(
@@ -727,12 +746,6 @@ fn a_replay_is_reproducible_and_reaches_its_subjects() {
     let floored = replay(cell, Strategy::Floor, 0);
     assert_eq!(floored, replay(cell, Strategy::Floor, 0));
     assert!(floored.completed > 5_000, "{floored:?}");
-    let sends =
-        |outcome: &Outcome, inputs: usize| outcome.inputs.get(&inputs).copied().unwrap_or(0);
-    assert!(
-        sends(&floored, 1) <= sends(&baseline, 1),
-        "the floor adds an input or leaves the selection"
-    );
 }
 
 /// The driver's planner plans, splits and consolidates, and its slots are

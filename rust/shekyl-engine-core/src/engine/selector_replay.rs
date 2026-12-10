@@ -335,9 +335,10 @@ mod tests {
 
     /// Over 4,000 wallets, at the legacy and the derived cap: the floor
     /// builds every send largest-first builds from the same outputs, inside
-    /// the cap, at the quote's fee, with a positive change. A send it does
-    /// not build is refused for the baseline's reason, and the floor
-    /// selects differently at least once.
+    /// the cap, at the quote's fee, with a positive change. When both build,
+    /// the floor keeps every input largest-first took and adds at most the
+    /// one largest remainder. A send it does not build is refused for the
+    /// baseline's reason, and the floor selects differently at least once.
     #[test]
     fn the_floor_builds_every_send_largest_first_builds() {
         let quote = depth4();
@@ -362,6 +363,17 @@ mod tests {
                 (Ok(baseline), Ok(ruled)) => {
                     covered += 1;
                     differ += u32::from(ruled.indices != baseline.indices);
+                    assert!(
+                        baseline
+                            .indices
+                            .iter()
+                            .all(|index| ruled.indices.contains(index)),
+                        "case {case}: the floor dropped an input largest-first kept"
+                    );
+                    assert!(
+                        ruled.indices.len() <= baseline.indices.len() + 1,
+                        "case {case}: the floor added more than the one remainder"
+                    );
                     assert!(ruled.indices.len() <= cap, "case {case}");
                     assert!(
                         ruled.indices.windows(2).all(|pair| pair[0] < pair[1]),
