@@ -11,8 +11,19 @@
 //! takes. [`converge_selection`] is that loop for both. It returns a
 //! [`Converged`] selection only when the selection covers the target at the
 //! fee it returns, so no caller restates the check and none can forget it.
+//!
+//! The send path's change floor is [`converge_transfer`]: the same loop, then
+//! one more input when the change is under one input's marginal fee at the
+//! rung the send pays and that input lifts the change to the floor. The
+//! drain does not use it.
 
+use shekyl_rpc_client::FeeRate;
 use shekyl_units::AtomicUnits;
+
+use super::error::{OutputSelectorError, SendError};
+use super::fee_variant::{change_left, selection_target};
+use super::output_selector::{OutputCandidate, OutputSelector, SelectedInputs, SelectedOutputs};
+use super::tx_fee_model::{input_marginal_fee, GroupSize, InputCount, OutputCount, ProofLayers};
 
 /// What [`converge_selection`] reads off a selection.
 pub(crate) trait Selection {
@@ -77,6 +88,212 @@ pub(crate) fn converge_selection<S: Selection, E>(
             });
         }
         selected_at = fee;
+    }
+}
+
+/// The change floor a transfer applies.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DustRules {
+    /// A change worth less than this takes one more input when that input
+    /// lifts the change to at least this. It is one input's marginal fee at
+    /// the rung the send pays.
+    floor: u64,
+}
+
+impl DustRules {
+    /// The floor at an already-quoted marginal fee. The replay measures it.
+    #[cfg(test)]
+    pub(crate) fn at(floor: u64) -> Self {
+        Self { floor }
+    }
+
+    /// The floor for a transfer paying `paid`.
+    ///
+    /// The threshold is [`input_marginal_fee`] of the second input against
+    /// the first, at this send's with-change output count and depth: the
+    /// cost of one more input beside a single one. `None` when a quote does
+    /// not fit in `u64`.
+    #[must_use]
+    pub(crate) fn for_transfer(
+        paid: &FeeRate,
+        outputs: OutputCount,
+        layers: ProofLayers,
+        group_payees: &[GroupSize],
+    ) -> Option<Self> {
+        Some(Self {
+            floor: input_marginal_fee(paid, InputCount::clamped(1), outputs, layers, group_payees)?,
+        })
+    }
+}
+
+/// Why [`converge_transfer`] returned no cover. The caller maps this into its
+/// own error and diagnostic; the convergence does not know them.
+#[derive(Debug)]
+pub(crate) enum TransferFault<E> {
+    /// The convergence's `fee_for` refused this input count. The change floor
+    /// keeps a cover that already converged when the quote for one more input
+    /// fails: that input is optional.
+    Fee(E),
+    /// The selector refused `target`, or returned an index outside the
+    /// candidates it was given.
+    Selector {
+        /// The selector's refusal.
+        error: OutputSelectorError,
+        /// The target the refusal was for.
+        target: AtomicUnits,
+    },
+    /// The selection does not cover this target at the fee it was priced at.
+    Short(AtomicUnits),
+    /// The payments and the fee do not fit in one target.
+    Target(SendError),
+}
+
+/// The output the change floor adds: the larger amount, then the lower index.
+/// That is [`WalletGreedyOutputSelector`](super::output_selector::WalletGreedyOutputSelector)'s order.
+fn prefer_larger_output(left: &OutputCandidate, right: &OutputCandidate) -> std::cmp::Ordering {
+    left.amount
+        .cmp(&right.amount)
+        .then(right.index.cmp(&left.index))
+}
+
+/// Select for a transfer and apply the change floor, above [`OutputSelector`].
+///
+/// `fee_for(n)` is the spend's fee with `n` inputs. `selector` covers a
+/// target from the candidates it is given. An index outside that slice is
+/// [`TransferFault::Selector`].
+///
+/// The change floor runs once, on the converged cover. A change under one
+/// input's marginal fee at the rung the send pays takes the largest remaining
+/// output, when that output lifts the change to the floor. The largest
+/// remaining output leaves the most change, so a smaller one is not tried.
+/// The added input is recorded on the cover, not applied inside the selector,
+/// where the next pass would treat it as outside the cover. No remaining
+/// output, an extra input the quote cannot price, a target the payments and
+/// that fee do not fit, or a new change still under the floor, keeps the
+/// cover. The floor never fails a send the cover already built.
+///
+/// # Errors
+///
+/// [`TransferFault::Fee`] when the convergence's own `fee_for` fails,
+/// [`TransferFault::Target`] when the convergence's payments and fee do not
+/// fit, [`TransferFault::Selector`] when the selector refuses or returns an
+/// index outside the slice it was given, and [`TransferFault::Short`] when a
+/// selection does not cover the target it was priced at. The floor's quote
+/// for one more input does not abort a cover that already converged.
+pub(crate) fn converge_transfer<E, S: OutputSelector>(
+    candidates: &[OutputCandidate],
+    payments: AtomicUnits,
+    max_inputs: usize,
+    rules: DustRules,
+    fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
+    selector: &S,
+) -> Result<Converged<SelectedOutputs>, TransferFault<E>> {
+    let converged = converge_selection(
+        |count| fee_for(count).map_err(TransferFault::Fee),
+        |fee| selection_target(payments, fee).map_err(TransferFault::Target),
+        |target| {
+            let outputs = selector
+                .select_outputs(candidates, target, max_inputs)
+                .map_err(|err| TransferFault::Selector {
+                    error: err.into(),
+                    target,
+                })?;
+            if let Some(offending_index) = index_outside(&outputs, candidates) {
+                return Err(TransferFault::Selector {
+                    error: OutputSelectorError::ReturnedIndicesNotSubset { offending_index },
+                    target,
+                });
+            }
+            Ok(outputs)
+        },
+        TransferFault::Short,
+    )?;
+    Ok(apply_change_floor(
+        converged,
+        candidates,
+        payments,
+        max_inputs,
+        rules.floor,
+        fee_for,
+    ))
+}
+
+/// The first returned index that `slice` does not carry.
+fn index_outside(outputs: &SelectedOutputs, slice: &[OutputCandidate]) -> Option<usize> {
+    outputs
+        .indices
+        .as_slice()
+        .iter()
+        .copied()
+        .find(|index| slice.iter().all(|candidate| candidate.index != *index))
+}
+
+fn apply_change_floor<E>(
+    converged: Converged<SelectedOutputs>,
+    candidates: &[OutputCandidate],
+    payments: AtomicUnits,
+    max_inputs: usize,
+    floor: u64,
+    fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
+) -> Converged<SelectedOutputs> {
+    // `converge_selection` only returns a cover of at least `selection_target`,
+    // which is the payments, the fee and `MIN_CHANGE`. A missing change here
+    // means that guarantee failed.
+    let change = change_left(converged.selection.covered(), payments, converged.fee)
+        .expect("a converged cover reaches the payments and the fee");
+    if change >= floor {
+        return converged;
+    }
+    let taken: Vec<usize> = converged.selection.indices.as_slice().to_vec();
+    let extra = candidates
+        .iter()
+        .filter(|candidate| !taken.contains(&candidate.index))
+        .max_by(|left, right| prefer_larger_output(left, right));
+    let Some(extra) = extra.copied() else {
+        return converged;
+    };
+    let count = converged.selection.input_count().saturating_add(1);
+    if count > max_inputs {
+        return converged;
+    }
+    // The extra input is optional. A quote that cannot price it, or a target
+    // the payments and that fee do not fit, leaves the cover that converged.
+    let Ok(fee) = fee_for(count) else {
+        return converged;
+    };
+    // The sum of two owned outputs does not fit in `u64`. The extra input
+    // cannot be represented, so the cover that already converged stands.
+    let Some(covered) = converged.selection.covered().checked_add(extra.amount) else {
+        return converged;
+    };
+    let Ok(target) = selection_target(payments, fee) else {
+        return converged;
+    };
+    if covered < target {
+        return converged;
+    }
+    // Reaching `selection_target` only keeps the change positive. The floor
+    // takes the input when the new change reaches the floor. The largest
+    // remainder leaves the most change, so a smaller one cannot pass if
+    // this one does not.
+    let Some(new_change) = change_left(covered, payments, fee) else {
+        return converged;
+    };
+    if new_change < floor {
+        return converged;
+    }
+    let mut indices = taken;
+    indices.push(extra.index);
+    indices.sort_unstable();
+    let indices = SelectedInputs::within_limit(indices, max_inputs)
+        .expect("the added input was checked against the cap");
+    Converged {
+        selection: SelectedOutputs {
+            indices,
+            total_covered: covered,
+        },
+        fee,
+        target,
     }
 }
 
@@ -192,5 +409,224 @@ mod tests {
             |_| "short",
         );
         assert_eq!(refused.err(), Some("unaffordable"));
+    }
+
+    use super::super::output_selector::{OutputCandidate, WalletGreedyOutputSelector};
+    use super::super::tx_fee_model::{converge_fee, input_marginal_fee, InputCount, OutputCount};
+    use shekyl_rpc_client::FeeRate;
+    use shekyl_tx_weight::ProofLayers;
+
+    const SKL: u64 = 1_000_000_000;
+    const RATE: u64 = 92_757;
+
+    fn fee_at(per_weight: u64, n_in: usize) -> u64 {
+        converge_fee(
+            &FeeRate::new(per_weight).expect("non-zero"),
+            InputCount::clamped(n_in),
+            OutputCount::clamped(2),
+            ProofLayers::known(4),
+            &[],
+            0,
+        )
+        .expect("the fee fits")
+    }
+
+    fn candidate(index: usize, amount: u64) -> OutputCandidate {
+        OutputCandidate {
+            index,
+            amount: AtomicUnits::from_raw(amount),
+        }
+    }
+
+    /// One input's marginal fee at `per_weight`, from [`input_marginal_fee`].
+    fn marginal_at(per_weight: u64, inputs: usize) -> u64 {
+        input_marginal_fee(
+            &FeeRate::new(per_weight).expect("non-zero"),
+            InputCount::clamped(inputs),
+            OutputCount::clamped(2),
+            ProofLayers::known(4),
+            &[],
+        )
+        .expect("the marginal fee fits")
+    }
+
+    fn paid_floor() -> DustRules {
+        DustRules::at(marginal_at(RATE, 1))
+    }
+
+    fn transfer(
+        amounts: &[(usize, u64)],
+        payments: u64,
+        rules: DustRules,
+    ) -> Result<Converged<SelectedOutputs>, TransferFault<&'static str>> {
+        let candidates: Vec<OutputCandidate> = amounts
+            .iter()
+            .map(|&(index, amount)| candidate(index, amount))
+            .collect();
+        converge_transfer(
+            &candidates,
+            AtomicUnits::from_raw(payments),
+            22,
+            rules,
+            |n_in| -> Result<AtomicUnits, &'static str> {
+                Ok(AtomicUnits::from_raw(fee_at(RATE, n_in)))
+            },
+            &WalletGreedyOutputSelector,
+        )
+    }
+
+    /// A remainder that keeps a positive change, and leaves it under the
+    /// rung the send pays, is not taken. Red: drop the new-change check in
+    /// `apply_change_floor`, and the dust is taken.
+    #[test]
+    fn a_remainder_that_cannot_reach_the_floor_is_not_taken() {
+        let dust = 300_000_000;
+        let floor = marginal_at(RATE, 1);
+        let one = fee_at(RATE, 1);
+        let second = fee_at(RATE, 2);
+        assert!(dust <= floor, "the dust does not pay for itself");
+        let change = 500_000_000;
+        assert!(change < floor, "the cover's change is under the floor");
+        let new_change = change + dust - (second - one);
+        assert!(
+            new_change >= 1 && new_change < floor,
+            "the dust keeps a change and does not reach the floor"
+        );
+        let large = 10 * SKL;
+        let payments = large - one - change;
+        let built = transfer(&[(0, large), (1, dust)], payments, paid_floor()).expect("covered");
+        assert_eq!(built.selection.indices.as_slice(), &[0]);
+    }
+
+    /// A quote that cannot price one more input leaves the cover that
+    /// already converged. Red: return that quote's error.
+    #[test]
+    fn a_quote_that_cannot_price_one_more_input_keeps_the_cover() {
+        let one = fee_at(RATE, 1);
+        let large = 10 * SKL;
+        let payments = large - one - 1_000;
+        let candidates = [candidate(0, large), candidate(1, 8 * SKL)];
+        let built = converge_transfer(
+            &candidates,
+            AtomicUnits::from_raw(payments),
+            22,
+            paid_floor(),
+            |n_in| {
+                if n_in <= 1 {
+                    Ok(AtomicUnits::from_raw(one))
+                } else {
+                    Err("unpriced")
+                }
+            },
+            &WalletGreedyOutputSelector,
+        )
+        .expect("the cover stands");
+        assert_eq!(built.selection.indices.as_slice(), &[0]);
+    }
+
+    /// A change under the rung the send pays takes the largest remaining
+    /// output when that output lifts the change to the floor. The rules are
+    /// [`DustRules::for_transfer`]. Red: drop the new-change check's
+    /// acceptance, and a remainder under the floor is taken by the other test.
+    #[test]
+    fn a_change_under_the_paid_rung_takes_one_more_input() {
+        let one = fee_at(RATE, 1);
+        let floor = marginal_at(RATE, 1);
+        let change = 1_000;
+        assert!(change < floor, "the change is under the rung the send pays");
+        let extra = floor.saturating_mul(2);
+        let large = extra + SKL;
+        let payments = large - one - change;
+        let rules = DustRules::for_transfer(
+            &FeeRate::new(RATE).expect("non-zero"),
+            OutputCount::clamped(2),
+            ProofLayers::known(4),
+            &[],
+        )
+        .expect("the rung quotes");
+        let built = transfer(&[(0, large), (1, extra)], payments, rules).expect("covered");
+        assert_eq!(built.selection.indices.as_slice(), &[0, 1]);
+        let left = change_left(
+            built.selection.covered(),
+            AtomicUnits::from_raw(payments),
+            built.fee,
+        )
+        .expect("the cover reaches the payments and the fee");
+        assert!(left >= floor, "the added input reaches the floor");
+    }
+
+    /// An index the candidates do not hold is the selector's contract.
+    #[test]
+    fn an_index_outside_the_candidates_is_refused() {
+        struct ForeignIndex;
+        impl OutputSelector for ForeignIndex {
+            type Error = OutputSelectorError;
+            fn select_outputs(
+                &self,
+                _candidates: &[OutputCandidate],
+                _target: AtomicUnits,
+                max_inputs: usize,
+            ) -> Result<SelectedOutputs, Self::Error> {
+                Ok(SelectedOutputs {
+                    indices: SelectedInputs::within_limit(vec![7], max_inputs)
+                        .expect("one index fits"),
+                    total_covered: AtomicUnits::from_raw(10 * SKL),
+                })
+            }
+        }
+        let large = 10 * SKL;
+        let payments = large - fee_at(RATE, 1) - 1_000;
+        let refused = converge_transfer(
+            &[candidate(0, large)],
+            AtomicUnits::from_raw(payments),
+            22,
+            paid_floor(),
+            |n_in| -> Result<AtomicUnits, &'static str> {
+                Ok(AtomicUnits::from_raw(fee_at(RATE, n_in)))
+            },
+            &ForeignIndex,
+        );
+        match refused {
+            Err(TransferFault::Selector {
+                error: OutputSelectorError::ReturnedIndicesNotSubset { offending_index },
+                ..
+            }) => assert_eq!(offending_index, 7),
+            other => panic!("the foreign index was accepted: {other:?}"),
+        }
+    }
+
+    /// The cover already pays. One more input that the quote cannot price,
+    /// or whose fee does not fit beside the payments, is not taken.
+    #[test]
+    fn an_extra_input_that_cannot_be_priced_keeps_the_cover() {
+        let one = fee_at(RATE, 1);
+        let large = 10 * SKL;
+        let other = 8 * SKL;
+        let payments = large - one - 1_000;
+        let candidates = [candidate(0, large), candidate(1, other)];
+        let quote = |refuse_the_second| {
+            move |n_in: usize| -> Result<AtomicUnits, &'static str> {
+                if n_in == 1 {
+                    Ok(AtomicUnits::from_raw(one))
+                } else if refuse_the_second {
+                    Err("one more input is not priced")
+                } else {
+                    Ok(AtomicUnits::from_raw(u64::MAX))
+                }
+            }
+        };
+        for refuse_the_second in [true, false] {
+            let built = converge_transfer(
+                &candidates,
+                AtomicUnits::from_raw(payments),
+                22,
+                paid_floor(),
+                quote(refuse_the_second),
+                &WalletGreedyOutputSelector,
+            )
+            .expect("the cover stands");
+            assert_eq!(built.selection.indices.as_slice(), &[0]);
+            assert_eq!(built.fee.to_raw(), one);
+        }
     }
 }

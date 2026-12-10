@@ -42,6 +42,8 @@
 //! and on the forge's small plan for a spend, an emission claim and a bond
 //! post (CEN-I15, J26, J27), a check of the re-forge procedure (§9).
 
+#![cfg(test)]
+
 use std::collections::HashMap;
 use std::num::NonZeroU128;
 

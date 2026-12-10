@@ -7,20 +7,20 @@
 # The chain forge's `#[ignore]`d set (CHAIN_FORGE.md §9). Each is minutes
 # of proofs over a forged chain, so release, and not in the per-PR
 # workspace tests. Each checks the forge, and the re-forge procedure runs
-# them: shekyl-test-chains' publish workflow, on the forge runner, before it
-# forges (CF-R33: CI does not test the forge). The producer audit is among
+# them: whoever re-forges runs them by hand, before forging (CF-R33: CI does
+# not test the forge). The producer audit is among
 # them: it checks that the forge's producer path is production's, which
 # matters only at a forging.
 #
 #   --check            judge the set and stop (the per-PR Rust job; the
 #                      debug build that job compiled).
 #   --run <subject>    judge the set in release, then run that one subject
-#                      (one re-forge check: the publish workflow's aarch64
-#                      half, the small plan's two-process forging).
+#                      (one re-forge check: the procedure's aarch64 half,
+#                      the small plan's two-process forging).
 #   --reforge          judge the set in release, then run every re-forge
 #                      check in turn, stopping at the first that fails
-#                      (CHAIN_FORGE.md §9's re-forge procedure, the publish
-#                      workflow's x86_64 half).
+#                      (CHAIN_FORGE.md §9's re-forge procedure, its x86_64
+#                      half).
 #
 # A subject is `<test target>::<test name>`. The set lives here, in the tree
 # under test, for the reason ignored_set_chain_store.sh gives: the copy of
