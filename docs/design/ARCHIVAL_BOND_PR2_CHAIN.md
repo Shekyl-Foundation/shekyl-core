@@ -208,7 +208,7 @@ prose "SUPERSEDED by Model D" but no per-PR doc carried the element-level diff.
 | **Re-derive-on-restart** (seed held for it) | **CHANGED** — restart = **reopen**, which re-runs `assemble()` with the transient seed | §10.2; `stake_engine.rs:75–82` |
 | `PSlot` typed slot | **SURVIVED** | `stake_engine.rs:119` |
 | `PersonaIdentity` (public `HybridPublicKey` only) | **SURVIVED** | `stake_engine.rs:265` |
-| **Atomic single-transition rotation** | **SURVIVED — load-bearing** (§10.1 #2 / §10.9) | `ActivatePersona` handler `stake_engine.rs:525` |
+| **Atomic single-transition rotation** | **SUPERSEDED 2026-12-10** (SINGLE_STAKE_ENTRY SV-Q4): `ActivatePersona` is deleted; at most one persona serves, set by `BeginServing` and cleared by `EndServing`, and neither wipes. *Records-was:* SURVIVED — load-bearing (§10.1 #2 / §10.9) | `stake_engine/persona.rs` `BeginServing` / `EndServing` |
 | Fail-stop `StakeActorUnavailable` (no restart-supervision) | **SURVIVED** | `stake_engine.rs:290–300` |
 | `!Clone` / per-field `ZeroizeOnDrop` bundles | **SURVIVED** (held bundles, same class as `AllKeysBlob`) | `stake_engine.rs:43–51` |
 

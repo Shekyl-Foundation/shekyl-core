@@ -115,8 +115,11 @@ Per [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) §2.4 tx-legs tabl
 ## 2. Method surface (signatures frozen per A1 on 2026-07-01; bodies landed per §4a)
 
 Layered on the orchestrator `Engine<…>` over the built `StakeEngineHandle`
-(`spawn` / `mint_persona_handle` / `activate_persona` / `active_persona` / `plan_bond_post`
-→ `JoinMarketVin` / `scan_step` / `retire_bonded_persona`). **A1 function-body
+(`spawn` / `mint_handle` / `begin_serving` / `end_serving` / `active_persona` / `plan_bond_post`
+→ `JoinMarketVin` / `scan_step` / `retire_bonded_persona`). `activate_persona` is
+deleted (SINGLE_STAKE_ENTRY SV-Q4, 2026-12-10): the serving slot is set at spawn
+from the chain, by `begin_serving` at a stake's due, and cleared by `end_serving`.
+**A1 function-body
 replacement contract:** the signatures below froze on 2026-07-01; each body was filled
 in place by the PR that owns it (§4a PR map) — no signature churn between "surface"
 and "implement." Status per method is the §4a row's.

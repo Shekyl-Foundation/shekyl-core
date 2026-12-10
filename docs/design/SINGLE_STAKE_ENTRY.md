@@ -347,4 +347,4 @@ Filled as the build commits land on this pull request.
 | SV-Q5: the cadence sends a stopped persona's Release; `-29517..-29522` retired | `2d59b9db16` |
 | SV-Q5, SV-Q6: a stopped persona's funds drain once its exit is observed | `5b646f2b55` |
 | SV-Q5, SV-Q6: the epoch claim per persona, a stopped one until its exit is observed | `6b18bb0d10` |
-| SV-Q2 W1: a stake refused after its funding is built releases the funding, on a live daemon | "engine: test W1 on a live daemon" |
+| SV-Q2 W1: a stake refused after its funding is built releases the funding, on a live daemon | `2ba5f8901e` |
