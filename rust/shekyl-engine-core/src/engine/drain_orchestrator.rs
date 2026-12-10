@@ -817,7 +817,8 @@ pub(crate) async fn orchestrate_drain(
     // A drain is two outputs (T-DS-6), the transfer selector's one-recipient
     // shape. No spend depth is the consensus count cap: this build does not
     // invent the shallowest tree.
-    let max_inputs = super::output_selector::transfer_input_limit(1, SpendLayers::new(tree_depth));
+    let max_inputs =
+        super::output_selector::transfer_input_limit(1, SpendLayers::new(tree_depth), &[]);
 
     // 2. Scope to the persona's own unreserved records, then plan per the
     //    intent: the F-D1 planner (project → amount → select) for a payment

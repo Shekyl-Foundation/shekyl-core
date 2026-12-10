@@ -382,6 +382,9 @@ pub(crate) mod rescan;
 mod retire_walk;
 pub(crate) mod scan_floor;
 pub(crate) mod sealing_keys;
+/// Largest-first measured against the send path's change floor.
+#[cfg(test)]
+mod selector_replay;
 pub(crate) mod sign_bridge;
 pub mod signer;
 pub(crate) mod signing_assembly;

@@ -8386,3 +8386,6 @@ mod sync;
 
 #[path = "regtest_e2e_tor.rs"]
 mod tor;
+
+#[path = "regtest_e2e_dust.rs"]
+mod dust;
