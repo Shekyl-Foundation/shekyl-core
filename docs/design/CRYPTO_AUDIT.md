@@ -29,7 +29,9 @@ branches and durations on the machine that builds the spend (§7). It closed on
 registered by Rick's ruling of 2026-12-03, the receive side of the same
 attacker: does syncing or scanning do work that depends on which outputs are
 the wallet's? It does. Six findings, each with its owner, were ruled on
-2026-12-08 (§8). The crypto-audit lane closed with CA-7 (2026-12-09); the standing checks
+2026-12-08 (§8), and their close criteria on 2026-12-10; CA-8 stays open under those owners. An
+outside review of the closeout (2026-12-10) found the GUI wallet's spend path outside the branch
+gate: the gate now holds a subject in every binary that contains it (§2.2, §7). The standing checks
 below keep the audit's results true, each with its owner.
 
 One row per advisory or audit finding that touches a cryptographic
@@ -599,6 +601,17 @@ secret-dependent jump laid out backwards is a back-edge too.
   set. The tunnel names `fips203` only. `subtle`
   is `caller`: its branches are judged by the frame that inlined it. The
   self-test pins the release names with literals.
+- **A subject is gated in every binary that contains its region** (Rick,
+  2026-12-10). A subject may name the binaries that must contain it
+  (`required_in`): in those, a subject with no branch fails, as any
+  enforcing subject without a list does everywhere. In any other binary, a
+  subject with no branch passes as not linked, and every branch it does
+  have is held to its reviewed lines. `ca7-spend` must be in `shekyl-cli`,
+  `shekyl-wallet-rpc` and the GUI wallet's `shekyl-wallet`, and the
+  self-test asserts that mapping. The rule it replaces named the binaries a
+  subject was gated in, and `ca7-spend` named only the two core wallet
+  binaries, so the GUI wallet's spend path went ungated until the outside
+  review of 2026-12-10 found it (§7).
 - **Windows MSVC: where the shipped binary is built** (Rick, 2026-11-30). The
   GUI wallet is the only MSVC binary Shekyl ships, and the shipped Windows
   prover. The GUI's release job builds it with line tables in its PDB (not
@@ -1651,10 +1664,11 @@ and the sealed store defend there. The capture table is plaintext on disk until 
 - **The branch gate reads it.** The shipped-binary branch gate (§2.2) gains the `ca7-spend`
   subject: `store/held.rs` (the pass over every held body), `client/open_tail.rs` (the open chunk's
   slice of the held tail) and `assemble_width.rs` (each layer's fixed-width selection, the leaf
-  layer's included, moved there so the subject reads whole files). It enforces on `shekyl-cli` and
-  `shekyl-wallet-rpc`, the binaries that assemble a spend's path; a subject now names the binaries
-  that link it, so `shekyld`'s release set leaves it out rather than failing on a subject it cannot
-  carry. Its reviewed lines are `scripts/ci/ct-branch-gate/allowlist-ca7.tsv`. Every spend-path
+  layer's included, moved there so the subject reads whole files). It is gated in every binary
+  that contains it, and must be present in the three that assemble a spend's path: `shekyl-cli`,
+  `shekyl-wallet-rpc` and the GUI wallet's `shekyl-wallet` (§2.2). Its first form named only the two
+  core binaries, which left the GUI wallet's spend path ungated; the outside review of 2026-12-10
+  found it, and the gate's rule was inverted. Its reviewed lines are `scripts/ci/ct-branch-gate/allowlist-ca7.tsv`. Every spend-path
   branch there is a loop or bounds check on a public count (the layer's width, the batch's size,
   the held set's size, the reference's drained count), an overflow check that is never taken, or
   the one refusal, `CaptureMissing`, decided on the selected source after the fixed work. The
