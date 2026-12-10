@@ -382,8 +382,7 @@ pub(crate) mod rescan;
 mod retire_walk;
 pub(crate) mod scan_floor;
 pub(crate) mod sealing_keys;
-/// Largest-first replayed beside a candidate selector on the send path's own
-/// convergence and fee quote. An experiment: nothing outside it reads it.
+/// Largest-first measured against the send path's two dust rules.
 #[cfg(test)]
 mod selector_replay;
 pub(crate) mod sign_bridge;

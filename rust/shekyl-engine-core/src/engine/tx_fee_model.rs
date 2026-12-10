@@ -88,6 +88,33 @@ pub(crate) fn converge_fee(
     Some(fee)
 }
 
+/// The fee one more input adds, at one rung of the ladder.
+///
+/// The difference of two [`converge_fee`] quotes for the same outputs: the
+/// quote with one more input, and the quote with one fewer than that. `inputs`
+/// is the fewer. `None` when a quote does not fit in `u64`, or `inputs` is
+/// already the most the fee model prices and there is no further input.
+///
+/// The economic filter and the change floor, and the selector replay, all
+/// read the threshold from here. A second subtraction of two fees is a
+/// second definition.
+#[must_use]
+pub(crate) fn input_marginal_fee(
+    rate: &FeeRate,
+    inputs: InputCount,
+    outputs: OutputCount,
+    layers: ProofLayers,
+    group_payees: &[GroupSize],
+) -> Option<u64> {
+    let more = InputCount::clamped(inputs.get().saturating_add(1));
+    if more.get() == inputs.get() {
+        return None;
+    }
+    let fewer = converge_fee(rate, inputs, outputs, layers, group_payees, 0)?;
+    let with_one_more = converge_fee(rate, more, outputs, layers, group_payees, fewer)?;
+    Some(with_one_more.saturating_sub(fewer))
+}
+
 /// Populate [`FeeDirective`] for the selected input count and payment
 /// outputs `N`, `group_payees` among them. The change output is the
 /// wallet's own, never a group's.
@@ -362,6 +389,24 @@ mod tests {
             at_limit.fee_with_change, None,
             "no with-change fee at the limit"
         );
+    }
+
+    /// One more input's fee is the difference of the two quotes, not a second
+    /// formula. Red: return the one-input fee.
+    #[test]
+    fn the_marginal_fee_is_the_difference_of_the_two_quotes() {
+        let rate = FeeRate::new(92_757).unwrap();
+        let (fewer, outputs, layers) = (
+            InputCount::clamped(1),
+            OutputCount::clamped(2),
+            ProofLayers::known(4),
+        );
+        let marginal = input_marginal_fee(&rate, fewer, outputs, layers, &[]).expect("fits");
+        let low = converge_fee(&rate, fewer, outputs, layers, &[], 0).expect("fits");
+        let high =
+            converge_fee(&rate, InputCount::clamped(2), outputs, layers, &[], low).expect("fits");
+        assert_eq!(marginal, high - low);
+        assert_eq!(marginal, 687_143_000);
     }
 
     /// A seed above the least fixed point sticks there. The with-change

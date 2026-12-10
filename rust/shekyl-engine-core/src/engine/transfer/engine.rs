@@ -44,7 +44,7 @@ use super::super::transaction_submitter::{SubmitSuccess, SubmitterError, Transac
 use super::super::tx_counts::{InputCount, OutputCount};
 use super::super::tx_fee_model::build_fee_directive;
 
-use super::super::fee_convergence::{converge_selection, Converged};
+use super::super::fee_convergence::{converge_transfer, Converged, DustRules};
 use super::super::fee_variant::selection_target;
 use super::candidates::{CandidatePartition, SelectionFunds};
 use super::dispatch::DispatchFacts;
@@ -454,34 +454,52 @@ where
                 .map_err(|err| map_fee_estimator_error(&err.into()))
         };
 
-        // The send path's convergence (`converge_selection`): select at one
-        // input's fee, price the count selected, and select again while the
-        // fee rises. It returns a selection that covers its own fee, or the
-        // shortfall as this path's insufficiency.
+        // The two dust rules, above the selector: an output worth no more
+        // than one input's marginal fee at this send's rung is not a
+        // candidate, and a change under that fee at the high rung takes one
+        // more input. The convergence still returns a selection that covers
+        // its own fee, or this path's insufficiency.
+        let high_rung = fee_snapshot.high();
+        let rules = DustRules::for_transfer(
+            &rate,
+            &high_rung,
+            OutputCount::clamped(payment_count.saturating_add(1)),
+            fee_layers,
+            &group_payees,
+        )
+        .ok_or_else(|| {
+            fail_build_after_attempted(
+                self.sink.as_ref(),
+                SendError::BuildInvariant {
+                    reason: "the fee does not fit in u64",
+                },
+            )
+        })?;
         let Converged {
             selection: selected,
             fee,
             ..
-        }: Converged<SelectedOutputs> = converge_selection(
+        } = converge_transfer(
+            candidates,
+            total_amount,
+            max_inputs,
+            rules,
             |input_count| {
                 estimate(input_count, payment_count.saturating_add(1))
                     .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))
             },
-            |fee| {
-                selection_target(total_amount, fee)
-                    .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))
-            },
-            |needed| {
+            |pool, needed| {
                 self.output_selector
-                    .select_outputs(candidates, needed, max_inputs)
-                    .map_err(|err| {
-                        let (mapped, kind) = map_select_err(err.into(), needed.to_raw());
-                        emit_pending_tx_diagnostic(
-                            self.sink.as_ref(),
-                            PendingTxDiagnostic::BuildFailed { kind },
-                        );
-                        mapped
-                    })
+                    .select_outputs(pool, needed, max_inputs)
+                    .map_err(Into::into)
+            },
+            |err, needed| {
+                let (mapped, kind) = map_select_err(err, needed.to_raw());
+                emit_pending_tx_diagnostic(
+                    self.sink.as_ref(),
+                    PendingTxDiagnostic::BuildFailed { kind },
+                );
+                mapped
             },
             |required| {
                 let err = resolve_insufficiency(required.to_raw());
@@ -493,6 +511,7 @@ where
                 );
                 err
             },
+            |err| fail_build_after_attempted(self.sink.as_ref(), err),
         )?;
 
         let fee_directive = build_fee_directive(

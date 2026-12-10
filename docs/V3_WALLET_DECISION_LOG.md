@@ -7760,3 +7760,27 @@ never be mined.
 `scanned_pool_txs` (`TxMetaBlock`) was provisioned for the same actor. It
 stays, because the tx-key retention check and invariant I-2 read it, but
 nothing writes it.
+
+## 2026-12-09 — Rate-triggered input cleanup is REJECTED
+
+**Decision** (Rick, 2026-12-09, on #1785). REJECTED: adding inputs because
+the fee rate is low. The rejected shape is the research's cleanup arm: a
+gate, a public fee reference the gate compares the served rate with, up to
+two of the smallest economic outputs, and a trigger of more than 24
+economic outputs. No code symbol and no FOLLOWUPS row. The quirk in which
+those extra inputs did not count toward the cover goes with the arm.
+
+A send does two other things, and neither one consults whether the rate is
+low. An output worth no more than one input's marginal fee, at the rung the
+send pays, is not a candidate; the cover is largest-first over the rest,
+and falls back to largest-first over every output when those cannot cover,
+so the filter never refuses a send today's selector would build. A change
+worth less than one input's marginal fee at the high rung takes one more
+input, the largest remaining, when one is left and the change stays
+positive. The marginal fee is the difference of two `converge_fee` quotes
+for the same outputs. Both rules sit above `OutputSelector`, whose surface
+stays as ruled. An output the filter skipped is still spendable, and the
+balance is unchanged.
+
+**Reopen** only if stressnet shows uneconomic outputs per wallet still
+growing across an alpha with these rules in place.

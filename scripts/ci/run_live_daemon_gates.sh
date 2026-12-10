@@ -357,6 +357,13 @@ ARMED=(
 #     one drain to the principal, the persona retired: green 358 s. Red
 #     with `drain_ended_persona` returning before it sends: no drain.
 ARMED_SLOW=(
+  # The send path's two dust rules (2026-12-09). Red of the filter: an
+  # uneconomic output is an input of the first build. Red of the floor: the
+  # second build stays one input. Both edits are the same ones the unit
+  # tests `an_uneconomic_output_is_not_selected_when_the_rest_can_pay` and
+  # `a_change_under_the_high_rung_takes_one_more_input` go red on; this gate
+  # is those rules on a live regtest daemon.
+  engine::regtest_e2e::dust::a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
   engine::regtest_e2e::e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx

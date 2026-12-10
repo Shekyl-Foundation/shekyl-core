@@ -15,10 +15,10 @@
 //!   one-input send's fee, splits a wallet under 8 of them and consolidates
 //!   one over 40. [`Workload::Payments`] is log-normal payments with a median
 //!   of four one-input fees, which do not depend on what the wallet holds.
-//! - **Fees.** [`Fees::Flat`] serves the reference rate, at which the
-//!   candidate's cleanup is closed. [`Fees::Alternating`] serves half and
-//!   double the reference in turns of 130 slots. [`Fees::Low`] serves half
-//!   the reference throughout, so the cleanup is always open.
+//! - **Fees.** [`Fees::Flat`] serves the reference rate. [`Fees::Alternating`]
+//!   serves half and double the reference in turns of 130 slots.
+//!   [`Fees::Low`] serves half the reference throughout. The high rung of
+//!   each is that rate scaled by the shipped ladder.
 //! - **Held sends.** A held send was built and never landed: its inputs
 //!   leave the wallet and nothing is delivered. [`Held::Forever`] keeps them,
 //!   as a wallet that never ends a send does. [`Held::Released`] returns them
@@ -40,7 +40,7 @@ use std::sync::Mutex;
 use shekyl_rpc_client::tx_fee::dust_threshold;
 use shekyl_tx_weight::{marginal_input_weight_at_d_ref, SpendLayers};
 
-use super::{build_send, CleanupLimits, Quote, Refusal, Rng, SendRequest, Strategy};
+use super::{build_send, Quote, Refusal, Rng, SendRequest, Strategy};
 
 const SKL: u64 = 1_000_000_000;
 /// The rate the research fitted to the stress network's fees.
@@ -118,8 +118,6 @@ struct Outcome {
     held: u64,
     /// Held sends whose inputs came back.
     released: u64,
-    /// Sends the candidate's convergence refused and the baseline's built.
-    rescued: u64,
     /// At the end: wallets with no output worth a one-input send's fee.
     no_large_output: u64,
     /// At the end: wallets from which largest-first cannot build the
@@ -175,17 +173,17 @@ fn count(len: usize) -> u64 {
 }
 
 impl<'a> Fleet<'a> {
-    /// The quote served at `slot`, and whether it is below the reference.
-    fn served(&self, slot: usize) -> (&'a Quote, bool) {
+    /// The quote served at `slot`.
+    fn served(&self, slot: usize) -> &'a Quote {
         let rates = self.rates;
         match self.cell.fees {
-            Fees::Flat => (&rates.reference, false),
-            Fees::Low => (&rates.half, true),
+            Fees::Flat => &rates.reference,
+            Fees::Low => &rates.half,
             Fees::Alternating => {
                 if (slot / RATE_TURN).is_multiple_of(2) {
-                    (&rates.half, true)
+                    &rates.half
                 } else {
-                    (&rates.double, false)
+                    &rates.double
                 }
             }
         }
@@ -216,7 +214,7 @@ impl<'a> Fleet<'a> {
 
     /// One send from `me`: `payments` are (wallet, amount).
     fn send(&mut self, slot: usize, me: usize, payments: &[(usize, u64)], hold: bool) {
-        let (quote, cleanup_open) = self.served(slot);
+        let quote = self.served(slot);
         let total: u64 = payments.iter().map(|payment| payment.1).sum();
         let recipients = payments.len();
         let balance: u64 = self.wallets[me].iter().sum();
@@ -229,9 +227,8 @@ impl<'a> Fleet<'a> {
             payments: total,
             recipients,
             cap: self.cap(quote, recipients),
-            cleanup_open,
         };
-        let built = match build_send(self.strategy, &request, quote, CleanupLimits::RESEARCH) {
+        let built = match build_send(self.strategy, &request, quote) {
             Ok(built) => built,
             Err(Refusal::OverCap) => {
                 self.outcome.over_cap += 1;
@@ -260,7 +257,6 @@ impl<'a> Fleet<'a> {
         }
         self.wallets[me].push(built.covered - total - built.fee);
         self.outcome.completed += 1;
-        self.outcome.rescued += u64::from(built.rescued);
         self.outcome.fees += built.fee;
         *self.outcome.inputs.entry(built.indices.len()).or_default() += 1;
     }
@@ -284,14 +280,8 @@ impl<'a> Fleet<'a> {
                 payments: MIN_PIECE,
                 recipients: 1,
                 cap: self.cap(&self.rates.reference, 1),
-                cleanup_open: false,
             };
-            let built = build_send(
-                Strategy::Baseline,
-                &smallest,
-                &self.rates.reference,
-                CleanupLimits::RESEARCH,
-            );
+            let built = build_send(Strategy::Baseline, &smallest, &self.rates.reference);
             self.outcome.no_send += u64::from(built.is_err());
         }
         let in_wallets: u64 = self.wallets.iter().flatten().sum();
@@ -475,7 +465,7 @@ fn replay(cell: Cell, strategy: Strategy, seed: u64) -> Outcome {
         let hold = holds.chance(held_per_thousand, 1_000);
         let payments = match cell.workload {
             Workload::Driver => {
-                let (quote, _) = fleet.served(slot);
+                let quote = fleet.served(slot);
                 let mut large: Vec<u64> = fleet.wallets[me]
                     .iter()
                     .copied()
@@ -524,6 +514,18 @@ impl Row {
         real(self.runs.iter().map(figure).sum()) / real(count(self.runs.len()))
     }
 
+    /// The mean and the spread across the seeds: `mean (min–max)`.
+    fn band(&self, figure: impl Fn(&Outcome) -> u64) -> String {
+        let values: Vec<u64> = self.runs.iter().map(figure).collect();
+        let sum: u64 = values.iter().copied().sum();
+        let low = values.iter().copied().min().unwrap_or(0);
+        let high = values.iter().copied().max().unwrap_or(0);
+        format!(
+            "{:.1} ({low}–{high})",
+            real(sum) / real(count(values.len()).max(1))
+        )
+    }
+
     /// Delivered sends by input count, over every seed.
     fn inputs(&self) -> BTreeMap<usize, u64> {
         let mut pooled = BTreeMap::new();
@@ -540,9 +542,14 @@ impl Row {
 fn replay_all(cells: &[Cell]) -> Vec<Row> {
     let jobs: Vec<(usize, Strategy, u64)> = (0..cells.len())
         .flat_map(|cell| {
-            [Strategy::Baseline, Strategy::Candidate]
-                .into_iter()
-                .flat_map(move |strategy| (0..SEEDS).map(move |seed| (cell, strategy, seed)))
+            [
+                Strategy::Baseline,
+                Strategy::Filter,
+                Strategy::Floor,
+                Strategy::Both,
+            ]
+            .into_iter()
+            .flat_map(move |strategy| (0..SEEDS).map(move |seed| (cell, strategy, seed)))
         })
         .collect();
     let next = AtomicUsize::new(0);
@@ -625,8 +632,8 @@ fn section(out: &mut String, title: &str, cells: &[Cell], rows: &[Row]) {
     out.push_str(
         "| workload | fees | held sends | input cap | selector | completed | over cap | short \
          | unaffordable | unplanned | held | released | no large output | no send | outputs \
-         | dust | dust SKL | under 1-input fee | fees SKL | fees vs baseline | rescued |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+         | dust | dust SKL | under 1-input fee | fees SKL | fees vs baseline |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for cell in cells {
         let mut baseline_fees = None;
@@ -641,25 +648,24 @@ fn section(out: &mut String, title: &str, cells: &[Cell], rows: &[Row]) {
             };
             writeln!(
                 out,
-                "| {} | {:?} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} \
-                 | {:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {against} | {:.1} |",
+                "| {} | {:?} | {} | {} | {} | {} | {} | {} | {} | {} \
+                 | {} | {} | {} | {:.0} | {:.0} | {:.0} | {against} |",
                 label(*cell),
                 row.strategy,
-                row.mean(|run| run.completed),
-                row.mean(|run| run.over_cap),
-                row.mean(|run| run.short),
-                row.mean(|run| run.unaffordable),
-                row.mean(|run| run.unplanned),
-                row.mean(|run| run.held),
-                row.mean(|run| run.released),
-                row.mean(|run| run.no_large_output),
-                row.mean(|run| run.no_send),
-                row.mean(|run| run.outputs),
-                row.mean(|run| run.dust),
+                row.band(|run| run.completed),
+                row.band(|run| run.over_cap),
+                row.band(|run| run.short),
+                row.band(|run| run.unaffordable),
+                row.band(|run| run.unplanned),
+                row.band(|run| run.held),
+                row.band(|run| run.released),
+                row.band(|run| run.no_large_output),
+                row.band(|run| run.no_send),
+                row.band(|run| run.outputs),
+                row.band(|run| run.dust),
                 skl(row.mean(|run| run.dust_value)),
                 row.mean(|run| run.below_send_fee),
                 skl(fees),
-                row.mean(|run| run.rescued),
             )
             .expect("a string");
         }
@@ -688,6 +694,27 @@ fn section(out: &mut String, title: &str, cells: &[Cell], rows: &[Row]) {
             .iter()
             .max_by_key(|&(&k, &n)| (n, std::cmp::Reverse(k)))
             .map_or(0, |(&k, _)| k);
+        let entropy_of = |run: &Outcome| -> f64 {
+            let total: u64 = run.inputs.values().sum();
+            run.inputs
+                .values()
+                .map(|&n| real(n) / real(total.max(1)))
+                .filter(|&share| share > 0.0)
+                .map(|share| -share * share.log2())
+                .sum()
+        };
+        let one_of = |run: &Outcome| -> f64 {
+            let total: u64 = run.inputs.values().sum();
+            percent(run.inputs.get(&1).copied().unwrap_or(0), total)
+        };
+        let spread = |values: &[f64]| -> String {
+            let mean = values.iter().sum::<f64>() / real(count(values.len()).max(1));
+            let low = values.iter().copied().fold(f64::MAX, f64::min);
+            let high = values.iter().copied().fold(0.0, f64::max);
+            format!("{mean:.1} ({low:.1}–{high:.1})")
+        };
+        let one_inputs: Vec<f64> = row.runs.iter().map(one_of).collect();
+        let entropies: Vec<f64> = row.runs.iter().map(entropy_of).collect();
         let entropy: f64 = inputs
             .values()
             .map(|&n| real(n) / real(sends.max(1)))
@@ -696,18 +723,19 @@ fn section(out: &mut String, title: &str, cells: &[Cell], rows: &[Row]) {
             .sum();
         writeln!(
             out,
-            "| {} | {:?} | {:.2} | {p95} | {} | {modal} | {:.1}% | {:.1}% | {:.1}% | {:.1}% \
-             | {:.1}% | {:.1}% | {entropy:.2} |",
+            "| {} | {:?} | {:.2} | {p95} | {} | {modal} | {}% | {:.1}% | {:.1}% | {:.1}% \
+             | {:.1}% | {:.1}% | {entropy:.2} ({}) |",
             label(row.cell),
             row.strategy,
             real(weighted) / real(sends.max(1)),
             inputs.keys().next_back().copied().unwrap_or(0),
-            within(1, 1),
+            spread(&one_inputs),
             within(2, 2),
             within(3, 3),
             within(4, 4),
             within(5, 8),
             within(9, usize::MAX),
+            spread(&entropies),
         )
         .expect("a string");
     }
@@ -795,9 +823,11 @@ fn report() -> String {
         out,
         "# Selector replay\n\n\
          {WALLETS} wallets, {FUND_OUTPUTS} outputs of {} SKL each, {SLOTS_PER_WALLET} slots a \
-         wallet. Every figure is the mean of {SEEDS} seeds; the input counts pool them. The \
-         reference rate is {REFERENCE_RATE} atomic units per weight unit. A released send holds \
-         its inputs for {RELEASE_AFTER_SLOTS} slots.\n",
+         wallet. A count is the mean of {SEEDS} seeds with its min and max beside it. The \
+         one-input share and the entropy are per seed the same way; the other input-count \
+         shares pool the seeds. The reference rate is {REFERENCE_RATE} atomic units per weight \
+         unit, and the high rung is that rate scaled by the shipped ladder's high over standard \
+         at the neutral state. A released send holds its inputs for {RELEASE_AFTER_SLOTS} slots.\n",
         FUND_AMOUNT / SKL
     )
     .expect("a string");
@@ -847,16 +877,15 @@ fn a_replay_is_reproducible_and_reaches_its_subjects() {
     assert!(baseline.completed > 5_000, "{baseline:?}");
     assert!(baseline.over_cap > 0, "{baseline:?}");
     assert!(baseline.held > 50 && baseline.released > 50, "{baseline:?}");
-    assert_eq!(baseline.rescued, 0);
 
-    let candidate = replay(cell, Strategy::Candidate, 0);
-    assert_eq!(candidate, replay(cell, Strategy::Candidate, 0));
-    assert!(candidate.completed > 5_000, "{candidate:?}");
+    let both = replay(cell, Strategy::Both, 0);
+    assert_eq!(both, replay(cell, Strategy::Both, 0));
+    assert!(both.completed > 5_000, "{both:?}");
     let sends =
         |outcome: &Outcome, inputs: usize| outcome.inputs.get(&inputs).copied().unwrap_or(0);
     assert!(
-        sends(&candidate, 3) > sends(&baseline, 3),
-        "the cleanup adds inputs"
+        sends(&both, 1) <= sends(&baseline, 1),
+        "the floor adds an input or leaves the selection"
     );
 }
 

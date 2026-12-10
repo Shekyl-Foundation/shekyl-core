@@ -12,7 +12,13 @@
 //! [`Converged`] selection only when the selection covers the target at the
 //! fee it returns, so no caller restates the check and none can forget it.
 
+use shekyl_rpc_client::FeeRate;
 use shekyl_units::AtomicUnits;
+
+use super::error::{OutputSelectorError, SendError};
+use super::fee_variant::{change_left, selection_target};
+use super::output_selector::{OutputCandidate, SelectedInputs, SelectedOutputs};
+use super::tx_fee_model::{input_marginal_fee, GroupSize, InputCount, OutputCount, ProofLayers};
 
 /// What [`converge_selection`] reads off a selection.
 pub(crate) trait Selection {
@@ -78,6 +84,255 @@ pub(crate) fn converge_selection<S: Selection, E>(
         }
         selected_at = fee;
     }
+}
+
+/// Which of the two dust rules a transfer applies. Both are on for a send.
+/// The replay turns each off on its own, to measure it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DustRules {
+    /// An output worth no more than this, at the rung the send pays, is not
+    /// a candidate. `None` keeps every output.
+    marginal_paid: Option<u64>,
+    /// A change worth less than this, one input's marginal fee at the high
+    /// rung, takes one more input. `None` keeps the cover.
+    marginal_high: Option<u64>,
+}
+
+impl DustRules {
+    /// Both rules, at the two rungs.
+    #[must_use]
+    pub(crate) fn both(marginal_paid: u64, marginal_high: u64) -> Self {
+        Self {
+            marginal_paid: Some(marginal_paid),
+            marginal_high: Some(marginal_high),
+        }
+    }
+
+    /// The economic filter alone. The replay measures it; a send applies both.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn filter_only(marginal_paid: u64) -> Self {
+        Self {
+            marginal_paid: Some(marginal_paid),
+            marginal_high: None,
+        }
+    }
+
+    /// The change floor alone. The replay measures it; a send applies both.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn floor_only(marginal_high: u64) -> Self {
+        Self {
+            marginal_paid: None,
+            marginal_high: Some(marginal_high),
+        }
+    }
+
+    /// Both rules for a transfer paying `paid`, judged against the high rung.
+    ///
+    /// The threshold is [`input_marginal_fee`] of the second input against
+    /// the first, at this send's with-change output count and depth: the
+    /// cost of one more input beside a single one. `None` when a quote does
+    /// not fit in `u64`.
+    #[must_use]
+    pub(crate) fn for_transfer(
+        paid: &FeeRate,
+        high: &FeeRate,
+        outputs: OutputCount,
+        layers: ProofLayers,
+        group_payees: &[GroupSize],
+    ) -> Option<Self> {
+        let fewer = InputCount::clamped(1);
+        Some(Self::both(
+            input_marginal_fee(paid, fewer, outputs, layers, group_payees)?,
+            input_marginal_fee(high, fewer, outputs, layers, group_payees)?,
+        ))
+    }
+}
+
+/// The high rung beside a single served rate, for the replay.
+///
+/// A live send reads the high rung off the daemon's snapshot. The replay has
+/// one rate, the rung its sends pay, and scales it by the shipped ladder's
+/// high/standard at the neutral heritage state (10 SKL reward, the median at
+/// the zone, unity correction), which the ladder test pins at 66_666/1_332.
+#[cfg(test)]
+pub(crate) fn high_rung_per_weight(served: u64) -> u64 {
+    let params = shekyl_economics::economic_params();
+    let ladder = shekyl_economics::corrected_fee_ladder(
+        10_000_000_000,
+        params.full_reward_zone,
+        shekyl_economics::relay_policy().ref_tx_weight,
+        shekyl_economics::FeeCorrection::UNITY,
+        params,
+        shekyl_economics::relay_policy(),
+    );
+    u64::try_from(u128::from(served) * u128::from(ladder.high) / u128::from(ladder.standard))
+        .expect("the scaled rung fits")
+}
+
+/// A coverage refusal can fall back to every output. A contract violation
+/// cannot: retrying it would report the same breach twice.
+fn coverage_refusal(err: &OutputSelectorError) -> bool {
+    match err {
+        OutputSelectorError::InsufficientFunds { .. }
+        | OutputSelectorError::NoEligibleOutputs
+        | OutputSelectorError::TooManyInputs { .. } => true,
+        OutputSelectorError::ReturnedIndicesNotSubset { .. } => false,
+    }
+}
+
+/// Select for a transfer with the two dust rules, above [`OutputSelector`].
+///
+/// The economic filter drops outputs worth no more than one input's marginal
+/// fee at the rung the send pays, and covers largest-first from the rest
+/// through `select`. When those outputs cannot cover, the same `select` runs
+/// over every output, so the filter never refuses a send today's selector
+/// would build.
+///
+/// The change floor runs once, on the converged cover. A change under one
+/// input's marginal fee at the high rung takes the largest remaining output
+/// of the set that covered, when one is left and the selection still covers
+/// [`selection_target`] at the new fee. The added input is part of that
+/// cover: it is not applied inside `select`, where the next pass would treat
+/// it as outside the cover. No remaining output, or one that would not leave
+/// the change positive, keeps the cover.
+///
+/// # Errors
+///
+/// Whatever `fee_for`, `select` or `short` returns, and `reject` for a target
+/// that does not fit in `u64`.
+// The closures are the caller's error policy. Folding them into a struct
+// would not name fewer decisions; it would name the same nine in a literal.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn converge_transfer<E>(
+    candidates: &[OutputCandidate],
+    payments: AtomicUnits,
+    max_inputs: usize,
+    rules: DustRules,
+    fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
+    mut select: impl FnMut(
+        &[OutputCandidate],
+        AtomicUnits,
+    ) -> Result<SelectedOutputs, OutputSelectorError>,
+    mut map_err: impl FnMut(OutputSelectorError, AtomicUnits) -> E,
+    short: impl Fn(AtomicUnits) -> E,
+    reject: impl Fn(SendError) -> E,
+) -> Result<Converged<SelectedOutputs>, E> {
+    let mut covered_from = candidates.to_vec();
+    let converged = converge_selection(
+        &fee_for,
+        |fee| selection_target(payments, fee).map_err(&reject),
+        |target| {
+            let (selection, pool) = select_pool(
+                candidates,
+                target,
+                rules.marginal_paid,
+                &mut select,
+                &mut map_err,
+            )?;
+            covered_from = pool;
+            Ok(selection)
+        },
+        &short,
+    )?;
+    apply_change_floor(
+        converged,
+        &covered_from,
+        payments,
+        max_inputs,
+        rules.marginal_high,
+        &fee_for,
+        &reject,
+    )
+}
+
+/// The cover of `target`, and the outputs it was drawn from.
+///
+/// With a marginal fee, the economic outputs are tried first. Their refusal
+/// for coverage falls through to every output; any other refusal is returned.
+fn select_pool<E>(
+    candidates: &[OutputCandidate],
+    target: AtomicUnits,
+    marginal_paid: Option<u64>,
+    select: &mut impl FnMut(
+        &[OutputCandidate],
+        AtomicUnits,
+    ) -> Result<SelectedOutputs, OutputSelectorError>,
+    map_err: &mut impl FnMut(OutputSelectorError, AtomicUnits) -> E,
+) -> Result<(SelectedOutputs, Vec<OutputCandidate>), E> {
+    if let Some(marginal) = marginal_paid {
+        let economic: Vec<OutputCandidate> = candidates
+            .iter()
+            .copied()
+            .filter(|candidate| candidate.amount.to_raw() > marginal)
+            .collect();
+        match select(&economic, target) {
+            Ok(selection) => return Ok((selection, economic)),
+            Err(err) if coverage_refusal(&err) => {}
+            Err(err) => return Err(map_err(err, target)),
+        }
+    }
+    select(candidates, target)
+        .map(|selection| (selection, candidates.to_vec()))
+        .map_err(|err| map_err(err, target))
+}
+
+fn apply_change_floor<E>(
+    converged: Converged<SelectedOutputs>,
+    pool: &[OutputCandidate],
+    payments: AtomicUnits,
+    max_inputs: usize,
+    marginal_high: Option<u64>,
+    fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
+    reject: impl Fn(SendError) -> E,
+) -> Result<Converged<SelectedOutputs>, E> {
+    let Some(floor) = marginal_high else {
+        return Ok(converged);
+    };
+    let Some(change) = change_left(converged.selection.covered(), payments, converged.fee) else {
+        return Ok(converged);
+    };
+    if change >= floor {
+        return Ok(converged);
+    }
+    let taken: Vec<usize> = converged.selection.indices.as_slice().to_vec();
+    let extra = pool
+        .iter()
+        .filter(|candidate| !taken.contains(&candidate.index))
+        .max_by(|left, right| {
+            left.amount
+                .cmp(&right.amount)
+                .then(right.index.cmp(&left.index))
+        });
+    let Some(extra) = extra else {
+        return Ok(converged);
+    };
+    let count = converged.selection.input_count().saturating_add(1);
+    if count > max_inputs {
+        return Ok(converged);
+    }
+    let fee = fee_for(count)?;
+    let Some(covered) = converged.selection.covered().checked_add(extra.amount) else {
+        return Ok(converged);
+    };
+    let target = selection_target(payments, fee).map_err(reject)?;
+    if covered < target {
+        return Ok(converged);
+    }
+    let mut indices = taken;
+    indices.push(extra.index);
+    indices.sort_unstable();
+    let indices = SelectedInputs::within_limit(indices, max_inputs)
+        .expect("the added input was checked against the cap");
+    Ok(Converged {
+        selection: SelectedOutputs {
+            indices,
+            total_covered: covered,
+        },
+        fee,
+        target,
+    })
 }
 
 #[cfg(test)]
@@ -192,5 +447,149 @@ mod tests {
             |_| "short",
         );
         assert_eq!(refused.err(), Some("unaffordable"));
+    }
+
+    use super::super::output_selector::{
+        OutputCandidate, OutputSelector, WalletGreedyOutputSelector,
+    };
+    use super::super::tx_fee_model::{converge_fee, InputCount, OutputCount};
+    use shekyl_rpc_client::FeeRate;
+    use shekyl_tx_weight::ProofLayers;
+
+    const SKL: u64 = 1_000_000_000;
+    const RATE: u64 = 92_757;
+
+    fn fee_at(per_weight: u64, n_in: usize) -> u64 {
+        converge_fee(
+            &FeeRate::new(per_weight).expect("non-zero"),
+            InputCount::clamped(n_in),
+            OutputCount::clamped(2),
+            ProofLayers::known(4),
+            &[],
+            0,
+        )
+        .expect("the fee fits")
+    }
+
+    fn candidate(index: usize, amount: u64) -> OutputCandidate {
+        OutputCandidate {
+            index,
+            amount: AtomicUnits::from_raw(amount),
+        }
+    }
+
+    fn rules_at(kind: fn(u64, u64) -> DustRules) -> DustRules {
+        let paid = fee_at(RATE, 2) - fee_at(RATE, 1);
+        let high = fee_at(super::high_rung_per_weight(RATE), 2)
+            - fee_at(super::high_rung_per_weight(RATE), 1);
+        kind(paid, high)
+    }
+
+    fn transfer(
+        amounts: &[(usize, u64)],
+        payments: u64,
+        rules: DustRules,
+    ) -> Result<Converged<SelectedOutputs>, &'static str> {
+        let candidates: Vec<OutputCandidate> = amounts
+            .iter()
+            .map(|&(index, amount)| candidate(index, amount))
+            .collect();
+        converge_transfer(
+            &candidates,
+            AtomicUnits::from_raw(payments),
+            22,
+            rules,
+            |n_in| Ok(AtomicUnits::from_raw(fee_at(RATE, n_in))),
+            |pool, target| WalletGreedyOutputSelector.select_outputs(pool, target, 22),
+            |err, _| match err {
+                OutputSelectorError::TooManyInputs { .. } => "over cap",
+                _ => "short",
+            },
+            |_| "short",
+            |_| "overflow",
+        )
+    }
+
+    /// An output worth no more than one input's marginal fee is not taken
+    /// while a larger output covers the send, even though the change is under
+    /// the high rung and the floor would otherwise take whatever is left.
+    /// Red: stop filtering, and the dust output is the one input added.
+    #[test]
+    fn an_uneconomic_output_is_not_selected_when_the_rest_can_pay() {
+        let dust = 300_000_000;
+        let one = fee_at(RATE, 1);
+        assert!(
+            dust <= fee_at(RATE, 2) - one,
+            "the dust does not pay for itself"
+        );
+        let large = 10 * SKL;
+        // Enough change that the dust still covers the second input's fee, so
+        // a floor with no filter would take it, and under the high rung.
+        let payments = large - one - 500_000_000;
+        let high = fee_at(super::high_rung_per_weight(RATE), 2)
+            - fee_at(super::high_rung_per_weight(RATE), 1);
+        assert!(500_000_000 < high, "the change is under the high rung");
+        let built = transfer(
+            &[(0, large), (1, dust)],
+            payments,
+            rules_at(DustRules::both),
+        )
+        .expect("covered");
+        assert_eq!(built.selection.indices.as_slice(), &[0]);
+        let without_filter = transfer(
+            &[(0, large), (1, dust)],
+            payments,
+            DustRules::floor_only(high),
+        )
+        .expect("covered");
+        assert_eq!(
+            without_filter.selection.indices.as_slice(),
+            &[0, 1],
+            "removing the filter lets the floor take the dust"
+        );
+    }
+
+    /// A change under the high rung takes the largest remaining output.
+    /// Red: leave the floor off, and the send stays one input.
+    #[test]
+    fn a_change_under_the_high_rung_takes_one_more_input() {
+        let one = fee_at(RATE, 1);
+        let large = 10 * SKL;
+        let payments = large - one - 1_000;
+        let built = transfer(
+            &[(0, large), (1, 8 * SKL)],
+            payments,
+            rules_at(DustRules::both),
+        )
+        .expect("covered");
+        assert_eq!(built.selection.indices.as_slice(), &[0, 1]);
+        assert!(built.selection.covered().to_raw() > payments + built.fee.to_raw());
+        let no_floor = transfer(
+            &[(0, large), (1, 8 * SKL)],
+            payments,
+            DustRules::filter_only(fee_at(RATE, 2) - one),
+        )
+        .expect("covered");
+        assert_eq!(no_floor.selection.indices.as_slice(), &[0]);
+    }
+
+    /// The economic outputs miss the payment and the filler is under the
+    /// filter, but it pays for a later, cheaper input, so the send falls
+    /// back to every output and builds. Red: return the filtered refusal.
+    #[test]
+    fn outputs_the_filter_cannot_cover_fall_back_to_every_output() {
+        let filler = 600_000_000;
+        let marginal = fee_at(RATE, 2) - fee_at(RATE, 1);
+        let fourth = fee_at(RATE, 4) - fee_at(RATE, 3);
+        assert!(filler < marginal && filler > fourth);
+        let large = 2 * SKL;
+        let payments = 3 * large - fee_at(RATE, 3) + 1;
+        let built = transfer(
+            &[(0, large), (1, large), (2, large), (3, filler)],
+            payments,
+            DustRules::filter_only(marginal),
+        )
+        .expect("the fallback covers");
+        assert_eq!(built.selection.indices.as_slice(), &[0, 1, 2, 3]);
     }
 }

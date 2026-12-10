@@ -3,38 +3,17 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Selector replay: an experiment. It changes no wallet default.
+//! Selector replay: largest-first against the two dust rules the send path
+//! ships ([`converge_transfer`]).
 //!
-//! The wallet selects largest-first ([`WalletGreedyOutputSelector`]). Here
-//! that selector is the baseline, and one candidate is replayed beside it on
-//! the send path's own parts: [`converge_selection`], [`selection_target`],
-//! [`transfer_input_limit`] and the fee quote
-//! ([`converge_fee`], which is what `DaemonFeeEstimator` returns).
+//! The baseline is [`WalletGreedyOutputSelector`] through
+//! [`converge_selection`], which is how the wallet selected before the rules.
+//! The rules are the filter alone, the change floor alone, and both, each
+//! through [`converge_transfer`] and [`input_marginal_fee`]. The rate-triggered
+//! cleanup (a gate, a public fee reference, up to two smallest inputs, a
+//! 24-output trigger) is not here: it was rejected.
 //!
-//! The candidate ([`select_gated`]) is the coin-selection research's
-//! `SDA_OPP`:
-//!
-//! 1. An output worth less than the fee of one more input is not a candidate.
-//! 2. The rest are covered largest-first, as today.
-//! 3. While the wallet holds more than [`CleanupLimits::tail_above`] such
-//!    outputs and the served rate is below a reference, a payment also takes
-//!    up to [`CleanupLimits::extra_inputs`] of the smallest ones.
-//! 4. A change under [`CleanupLimits::change_floor_marginals`] marginal fees
-//!    takes one more large input.
-//!
-//! Every choice is a sort and a prefix, so the selection is deterministic.
-//! The change stays positive: the candidate runs through
-//! [`converge_selection`], whose target carries `MIN_CHANGE`. The fee is the
-//! quote's, on the ladder, for the count selected.
-//!
-//! The baseline stays available. A step the candidate cannot cover falls back
-//! to largest-first over every output, and a send whose candidate convergence
-//! refuses is converged again on the baseline alone ([`build_send`]).
-//!
-//! The reference rate, the limits and the change floor are replay
-//! parameters. None of them is ruled, and no code outside this module reads
-//! them. The module is `cfg(test)`: [`fleet`] is the replay and prints the
-//! report.
+//! [`fleet`] runs the four and prints the report. The module is `cfg(test)`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,19 +23,23 @@ use shekyl_tx_weight::SpendLayers;
 use shekyl_units::AtomicUnits;
 
 use super::error::OutputSelectorError;
-use super::fee_convergence::{converge_selection, Converged};
+use super::fee_convergence::{
+    converge_selection, converge_transfer, high_rung_per_weight, Converged, DustRules,
+};
 use super::fee_variant::selection_target;
 use super::output_selector::{
-    cover_largest_first, transfer_input_limit, OutputCandidate, OutputSelector, SelectedInputs,
-    SelectedOutputs, WalletGreedyOutputSelector,
+    transfer_input_limit, OutputCandidate, OutputSelector, SelectedOutputs,
+    WalletGreedyOutputSelector,
 };
-use super::tx_fee_model::{converge_fee, InputCount, OutputCount};
+use super::tx_fee_model::{converge_fee, input_marginal_fee, InputCount, OutputCount};
 
 mod fleet;
 
-/// The send path's fee quote at one rate and one tree depth.
+/// The send path's fee quote at one served rate, its high rung, and one depth.
 struct Quote {
     rate: FeeRate,
+    /// The high rung beside [`Self::rate`], from [`high_rung_per_weight`].
+    high: FeeRate,
     layers: SpendLayers,
     memo: RefCell<HashMap<(usize, usize), u64>>,
 }
@@ -65,6 +48,7 @@ impl Quote {
     fn new(per_weight: u64, layers: SpendLayers) -> Self {
         Self {
             rate: FeeRate::new(per_weight).expect("a non-zero rate"),
+            high: FeeRate::new(high_rung_per_weight(per_weight)).expect("a non-zero high rung"),
             layers,
             memo: RefCell::new(HashMap::new()),
         }
@@ -89,10 +73,31 @@ impl Quote {
             })
     }
 
-    /// What input `n_in + 1` adds to the fee: the difference of two quoted
-    /// fees for the same outputs.
+    /// What input `n_in + 1` adds to the fee, through [`input_marginal_fee`].
     fn marginal(&self, n_in: usize, n_out: usize) -> u64 {
-        self.fee(n_in + 1, n_out) - self.fee(n_in, n_out)
+        input_marginal_fee(
+            &self.rate,
+            InputCount::clamped(n_in),
+            OutputCount::clamped(n_out),
+            self.layers.as_proof(),
+            &[],
+        )
+        .expect("the fee fits in u64")
+    }
+
+    /// One input's marginal fee at the rung the send pays, and at the high rung.
+    fn thresholds(&self, n_out: usize) -> (u64, u64) {
+        let at = |rate: &FeeRate| {
+            input_marginal_fee(
+                rate,
+                InputCount::clamped(1),
+                OutputCount::clamped(n_out),
+                self.layers.as_proof(),
+                &[],
+            )
+            .expect("the fee fits in u64")
+        };
+        (at(&self.rate), at(&self.high))
     }
 
     /// The most inputs a transfer to `recipients` selects at this depth.
@@ -101,145 +106,31 @@ impl Quote {
     }
 }
 
-/// The candidate's limits. Replay parameters, not ruled values.
-#[derive(Clone, Copy, Debug)]
-struct CleanupLimits {
-    /// The most small inputs one payment adds.
-    extra_inputs: usize,
-    /// Cleanup runs only while the wallet holds more economic outputs than
-    /// this.
-    tail_above: usize,
-    /// A change below this many marginal input fees takes one more large
-    /// input.
-    change_floor_marginals: u64,
-}
-
-impl CleanupLimits {
-    /// The research's `SDA_OPP`.
-    const RESEARCH: Self = Self {
-        extra_inputs: 2,
-        tail_above: 24,
-        change_floor_marginals: 2,
-    };
-}
-
-/// What the candidate reads about the send it selects for. The baseline
-/// reads none of it.
-struct SendContext<'a> {
-    /// The sum of the payments.
-    payments: u64,
-    /// The with-change fee at an input count.
-    fee_for: &'a dyn Fn(usize) -> u64,
-    /// The served rate is below the reference.
-    cleanup_open: bool,
-    limits: CleanupLimits,
-}
-
-impl SendContext<'_> {
-    /// The fee of one more input beside `n_in`, inside `1..max_inputs`.
-    fn marginal(&self, n_in: usize, max_inputs: usize) -> u64 {
-        let n_in = n_in.clamp(1, max_inputs.saturating_sub(1).max(1));
-        (self.fee_for)(n_in + 1).saturating_sub((self.fee_for)(n_in))
-    }
-}
-
-/// The candidate selector. A step its economic outputs cannot cover is
-/// largest-first over every candidate, so its refusals are the baseline's.
-fn select_gated(
-    candidates: &[OutputCandidate],
-    target: AtomicUnits,
-    max_inputs: usize,
-    context: &SendContext<'_>,
-) -> Result<SelectedOutputs, OutputSelectorError> {
-    match select_economic(candidates, target, max_inputs, context) {
-        Some(selected) => Ok(selected),
-        None => WalletGreedyOutputSelector.select_outputs(candidates, target, max_inputs),
-    }
-}
-
-/// Steps 1 to 4 of the module's description. `None` when the economic
-/// outputs cannot cover `target` within `max_inputs`.
-fn select_economic(
-    candidates: &[OutputCandidate],
-    target: AtomicUnits,
-    max_inputs: usize,
-    context: &SendContext<'_>,
-) -> Option<SelectedOutputs> {
-    let floor = context.marginal(2, max_inputs);
-    let mut economic: Vec<&OutputCandidate> = candidates
-        .iter()
-        .filter(|candidate| candidate.amount.to_raw() >= floor)
-        .collect();
-    economic.sort_by(|a, b| b.amount.cmp(&a.amount).then(a.index.cmp(&b.index)));
-
-    let cover = cover_largest_first(
-        economic.iter().copied(),
-        |candidate| candidate.amount,
-        target,
-        max_inputs,
-    )
-    .ok()?;
-    let covering = cover.chosen.len();
-    let mut chosen = cover.chosen;
-    let mut total = cover.total.to_raw();
-
-    // The cover is a prefix of the ranking, so what is left is its tail.
-    let mut smallest_first: Vec<&OutputCandidate> = economic[covering..].to_vec();
-    smallest_first.sort_by(|a, b| a.amount.cmp(&b.amount).then(a.index.cmp(&b.index)));
-    let extras = if context.cleanup_open && economic.len() > context.limits.tail_above {
-        context.limits.extra_inputs
-    } else {
-        0
-    };
-    let mut added = 0;
-    for candidate in &smallest_first {
-        if added >= extras || chosen.len() >= max_inputs {
-            break;
-        }
-        if candidate.amount.to_raw() < context.marginal(chosen.len(), max_inputs) {
-            continue;
-        }
-        chosen.push(*candidate);
-        total = total.checked_add(candidate.amount.to_raw())?;
-        added += 1;
-    }
-
-    let owed = context
-        .payments
-        .saturating_add((context.fee_for)(chosen.len().max(1)));
-    let change_floor = context
-        .limits
-        .change_floor_marginals
-        .saturating_mul(context.marginal(chosen.len(), max_inputs));
-    if total.saturating_sub(owed) < change_floor && chosen.len() < max_inputs {
-        let largest_left = economic[covering..]
-            .iter()
-            .find(|candidate| chosen.iter().all(|taken| taken.index != candidate.index))
-            .copied();
-        if let Some(candidate) = largest_left {
-            chosen.push(candidate);
-            total = total.checked_add(candidate.amount.to_raw())?;
-        }
-    }
-
-    let mut indices: Vec<usize> = chosen.iter().map(|candidate| candidate.index).collect();
-    indices.sort_unstable();
-    Some(SelectedOutputs {
-        indices: SelectedInputs::within_limit(indices, max_inputs).ok()?,
-        total_covered: AtomicUnits::from_raw(total),
-    })
-}
-
 /// Which selector a replay runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Strategy {
-    /// Largest-first, as the wallet ships it.
+    /// Largest-first, as the wallet selected before the two rules.
     Baseline,
-    /// [`select_gated`], with the baseline behind it.
-    Candidate,
+    /// The economic filter, with no change floor.
+    Filter,
+    /// The change floor, with no filter.
+    Floor,
+    /// Both rules, as a send applies them.
+    Both,
 }
 
-/// Why a send was not built. Both are the baseline's refusals.
+impl Strategy {
+    fn rules(self, paid: u64, high: u64) -> Option<DustRules> {
+        match self {
+            Self::Baseline => None,
+            Self::Filter => Some(DustRules::filter_only(paid)),
+            Self::Floor => Some(DustRules::floor_only(high)),
+            Self::Both => Some(DustRules::both(paid, high)),
+        }
+    }
+}
+
+/// Why a send was not built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refusal {
     /// The outputs do not cover the payments and their fee.
@@ -267,8 +158,6 @@ struct SendRequest<'a> {
     recipients: usize,
     /// The input limit of this send.
     cap: usize,
-    /// The served rate is below the reference.
-    cleanup_open: bool,
 }
 
 /// A converged selection.
@@ -280,8 +169,6 @@ struct Built {
     fee: u64,
     /// The sum of the selected amounts.
     covered: u64,
-    /// The candidate's convergence refused and the baseline's built this.
-    rescued: bool,
 }
 
 /// The send path's selection for `request` at `quote`, by `strategy`.
@@ -289,7 +176,6 @@ fn build_send(
     strategy: Strategy,
     request: &SendRequest<'_>,
     quote: &Quote,
-    limits: CleanupLimits,
 ) -> Result<Built, Refusal> {
     let n_out = request.recipients + 1;
     let candidates: Vec<OutputCandidate> = request
@@ -302,46 +188,38 @@ fn build_send(
         })
         .collect();
     let fee_for = |n_in: usize| quote.fee(n_in.max(1), n_out);
-    let converge = |select: &dyn Fn(
-        AtomicUnits,
-    ) -> Result<SelectedOutputs, OutputSelectorError>|
-     -> Result<Converged<SelectedOutputs>, Refusal> {
-        converge_selection(
+    let built = |converged: Converged<SelectedOutputs>| Built {
+        indices: converged.selection.indices.as_slice().to_vec(),
+        fee: converged.fee.to_raw(),
+        covered: converged.selection.total_covered.to_raw(),
+    };
+    let select = |pool: &[OutputCandidate], target: AtomicUnits| {
+        WalletGreedyOutputSelector.select_outputs(pool, target, request.cap)
+    };
+    let (paid, high) = quote.thresholds(n_out);
+    let converged = match strategy.rules(paid, high) {
+        None => converge_selection(
             |n_in| Ok(AtomicUnits::from_raw(fee_for(n_in))),
             |fee| {
                 selection_target(AtomicUnits::from_raw(request.payments), fee)
                     .map_err(|_| Refusal::Short)
             },
-            |target| select(target).map_err(Refusal::from),
+            |target| select(&candidates, target).map_err(Refusal::from),
             |_| Refusal::Short,
-        )
-    };
-    let built = |converged: Converged<SelectedOutputs>, rescued: bool| Built {
-        indices: converged.selection.indices.as_slice().to_vec(),
-        fee: converged.fee.to_raw(),
-        covered: converged.selection.total_covered.to_raw(),
-        rescued,
-    };
-    let baseline = |target: AtomicUnits| {
-        WalletGreedyOutputSelector.select_outputs(&candidates, target, request.cap)
-    };
-    match strategy {
-        Strategy::Baseline => converge(&baseline).map(|converged| built(converged, false)),
-        Strategy::Candidate => {
-            let context = SendContext {
-                payments: request.payments,
-                fee_for: &fee_for,
-                cleanup_open: request.cleanup_open,
-                limits,
-            };
-            let gated =
-                |target: AtomicUnits| select_gated(&candidates, target, request.cap, &context);
-            match converge(&gated) {
-                Ok(converged) => Ok(built(converged, false)),
-                Err(_) => converge(&baseline).map(|converged| built(converged, true)),
-            }
-        }
-    }
+        ),
+        Some(rules) => converge_transfer(
+            &candidates,
+            AtomicUnits::from_raw(request.payments),
+            request.cap,
+            rules,
+            |n_in| Ok(AtomicUnits::from_raw(fee_for(n_in))),
+            select,
+            |err, _| Refusal::from(err),
+            |_| Refusal::Short,
+            |_| Refusal::Short,
+        ),
+    }?;
+    Ok(built(converged))
 }
 
 /// SplitMix64: the replay's only randomness, so a seed names a run.
@@ -396,28 +274,21 @@ mod tests {
         Quote::new(RATE, SpendLayers::known(4))
     }
 
-    fn request(amounts: &[u64], payments: u64, cap: usize, cleanup_open: bool) -> SendRequest<'_> {
+    fn request(amounts: &[u64], payments: u64, cap: usize) -> SendRequest<'_> {
         SendRequest {
             amounts,
             payments,
             recipients: 1,
             cap,
-            cleanup_open,
         }
     }
 
-    fn build(
-        strategy: Strategy,
-        amounts: &[u64],
-        payments: u64,
-        cleanup_open: bool,
-    ) -> Result<Built, Refusal> {
+    fn build(strategy: Strategy, amounts: &[u64], payments: u64) -> Result<Built, Refusal> {
         let quote = depth4();
         build_send(
             strategy,
-            &request(amounts, payments, quote.derived_cap(1), cleanup_open),
+            &request(amounts, payments, quote.derived_cap(1)),
             &quote,
-            CleanupLimits::RESEARCH,
         )
     }
 
@@ -447,77 +318,19 @@ mod tests {
         assert_eq!(quote.derived_cap(1), 22);
     }
 
-    /// A wallet of thirty 5 SKL outputs and three small ones.
-    fn tail_wallet() -> Vec<u64> {
-        let mut amounts = vec![5 * SKL; 30];
-        amounts.extend([SKL, 900_000_000, 300_000_000]);
-        amounts
-    }
-
-    /// With the rate at or above the reference the candidate adds no small
-    /// input. Where the change is over the floor as well, it selects what
-    /// largest-first selects.
-    #[test]
-    fn a_closed_gate_selects_the_baseline() {
-        let amounts = tail_wallet();
-        let baseline = build(Strategy::Baseline, &amounts, SKL, false).expect("covered");
-        let candidate = build(Strategy::Candidate, &amounts, SKL, false).expect("covered");
-        assert_eq!(candidate, baseline);
-        assert_eq!(baseline.indices.len(), 1);
-    }
-
-    /// With the gate open and a tail over the limit, a payment takes the two
-    /// smallest outputs that pay for themselves. The 0.3 SKL output is worth
-    /// less than one more input and is never taken.
-    #[test]
-    fn an_open_gate_adds_the_two_smallest_economic_outputs() {
-        let amounts = tail_wallet();
-        let built = build(Strategy::Candidate, &amounts, SKL, true).expect("covered");
-        assert_eq!(built.indices, [0, 30, 31]);
-        assert!(!built.rescued);
-        let quote = depth4();
-        assert_eq!(built.fee, quote.fee(3, 2));
-        assert!(built.covered > SKL + built.fee, "a change output");
-    }
-
-    /// A finding, pinned. The cleanup inputs do not count toward the cover.
-    /// Paying 3 SKL, the first pass takes one 5 SKL output and the two small
-    /// ones, which cover the payment at their own three-input fee. The loop
-    /// selects again at that fee, the cover of the higher target is two
-    /// 5 SKL outputs, and the two small ones are added to those: four inputs
-    /// where three were enough.
-    #[test]
-    fn cleanup_inputs_do_not_count_toward_the_cover() {
-        let amounts = tail_wallet();
-        let quote = depth4();
-        let three = 5 * SKL + SKL + 900_000_000;
-        assert!(three > 3 * SKL + quote.fee(3, 2), "three inputs cover");
-        let built = build(Strategy::Candidate, &amounts, 3 * SKL, true).expect("covered");
-        assert_eq!(built.indices, [0, 1, 30, 31]);
-        assert_eq!(built.fee, quote.fee(4, 2));
-    }
-
-    /// A tail at the limit is not over it: no cleanup.
-    #[test]
-    fn a_tail_at_the_limit_is_left_alone() {
-        let mut amounts = vec![5 * SKL; 22];
-        amounts.extend([SKL, 900_000_000]);
-        assert_eq!(amounts.len(), CleanupLimits::RESEARCH.tail_above);
-        let built = build(Strategy::Candidate, &amounts, SKL, true).expect("covered");
-        assert_eq!(built.indices.len(), 1);
-    }
-
-    /// A cover that would leave a change under two marginal fees takes the
-    /// next largest output as well.
+    /// A change under the high rung takes one more large input, and the fee
+    /// is the quote for that count. Red: the floor off, and the send stays
+    /// the one input largest-first takes.
     #[test]
     fn a_small_change_takes_one_more_large_input() {
         let quote = depth4();
         let amounts = [10 * SKL, 8 * SKL, 6 * SKL];
         let payments = 10 * SKL - quote.fee(1, 2) - 1_000;
-        let baseline = build(Strategy::Baseline, &amounts, payments, false).expect("covered");
+        let baseline = build(Strategy::Baseline, &amounts, payments).expect("covered");
         assert_eq!(baseline.indices, [0]);
-        let candidate = build(Strategy::Candidate, &amounts, payments, false).expect("covered");
-        assert_eq!(candidate.indices, [0, 1]);
+        let both = build(Strategy::Both, &amounts, payments).expect("covered");
+        assert_eq!(both.indices, [0, 1]);
+        assert_eq!(both.fee, quote.fee(2, 2));
     }
 
     /// The order the outputs are listed in does not change the selection.
@@ -527,7 +340,7 @@ mod tests {
         let amounts: Vec<u64> = (0..60).map(|_| rng.range(SKL / 10, 6 * SKL)).collect();
         let reversed: Vec<u64> = amounts.iter().rev().copied().collect();
         let picked = |listed: &[u64]| {
-            let built = build(Strategy::Candidate, listed, 9 * SKL, true).expect("covered");
+            let built = build(Strategy::Both, listed, 9 * SKL).expect("covered");
             let mut values: Vec<u64> = built.indices.iter().map(|&index| listed[index]).collect();
             values.sort_unstable();
             (values, built.fee)
@@ -535,16 +348,17 @@ mod tests {
         assert_eq!(picked(&amounts), picked(&reversed));
     }
 
-    /// Over wallets of every mix of sizes, with the gate open and closed and
-    /// at the legacy and the derived cap: every send the baseline builds, the
-    /// candidate builds, inside the cap, from distinct outputs of the wallet,
-    /// at the quote's fee for its count, with a change of at least one unit.
-    /// A send neither builds is refused for the baseline's reason.
+    /// Over 4,000 wallets, at the legacy and the derived cap: the filter, the
+    /// floor and both build every send largest-first builds from the same
+    /// outputs, inside the cap, at the quote's fee, with a positive change.
+    /// A send none of them builds is refused for the baseline's reason.
     #[test]
-    fn the_candidate_builds_every_send_the_baseline_builds() {
+    fn the_shipped_rules_build_every_send_largest_first_builds() {
         let quote = depth4();
         let mut rng = Rng(0x00C0_FFEE);
-        let (mut both, mut differ, mut refused) = (0u32, 0u32, 0u32);
+        let mut covered = [0u32; 3];
+        let mut differ = [0u32; 3];
+        let mut refused = 0u32;
         for case in 0..4_000u32 {
             let outputs = rng.index(70) + 1;
             let ceiling = [SKL / 2, 2 * SKL, 20 * SKL][rng.index(3)];
@@ -555,42 +369,44 @@ mod tests {
             } else {
                 quote.derived_cap(1)
             };
-            let open = rng.chance(1, 2);
-            let request = request(&amounts, payments, cap, open);
-            let limits = CleanupLimits::RESEARCH;
-            let baseline = build_send(Strategy::Baseline, &request, &quote, limits);
-            let candidate = build_send(Strategy::Candidate, &request, &quote, limits);
-            match (baseline, candidate) {
-                (Ok(baseline), Ok(candidate)) => {
-                    both += 1;
-                    differ += u32::from(candidate.indices != baseline.indices);
-                    assert!(candidate.indices.len() <= cap, "case {case}");
-                    assert!(
-                        candidate.indices.windows(2).all(|pair| pair[0] < pair[1]),
-                        "case {case}: distinct outputs"
-                    );
-                    let sum: u64 = candidate.indices.iter().map(|&index| amounts[index]).sum();
-                    assert_eq!(sum, candidate.covered, "case {case}");
-                    assert_eq!(
-                        candidate.fee,
-                        quote.fee(candidate.indices.len(), 2),
-                        "case {case}"
-                    );
-                    assert!(sum > payments + candidate.fee, "case {case}: no change");
-                }
-                (Err(baseline), Err(candidate)) => {
-                    refused += 1;
-                    assert_eq!(baseline, candidate, "case {case}");
-                }
-                (baseline, candidate) => {
-                    panic!("case {case}: baseline {baseline:?}, candidate {candidate:?}")
+            let request = request(&amounts, payments, cap);
+            let baseline = build_send(Strategy::Baseline, &request, &quote);
+            for (slot, strategy) in [Strategy::Filter, Strategy::Floor, Strategy::Both]
+                .into_iter()
+                .enumerate()
+            {
+                let ruled = build_send(strategy, &request, &quote);
+                match (&baseline, &ruled) {
+                    (Ok(baseline), Ok(ruled)) => {
+                        covered[slot] += 1;
+                        differ[slot] += u32::from(ruled.indices != baseline.indices);
+                        assert!(ruled.indices.len() <= cap, "case {case} {strategy:?}");
+                        assert!(
+                            ruled.indices.windows(2).all(|pair| pair[0] < pair[1]),
+                            "case {case} {strategy:?}: distinct outputs"
+                        );
+                        let sum: u64 = ruled.indices.iter().map(|&index| amounts[index]).sum();
+                        assert_eq!(sum, ruled.covered, "case {case} {strategy:?}");
+                        assert_eq!(
+                            ruled.fee,
+                            quote.fee(ruled.indices.len(), 2),
+                            "case {case} {strategy:?}"
+                        );
+                        assert!(sum > payments + ruled.fee, "case {case}: no change");
+                    }
+                    (Err(baseline), Err(ruled)) => {
+                        refused += u32::from(slot == 0);
+                        assert_eq!(baseline, ruled, "case {case} {strategy:?}");
+                    }
+                    (baseline, ruled) => {
+                        panic!("case {case} {strategy:?}: baseline {baseline:?}, rules {ruled:?}")
+                    }
                 }
             }
         }
-        // The sweep reached each of its subjects.
         assert!(
-            both > 500 && differ > 100 && refused > 100,
-            "{both} {differ} {refused}"
+            covered.iter().all(|n| *n > 500) && refused > 100 && differ[2] > 0,
+            "covered {covered:?} differ {differ:?} refused {refused}"
         );
     }
 }

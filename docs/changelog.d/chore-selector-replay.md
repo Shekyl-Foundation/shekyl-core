@@ -1,0 +1,1 @@
+- **Wallet selection.** A send no longer spends an output worth no more than the fee of one more input when the other outputs can cover the payment, and a change worth less than that fee at the high fee rung takes one more input. An output below the fee is still spendable, and the balance is unchanged.

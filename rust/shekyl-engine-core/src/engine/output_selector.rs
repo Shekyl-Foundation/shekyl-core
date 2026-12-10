@@ -44,6 +44,12 @@
 //! [`OutputSelector`] impl; the trait surface does not
 //! re-open."
 //!
+//! The two dust rules sit above this trait, in
+//! [`super::fee_convergence::converge_transfer`]: an output worth no more
+//! than one input's marginal fee is not offered to `select_outputs`, and a
+//! change under the high rung's marginal fee takes one more input after the
+//! cover. The trait's arguments do not change.
+//!
 //! # F4 caller-side subset re-verification discipline
 //!
 //! Per `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.5 F4 closure,
