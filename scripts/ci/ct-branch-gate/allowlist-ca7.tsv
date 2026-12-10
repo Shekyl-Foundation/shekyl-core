@@ -3,8 +3,10 @@
 # tail (client/open_tail.rs) and each layer's fixed-width selection and refusals, the leaf layer's
 # included (assemble_width.rs). CA-7's storage fix (#1625, CRYPTO_AUDIT.md §7), reviewed on the x86_64
 # twin of shekyl-cli and shekyl-wallet-rpc; the aarch64 Linux and both macOS twins add none (the
-# re-read of 2026-12-08, CRYPTO_AUDIT.md §5). Its keys are path and line; the files' refresh-side
-# functions are listed with that reason, since the subject reads each file whole.
+# re-read of 2026-12-08, CRYPTO_AUDIT.md §5). The subject is gated in every binary that contains it
+# (Rick, 2026-12-10): the GUI wallet's MSVC exe adds none, and the MinGW shekyld adds held.rs:170
+# (the outside review's re-gate of 2026-12-10, CRYPTO_AUDIT.md §2.2). Its keys are path and line; the
+# files' refresh-side functions are listed with that reason, since the subject reads each file whole.
 shekyl-curve-tree/src/assemble_width.rs:132	6b190965f2f4	the leaf chunk's slot loop, exactly SELENE_CHUNK_WIDTH (38) slots for every spend
 shekyl-curve-tree/src/assemble_width.rs:133	39e150dc4747	overflow check on j * CAPTURED_IDENTITY_BYTES, j the public slot counter below 38; never taken
 shekyl-curve-tree/src/assemble_width.rs:135	d5ea58fb181d	bounds checks on the held body at the slot's offset: the body is always its layer's full width (refused otherwise before it is written), so for j below 38 never taken; indexed by the public slot counter
@@ -53,6 +55,7 @@ shekyl-curve-tree/src/store/held.rs:159	c6399ca8e860	HeldCaptures::truncate_from
 shekyl-curve-tree/src/store/held.rs:160	93c4238fe693	HeldCaptures::truncate_from, the held set's update after a rollback's truncation commits, on the refresh side, never the spend: its timing over the wallet's own records is CA-8's subject (the receive side, Rick 2026-12-03), not CA-7's
 shekyl-curve-tree/src/store/held.rs:162	6446b4c34d47	HeldCaptures::truncate_from, the held set's update after a rollback's truncation commits, on the refresh side, never the spend: its timing over the wallet's own records is CA-8's subject (the receive side, Rick 2026-12-03), not CA-7's
 shekyl-curve-tree/src/store/held.rs:164	a526623968c7	HeldCaptures::truncate_from, the held set's update after a rollback's truncation commits, on the refresh side, never the spend: its timing over the wallet's own records is CA-8's subject (the receive side, Rick 2026-12-03), not CA-7's
+shekyl-curve-tree/src/store/held.rs:170	5b5cbbe87c6e	HeldCaptures::clear, the held set's drop after the store's full wipe commits (RedbTreeStore::clear, a replay or rebuild): the loop over the tree's layers and each layer's deallocation tests, public counts, on the refresh side, never the spend: its timing over the wallet's own records is CA-8's subject (the receive side, Rick 2026-12-03), not CA-7's
 shekyl-curve-tree/src/store/held.rs:188	0838ece64797	allocation of one zeroed body per target, captured_body_width(layer) bytes: a public size per layer, the same count of allocations as the batch's inputs
 shekyl-curve-tree/src/store/held.rs:194	1a383e5cda20	whether the layer holds any body at all: the wallet's state, the same for every target in the batch, decided before the pass
 shekyl-curve-tree/src/store/held.rs:197	207ec5ad01b9	the pass over every held body at the layer, in key order: its count is the held set's size, the wallet's state, never the targets

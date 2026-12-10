@@ -49,7 +49,7 @@ bump's commit is its record.
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`), the rest of fips204 and multiexp (`shekyl-multiexp`) under the shipped-binary branch gate | **CLOSED with #1610's merge (2026-12-04)**: reviewed 2026-11-30 (1,066 lines, one finding, CA-7); the three subjects enforce on every release target, after #1609, CA-7's prover fix (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29; owner the structural lane since 2026-12-08** — no shipped build compiles the backend in; 5.x cannot be taken yet, because its `Scalar` gives no bit access, which the stack's multiexp needs (§6). Reopens on a 4.x fix, a 5.x bit accessor, upstream's direction, or a build that compiles the backend in (§6) |
-| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **CLOSED 2026-12-09 on the registered pass lines** (Rick's ruling): the prover's fix (#1609) and the storage fix (#1625) at dev, where registered sessions on the x86 host and the floor device read flat on every pass line, every null flat and every control crossing (§7). One floor sub-step diagnostic, `leaf_select`, sits at the threshold's edge, unexplained and not ordered by position; it is recorded with its reopen criterion (§7) |
+| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **CLOSED 2026-12-09 on the registered pass lines** (Rick's ruling): the prover's fix (#1609) and the storage fix (#1625) at dev, where registered sessions on the x86 host and the floor device read flat on every pass line, every null flat and every control crossing (§7). One floor sub-step diagnostic, `leaf_select`, sits at the threshold's edge, unexplained and not ordered by position; it is recorded with its reopen criterion (§7). An outside review (2026-12-10) found the GUI wallet's spend path outside the branch gate: the gate now holds every subject in every binary that contains its region, the GUI wallet's MSVC exe passes with the spend path required there, and the re-gate under that rule found and reviewed the one branch it had left ungated, in the MinGW daemon (§2.2) |
 | `CA-8` | Syncing and scanning: does the wallet do CPU work that depends on which outputs are its own, timed by T8's attacker? | **OPEN 2026-12-03, under the findings' owners** — reviewed (2026-12-03, and after #1625 on 2026-12-07) and ruled (Rick, 2026-12-08): yes. Six findings, `CA-8a` to `CA-8f`, each with its owner and close criterion; the fix for `a`, `b` and `d` is constant-rate ownership work (§8) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
@@ -598,20 +598,26 @@ secret-dependent jump laid out backwards is a back-edge too.
   and reports the second (no subject is `report` since CA-5's review).
   `--report-only` requires `--subject`; passing it alone is an error, so one
   flag cannot narrow a release run. A run that names `--subject` owns its
-  set. The tunnel names `fips203` only. `subtle`
+  set; no release run names one, the RPC tunnel's included. `subtle`
   is `caller`: its branches are judged by the frame that inlined it. The
   self-test pins the release names with literals.
 - **A subject is gated in every binary that contains its region** (Rick,
-  2026-12-10). A subject may name the binaries that must contain it
-  (`required_in`): in those, a subject with no branch fails, as any
-  enforcing subject without a list does everywhere. In any other binary, a
-  subject with no branch passes as not linked, and every branch it does
-  have is held to its reviewed lines. `ca7-spend` must be in `shekyl-cli`,
-  `shekyl-wallet-rpc` and the GUI wallet's `shekyl-wallet`, and the
-  self-test asserts that mapping. The rule it replaces named the binaries a
-  subject was gated in, and `ca7-spend` named only the two core wallet
-  binaries, so the GUI wallet's spend path went ungated until the outside
-  review of 2026-12-10 found it (§7).
+  2026-12-10). Each subject names the shipped binaries that must contain it
+  (`required_in`): in those, a subject with no branch fails. In any other
+  shipped binary, a subject with no branch passes as not linked, and every
+  branch it does have is held to its reviewed lines. `ca7-spend` must be in
+  `shekyl-cli`, `shekyl-wallet-rpc` and the GUI wallet's `shekyl-wallet`;
+  `fips203` in those, `shekyld` and `shekyl-rpc-tunnel`; every other subject
+  in those and `shekyld`. The self-test asserts that mapping. A release run
+  reads the binary's subjects from its file name, so it refuses a name
+  outside the five. The rule it replaces named the binaries a subject was
+  gated in: `ca7-spend` named only the two core wallet binaries, so the GUI
+  wallet's spend path went ungated until the outside review of 2026-12-10
+  found it (§7), and the tunnel was gated for `fips203` alone. The re-gate
+  under the new rule found what that left open on the MinGW leg: its tunnel
+  holds branches of eight more subjects, and its `shekyld` holds a
+  `ca7-spend` region (`HeldCaptures::clear`). On the other targets the
+  tunnel holds `fips203` alone and `shekyld` no `ca7-spend`.
 - **Windows MSVC: where the shipped binary is built** (Rick, 2026-11-30). The
   GUI wallet is the only MSVC binary Shekyl ships, and the shipped Windows
   prover. The GUI's release job builds it with line tables in its PDB (not
