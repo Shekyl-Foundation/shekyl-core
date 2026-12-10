@@ -30,12 +30,14 @@
 //!
 //! The requests and the held slots are drawn from streams that do not depend
 //! on the strategy, so the two selectors are compared on the same slots.
-//! [`replay`] asserts that no value is created or lost.
+//! [`replay`] asserts that no value is created or lost. [`report`] prints
+//! the tables.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+
+mod report;
 
 use shekyl_rpc_client::tx_fee::dust_threshold;
 use shekyl_tx_weight::{marginal_input_weight_at_d_ref, SpendLayers};
@@ -324,7 +326,7 @@ impl Driver<'_> {
             let room = sum.checked_sub(fee + MIN_PIECE)?;
             return (room > MIN_PIECE).then_some(room);
         }
-        let marginal = fee - self.quote.fee(k - 1, n_out);
+        let marginal = self.quote.marginal(k - 1, n_out);
         let slack = self.large[k - 1].checked_sub(marginal)?;
         if slack <= 2 * MIN_PIECE {
             return None;
@@ -388,23 +390,32 @@ fn sample_others(rng: &mut Rng, me: usize, take: usize) -> Vec<usize> {
     others
 }
 
-/// `total` cut into `pieces` at random points, each at least the smallest
-/// payment.
+/// `total` cut into `pieces` that sum to `total`, each at least [`MIN_PIECE`].
+///
+/// Each piece takes its minimum first. The random cuts divide only what
+/// remains, so a short gap cannot raise the sum above the planned payment.
 fn split(rng: &mut Rng, total: u64, pieces: usize) -> Vec<u64> {
     if pieces <= 1 {
         return vec![total];
     }
-    let mut cuts: Vec<u64> = (1..pieces)
-        .map(|_| rng.range(1, (total - 1).max(1)))
-        .collect();
+    let piece_count = count(pieces);
+    let reserved = MIN_PIECE
+        .checked_mul(piece_count)
+        .expect("the driver's piece count fits");
+    assert!(
+        total >= reserved,
+        "a planned payment of {total} cannot fund {pieces} pieces of {MIN_PIECE}"
+    );
+    let rest = total - reserved;
+    let mut cuts: Vec<u64> = (1..pieces).map(|_| rng.range(0, rest)).collect();
     cuts.sort_unstable();
-    cuts.push(total);
+    cuts.push(rest);
     let mut from = 0;
     cuts.into_iter()
         .map(|cut| {
-            let piece = (cut - from).max(MIN_PIECE);
+            let share = cut - from;
             from = cut;
-            piece
+            MIN_PIECE + share
         })
         .collect()
 }
@@ -589,158 +600,6 @@ fn replay_all(cells: &[Cell]) -> Vec<Row> {
     rows
 }
 
-fn label(cell: Cell) -> String {
-    let workload = match cell.workload {
-        Workload::Driver => "driver",
-        Workload::Payments => "payments",
-    };
-    let fees = match cell.fees {
-        Fees::Flat => "flat",
-        Fees::Alternating => "alternating",
-        Fees::Low => "low",
-    };
-    let held = match cell.held {
-        Held::None => "none".to_owned(),
-        Held::Forever(rate) => format!("{}.{}% kept", rate / 10, rate % 10),
-        Held::Released(rate) => format!("{}.{}% released", rate / 10, rate % 10),
-    };
-    let cap = match cell.cap {
-        Cap::Legacy => format!("8 at depth {}", cell.depth),
-        Cap::Derived => format!(
-            "{} at depth {}",
-            rates_at(cell.depth).reference.derived_cap(1),
-            cell.depth
-        ),
-    };
-    format!("{workload} | {fees} | {held} | {cap}")
-}
-
-/// The share of `part` in `whole`, as a percentage.
-fn percent(part: u64, whole: u64) -> f64 {
-    if whole == 0 {
-        0.0
-    } else {
-        100.0 * real(part) / real(whole)
-    }
-}
-
-/// The two tables of one section: what happened, and the input counts an
-/// observer of the chain sees.
-fn section(out: &mut String, title: &str, cells: &[Cell], rows: &[Row]) {
-    let skl = |atomic: f64| atomic / real(SKL);
-    writeln!(out, "\n## {title}\n").expect("a string");
-    out.push_str(
-        "| workload | fees | held sends | input cap | selector | completed | over cap | short \
-         | unaffordable | unplanned | held | released | no large output | no send | outputs \
-         | dust | dust SKL | under 1-input fee | fees SKL | fees vs baseline |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
-    );
-    for cell in cells {
-        let mut baseline_fees = None;
-        for row in rows.iter().filter(|row| row.cell == *cell) {
-            let fees = row.mean(|run| run.fees);
-            let against = match baseline_fees {
-                None => {
-                    baseline_fees = Some(fees);
-                    String::new()
-                }
-                Some(baseline) => format!("{:+.1}%", 100.0 * (fees - baseline) / baseline),
-            };
-            writeln!(
-                out,
-                "| {} | {:?} | {} | {} | {} | {} | {} | {} | {} | {} \
-                 | {} | {} | {} | {:.0} | {:.0} | {:.0} | {against} |",
-                label(*cell),
-                row.strategy,
-                row.band(|run| run.completed),
-                row.band(|run| run.over_cap),
-                row.band(|run| run.short),
-                row.band(|run| run.unaffordable),
-                row.band(|run| run.unplanned),
-                row.band(|run| run.held),
-                row.band(|run| run.released),
-                row.band(|run| run.no_large_output),
-                row.band(|run| run.no_send),
-                row.band(|run| run.outputs),
-                row.band(|run| run.dust),
-                skl(row.mean(|run| run.dust_value)),
-                row.mean(|run| run.below_send_fee),
-                skl(fees),
-            )
-            .expect("a string");
-        }
-    }
-    out.push_str(
-        "\n| workload | fees | held sends | input cap | selector | mean inputs | p95 | max \
-         | modal | 1 input | 2 | 3 | 4 | 5 to 8 | 9 or more | entropy bits |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
-    );
-    for row in rows.iter().filter(|row| cells.contains(&row.cell)) {
-        let inputs = row.inputs();
-        let sends: u64 = inputs.values().sum();
-        let within = |low: usize, high: usize| {
-            percent(inputs.range(low..=high).map(|(_, &n)| n).sum(), sends)
-        };
-        let weighted: u64 = inputs.iter().map(|(&k, &n)| count(k) * n).sum();
-        let mut seen = 0;
-        let p95 = inputs
-            .iter()
-            .find_map(|(&k, &n)| {
-                seen += n;
-                (seen > sends * 95 / 100).then_some(k)
-            })
-            .unwrap_or(0);
-        let modal = inputs
-            .iter()
-            .max_by_key(|&(&k, &n)| (n, std::cmp::Reverse(k)))
-            .map_or(0, |(&k, _)| k);
-        let entropy_of = |run: &Outcome| -> f64 {
-            let total: u64 = run.inputs.values().sum();
-            run.inputs
-                .values()
-                .map(|&n| real(n) / real(total.max(1)))
-                .filter(|&share| share > 0.0)
-                .map(|share| -share * share.log2())
-                .sum()
-        };
-        let one_of = |run: &Outcome| -> f64 {
-            let total: u64 = run.inputs.values().sum();
-            percent(run.inputs.get(&1).copied().unwrap_or(0), total)
-        };
-        let spread = |values: &[f64]| -> String {
-            let mean = values.iter().sum::<f64>() / real(count(values.len()).max(1));
-            let low = values.iter().copied().fold(f64::MAX, f64::min);
-            let high = values.iter().copied().fold(0.0, f64::max);
-            format!("{mean:.1} ({low:.1}–{high:.1})")
-        };
-        let one_inputs: Vec<f64> = row.runs.iter().map(one_of).collect();
-        let entropies: Vec<f64> = row.runs.iter().map(entropy_of).collect();
-        let entropy: f64 = inputs
-            .values()
-            .map(|&n| real(n) / real(sends.max(1)))
-            .filter(|&share| share > 0.0)
-            .map(|share| -share * share.log2())
-            .sum();
-        writeln!(
-            out,
-            "| {} | {:?} | {:.2} | {p95} | {} | {modal} | {}% | {:.1}% | {:.1}% | {:.1}% \
-             | {:.1}% | {:.1}% | {entropy:.2} ({}) |",
-            label(row.cell),
-            row.strategy,
-            real(weighted) / real(sends.max(1)),
-            inputs.keys().next_back().copied().unwrap_or(0),
-            spread(&one_inputs),
-            within(2, 2),
-            within(3, 3),
-            within(4, 4),
-            within(5, 8),
-            within(9, usize::MAX),
-            spread(&entropies),
-        )
-        .expect("a string");
-    }
-}
-
 fn cell(workload: Workload, fees: Fees, held: Held, cap: Cap, depth: u8) -> Cell {
     Cell {
         workload,
@@ -806,7 +665,8 @@ fn sections() -> Vec<(&'static str, Vec<Cell>)> {
     ]
 }
 
-/// The whole report, as markdown.
+/// The whole report, as markdown. The cells are replayed once each; a cell
+/// that appears in two sections is not run twice.
 fn report() -> String {
     let sections = sections();
     let mut cells: Vec<Cell> = Vec::new();
@@ -817,38 +677,7 @@ fn report() -> String {
             }
         }
     }
-    let rows = replay_all(&cells);
-    let mut out = String::new();
-    writeln!(
-        out,
-        "# Selector replay\n\n\
-         {WALLETS} wallets, {FUND_OUTPUTS} outputs of {} SKL each, {SLOTS_PER_WALLET} slots a \
-         wallet. A count is the mean of {SEEDS} seeds with its min and max beside it. The \
-         one-input share and the entropy are per seed the same way; the other input-count \
-         shares pool the seeds. The reference rate is {REFERENCE_RATE} atomic units per weight \
-         unit, and the high rung is that rate scaled by the shipped ladder's high over standard \
-         at the neutral state. A released send holds its inputs for {RELEASE_AFTER_SLOTS} slots.\n",
-        FUND_AMOUNT / SKL
-    )
-    .expect("a string");
-    out.push_str("| depth | 1-input, 2-output fee | marginal fee of input 2 | input cap, 1 recipient | 8 recipients | 15 recipients |\n|---|---|---|---|---|---|\n");
-    for depth in [2, 4, 8, 14] {
-        let quote = rates_at(depth).reference;
-        writeln!(
-            out,
-            "| {depth} | {} | {} | {} | {} | {} |",
-            quote.fee(1, 2),
-            quote.marginal(1, 2),
-            quote.derived_cap(1),
-            quote.derived_cap(8),
-            quote.derived_cap(15),
-        )
-        .expect("a string");
-    }
-    for (title, section_cells) in &sections {
-        section(&mut out, title, section_cells, &rows);
-    }
-    out
+    report::render(&sections, &replay_all(&cells))
 }
 
 /// Prints the report. Minutes of CPU: run it by name, with `--ignored
@@ -859,10 +688,11 @@ fn print_the_report() {
     println!("{}", report());
 }
 
-/// One seed of the cell the research reports its headline from: the replay
-/// runs, sends, refuses over the legacy cap, and is the same run twice. The
-/// candidate, on the same requests, pays for cleanup inputs. [`replay`]
-/// itself asserts that value is conserved.
+/// One seed of the cell the research reports its headline from. The replay
+/// runs, sends, refuses over the legacy cap, and is the same run twice.
+/// Both rules, on the same requests, take no more one-input sends than
+/// largest-first: the floor adds an input or leaves the selection.
+/// [`replay`] asserts that value is conserved.
 #[test]
 fn a_replay_is_reproducible_and_reaches_its_subjects() {
     let cell = cell(
@@ -905,4 +735,76 @@ fn the_driver_workload_reaches_its_subjects() {
     assert!(outcome.unplanned > 0, "{outcome:?}");
     assert!(outcome.held > 0 && outcome.released == 0, "{outcome:?}");
     assert!(outcome.dust > 0, "{outcome:?}");
+}
+
+/// A planned payment is divided exactly. Each piece is at least
+/// [`MIN_PIECE`], including when nothing remains above the minima and when
+/// the cuts leave a remainder.
+#[test]
+fn a_split_sums_to_its_payment() {
+    assert_eq!(split(&mut Rng(0), 8 * MIN_PIECE, 8), vec![MIN_PIECE; 8]);
+    assert_eq!(split(&mut Rng(0), 5 * MIN_PIECE, 1), vec![5 * MIN_PIECE]);
+    for seed in 0..32 {
+        let total = 8 * MIN_PIECE + 123_456;
+        let pieces = split(&mut Rng(seed), total, 8);
+        assert_eq!(pieces.len(), 8, "seed {seed}");
+        assert!(
+            pieces.iter().all(|&piece| piece >= MIN_PIECE),
+            "seed {seed}: {pieces:?}"
+        );
+        assert_eq!(pieces.iter().sum::<u64>(), total, "seed {seed}");
+    }
+}
+
+/// Each name column is its own cell. A label that carried the separators
+/// would put the whole name in the workload column and shift the rest.
+#[test]
+fn a_report_row_names_its_cell_in_four_columns() {
+    let cell = cell(
+        Workload::Payments,
+        Fees::Flat,
+        Held::Forever(25),
+        Cap::Legacy,
+        4,
+    );
+    let row = Row {
+        cell,
+        strategy: Strategy::Both,
+        runs: vec![Outcome {
+            completed: 3,
+            inputs: BTreeMap::from([(1, 2), (2, 1)]),
+            ..Outcome::default()
+        }],
+    };
+    let markdown = report::render(&[("Probe", vec![cell])], &[row]);
+    let columns = |line: &str| -> Vec<String> {
+        let mut line = line.trim();
+        if let Some(rest) = line.strip_prefix('|') {
+            line = rest;
+        }
+        if let Some(rest) = line.strip_suffix('|') {
+            line = rest;
+        }
+        line.split('|').map(|cell| cell.trim().to_owned()).collect()
+    };
+    let headers: Vec<&str> = markdown
+        .lines()
+        .filter(|line| line.starts_with("| workload |"))
+        .collect();
+    let rows: Vec<&str> = markdown
+        .lines()
+        .filter(|line| line.starts_with("| payments |"))
+        .collect();
+    assert_eq!(headers.len(), 2, "{markdown}");
+    assert_eq!(rows.len(), 2, "{markdown}");
+    for (header, row) in headers.iter().zip(&rows) {
+        let header = columns(header);
+        let row = columns(row);
+        assert_eq!(row.len(), header.len(), "{row:?}");
+        assert_eq!(
+            &row[..5],
+            ["payments", "flat", "2.5% kept", "8 at depth 4", "Both",].map(str::to_owned)
+        );
+    }
+    assert!(markdown.contains("## Probe\n"), "{markdown}");
 }

@@ -25,6 +25,7 @@ use shekyl_units::AtomicUnits;
 use super::error::OutputSelectorError;
 use super::fee_convergence::{
     converge_selection, converge_transfer, high_rung_per_weight, Converged, DustRules,
+    TransferFault,
 };
 use super::fee_variant::selection_target;
 use super::output_selector::{
@@ -212,12 +213,18 @@ fn build_send(
             AtomicUnits::from_raw(request.payments),
             request.cap,
             rules,
-            |n_in| Ok(AtomicUnits::from_raw(fee_for(n_in))),
-            select,
-            |err, _| Refusal::from(err),
-            |_| Refusal::Short,
-            |_| Refusal::Short,
-        ),
+            |n_in| -> Result<AtomicUnits, Refusal> { Ok(AtomicUnits::from_raw(fee_for(n_in))) },
+            &WalletGreedyOutputSelector,
+        )
+        .map_err(|fault| match fault {
+            TransferFault::Selector { error, .. } => Refusal::from(error),
+            TransferFault::Short(_) => Refusal::Short,
+            // The quote is `converge_fee`, which fits, and the target is the
+            // payments plus that fee. Neither overflows for a replayed send.
+            TransferFault::Fee(_) | TransferFault::Target(_) => {
+                unreachable!("the replay's fee and target fit in u64")
+            }
+        }),
     }?;
     Ok(built(converged))
 }

@@ -163,7 +163,7 @@ async fn build_inputs(
 
 /// Both dust rules, on a wallet the daemon mined and the production build
 /// spent. Red for the filter: delete the economic-output pass in
-/// `select_pool` — the dust build takes two inputs. Red for the floor:
+/// `select_cover` — the dust build takes two inputs. Red for the floor:
 /// return the cover before `apply_change_floor` — the short-change build
 /// takes one input.
 #[tokio::test(flavor = "multi_thread")]

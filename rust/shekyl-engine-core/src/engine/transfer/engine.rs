@@ -44,7 +44,7 @@ use super::super::transaction_submitter::{SubmitSuccess, SubmitterError, Transac
 use super::super::tx_counts::{InputCount, OutputCount};
 use super::super::tx_fee_model::build_fee_directive;
 
-use super::super::fee_convergence::{converge_transfer, Converged, DustRules};
+use super::super::fee_convergence::{converge_transfer, Converged, DustRules, TransferFault};
 use super::super::fee_variant::selection_target;
 use super::candidates::{CandidatePartition, SelectionFunds};
 use super::dispatch::DispatchFacts;
@@ -457,8 +457,7 @@ where
         // The two dust rules, above the selector: an output worth no more
         // than one input's marginal fee at this send's rung is not a
         // candidate, and a change under that fee at the high rung takes one
-        // more input. The convergence still returns a selection that covers
-        // its own fee, or this path's insufficiency.
+        // more input. The fault is this path's error and diagnostic.
         let high_rung = fee_snapshot.high();
         let rules = DustRules::for_transfer(
             &rate,
@@ -484,24 +483,22 @@ where
             total_amount,
             max_inputs,
             rules,
-            |input_count| {
-                estimate(input_count, payment_count.saturating_add(1))
-                    .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))
-            },
-            |pool, needed| {
-                self.output_selector
-                    .select_outputs(pool, needed, max_inputs)
-                    .map_err(Into::into)
-            },
-            |err, needed| {
-                let (mapped, kind) = map_select_err(err, needed.to_raw());
+            |input_count| estimate(input_count, payment_count.saturating_add(1)),
+            &self.output_selector,
+        )
+        .map_err(|fault| match fault {
+            TransferFault::Fee(err) | TransferFault::Target(err) => {
+                fail_build_after_attempted(self.sink.as_ref(), err)
+            }
+            TransferFault::Selector { error, target } => {
+                let (mapped, kind) = map_select_err(error, target.to_raw());
                 emit_pending_tx_diagnostic(
                     self.sink.as_ref(),
                     PendingTxDiagnostic::BuildFailed { kind },
                 );
                 mapped
-            },
-            |required| {
+            }
+            TransferFault::Short(required) => {
                 let err = resolve_insufficiency(required.to_raw());
                 emit_pending_tx_diagnostic(
                     self.sink.as_ref(),
@@ -510,9 +507,8 @@ where
                     },
                 );
                 err
-            },
-            |err| fail_build_after_attempted(self.sink.as_ref(), err),
-        )?;
+            }
+        })?;
 
         let fee_directive = build_fee_directive(
             &rate,

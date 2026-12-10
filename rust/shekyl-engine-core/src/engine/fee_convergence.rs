@@ -11,13 +11,17 @@
 //! takes. [`converge_selection`] is that loop for both. It returns a
 //! [`Converged`] selection only when the selection covers the target at the
 //! fee it returns, so no caller restates the check and none can forget it.
+//!
+//! The send path's two dust rules are [`converge_transfer`]: the same loop,
+//! tried first on the outputs worth more than one input's marginal fee, then
+//! on every output, and then the change floor. The drain does not use them.
 
 use shekyl_rpc_client::FeeRate;
 use shekyl_units::AtomicUnits;
 
 use super::error::{OutputSelectorError, SendError};
 use super::fee_variant::{change_left, selection_target};
-use super::output_selector::{OutputCandidate, SelectedInputs, SelectedOutputs};
+use super::output_selector::{OutputCandidate, OutputSelector, SelectedInputs, SelectedOutputs};
 use super::tx_fee_model::{input_marginal_fee, GroupSize, InputCount, OutputCount, ProofLayers};
 
 /// What [`converge_selection`] reads off a selection.
@@ -171,6 +175,55 @@ pub(crate) fn high_rung_per_weight(served: u64) -> u64 {
         .expect("the scaled rung fits")
 }
 
+/// Why [`converge_transfer`] returned no cover. The caller maps this into its
+/// own error and diagnostic; the convergence does not know them.
+#[derive(Debug)]
+pub(crate) enum TransferFault<E> {
+    /// `fee_for` refused this input count.
+    Fee(E),
+    /// The selector refused `target`. A coverage refusal has already been
+    /// retried on every output; this is that retry's refusal, or a contract
+    /// breach, which is not retried.
+    Selector {
+        /// The selector's refusal.
+        error: OutputSelectorError,
+        /// The target the refusal was for.
+        target: AtomicUnits,
+    },
+    /// The selection does not cover this target at the fee it was priced at.
+    Short(AtomicUnits),
+    /// The payments and the fee do not fit in one target.
+    Target(SendError),
+}
+
+/// Which outputs a cover was drawn from. The change floor adds its input
+/// from this set, so a cover that avoided an uneconomic output cannot take
+/// one back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CandidateSet {
+    /// Worth more than `marginal_paid`, one input's marginal fee at the rung
+    /// the send pays.
+    Economic { marginal_paid: u64 },
+    /// Every output. The economic set could not cover the target.
+    All,
+}
+
+/// A cover and the candidate set it was drawn from.
+struct SelectedCover {
+    outputs: SelectedOutputs,
+    from: CandidateSet,
+}
+
+impl Selection for SelectedCover {
+    fn input_count(&self) -> usize {
+        self.outputs.input_count()
+    }
+
+    fn covered(&self) -> AtomicUnits {
+        self.outputs.covered()
+    }
+}
+
 /// A coverage refusal can fall back to every output. A contract violation
 /// cannot: retrying it would report the same breach twice.
 fn coverage_refusal(err: &OutputSelectorError) -> bool {
@@ -182,143 +235,168 @@ fn coverage_refusal(err: &OutputSelectorError) -> bool {
     }
 }
 
+/// `candidate` belongs to `set`.
+fn in_candidate_set(candidate: &OutputCandidate, set: CandidateSet) -> bool {
+    match set {
+        CandidateSet::All => true,
+        CandidateSet::Economic { marginal_paid } => candidate.amount.to_raw() > marginal_paid,
+    }
+}
+
+/// The output the change floor adds: the larger amount, then the lower index.
+/// That is [`WalletGreedyOutputSelector`](super::output_selector::WalletGreedyOutputSelector)'s order.
+fn prefer_larger_output(left: &OutputCandidate, right: &OutputCandidate) -> std::cmp::Ordering {
+    left.amount
+        .cmp(&right.amount)
+        .then(right.index.cmp(&left.index))
+}
+
 /// Select for a transfer with the two dust rules, above [`OutputSelector`].
 ///
-/// The economic filter drops outputs worth no more than one input's marginal
-/// fee at the rung the send pays, and covers largest-first from the rest
-/// through `select`. When those outputs cannot cover, the same `select` runs
-/// over every output, so the filter never refuses a send today's selector
-/// would build.
+/// `fee_for(n)` is the spend's fee with `n` inputs. `selector` covers a
+/// target from the slice it is given. The economic set is tried on each pass
+/// of [`converge_selection`]. When it cannot cover, the same selector runs
+/// over every output, so the filter never refuses a send the selector would
+/// build from the full set. A contract breach is returned as
+/// [`TransferFault::Selector`] without that retry.
 ///
 /// The change floor runs once, on the converged cover. A change under one
 /// input's marginal fee at the high rung takes the largest remaining output
-/// of the set that covered, when one is left and the selection still covers
-/// [`selection_target`] at the new fee. The added input is part of that
-/// cover: it is not applied inside `select`, where the next pass would treat
+/// of the set that covered, when one fits and the selection still covers
+/// [`selection_target`] at the new fee. The added input is recorded on the
+/// cover, not applied inside the selector, where the next pass would treat
 /// it as outside the cover. No remaining output, or one that would not leave
 /// the change positive, keeps the cover.
 ///
 /// # Errors
 ///
-/// Whatever `fee_for`, `select` or `short` returns, and `reject` for a target
-/// that does not fit in `u64`.
-// The closures are the caller's error policy. Folding them into a struct
-// would not name fewer decisions; it would name the same nine in a literal.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn converge_transfer<E>(
+/// [`TransferFault::Fee`] when `fee_for` fails, [`TransferFault::Target`]
+/// when the payments and the fee do not fit, [`TransferFault::Selector`]
+/// when the selector refuses, and [`TransferFault::Short`] when a selection
+/// does not cover the target it was priced at.
+pub(crate) fn converge_transfer<E, S: OutputSelector>(
     candidates: &[OutputCandidate],
     payments: AtomicUnits,
     max_inputs: usize,
     rules: DustRules,
     fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
-    mut select: impl FnMut(
-        &[OutputCandidate],
-        AtomicUnits,
-    ) -> Result<SelectedOutputs, OutputSelectorError>,
-    mut map_err: impl FnMut(OutputSelectorError, AtomicUnits) -> E,
-    short: impl Fn(AtomicUnits) -> E,
-    reject: impl Fn(SendError) -> E,
-) -> Result<Converged<SelectedOutputs>, E> {
-    let mut covered_from = candidates.to_vec();
+    selector: &S,
+) -> Result<Converged<SelectedOutputs>, TransferFault<E>> {
     let converged = converge_selection(
-        &fee_for,
-        |fee| selection_target(payments, fee).map_err(&reject),
+        |count| fee_for(count).map_err(TransferFault::Fee),
+        |fee| selection_target(payments, fee).map_err(TransferFault::Target),
         |target| {
-            let (selection, pool) = select_pool(
+            select_cover(
                 candidates,
                 target,
+                max_inputs,
                 rules.marginal_paid,
-                &mut select,
-                &mut map_err,
-            )?;
-            covered_from = pool;
-            Ok(selection)
+                selector,
+            )
         },
-        &short,
+        TransferFault::Short,
     )?;
     apply_change_floor(
         converged,
-        &covered_from,
+        candidates,
         payments,
         max_inputs,
         rules.marginal_high,
-        &fee_for,
-        &reject,
+        fee_for,
     )
 }
 
-/// The cover of `target`, and the outputs it was drawn from.
+/// The cover of `target`, remembering which set produced it.
 ///
 /// With a marginal fee, the economic outputs are tried first. Their refusal
 /// for coverage falls through to every output; any other refusal is returned.
-fn select_pool<E>(
+fn select_cover<E, S: OutputSelector>(
     candidates: &[OutputCandidate],
     target: AtomicUnits,
+    max_inputs: usize,
     marginal_paid: Option<u64>,
-    select: &mut impl FnMut(
-        &[OutputCandidate],
-        AtomicUnits,
-    ) -> Result<SelectedOutputs, OutputSelectorError>,
-    map_err: &mut impl FnMut(OutputSelectorError, AtomicUnits) -> E,
-) -> Result<(SelectedOutputs, Vec<OutputCandidate>), E> {
-    if let Some(marginal) = marginal_paid {
+    selector: &S,
+) -> Result<SelectedCover, TransferFault<E>> {
+    if let Some(marginal_paid) = marginal_paid {
+        let set = CandidateSet::Economic { marginal_paid };
         let economic: Vec<OutputCandidate> = candidates
             .iter()
             .copied()
-            .filter(|candidate| candidate.amount.to_raw() > marginal)
+            .filter(|candidate| in_candidate_set(candidate, set))
             .collect();
-        match select(&economic, target) {
-            Ok(selection) => return Ok((selection, economic)),
-            Err(err) if coverage_refusal(&err) => {}
-            Err(err) => return Err(map_err(err, target)),
+        match selector.select_outputs(&economic, target, max_inputs) {
+            Ok(outputs) => {
+                return Ok(SelectedCover { outputs, from: set });
+            }
+            Err(err) => {
+                let error = err.into();
+                if !coverage_refusal(&error) {
+                    return Err(TransferFault::Selector { error, target });
+                }
+            }
         }
     }
-    select(candidates, target)
-        .map(|selection| (selection, candidates.to_vec()))
-        .map_err(|err| map_err(err, target))
+    match selector.select_outputs(candidates, target, max_inputs) {
+        Ok(outputs) => Ok(SelectedCover {
+            outputs,
+            from: CandidateSet::All,
+        }),
+        Err(err) => Err(TransferFault::Selector {
+            error: err.into(),
+            target,
+        }),
+    }
+}
+
+fn kept(cover: SelectedCover, fee: AtomicUnits, target: AtomicUnits) -> Converged<SelectedOutputs> {
+    Converged {
+        selection: cover.outputs,
+        fee,
+        target,
+    }
 }
 
 fn apply_change_floor<E>(
-    converged: Converged<SelectedOutputs>,
-    pool: &[OutputCandidate],
+    converged: Converged<SelectedCover>,
+    candidates: &[OutputCandidate],
     payments: AtomicUnits,
     max_inputs: usize,
     marginal_high: Option<u64>,
     fee_for: impl Fn(usize) -> Result<AtomicUnits, E>,
-    reject: impl Fn(SendError) -> E,
-) -> Result<Converged<SelectedOutputs>, E> {
+) -> Result<Converged<SelectedOutputs>, TransferFault<E>> {
     let Some(floor) = marginal_high else {
-        return Ok(converged);
+        return Ok(kept(converged.selection, converged.fee, converged.target));
     };
-    let Some(change) = change_left(converged.selection.covered(), payments, converged.fee) else {
-        return Ok(converged);
-    };
+    // `converge_selection` only returns a cover of at least `selection_target`,
+    // which is the payments, the fee and `MIN_CHANGE`. A missing change here
+    // means that guarantee failed.
+    let change = change_left(converged.selection.covered(), payments, converged.fee)
+        .expect("a converged cover reaches the payments and the fee");
     if change >= floor {
-        return Ok(converged);
+        return Ok(kept(converged.selection, converged.fee, converged.target));
     }
-    let taken: Vec<usize> = converged.selection.indices.as_slice().to_vec();
-    let extra = pool
+    let from = converged.selection.from;
+    let taken: Vec<usize> = converged.selection.outputs.indices.as_slice().to_vec();
+    let extra = candidates
         .iter()
-        .filter(|candidate| !taken.contains(&candidate.index))
-        .max_by(|left, right| {
-            left.amount
-                .cmp(&right.amount)
-                .then(right.index.cmp(&left.index))
-        });
-    let Some(extra) = extra else {
-        return Ok(converged);
+        .filter(|candidate| in_candidate_set(candidate, from) && !taken.contains(&candidate.index))
+        .max_by(|left, right| prefer_larger_output(left, right));
+    let Some(extra) = extra.copied() else {
+        return Ok(kept(converged.selection, converged.fee, converged.target));
     };
     let count = converged.selection.input_count().saturating_add(1);
     if count > max_inputs {
-        return Ok(converged);
+        return Ok(kept(converged.selection, converged.fee, converged.target));
     }
-    let fee = fee_for(count)?;
+    let fee = fee_for(count).map_err(TransferFault::Fee)?;
+    // The sum of two owned outputs does not fit in `u64`. The extra input
+    // cannot be represented, so the cover that already converged stands.
     let Some(covered) = converged.selection.covered().checked_add(extra.amount) else {
-        return Ok(converged);
+        return Ok(kept(converged.selection, converged.fee, converged.target));
     };
-    let target = selection_target(payments, fee).map_err(reject)?;
+    let target = selection_target(payments, fee).map_err(TransferFault::Target)?;
     if covered < target {
-        return Ok(converged);
+        return Ok(kept(converged.selection, converged.fee, converged.target));
     }
     let mut indices = taken;
     indices.push(extra.index);
@@ -449,10 +527,8 @@ mod tests {
         assert_eq!(refused.err(), Some("unaffordable"));
     }
 
-    use super::super::output_selector::{
-        OutputCandidate, OutputSelector, WalletGreedyOutputSelector,
-    };
-    use super::super::tx_fee_model::{converge_fee, InputCount, OutputCount};
+    use super::super::output_selector::{OutputCandidate, WalletGreedyOutputSelector};
+    use super::super::tx_fee_model::{converge_fee, input_marginal_fee, InputCount, OutputCount};
     use shekyl_rpc_client::FeeRate;
     use shekyl_tx_weight::ProofLayers;
 
@@ -478,18 +554,30 @@ mod tests {
         }
     }
 
+    /// One input's marginal fee at `per_weight`, from [`input_marginal_fee`].
+    fn marginal_at(per_weight: u64, inputs: usize) -> u64 {
+        input_marginal_fee(
+            &FeeRate::new(per_weight).expect("non-zero"),
+            InputCount::clamped(inputs),
+            OutputCount::clamped(2),
+            ProofLayers::known(4),
+            &[],
+        )
+        .expect("the marginal fee fits")
+    }
+
     fn rules_at(kind: fn(u64, u64) -> DustRules) -> DustRules {
-        let paid = fee_at(RATE, 2) - fee_at(RATE, 1);
-        let high = fee_at(super::high_rung_per_weight(RATE), 2)
-            - fee_at(super::high_rung_per_weight(RATE), 1);
-        kind(paid, high)
+        kind(
+            marginal_at(RATE, 1),
+            marginal_at(super::high_rung_per_weight(RATE), 1),
+        )
     }
 
     fn transfer(
         amounts: &[(usize, u64)],
         payments: u64,
         rules: DustRules,
-    ) -> Result<Converged<SelectedOutputs>, &'static str> {
+    ) -> Result<Converged<SelectedOutputs>, TransferFault<&'static str>> {
         let candidates: Vec<OutputCandidate> = amounts
             .iter()
             .map(|&(index, amount)| candidate(index, amount))
@@ -499,14 +587,10 @@ mod tests {
             AtomicUnits::from_raw(payments),
             22,
             rules,
-            |n_in| Ok(AtomicUnits::from_raw(fee_at(RATE, n_in))),
-            |pool, target| WalletGreedyOutputSelector.select_outputs(pool, target, 22),
-            |err, _| match err {
-                OutputSelectorError::TooManyInputs { .. } => "over cap",
-                _ => "short",
+            |n_in| -> Result<AtomicUnits, &'static str> {
+                Ok(AtomicUnits::from_raw(fee_at(RATE, n_in)))
             },
-            |_| "short",
-            |_| "overflow",
+            &WalletGreedyOutputSelector,
         )
     }
 
@@ -518,16 +602,13 @@ mod tests {
     fn an_uneconomic_output_is_not_selected_when_the_rest_can_pay() {
         let dust = 300_000_000;
         let one = fee_at(RATE, 1);
-        assert!(
-            dust <= fee_at(RATE, 2) - one,
-            "the dust does not pay for itself"
-        );
+        let paid_marginal = marginal_at(RATE, 1);
+        assert!(dust <= paid_marginal, "the dust does not pay for itself");
         let large = 10 * SKL;
         // Enough change that the dust still covers the second input's fee, so
         // a floor with no filter would take it, and under the high rung.
         let payments = large - one - 500_000_000;
-        let high = fee_at(super::high_rung_per_weight(RATE), 2)
-            - fee_at(super::high_rung_per_weight(RATE), 1);
+        let high = marginal_at(super::high_rung_per_weight(RATE), 1);
         assert!(500_000_000 < high, "the change is under the high rung");
         let built = transfer(
             &[(0, large), (1, dust)],
@@ -567,7 +648,7 @@ mod tests {
         let no_floor = transfer(
             &[(0, large), (1, 8 * SKL)],
             payments,
-            DustRules::filter_only(fee_at(RATE, 2) - one),
+            DustRules::filter_only(marginal_at(RATE, 1)),
         )
         .expect("covered");
         assert_eq!(no_floor.selection.indices.as_slice(), &[0]);
@@ -579,8 +660,8 @@ mod tests {
     #[test]
     fn outputs_the_filter_cannot_cover_fall_back_to_every_output() {
         let filler = 600_000_000;
-        let marginal = fee_at(RATE, 2) - fee_at(RATE, 1);
-        let fourth = fee_at(RATE, 4) - fee_at(RATE, 3);
+        let marginal = marginal_at(RATE, 1);
+        let fourth = marginal_at(RATE, 3);
         assert!(filler < marginal && filler > fourth);
         let large = 2 * SKL;
         let payments = 3 * large - fee_at(RATE, 3) + 1;
