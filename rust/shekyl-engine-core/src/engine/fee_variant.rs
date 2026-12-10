@@ -99,6 +99,12 @@ pub(crate) fn fee_and_change(
 /// What a selection must cover: the payments, the with-change fee and
 /// [`MIN_CHANGE`].
 ///
+/// The change floor does not raise this target. A change under one input's
+/// marginal fee at the high rung takes one more input after the cover
+/// ([`super::fee_convergence::converge_transfer`]), and the input is kept
+/// only when the selection still covers this target at the new fee. The
+/// change stays at least [`MIN_CHANGE`].
+///
 /// # Errors
 ///
 /// [`SendError::InvalidRecipient`] when the sum does not fit in `u64`.
@@ -112,6 +118,22 @@ pub(crate) fn selection_target(
         .ok_or(SendError::InvalidRecipient {
             reason: "amount + fee overflowed u64",
         })
+}
+
+/// The change `covered` leaves after the payments and the fee.
+///
+/// `None` when `covered` does not reach the payments and the fee, which a
+/// selection [`selection_target`] accepted does not produce.
+#[must_use]
+pub(crate) fn change_left(
+    covered: AtomicUnits,
+    payments: AtomicUnits,
+    fee: AtomicUnits,
+) -> Option<u64> {
+    covered
+        .to_raw()
+        .checked_sub(payments.to_raw())?
+        .checked_sub(fee.to_raw())
 }
 
 #[cfg(test)]
@@ -192,5 +214,25 @@ mod tests {
         let fee = AtomicUnits::from_raw(900);
         let target = selection_target(payments, fee).expect("fits");
         assert_eq!(target.to_raw(), 1_000 + 900 + MIN_CHANGE.get());
+    }
+
+    /// The change is what the cover holds past the payments and the fee.
+    /// Red: subtract the fee from the payments.
+    #[test]
+    fn the_change_is_what_the_cover_holds_past_the_payments_and_the_fee() {
+        let change = change_left(
+            AtomicUnits::from_raw(2_000),
+            AtomicUnits::from_raw(1_000),
+            AtomicUnits::from_raw(900),
+        );
+        assert_eq!(change, Some(100));
+        assert_eq!(
+            change_left(
+                AtomicUnits::from_raw(1_000),
+                AtomicUnits::from_raw(1_000),
+                AtomicUnits::from_raw(1),
+            ),
+            None
+        );
     }
 }

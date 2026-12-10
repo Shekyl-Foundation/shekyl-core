@@ -1,0 +1,1 @@
+- **Wallet selection.** A change worth less than the fee of one more input, at the fee rung the send pays, takes one more input when the added input lifts the change to at least that fee. An output below that fee is still spendable, and the balance is unchanged.

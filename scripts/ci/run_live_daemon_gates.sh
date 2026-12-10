@@ -357,6 +357,24 @@ ARMED=(
 #     one drain to the principal, the persona retired: green 358 s. Red
 #     with `drain_ended_persona` returning before it sends: no drain.
 ARMED_SLOW=(
+  # The send path's change floor (2026-12-09). A separate miner funds the
+  # two wallets, and each build is priced at that wallet's spend-reference
+  # layer count. The floor is one input's marginal fee at the rung the send
+  # pays. The dust build stays one input: the dust cannot lift the change
+  # to that fee. Red of the floor: return the cover before
+  # `apply_change_floor` and the second build stays one input. The
+  # new-change check goes red on
+  # `a_remainder_that_cannot_reach_the_floor_is_not_taken`.
+  # At 1e57ef45da, before the filter was removed, deleting the economic
+  # pass left the dust build at one input (273.87s) and returning the cover
+  # before the floor left the second build at one input (left 1, right 2,
+  # 268.25s). At 39c6ec3ce9 (2026-12-10), on a release daemon built from
+  # this tree, the same test was green in 114.82s. Returning the cover
+  # before the floor panicked at regtest_e2e_dust.rs:347, left 1, right 2
+  # ("a short change did not take the other input"), in 113.20s. The
+  # economic pass has no site on this commit. This gate is the floor on a
+  # live regtest daemon.
+  engine::regtest_e2e::dust::a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
   engine::regtest_e2e::e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx
