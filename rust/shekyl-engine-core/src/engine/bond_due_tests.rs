@@ -96,6 +96,7 @@ fn only_limited_reasons_count_toward_the_maximum() {
         (PlanWait::NodeMismatch, true),
         (PlanWait::StoreFailed, true),
         (PlanWait::AssemblyFailed, true),
+        (PlanWait::PredecessorServing, false),
     ] {
         assert_eq!(wait.is_limited(), limited, "{wait:?}");
     }
@@ -163,6 +164,30 @@ fn sweep_and_assembly_failures_map_to_their_class() {
     );
     assert_eq!(
         attempt(DueBlock::from_engine(StakeEngineError::StaleHandle)),
+        PlanAttempt::Wait(PlanWait::AssemblyFailed)
+    );
+}
+
+/// A due persona that cannot begin serving because another still serves
+/// waits for it, without limit; any other refusal is the limited assembly
+/// failure.
+#[test]
+fn begin_serving_refusals_map_to_their_class() {
+    use shekyl_types::PSlot;
+    assert_eq!(
+        attempt(DueBlock::from_begin_serving(
+            StakeEngineError::AnotherPersonaServing {
+                serving: PSlot::from_raw(0)
+            }
+        )),
+        PlanAttempt::Wait(PlanWait::PredecessorServing)
+    );
+    assert_eq!(
+        attempt(DueBlock::from_begin_serving(
+            StakeEngineError::LookaheadExhausted {
+                requested: PSlot::from_raw(9)
+            }
+        )),
         PlanAttempt::Wait(PlanWait::AssemblyFailed)
     );
 }

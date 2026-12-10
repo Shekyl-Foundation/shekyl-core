@@ -5305,9 +5305,9 @@ async fn plan_persona_stake(
             Some((posture, sent))
         }
     };
-    // Drain and claims read the active persona until they name theirs
+    // Drain and claims read the serving persona until they name theirs
     // (`SINGLE_STAKE_ENTRY.md` SV-Q5).
-    super::test_support::activate_persona(&*arc.read().await, slot_raw).await;
+    super::test_support::serve_persona(&*arc.read().await, slot_raw).await;
 
     // Discovery: push the shallow finality horizon past the funding block,
     // then run the production P-scan until the sealed state carries the
@@ -7427,20 +7427,16 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         other => panic!("an emptied exited pool must answer NothingLeft, got {other:?}"),
     }
 
-    // 6. Move active away (retirement skips the active slot by design),
-    //    expire the claim window on-chain, and let the production sweep
-    //    retire the persona on real evidence.
+    // 6. Stop serving the persona (retirement skips the serving slot by
+    //    design), expire the claim window on-chain, and let the production
+    //    sweep retire the persona on real evidence.
     {
         let g = fixture.arc.read().await;
         let stake = g.stake_handle().expect("staker fixture");
-        let h = stake
-            .mint_handle(PSlot::from_raw(1))
-            .await
-            .expect("slot 1 within the lookahead");
         stake
-            .activate_persona(h)
+            .end_serving(slot)
             .await
-            .expect("activate the successor persona");
+            .expect("stop serving the exited persona");
     }
     // MAX_CLAIM_AGE_W (26) epochs past the exit epoch, plus settlement lag
     // and the pscan horizon; at SEB=8 this is a few hundred empty blocks —

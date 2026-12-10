@@ -148,6 +148,7 @@ struct ScriptedSigner {
     signed: Mutex<Vec<PCanonicalId>>,
     drains: Mutex<Vec<(PSlot, PCanonicalId)>>,
     ended: Mutex<Vec<PSlot>>,
+    serving: Mutex<Vec<PSlot>>,
     retired: Mutex<Vec<PSlot>>,
     /// What the journal says about each funding send; a send not named is
     /// still pending.
@@ -181,6 +182,10 @@ impl ScriptedSigner {
 
     fn retired(&self) -> Vec<PSlot> {
         self.retired.lock().expect("retired").clone()
+    }
+
+    fn serving(&self) -> Vec<PSlot> {
+        self.serving.lock().expect("serving").clone()
     }
 
     fn set_fate(&self, tx: TxHash, fate: shekyl_engine_state::FundingFate) {
@@ -257,6 +262,10 @@ impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
 
     async fn persona_ended(&self, p_slot: PSlot) {
         self.ended.lock().expect("ended").push(p_slot);
+    }
+
+    async fn persona_serving(&self, p_slot: PSlot) {
+        self.serving.lock().expect("serving").push(p_slot);
     }
 
     async fn slot_retired(&self, p_slot: PSlot) {
@@ -1384,6 +1393,56 @@ async fn a_terminal_verdict_holds_the_post_and_never_resends() {
         block.outcomes()[0].outcome,
         OutcomeKind::Rejected(TerminalCause::DoubleSpend),
         "the outcome carries the daemon's reason"
+    );
+}
+
+/// Every tick begins serving the persona of each post with no terminal
+/// verdict (`SINGLE_STAKE_ENTRY.md` SV-Q4), so a reopen, which starts with
+/// none serving, brings a posted persona back before its post lands. A post
+/// the daemon refused for good is not served again.
+#[tokio::test]
+async fn every_tick_serves_each_post_without_a_terminal_verdict() {
+    let terminal = Err(BroadcastSubmitError::Submit(
+        SubmitterError::RejectedTerminal {
+            kind: crate::engine::error::TerminalErrorKind::DoubleSpend,
+        },
+    ));
+    let store = std::sync::Arc::new(MemStore::default());
+    let mut block = PendingPostBlock::empty();
+    for post in [post(1, 100, 0, &[7]), post(2, 200, 0, &[8])] {
+        let g = block.generation();
+        assert_eq!(
+            block.seal_post(post, g),
+            shekyl_engine_state::pending_post_block::SealAdmission::Admit
+        );
+    }
+    *store.block.lock().expect("mem store") = Some(block);
+    let broadcast = std::sync::Arc::new(ScriptedBroadcast::scripted(vec![terminal]));
+    let signer = std::sync::Arc::new(ScriptedSigner::over(store.clone()));
+    let mut driver = DispatchDriver::new(
+        store.clone(),
+        broadcast.clone(),
+        signer.clone(),
+        test_config(),
+        test_lock(),
+    );
+    let count = |slot: u32| {
+        signer
+            .serving()
+            .iter()
+            .filter(|s| **s == PSlot::from_raw(slot))
+            .count()
+    };
+
+    tick(&mut driver, 100).await; // post 1 is sent and refused for good
+    assert_eq!(broadcast.sent().len(), 1);
+    assert_eq!((count(1), count(2)), (1, 1), "both posted personas serve");
+
+    tick(&mut driver, 101).await;
+    assert_eq!(
+        (count(1), count(2)),
+        (1, 2),
+        "the refused post's persona is not served again; the other still is"
     );
 }
 

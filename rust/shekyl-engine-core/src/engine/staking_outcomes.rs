@@ -190,6 +190,10 @@ fn plan_wait(wait: PlanWait) -> &'static str {
              why). It is retried; if this lasts too long, the stake stops and its funds \
              come back to this wallet."
         }
+        PlanWait::PredecessorServing => {
+            "Your stake is due, but another of your stakes is still being served from this \
+             wallet. Only one is served at a time, so this one starts when that one stops."
+        }
     }
 }
 

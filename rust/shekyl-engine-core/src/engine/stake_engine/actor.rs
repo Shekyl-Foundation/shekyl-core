@@ -34,18 +34,24 @@ use super::types::*;
 /// The `kameo` actor owning the held archival personas (the derive-forward
 /// set), **not** the master seed.
 ///
-/// The single-threaded message loop serializes access to `held`/`active`, so a
-/// activation (install-new-active, then wipe-retired-iff-ephemeral) is atomic with
-/// respect to other messages.
+/// The single-threaded message loop serializes access to `held`/`active`, so
+/// a change of the serving slot, and a retire wipe, are atomic with respect
+/// to other messages.
 pub(crate) struct StakeEngine {
     /// The held derive-forward set, keyed by slot and tagged bonded/ephemeral.
-    /// Activation wipes only the ephemeral retired slot; bonded personas stay
-    /// resident so releasing remains reachable.
+    /// Only the retire wipe removes a slot mid-session, and it takes only a
+    /// bonded persona whose bond is terminal.
     pub(crate) held: BTreeMap<PSlot, HeldPersona>,
-    /// The currently-active slot, or `None` when idle. Always a key of `held`
-    /// when `Some`.
+    /// The slot this wallet serves, or `None` when none serves
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4: at most one onion key is live).
+    /// Always a key of `held` when `Some`. Set at open from the chain
+    /// (`serving_slot_at_open`), by [`BeginServing`] when a stake comes due,
+    /// and cleared by [`EndServing`].
+    ///
+    /// [`BeginServing`]: super::persona::BeginServing
+    /// [`EndServing`]: super::persona::EndServing
     pub(crate) active: Option<PSlot>,
-    /// Activation generation. Advances on every activation that changes `active`,
+    /// Wipe generation. Advances on every wipe that removes a held slot,
     /// invalidating every [`PersonaHandle`] minted before it — the mechanism
     /// behind operation-scoped handles (typed contract #2).
     pub(crate) generation: u64,
@@ -78,8 +84,8 @@ pub(crate) struct StakeEngine {
 
 impl StakeEngine {
     /// Validate a presented handle: it must be from the current generation and
-    /// name a still-held slot. A generation mismatch means an activation occurred
-    /// since the handle was minted (operation-scoped contract), so it is stale.
+    /// name a still-held slot. A generation mismatch means a wipe occurred since
+    /// the handle was minted (operation-scoped contract), so it is stale.
     pub(crate) fn validate_handle(&self, handle: &PersonaHandle) -> Result<(), StakeEngineError> {
         if handle.generation != self.generation {
             return Err(StakeEngineError::StaleHandle);
@@ -225,19 +231,6 @@ impl StakeEngine {
             .expect("payment_destination_of called for a held slot")
             .keys()
             .payment_destination()
-    }
-
-    /// Wipe the retired slot iff it is ephemeral; a bonded persona is left
-    /// resident (typed contract #4 — the wipe path accepts only the ephemeral
-    /// type, so this match is the single place a slot can be removed).
-    pub(crate) fn wipe_retired_if_ephemeral(&mut self, retired: PSlot) {
-        if matches!(self.held.get(&retired), Some(HeldPersona::Ephemeral(_))) {
-            // The `remove` yields the owned `EphemeralPersona`; `wipe_ephemeral`
-            // accepts nothing else, so a `Bonded` variant cannot reach it.
-            if let Some(HeldPersona::Ephemeral(persona)) = self.held.remove(&retired) {
-                wipe_ephemeral(persona);
-            }
-        }
     }
 
     /// SP-R0 arm #1 (DQ-A) watch upkeep — the cheap, in-actor half of the
@@ -478,6 +471,9 @@ impl StakeEngine {
         if let Some(HeldPersona::Bonded(persona)) = self.held.remove(&slot) {
             wipe_bonded(persona);
         }
+        // A slot left the held set, so every handle minted before the wipe is
+        // stale (typed contract #2); `validate_handle` relies on it.
+        self.generation = self.generation.saturating_add(1);
         RetireOutcome::Retired { slot }
     }
 }

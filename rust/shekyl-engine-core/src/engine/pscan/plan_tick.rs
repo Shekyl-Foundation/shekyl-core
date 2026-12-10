@@ -49,12 +49,20 @@ pub(crate) trait BondPlanSigner: Send + Sync + 'static {
         persona: PCanonicalId,
     ) -> impl std::future::Future<Output = ()> + Send;
 
-    /// The persona at `p_slot` ended without a bond: it stops being the
-    /// active persona, so it never receives a second funding, and its
-    /// retirement is not held back as active. Called for every ended plan on
-    /// every tick. The actor call is idempotent, so a tick whose previous
-    /// call failed deactivates it on the next one.
+    /// The persona at `p_slot` ended without a bond: it stops serving, so it
+    /// never receives a second funding, and its retirement is not held back
+    /// as serving. Called for every ended plan on every tick. The actor call
+    /// is idempotent, so a tick whose previous call failed stops it on the
+    /// next one.
     fn persona_ended(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send;
+
+    /// The persona at `p_slot` has a signed post with no terminal verdict:
+    /// it serves (`SINGLE_STAKE_ENTRY.md` SV-Q4). Its due already began it;
+    /// this covers a reopen, which starts with only a matched bond serving.
+    /// Called for every such post on every tick, after the endings; the
+    /// actor call is idempotent, and a refusal (another persona serves) is
+    /// logged.
+    fn persona_serving(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send;
 
     /// The ended persona at `p_slot` is durably retired (its retired record is
     /// in the scan's seal): its slot leaves the live staking record this
@@ -190,7 +198,7 @@ pub(super) fn end_spent_elsewhere(
 /// The sign phase (outside the pending lock): the engine assembles and seals
 /// the signed post itself, through the same gate; this records what blocked
 /// an attempt, and ends a plan that is unbondable, or still blocked for a
-/// limited reason past its maximum wait. An ended persona is deactivated at
+/// limited reason past its maximum wait. An ended persona stops serving at
 /// once.
 pub(super) async fn sign_due<S: PendingSealStore, G: BondPlanSigner>(
     store: &PendingPostStore<S>,
@@ -288,9 +296,12 @@ pub(super) struct PlanPass {
     /// Slots of ended personas whose retirement is durable: their records
     /// were dropped this tick, and they leave the live staking record.
     pub(super) retired_slots: Vec<PSlot>,
-    /// Every ended plan's slot. Each tick deactivates these, so a failed
-    /// deactivation is retried while the row remains.
+    /// Every ended plan's slot. Each tick stops these serving, so a failed
+    /// stop is retried while the row remains.
     pub(super) ended_slots: Vec<PSlot>,
+    /// The slot of every signed post with no terminal verdict. Each tick
+    /// begins these serving, after the endings.
+    pub(super) serving_slots: Vec<PSlot>,
 }
 
 /// The plan half of phase 1: take up the funding the scan found and end the
@@ -327,6 +338,12 @@ pub(super) fn plan_pass(
         .iter()
         .map(|ended| ended.p_slot)
         .collect();
+    let serving_slots = block
+        .posts()
+        .iter()
+        .filter(|post| post.terminal.is_none())
+        .map(|post| post.p_slot)
+        .collect();
     let drained: Vec<DrainedEndedPlan> = block
         .drained_plans(&funded_slots, evidence.scanned_through)
         .collect();
@@ -348,20 +365,24 @@ pub(super) fn plan_pass(
             drain_owed,
             retired_slots,
             ended_slots,
+            serving_slots,
         },
     )
 }
 
 /// After the seal that decided them: each durably retired slot leaves the
-/// live staking record, and every ended plan's persona stops being the
-/// active one. The second call covers endings from earlier ticks whose
-/// deactivation did not land.
+/// live staking record, every ended plan's persona stops serving, and then
+/// every signed post's persona serves. The second call covers endings from
+/// earlier ticks whose stop did not land.
 pub(super) async fn report_plan_endings<G: BondPlanSigner>(signer: &G, pass: &PlanPass) {
     for slot in &pass.retired_slots {
         signer.slot_retired(*slot).await;
     }
     for slot in &pass.ended_slots {
         signer.persona_ended(*slot).await;
+    }
+    for slot in &pass.serving_slots {
+        signer.persona_serving(*slot).await;
     }
     if !pass.unfunded.is_empty() {
         tracing::warn!(

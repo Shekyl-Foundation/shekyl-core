@@ -76,6 +76,10 @@ pub enum PlanWait {
     /// cannot name more closely (the cause is in the wallet's log). Limited
     /// so a plan that can never be assembled ends and its funding returns.
     AssemblyFailed,
+    /// Temporary: another of this wallet's personas is serving, and only one
+    /// serves at a time (`SINGLE_STAKE_ENTRY.md` SV-Q4, SV-Q6). This one
+    /// begins when that one stops, however long it serves.
+    PredecessorServing,
 }
 
 impl PlanWait {
@@ -83,7 +87,10 @@ impl PlanWait {
     #[must_use]
     pub const fn is_limited(self) -> bool {
         match self {
-            Self::NodeUnreachable | Self::NodeSyncing | Self::WalletBehind => false,
+            Self::NodeUnreachable
+            | Self::NodeSyncing
+            | Self::WalletBehind
+            | Self::PredecessorServing => false,
             Self::FeeAboveFunding
             | Self::NodeMismatch
             | Self::StoreFailed

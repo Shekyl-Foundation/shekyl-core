@@ -221,6 +221,7 @@ fn store_path() -> PathBuf {
 /// The fixture pinner's record is read at height 0, so it counts as caught up.
 fn site(store_fs_path: PathBuf) -> ServingSite {
     ServingSite {
+        p_slot: shekyl_types::PSlot::from_raw(0),
         store_fs_path,
         synced_height: Arc::new(|| shekyl_types::BlockHeight::ZERO),
     }

@@ -445,6 +445,10 @@
                               {
                                 "name": "AssemblyFailed",
                                 "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "PredecessorServing",
+                                "ty": "UnitVariant"
                               }
                             ]
                           }
@@ -1288,6 +1292,10 @@
                               },
                               {
                                 "name": "AssemblyFailed",
+                                "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "PredecessorServing",
                                 "ty": "UnitVariant"
                               }
                             ]

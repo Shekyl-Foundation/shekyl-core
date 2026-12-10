@@ -122,6 +122,17 @@ impl DueBlock {
             other => Self::assembly("bond assembly", other),
         }
     }
+
+    /// The actor's refusal to begin serving the due persona: another persona
+    /// still serves, so this one waits for it without limit (SV-Q4).
+    pub(crate) fn from_begin_serving(e: StakeEngineError) -> Self {
+        match e {
+            StakeEngineError::AnotherPersonaServing { .. } => {
+                Self::Wait(PlanWait::PredecessorServing)
+            }
+            other => Self::assembly("begin serving", other),
+        }
+    }
 }
 
 /// The funding a due-block read takes off the row it is about to sign.
@@ -232,6 +243,17 @@ where
             DueRow::Plan(funding) => (funding, tip, false),
             DueRow::Unsent { funding, due } => (funding, due, true),
         };
+
+        // A persona begins serving at its due, not at its funding, and at
+        // most one serves (`SINGLE_STAKE_ENTRY.md` SV-Q4): while another
+        // serves, this one waits. A post never sent is begun again too,
+        // because a reopen starts with none serving.
+        let stake = { self_arc.read().await.stake_handle() }
+            .ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
+        stake
+            .begin_serving(p_slot)
+            .await
+            .map_err(DueBlock::from_begin_serving)?;
         let canonical = canonical_reference(tip).ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
 
         // The live fee snapshot, refused by name when unusable; the sweep
@@ -265,19 +287,11 @@ where
         };
 
         // The chain as it stands after the fill.
-        let (stake, curve_tree, tip_hash_at, bonded) = {
+        let (curve_tree, tip_hash_at, bonded) = {
             let g = self_arc.read().await;
-            let stake = g
-                .stake_handle()
-                .ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
             let snap = g.ledger.snapshot();
             let tip_hash_at = move |h: BlockHeight| snap.block_hash_at(h);
-            (
-                stake,
-                g.curve_tree.clone(),
-                tip_hash_at,
-                g.ledger.bonded_slots(),
-            )
+            (g.curve_tree.clone(), tip_hash_at, g.ledger.bonded_slots())
         };
 
         // The funding, swept at this block's reference. The plan's own
@@ -600,8 +614,20 @@ where
         async move {
             let stake = { engine.read().await.stake_handle() };
             if let Some(stake) = stake {
-                if let Err(error) = stake.deactivate_ended_persona(p_slot).await {
-                    tracing::warn!(%error, "staking: an ended persona could not be deactivated");
+                if let Err(error) = stake.end_serving(p_slot).await {
+                    tracing::warn!(%error, "staking: an ended persona could not stop serving");
+                }
+            }
+        }
+    }
+
+    fn persona_serving(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send {
+        let engine = self.engine.clone();
+        async move {
+            let stake = { engine.read().await.stake_handle() };
+            if let Some(stake) = stake {
+                if let Err(error) = stake.begin_serving(p_slot).await {
+                    tracing::warn!(%error, "staking: a posted stake could not begin serving");
                 }
             }
         }

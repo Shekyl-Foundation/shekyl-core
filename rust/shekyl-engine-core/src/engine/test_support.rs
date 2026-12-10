@@ -1164,8 +1164,8 @@ pub(crate) fn non_staker_engine(seed_multiplier: u8) -> (TempDir, Engine<SoloSig
 
 /// A **staker** engine (persists a bond record for `slot` →
 /// `staking_enabled`, then reopens so the `StakeEngine` spawns). Idle — the
-/// caller activates a persona if it needs one
-/// ([`activate_persona`]).
+/// caller begins serving a persona if it needs one
+/// ([`serve_persona`]).
 pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, Engine<SoloSigner>) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let base = tmp.path().join("wallet");
@@ -1196,17 +1196,14 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
     (tmp, engine)
 }
 
-/// Mint + activate persona `slot` on a staker engine.
-pub(crate) async fn activate_persona(engine: &Engine<SoloSigner>, slot: u32) {
-    let stake = engine.stake_handle().expect("staker has a StakeEngine");
-    let handle = stake
-        .mint_handle(PSlot::from_raw(slot))
+/// Begin serving persona `slot` on a staker engine.
+pub(crate) async fn serve_persona(engine: &Engine<SoloSigner>, slot: u32) {
+    engine
+        .stake_handle()
+        .expect("staker has a StakeEngine")
+        .begin_serving(PSlot::from_raw(slot))
         .await
-        .expect("mint persona handle");
-    stake
-        .activate_persona(handle)
-        .await
-        .expect("activate persona");
+        .expect("begin serving persona");
 }
 
 #[cfg(test)]

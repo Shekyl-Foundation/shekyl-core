@@ -26,7 +26,7 @@ use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::persona::{
-    ActivatePersona, ActivePersona, DeactivateEndedPersona, MintPersonaHandle, PersonaIdentityOf,
+    ActivePersona, BeginServing, EndServing, MintPersonaHandle, PersonaIdentityOf,
     PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost, SignReceiptTranscript,
 };
 use super::release::{AssembleRelease, AssembledReleasePost};
@@ -88,7 +88,8 @@ impl StakeEngineHandle {
     /// The bundles were derived at `assemble()` while the master seed was
     /// transiently borrowed; the seed is dropped there and never reaches the
     /// actor (Model D). `bonded` tags which held slots carry a live bond
-    /// (activation never wipes them); `active` is the initial current slot.
+    /// (scanned, and retirable on a witness); `active` is the slot serving at
+    /// open.
     ///
     /// **Runtime hosting — require-ambient.** A [`StakeEngine`] is an async
     /// task; spawning one *requires* a Tokio runtime. `spawn` asserts an ambient
@@ -196,8 +197,8 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Project the public canonical id of held slot `p_slot` (no activation,
-    /// no rotation side effects — an identity read for the first-stake
+    /// Project the public canonical id of held slot `p_slot` (no side
+    /// effects — an identity read for the first-stake
     /// W2/confirmed split and reconcile lookups).
     pub(crate) async fn persona_canonical_id(
         &self,
@@ -209,31 +210,29 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Activate the persona named by `handle` and return its public identity.
-    /// Activation (with ephemeral-only wipe) when a different slot is active.
-    #[allow(dead_code)] // 2c-2a: the production caller lands with the assemble wiring; today's callers are all `cfg(test)`.
-    pub(crate) async fn activate_persona(
-        &self,
-        handle: PersonaHandle,
-    ) -> Result<PersonaIdentity, StakeEngineError> {
-        self.actor
-            .ask(ActivatePersona { handle })
-            .await
-            .map_err(collapse_send_error)
-    }
-
-    /// Stop an ended persona being the active one ([`DeactivateEndedPersona`]).
-    pub(crate) async fn deactivate_ended_persona(
+    /// Make the persona at `p_slot` the one this wallet serves
+    /// ([`BeginServing`]); refuses while another serves.
+    pub(crate) async fn begin_serving(
         &self,
         p_slot: PSlot,
-    ) -> Result<(), StakeEngineError> {
+    ) -> Result<PersonaIdentity, StakeEngineError> {
         self.actor
-            .ask(DeactivateEndedPersona { p_slot })
+            .ask(BeginServing { p_slot })
             .await
             .map_err(collapse_send_error)
     }
 
-    /// The public identity of the currently-active persona, or `None` when idle.
+    /// Stop the persona at `p_slot` being the one this wallet serves
+    /// ([`EndServing`]).
+    pub(crate) async fn end_serving(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
+        self.actor
+            .ask(EndServing { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// The public identity of the persona this wallet serves, or `None` when
+    /// none serves.
     pub(crate) async fn active_persona(&self) -> Result<Option<PersonaIdentity>, StakeEngineError> {
         self.actor
             .ask(ActivePersona)
@@ -254,8 +253,7 @@ impl StakeEngineHandle {
     }
 
     /// The public identity of the held persona at `p_slot` — a pure
-    /// projection: no activation, no retired-slot wipe, no generation advance
-    /// (see [`PersonaIdentityOf`]).
+    /// projection (see [`PersonaIdentityOf`]).
     pub(crate) async fn persona_identity(
         &self,
         p_slot: PSlot,

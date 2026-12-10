@@ -40,7 +40,7 @@
 //! | [`helpers`] | Shared funding/vout prep, P-secrets, entry-gap draw |
 //! | [`bond_post_assemble`] | Shared prove/sign/encode tail for JoinMarket and Release |
 //! | [`actor`] | `StakeEngine` struct, spawn, inherent methods, Actor |
-//! | [`persona`] | Mint / activate / identity / PlanBondPost |
+//! | [`persona`] | Mint / begin and end serving / identity / PlanBondPost |
 //! | [`bond`] | AssembleBond (credit policy + identity-key slot) |
 //! | [`release`] | AssembleRelease (debit policy + `bond_spend_sk` slot) |
 //! | [`drain`] | AssembleDrain shell |

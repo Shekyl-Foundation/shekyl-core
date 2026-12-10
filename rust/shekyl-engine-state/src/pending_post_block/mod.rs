@@ -135,8 +135,9 @@ pub use plan::{
 /// **v18** seals a plan before its funding is sent
 /// (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q2): [`PendingBondPlan`] gains
 /// `funding_tx` and starts with no reserved funding, [`EndedPlan`] gains
-/// `awaiting_funding`, and [`PlanEnding`] and [`OutcomeKind`] gain
-/// `Unfunded`. A v17 file is refused.
+/// `awaiting_funding`, [`PlanEnding`] and [`OutcomeKind`] gain
+/// `Unfunded`, and [`PlanWait`] gains `PredecessorServing` (SV-Q4: a due
+/// stake waits while another persona serves). A v17 file is refused.
 /// Pre-genesis: refuse, don't migrate.
 pub const PENDING_POST_VERSION: u32 = 18;
 

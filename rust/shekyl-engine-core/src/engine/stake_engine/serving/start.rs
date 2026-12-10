@@ -71,11 +71,12 @@ where
     /// active persona** — the lifecycle auto-start, sibling to
     /// [`start_pscan_if_staker`](Self::start_pscan_if_staker).
     ///
-    /// Returns `Ok(None)` for a non-staker, and for a staker with no *active*
-    /// persona: there is nothing to serve until one is activated, and
-    /// first-stake mid-session already collapses onto reopen under Model D, so
-    /// the serving start follows the same rule rather than inventing a
-    /// mid-session activation hook.
+    /// Returns `Ok(None)` for a non-staker, and for a staker with no serving
+    /// persona: there is nothing to serve until one begins, at its due or at
+    /// an open that finds its bond (`SINGLE_STAKE_ENTRY.md` SV-Q4). The
+    /// cadence driver's serving-liveness leg calls this on every chain
+    /// advance, so a persona that begins mid-session is served from the next
+    /// one.
     ///
     /// The returned [`ServingHandle`] parks with the **engine cadence driver**
     /// (`CadenceHandle::adopt_serving`) for the wallet's open lifetime: the
@@ -167,7 +168,7 @@ where
             .await
             .map_err(|e| ServingStartError::Identity(Box::new(e)))?
         else {
-            // A staker with no active persona has nothing to serve yet.
+            // A staker with no serving persona has nothing to serve yet.
             return Ok(None);
         };
 
@@ -180,7 +181,7 @@ where
             std::sync::Arc::new(stake.bodies.reads());
 
         // Claim only once we know we will start a host. An idle staker must
-        // not occupy the slot; a second start after activation must.
+        // not occupy the lane; a second start while one serves must.
         let lane = {
             let g = self_arc.read().await;
             g.open_slots
@@ -269,6 +270,7 @@ where
             // it can be a different mount, and the disk that matters
             // is the one the corpus lands on.
             super::task::ServingSite {
+                p_slot: active.p_slot,
                 store_fs_path: base_path.clone(),
                 // `caught_up` compares the bond record's height with how far
                 // this wallet has synced (`WSS-Q18`), read from the engine's
@@ -301,7 +303,7 @@ mod tests {
     }
 
     async fn activate(engine: &Engine<SoloSigner>, slot: u32) {
-        crate::engine::test_support::activate_persona(engine, slot).await;
+        crate::engine::test_support::serve_persona(engine, slot).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

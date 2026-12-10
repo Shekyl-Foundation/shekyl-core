@@ -485,7 +485,7 @@ async fn eventually(mut probe: impl FnMut() -> bool, what: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 11).await;
-    crate::engine::test_support::activate_persona(&engine, 3).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
     let arc = Arc::new(RwLock::new(engine));
 
     let slot = ServingSlot::default();
@@ -566,6 +566,76 @@ async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
         !arc.read().await.open_slots.serving.is_claimed(),
         "driver shutdown must wind the serving task down and release its slot"
     );
+}
+
+/// At most one persona serves (`SINGLE_STAKE_ENTRY.md` SV-Q4): once the
+/// running host's persona stops serving, the next fire of leg 2 shuts the
+/// host down and releases the engine's serving slot, and with no persona
+/// serving it starts nothing in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn serving_liveness_leg_stops_the_host_of_a_persona_that_stopped() {
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 19).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
+    let stake = engine.stake_handle().expect("staker has a StakeEngine");
+    let arc = Arc::new(RwLock::new(engine));
+
+    let slot = ServingSlot::default();
+    let alarms = Arc::new(OperatorAlarms::new());
+    let legs = production_legs(
+        Arc::downgrade(&arc),
+        &crate::TorFile::discover(),
+        &slot,
+        &alarms,
+        &crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let (tick, rx) = tokio::sync::mpsc::unbounded_channel();
+    let heights = std::sync::atomic::AtomicU64::new(0);
+    let handle = spawn_cadence_loop(
+        StepSchedule(rx),
+        move || {
+            let h = heights.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            std::future::ready(TipPoll::Height(h))
+        },
+        legs,
+        alarms,
+        CHAIN_STALL_HORIZON,
+        Arc::clone(&slot),
+        crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+
+    tick.send(()).expect("loop alive");
+    eventually(
+        || {
+            slot.lock()
+                .expect("slot")
+                .as_ref()
+                .is_some_and(ServingHandle::is_live)
+        },
+        "leg 2 to start the serving persona's host",
+    )
+    .await;
+
+    stake
+        .end_serving(shekyl_types::PSlot::from_raw(3))
+        .await
+        .expect("stop serving persona 3");
+    tick.send(()).expect("loop alive");
+    eventually(
+        || slot.lock().expect("slot").is_none(),
+        "leg 2 to stop the host of the persona that stopped serving",
+    )
+    .await;
+    assert!(
+        !arc.read().await.open_slots.serving.is_claimed(),
+        "the stopped host released the engine's serving slot"
+    );
+
+    // A further fire with no serving persona starts nothing.
+    tick.send(()).expect("loop alive");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(slot.lock().expect("slot").is_none(), "nothing serves now");
+
+    handle.shutdown().await;
 }
 
 /// Leg 3's refusal taxonomy (`ENGINE_CADENCE_DRIVER.md` §4): yields,
@@ -765,7 +835,7 @@ fn claim_fault_threshold_raises_and_complete_clears() {
 #[tokio::test(flavor = "multi_thread")]
 async fn claim_leg_yields_while_user_work_is_in_flight() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 13).await;
-    crate::engine::test_support::activate_persona(&engine, 3).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
     let pending_gate = engine.pending_gate.clone();
     let arc = Arc::new(RwLock::new(engine));
 
@@ -814,7 +884,7 @@ async fn claim_leg_yields_while_user_work_is_in_flight() {
 #[tokio::test(flavor = "multi_thread")]
 async fn claim_leg_evaluates_once_per_settled_epoch() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 17).await;
-    crate::engine::test_support::activate_persona(&engine, 3).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
     let arc = Arc::new(RwLock::new(engine));
 
     let alarms = Arc::new(OperatorAlarms::new());

@@ -21,18 +21,20 @@ use super::{CadenceLeg, ServingSlot, WeakEngine};
 
 /// Predicate — **"a serving obligation exists AND the serving task is not
 /// live"** — evaluated every fire; when it holds, one
-/// [`Engine::start_serving_if_staker`] attempt. Self-arming: no unregister,
-/// no session state, so one condition covers both the start that failed and
-/// the serving that started and later died (a Tor drop, a task panic, a
-/// lost descriptor). One attempt per chain-progress tick is the natural
+/// [`Engine::start_serving_if_staker`] attempt. A live task whose persona no
+/// longer serves is stopped first (`SINGLE_STAKE_ENTRY.md` SV-Q4), so the
+/// onion of a persona that stopped comes down within a chain advance.
+/// Self-arming: no unregister, no session state, so one condition covers
+/// both the start that failed and the serving that started and later died
+/// (a Tor drop, a task panic, a lost descriptor). One attempt per chain-progress tick is the natural
 /// backoff (≥ block cadence), so a broken Tor config gets no retry storm.
 ///
 /// The *obligation* half of the predicate lives inside
 /// `start_serving_if_staker` itself — a non-staker and an idle staker
 /// return `Ok(None)` without claiming the serving slot — so the leg's own
-/// check is only *liveness*: a parked handle whose task still runs
-/// ([`super::super::stake_engine::serving::ServingHandle::is_live`]) is a
-/// no-op fire.
+/// check is *liveness* and *whose*: a parked handle whose task still runs
+/// ([`super::super::stake_engine::serving::ServingHandle::is_live`]) for the
+/// persona that serves is a no-op fire.
 ///
 /// [`ServingStartError::AlreadyRunning`] is a no-op, not a failure. The
 /// engine's serving slot guard is the single-flight arbiter between this
@@ -82,15 +84,15 @@ where
         let tor_file = self.tor_file.clone();
         let slot = Arc::clone(&self.slot);
         Box::pin(async move {
-            // Liveness under a brief lock: a live task is the no-op fire; a
-            // dead one is taken out for reaping. The `.await`s below run
-            // with the guard released.
-            let dead = {
+            // Liveness under a brief lock: a live task is checked against
+            // the serving persona below; a dead one is taken out for
+            // reaping. The `.await`s below run with the guard released.
+            let (dead, live_slot) = {
                 let mut held = slot.lock().expect("serving slot lock");
                 match held.as_ref() {
-                    Some(handle) if handle.is_live() => return,
-                    Some(_) => held.take(),
-                    None => None,
+                    Some(handle) if handle.is_live() => (None, Some(handle.p_slot())),
+                    Some(_) => (held.take(), None),
+                    None => (None, None),
                 }
             };
             if let Some(dead) = dead {
@@ -102,12 +104,43 @@ where
             let Some(engine) = weak.upgrade() else {
                 return;
             };
+            if let Some(live_slot) = live_slot {
+                // At most one persona serves (`SINGLE_STAKE_ENTRY.md` SV-Q4):
+                // a live host whose persona no longer serves (its plan
+                // ended, or it was withdrawn) is stopped, and the start below
+                // brings up the one that serves now, if any. A stake engine
+                // that cannot answer keeps the host: stopping it on a failed
+                // read would drop a persona that still owes its service.
+                let stake = { engine.read().await.stake_handle() };
+                let Some(stake) = stake else {
+                    return;
+                };
+                let serving = match stake.active_persona().await {
+                    Ok(serving) => serving.map(|identity| identity.p_slot),
+                    Err(_) => return,
+                };
+                if serving == Some(live_slot) {
+                    return;
+                }
+                let stopped = {
+                    let mut held = slot.lock().expect("serving slot lock");
+                    if held.as_ref().is_some_and(|h| h.p_slot() == live_slot) {
+                        held.take()
+                    } else {
+                        None
+                    }
+                };
+                let Some(stopped) = stopped else {
+                    return;
+                };
+                stopped.shutdown().await;
+            }
             match Engine::start_serving_if_staker(engine, &tor_file).await {
                 Ok(Some(handle)) => {
                     *slot.lock().expect("serving slot lock") = Some(handle);
                 }
                 // `Ok(None)`: no obligation — a non-staker, or a staker with
-                // no active persona; the predicate simply does not hold this
+                // no serving persona; the predicate simply does not hold this
                 // tick. `AlreadyRunning`: the embedder's own start is in
                 // flight or won; its handle arrives via `adopt_serving`.
                 Ok(None) | Err(ServingStartError::AlreadyRunning) => {}

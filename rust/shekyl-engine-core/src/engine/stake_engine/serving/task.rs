@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shekyl_types::PSlot;
+
 use shekyl_operator_alarm::serve_set::{apply as report, ServeSetObservation};
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_p_host::{
@@ -180,6 +182,7 @@ pub struct ServingStatus {
 /// dropped handle winds the host down (stopping tor before the listener)
 /// rather than leaking a published onion pointing at a dead port.
 pub struct ServingHandle {
+    p_slot: PSlot,
     cancel_token: CancellationToken,
     join: Option<JoinHandle<()>>,
     posture: watch::Receiver<Option<ServingPosture>>,
@@ -230,6 +233,13 @@ impl ServingHandle {
             posture: self.posture(),
             priority_not_lowered: self.priority_not_lowered(),
         }
+    }
+
+    /// The slot of the persona this host serves. The cadence liveness leg
+    /// stops a host whose slot no longer serves (`SINGLE_STAKE_ENTRY.md`
+    /// SV-Q4).
+    pub(crate) fn p_slot(&self) -> PSlot {
+        self.p_slot
     }
 
     /// Whether the serving task is still running.
@@ -300,6 +310,7 @@ where
     // host: the count of serving threads the platform would not lower is
     // readable whether or not the host ever started (SH-3).
     let priority_failures = PriorityFailures::new();
+    let p_slot = site.p_slot;
     let join = tokio::spawn(run_serving_task(
         tor,
         serving,
@@ -318,6 +329,7 @@ where
         lane,
     ));
     ServingHandle {
+        p_slot,
         posture: posture_rx,
         cancel_token,
         join: Some(join),
@@ -326,10 +338,12 @@ where
 }
 
 /// Facts about where the wallet was opened, which only
-/// `start_serving_if_staker` knows: the volume the disk probe measures, and
-/// how far the wallet has synced. Bundled so the spawn keeps a readable
-/// arity without a lint suppression.
+/// `start_serving_if_staker` knows: which persona serves, the volume the
+/// disk probe measures, and how far the wallet has synced. Bundled so the
+/// spawn keeps a readable arity without a lint suppression.
 pub(crate) struct ServingSite {
+    /// The slot of the persona this host serves.
+    pub(crate) p_slot: PSlot,
     /// The wallet's own directory — the volume the curve-tree store grows
     /// on.
     pub(crate) store_fs_path: PathBuf,
