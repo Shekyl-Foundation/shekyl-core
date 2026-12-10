@@ -158,6 +158,8 @@ struct ScriptedSigner {
     /// Every attempt answers this, as production's signer answers for a
     /// post it cannot fund (the gf7 sealing run's synthetic posts).
     cannot_sign: Option<PlanAttempt>,
+    /// Personas whose onion is not published; every other onion is up.
+    dark: Mutex<BTreeSet<PSlot>>,
 }
 
 impl ScriptedSigner {
@@ -194,6 +196,15 @@ impl ScriptedSigner {
 
     fn resent(&self) -> Vec<TxHash> {
         self.resent.lock().expect("resent").clone()
+    }
+
+    fn set_onion(&self, p_slot: PSlot, up: bool) {
+        let mut dark = self.dark.lock().expect("dark");
+        if up {
+            dark.remove(&p_slot);
+        } else {
+            dark.insert(p_slot);
+        }
     }
 }
 
@@ -266,6 +277,10 @@ impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
 
     async fn persona_serving(&self, p_slot: PSlot) {
         self.serving.lock().expect("serving").push(p_slot);
+    }
+
+    fn onion_ready(&self, p_slot: PSlot) -> bool {
+        !self.dark.lock().expect("dark").contains(&p_slot)
     }
 
     async fn slot_retired(&self, p_slot: PSlot) {
@@ -378,6 +393,22 @@ fn driver_signing(
     std::sync::Arc<MemStore>,
     std::sync::Arc<ScriptedBroadcast>,
 ) {
+    let (driver, store, broadcast, _) = driver_and_signer(posts, outcomes, cannot_sign);
+    (driver, store, broadcast)
+}
+
+/// [`driver_signing`], also returning the signer, so a test can change what
+/// it answers between ticks.
+fn driver_and_signer(
+    posts: Vec<PendingBondPost>,
+    outcomes: Vec<Verdict>,
+    cannot_sign: Option<PlanAttempt>,
+) -> (
+    TestDriver,
+    std::sync::Arc<MemStore>,
+    std::sync::Arc<ScriptedBroadcast>,
+    std::sync::Arc<ScriptedSigner>,
+) {
     let store = std::sync::Arc::new(MemStore::default());
     // Seeded through the shared admission, like production — a fixture that
     // could insert past it would be able to stage states production cannot.
@@ -399,11 +430,11 @@ fn driver_signing(
     let driver = DispatchDriver::new(
         store.clone(),
         broadcast.clone(),
-        signer,
+        signer.clone(),
         test_config(),
         test_lock(),
     );
-    (driver, store, broadcast)
+    (driver, store, broadcast, signer)
 }
 
 fn sealed_state(store: &MemStore, persona: &PCanonicalId) -> Option<PendingPostState> {
@@ -550,6 +581,51 @@ async fn failed_seal_sends_nothing() {
     store.fail_saves.store(false, Ordering::Relaxed);
     tick(&mut driver, 101).await;
     assert_eq!(broadcast.sent().len(), 1, "retried next tick");
+}
+
+/// SV-Q4's `Ready` half: a post is sent only while its persona's onion is
+/// published, the first send and each resubmit alike, and it waits, still
+/// `Pending`, until then.
+///
+/// Red edit: drop the `onion_ready` filter in `select_dispatch_candidate`
+/// and the first tick sends a post naming an onion nobody can reach.
+#[tokio::test]
+async fn a_post_goes_out_only_while_its_onion_is_published() {
+    let (mut driver, store, broadcast, signer) = driver_and_signer(
+        vec![post(1, 100, 0, &[7])],
+        vec![ambiguous(), ambiguous()],
+        None,
+    );
+    let slot = PSlot::from_raw(1);
+    signer.set_onion(slot, false);
+
+    tick(&mut driver, 100).await;
+    assert!(broadcast.sent().is_empty(), "the onion is not up");
+    assert_eq!(
+        sealed_state(&store, &persona(1)),
+        Some(PendingPostState::Pending),
+        "the post waits unsent"
+    );
+
+    signer.set_onion(slot, true);
+    tick(&mut driver, 100).await;
+    assert_eq!(broadcast.sent().len(), 1, "sent once the onion is up");
+
+    signer.set_onion(slot, false);
+    tick(&mut driver, 101).await;
+    assert_eq!(
+        broadcast.sent().len(),
+        1,
+        "no resubmit while the onion is down"
+    );
+
+    signer.set_onion(slot, true);
+    tick(&mut driver, 102).await;
+    assert_eq!(
+        broadcast.sent().len(),
+        2,
+        "the resubmit follows the onion back"
+    );
 }
 
 // -- gate 4 (driver half): byte-identical resubmit -------------------------
@@ -1554,12 +1630,14 @@ fn selector_skips_held_resubmits_recorded_verdicts_and_dead_posts() {
     let tip = ChainCount::from_raw(100);
 
     let held: BTreeSet<PCanonicalId> = [persona(1)].into();
-    let picked = select_dispatch_candidate(&posts, tip, &held).expect("a candidate exists");
+    let picked =
+        select_dispatch_candidate(&posts, tip, &held, |_| true).expect("a candidate exists");
     assert_eq!(picked.persona, persona(1), "Pending ignores held");
 
     let mut verdict = posts.clone();
     verdict[0].terminal = Some(TerminalCause::FeeTooLow);
-    let picked = select_dispatch_candidate(&verdict, tip, &BTreeSet::new()).expect("one left");
+    let picked =
+        select_dispatch_candidate(&verdict, tip, &BTreeSet::new(), |_| true).expect("one left");
     assert_eq!(
         picked.persona,
         persona(2),
@@ -1581,14 +1659,14 @@ fn selector_skips_held_resubmits_recorded_verdicts_and_dead_posts() {
         })
         .collect();
     let last = ChainCount::from_raw(193);
-    assert!(select_dispatch_candidate(&sent, last, &BTreeSet::new()).is_some());
+    assert!(select_dispatch_candidate(&sent, last, &BTreeSet::new(), |_| true).is_some());
     let dead = ChainCount::from_raw(194);
     assert!(
-        select_dispatch_candidate(&sent, dead, &BTreeSet::new()).is_none(),
+        select_dispatch_candidate(&sent, dead, &BTreeSet::new(), |_| true).is_none(),
         "nothing is sent past the end date"
     );
     assert!(
-        select_dispatch_candidate(&posts, last, &BTreeSet::new()).is_none(),
+        select_dispatch_candidate(&posts, last, &BTreeSet::new(), |_| true).is_none(),
         "a post never sent goes out only at its canonical reference (BD-Q3 Rule 1)"
     );
 }

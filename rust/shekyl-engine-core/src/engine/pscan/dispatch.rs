@@ -660,6 +660,13 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
         // seal's records are neither marked nor sent. A post signed in phase 3
         // is selected here, so it goes out in the tick it was signed in.
         let held = &self.held_this_session;
+        let signer = &self.signer;
+        // The sealing run's seeded posts name personas no host serves: it
+        // measures the seal-to-send path, not tor, so its onions count as up.
+        #[cfg(all(test, feature = "gf7-hooks"))]
+        let hostless = self.seeder.is_some();
+        #[cfg(not(all(test, feature = "gf7-hooks")))]
+        let hostless = false;
         #[cfg(all(test, feature = "gf7-hooks"))]
         let seeder = &mut self.seeder;
         let (mark, covered) = self
@@ -673,7 +680,11 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
                 #[cfg(not(all(test, feature = "gf7-hooks")))]
                 let seeded = false;
                 let candidate = (coverage == Coverage::Covered)
-                    .then(|| select_dispatch_candidate(block.posts(), tip, held))
+                    .then(|| {
+                        select_dispatch_candidate(block.posts(), tip, held, |slot| {
+                            hostless || signer.onion_ready(slot)
+                        })
+                    })
                     .flatten()
                     .map(|p| p.persona);
                 let dispatched = candidate.map(|persona| {

@@ -37,6 +37,7 @@ use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::signing_assembly::membership_path_from;
+use super::stake_engine::serving::lane::ServingLane;
 use super::stake_engine::{AssembledBondPost, PersonaHandle, StakeEngineError, StakeEngineHandle};
 use super::stake_persist::PersistedBondTicket;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -583,6 +584,8 @@ where
     P: PendingTxEngine,
 {
     engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
+    /// The session's serving lane, whose holder says whether its onion is up.
+    serving: ServingLane,
 }
 
 impl<S, D, L, E, R, P> LocalBondSigner<S, D, L, E, R, P>
@@ -599,8 +602,11 @@ where
     // CLIPPY: the parameter is the engine arc the scan already threads; a
     // type alias would only rename that one shape.
     #[allow(clippy::type_complexity)]
-    pub(crate) fn new(engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>) -> Self {
-        Self { engine }
+    pub(crate) fn new(
+        engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
+        serving: ServingLane,
+    ) -> Self {
+        Self { engine, serving }
     }
 }
 
@@ -654,6 +660,10 @@ where
                 }
             }
         }
+    }
+
+    fn onion_ready(&self, p_slot: PSlot) -> bool {
+        self.serving.onion_ready(p_slot)
     }
 
     fn slot_retired(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send {

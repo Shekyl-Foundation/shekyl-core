@@ -272,6 +272,15 @@ FOLLOWUPS row.
   takes `Option<token>`.
 - A persona's host starts at its due, behind the SV-Q7 anchor; the post
   waits for `Ready` and `Found` (§3.1).
+- The `Ready` half is the serving lane's: the host's task records its tor
+  posture on the lane when the host starts (`ServingLane::onion_ready`),
+  and the dispatch tick selects a post only when its persona's onion reads
+  `Ready` there. A resubmit waits the same way. A supervisor that has
+  exited reads not ready. The one exemption is the sealing run under
+  `gf7-hooks` in a test build, whose seeded posts name personas no host
+  serves; no production build carries it.
+- The `Found` half waits on `TSR-W3` (§3.1). Until it lands, a post can go
+  out after `Ready` and before the directories hold the descriptor.
 
 ### 4.3 The exit (SV-Q5, SV-Q6)
 
@@ -309,3 +318,15 @@ funds a fresh persona every time).
 ## 7. Where each part landed
 
 Filled as the build commits land on this pull request.
+
+| Part | Commit |
+| --- | --- |
+| SV-Q1, SV-Q2: `stake` funds, plans and sends; W1–W3 and unfunded at open | `7d1e1817f2`, `a80801bd99` |
+| SV-Q1: `stake_in` deleted; `stake add` the one command | `3c4cdfc28b` |
+| SV-Q4: shutdown token and the serving lane | `f4206923b7` |
+| SV-Q4: the two-candidates alarm row; the serving slot at open | `c95191d7b7`, `ece115fd12` |
+| SV-Q4: one serving persona, begun at its due | `67a9542184`, `6ff7d31a0c` |
+| SV-Q7: a fresh gap after another persona's stop (pending-post v18) | `eeb7b512b5` |
+| SV-Q4: the post waits for `Ready`; the ref-age walk moves to the `tor` lane | "engine: send a bond post only once its onion is Ready" |
+| SV-Q4: the post waits for `Found` | after `TSR-W3` (§3.1) |
+| SV-Q5, SV-Q6: the exit | not yet built |

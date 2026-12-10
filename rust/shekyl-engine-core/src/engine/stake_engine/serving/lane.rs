@@ -14,10 +14,18 @@
 //! handed back. The engine starts with no token (no host has run), and a
 //! claim that ends with a host it could not shut down poisons the lane, so
 //! no further host starts until the wallet is reopened.
+//!
+//! The lane is also where the dispatch tick learns whether a persona's
+//! onion is up ([`ServingLane::onion_ready`]): SV-Q4 sends a persona's bond
+//! post only once its onion is published, so the post cannot name a
+//! persona nobody can reach.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_p_host::OnionDown;
+use shekyl_tor_control_wallet::service::TorPosture;
+use shekyl_types::PSlot;
+use tokio::sync::watch;
 
 /// The engine's serving lane. Cloning gives another handle to the same lane.
 #[derive(Clone, Debug)]
@@ -29,11 +37,19 @@ pub(crate) struct ServingLane {
 enum LaneState {
     /// No host is up. The token is the last host's, `None` before the first.
     Down(Option<OnionDown>),
-    /// A serving task holds the claim.
-    Claimed,
+    /// A serving task holds the claim, and its host, once started.
+    Claimed(Option<UpHost>),
     /// A claim ended while its host might still be published. Nothing starts
     /// until the wallet is reopened.
     Poisoned,
+}
+
+/// The started host of the task holding the lane: whose onion it is, and
+/// its tor supervisor's posture.
+#[derive(Debug)]
+struct UpHost {
+    p_slot: PSlot,
+    posture: watch::Receiver<TorPosture>,
 }
 
 /// Why the lane could not be claimed.
@@ -62,16 +78,36 @@ impl ServingLane {
     /// Claim the lane for one serving task.
     pub(crate) fn try_claim(&self) -> Result<LaneClaim, LaneBusy> {
         let mut state = self.lock();
-        match std::mem::replace(&mut *state, LaneState::Claimed) {
-            LaneState::Down(token) => Ok(LaneClaim {
-                lane: Arc::clone(&self.state),
-                held: Held::Pending(token),
-            }),
-            LaneState::Claimed => Err(LaneBusy::Claimed),
+        let token = match std::mem::replace(&mut *state, LaneState::Claimed(None)) {
+            LaneState::Down(token) => token,
+            busy @ LaneState::Claimed(_) => {
+                *state = busy;
+                return Err(LaneBusy::Claimed);
+            }
             LaneState::Poisoned => {
                 *state = LaneState::Poisoned;
-                Err(LaneBusy::Poisoned)
+                return Err(LaneBusy::Poisoned);
             }
+        };
+        Ok(LaneClaim {
+            lane: Arc::clone(&self.state),
+            held: Held::Pending(token),
+        })
+    }
+
+    /// Whether the onion of the persona at `p_slot` is published now: its
+    /// host holds the lane and its tor supervisor reports `Ready`
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4, the post gate's `Ready` half).
+    ///
+    /// A supervisor that has exited reads not ready, whatever it last said:
+    /// a closed channel keeps its last value.
+    pub(crate) fn onion_ready(&self, p_slot: PSlot) -> bool {
+        match &*self.lock() {
+            LaneState::Claimed(Some(up)) if up.p_slot == p_slot => {
+                up.posture.has_changed().is_ok()
+                    && matches!(*up.posture.borrow(), TorPosture::Ready { .. })
+            }
+            LaneState::Down(_) | LaneState::Claimed(_) | LaneState::Poisoned => false,
         }
     }
 
@@ -115,6 +151,15 @@ impl LaneClaim {
                 self.held = held;
                 None
             }
+        }
+    }
+
+    /// The host this claim started is up, serving the persona at `p_slot`:
+    /// record its tor posture so [`ServingLane::onion_ready`] can read it.
+    pub(crate) fn onion_started(&self, p_slot: PSlot, posture: watch::Receiver<TorPosture>) {
+        let mut state = lock(&self.lane);
+        if let LaneState::Claimed(up) = &mut *state {
+            *up = Some(UpHost { p_slot, posture });
         }
     }
 
@@ -170,6 +215,37 @@ mod tests {
         claim.start_failed(None);
         drop(claim);
         assert!(!lane.is_claimed() && !lane.is_poisoned());
+    }
+
+    fn ready() -> TorPosture {
+        TorPosture::Ready {
+            socks_addr: std::net::SocketAddr::from(([127, 0, 0, 1], 9050)),
+            warning: None,
+            recovering: false,
+        }
+    }
+
+    /// Red edit: drop the `up.p_slot == p_slot` guard in `onion_ready` and
+    /// the other slot reads ready; drop the `has_changed` check and the
+    /// exited supervisor still reads ready.
+    #[test]
+    fn only_the_up_persona_reads_ready_and_only_while_its_supervisor_says_so() {
+        let lane = ServingLane::new();
+        let (slot, other) = (PSlot::from_raw(3), PSlot::from_raw(4));
+        let mut claim = lane.try_claim().expect("free");
+        assert!(!lane.onion_ready(slot), "no host has started");
+        let _token = claim.take_token();
+        let (tx, rx) = watch::channel(TorPosture::Starting);
+        claim.onion_started(slot, rx);
+        assert!(!lane.onion_ready(slot), "tor is still starting");
+        tx.send(ready()).expect("receiver held by the lane");
+        assert!(lane.onion_ready(slot), "published");
+        assert!(
+            !lane.onion_ready(other),
+            "another persona's onion is not up"
+        );
+        drop(tx);
+        assert!(!lane.onion_ready(slot), "an exited supervisor is not ready");
     }
 
     /// Red edit: make `Drop`'s `Starting` arm return the lane to `Down(None)`

@@ -64,6 +64,12 @@ pub(crate) trait BondPlanSigner: Send + Sync + 'static {
     /// logged.
     fn persona_serving(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send;
 
+    /// Whether the onion of the persona at `p_slot` is published now
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4): its bond post is sent only then, so
+    /// the post never names a persona nobody can reach. Read under the
+    /// pending lock, so it does not wait.
+    fn onion_ready(&self, p_slot: PSlot) -> bool;
+
     /// The ended persona at `p_slot` is durably retired (its retired record is
     /// in the scan's seal): its slot leaves the live staking record this
     /// session, as the open-time reconcile would, so staking again takes a

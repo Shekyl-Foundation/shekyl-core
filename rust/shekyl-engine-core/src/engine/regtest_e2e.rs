@@ -4515,6 +4515,39 @@ pub(super) async fn staker_wallet(
     (Arc::new(RwLock::new(engine)), tmp, address)
 }
 
+/// Create a wallet and open it as the credentialed `stake` RPC does
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q1): with a first-stake intent at `slot`, so
+/// the stake engine spawns for the stake and nothing durable names a persona
+/// until `first_stake` persists it. Unlike [`staker_wallet`] the record holds
+/// no bonded slot, so `slot` is still the cursor the entry stakes.
+pub(super) async fn first_stake_wallet(
+    rpc: DaemonTransport,
+    seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
+    slot: super::stake_engine::PSlot,
+) -> StakerWallet {
+    let creds = super::lifecycle::Credentials::password_only(b"pr4-staker");
+    let (engine, tmp) = create_wallet(rpc.clone(), seed, b"pr4-staker");
+    let base_path = tmp.path().join("wallet");
+    engine.close(&creds).await.expect("close created wallet");
+
+    let opened = super::Engine::<super::SoloSigner>::open_full_with_first_stake_intent(
+        &base_path,
+        &creds,
+        shekyl_address::Network::Regtest,
+        super::DaemonClient::verifying(rpc, regtest_expectation()),
+        shekyl_engine_file::SafetyOverrides::none(),
+        slot.to_raw(),
+    )
+    .expect("open the wallet with a first-stake intent");
+    let engine = opened.into_wallet();
+    assert!(
+        engine.stake_handle().is_some(),
+        "an open with a first-stake intent spawns the StakeEngine"
+    );
+    let address = engine.primary_address().encode().expect("encode address");
+    (Arc::new(RwLock::new(engine)), tmp, address)
+}
+
 /// The persona's payment destination, derived in-test from the master seed
 /// the wallet expands its seed into. The production wallet derives the identical bundle
 /// at open (`prepare_stake_engine_if_staker` → `derive_archival_p_keys`); the
@@ -5078,9 +5111,14 @@ async fn plan_persona_stake(
     const MAX_MINE_BATCHES: usize = 24;
 
     let slot = PSlot::from_raw(slot_raw);
-    let (arc, tmp, principal) = match wallet {
-        Some(opened) => opened,
-        None => staker_wallet(daemon.wallet_rpc(), seed, slot).await,
+    // The production entry persists the record itself; the composed paths
+    // write theirs after discovery, on a wallet that already stakes.
+    let (arc, tmp, principal) = match (wallet, &stake_entry, &funding) {
+        (Some(opened), ..) => opened,
+        (None, FixtureStake::FirstStake, PersonaFunding::Live { .. }) => {
+            first_stake_wallet(daemon.wallet_rpc(), seed, slot).await
+        }
+        (None, ..) => staker_wallet(daemon.wallet_rpc(), seed, slot).await,
     };
 
     // The persona is funded for its bond post's fee at the weight limit:
@@ -5505,6 +5543,27 @@ async fn pending_block(
         .expect("pending-post read")
 }
 
+/// The count `persona`'s plan is due at, as the dispatch driver computes it
+/// (BD-Q2, [`super::bond_plan::plan_due`]), from the funding records the
+/// persona scan has sealed. `None` until the scan has found the funding.
+async fn sealed_plan_due(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: &shekyl_types::PCanonicalId,
+) -> Option<u64> {
+    let block = pending_block(arc).await;
+    let plan = block.plans().iter().find(|p| p.persona == *persona)?;
+    let state = super::pscan::start::load_pscan_state_for_engine(arc.clone())
+        .await
+        .expect("pscan seal")?;
+    let funding = state
+        .funding_outputs()
+        .iter()
+        .map(|record| (record.gindex, super::bond_plan::FundingPlace::from(record)))
+        .collect();
+    super::bond_plan::plan_due(plan, &funding, BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH))
+        .map(shekyl_types::ChainCount::to_raw)
+}
+
 /// Start the production P-scan task, with its dispatch driver, against the
 /// wallet's own node, at the shallow test horizon. The driver signs a due
 /// plan, sends it, ends a plan and drains an ended persona exactly as in
@@ -5532,7 +5591,7 @@ async fn start_driving_pscan(
 /// tick, its first send carries reference age 6, and the bond lands and is
 /// matched by the wallet's own scan. Nothing in the path is scripted.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a plan signed at due by the real driver"]
+#[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY; a plan signed at due by the real driver once its persona's onion is up on the public Tor network"]
 async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     use super::pscan::start::load_pscan_state_for_engine;
 
@@ -5559,44 +5618,89 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     // `SHEKYL_TEST_REPLAY_PLAN_DRAW=<blocks>` re-seals the plan with that
     // draw through the block's own transitions before the driver starts.
     let swept = replay_or_log_plan_draw(&arc, &persona).await;
-    // The due is never before the request, and the funding it is measured
-    // from predates the request (BD-Q2), so the due is at most the request
-    // plus the draw: the latest count the post may first be sent at, but for
-    // the walk's own pace of four blocks a round.
-    let latest_due = {
-        let block = pending_block(&arc).await;
-        let plan = block
-            .plans()
-            .iter()
-            .find(|p| p.persona == persona)
-            .expect("the plan is sealed before the driver starts");
-        plan.requested_at.to_raw() + plan.draw.to_raw()
-    };
     let pscan = start_driving_pscan(&arc).await;
+    // A post goes out only while its persona's onion is up, and the onion
+    // comes up at the due (`SINGLE_STAKE_ENTRY.md` SV-Q4): the cadence's
+    // serving leg starts it, on the pinned Tor, as in the wallet server.
+    let tor_file = crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
+        .expect("the pinned Tor is a file");
+    let cadence = super::Engine::start_cadence(&arc, &tor_file).await;
 
     // Mine toward the due block a few blocks at a time, letting the wallet
     // catch up and the driver tick between batches, until the driver has
-    // signed and sent the post. Once the chain reaches the latest the due
-    // can be, mining stops: a sign proves the post and then reads the tip
-    // again, so a chain that moves on during every proof (four blocks a
-    // round, far faster than a block time) would refuse every attempt as a
-    // race and test nothing about the due.
-    let mut first_send = None;
-    for _ in 0..200 {
+    // signed and sent the post. The plan is sealed before its funding is
+    // sent (`SINGLE_STAKE_ENTRY.md` SV-Q1), so the due is anchored on the
+    // funding the scan finds, not on the request: it is known only once the
+    // sealed scan holds the funding, and mining runs until then. The chain
+    // stops at the due while the persona's tor bootstraps, so the wait for
+    // its onion leaves the reference age where the sign put it. Mining stops
+    // there because a sign proves the post and then reads the tip again: a
+    // chain that moves on during every proof (four blocks a round, far
+    // faster than a block time) would refuse every attempt as a race and
+    // test nothing about the due.
+    //
+    // Two waits, bounded apart, so a red says which it was. Reaching the due
+    // is the chain's and the wallet's: rounds of mining. Waiting at the due
+    // is the public Tor network's publication of the onion (minutes, and it
+    // varies), then the driver's send. A walk that sat at its due with its
+    // onion never up is a slow network and a rerun; an onion that was up
+    // with no send is the driver's regression.
+    const MINING_ROUNDS: usize = 400;
+    const ONION_BUDGET: Duration = Duration::from_secs(30 * 60);
+    const SEND_AFTER_ONION_BUDGET: Duration = Duration::from_secs(5 * 60);
+    let p_slot = shekyl_types::PSlot::from_raw(SLOT);
+    let mut due = None;
+    let mut at_due_since: Option<std::time::Instant> = None;
+    let mut onion_up_since: Option<std::time::Instant> = None;
+    let mut mining_rounds = 0usize;
+    let (at, reference) = loop {
         let block = pending_block(&arc).await;
         if let Some(post) = block.posts().iter().find(|p| p.persona == persona) {
             if let shekyl_engine_state::PendingPostState::Dispatched { at, .. } = post.state {
-                first_send = Some((at, post.reference_height));
-                break;
+                break (at, post.reference_height);
             }
         }
-        if daemon.height().await < latest_due {
+        if due.is_none() {
+            due = sealed_plan_due(&arc, &persona).await;
+        }
+        let height = daemon.height().await;
+        if due.is_none_or(|due| height < due) {
+            mining_rounds += 1;
+            assert!(
+                mining_rounds <= MINING_ROUNDS,
+                "the chain did not reach the plan's due in {MINING_ROUNDS} rounds \
+                 (height {height}, due {due:?})"
+            );
             daemon.generate_blocks(4).await;
+        } else {
+            let now = std::time::Instant::now();
+            let since = *at_due_since.get_or_insert(now);
+            if onion_up_since.is_none() && arc.read().await.open_slots.serving.onion_ready(p_slot) {
+                onion_up_since = Some(now);
+                eprintln!(
+                    "the persona's onion is up, {} s after the chain reached the due",
+                    now.duration_since(since).as_secs()
+                );
+            }
+            match onion_up_since {
+                None => assert!(
+                    now.duration_since(since) < ONION_BUDGET,
+                    "at the due for {} s and the persona's onion was never up: the public Tor \
+                     network did not publish it in time. A rerun, not a regression of the driver",
+                    ONION_BUDGET.as_secs()
+                ),
+                Some(up) => assert!(
+                    now.duration_since(up) < SEND_AFTER_ONION_BUDGET,
+                    "the persona's onion was up for {} s at the due and the driver never sent \
+                     the plan: a regression of the driver",
+                    SEND_AFTER_ONION_BUDGET.as_secs()
+                ),
+            }
         }
         refresh(&arc).await;
         tokio::time::sleep(Duration::from_millis(1_500)).await;
-    }
-    let (at, reference) = first_send.expect("the driver signs and sends the plan at its due block");
+    };
+    let due = due.expect("a sent plan had a due");
     // A signed post refuses withdrawal (ruled 2026-11-26).
     match super::stake_facade::StakeFacade::unstake(arc.clone()).await {
         Err(super::unstake_facade::UnstakeError::BondConfirming) => {}
@@ -5604,11 +5708,11 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     }
     let claimed_tip = at.tip().expect("a sent post was judged against a tip");
     // Signed at its due, not blocks later: within two of the walk's rounds of
-    // the latest the due can be. A sign that waits on the wallet while the
-    // chain moves on fails here, where the age check alone passes it.
+    // it. A sign that waits on the wallet while the chain moves on fails
+    // here, where the age check alone passes it.
     assert!(
-        at.to_raw() <= latest_due + 8,
-        "the post was first sent at count {} but was due by {latest_due}",
+        (due..=due + 8).contains(&at.to_raw()),
+        "the post was first sent at count {} but was due at {due}",
         at.to_raw()
     );
     assert_eq!(
@@ -5654,6 +5758,7 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
             break;
         }
     }
+    cadence.shutdown().await;
     pscan.shutdown().await;
     let (matched, pruned, change) = seen;
     assert!(matched, "the post signed at due lands and is matched");

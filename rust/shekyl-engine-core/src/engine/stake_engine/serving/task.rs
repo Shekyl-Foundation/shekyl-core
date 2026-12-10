@@ -321,6 +321,7 @@ where
         },
         ServingSetup {
             config,
+            p_slot,
             store_fs_path: site.store_fs_path,
             priority_failures: priority_failures.clone(),
             synced_height: site.synced_height,
@@ -375,6 +376,8 @@ struct ServingReporters {
 /// `start_serving_if_staker` knows.
 struct ServingSetup {
     config: ServingConfig,
+    /// The slot of the persona this host serves.
+    p_slot: PSlot,
     /// The wallet's own directory — the volume the curve-tree store
     /// grows on. Tor's data dir is deliberately not used: it can be a
     /// different mount, and the disk that matters is the one the
@@ -404,6 +407,7 @@ async fn run_serving_task<P>(
     } = reporters;
     let ServingSetup {
         config,
+        p_slot,
         store_fs_path,
         priority_failures,
         synced_height,
@@ -436,6 +440,9 @@ async fn run_serving_task<P>(
         guard.defuse();
         return;
     };
+    // The dispatch tick sends this persona's bond post only once its onion
+    // is published, and reads that off the lane (SV-Q4).
+    lane.onion_started(p_slot, host.posture());
     // The one warning per host when the OS refused to lower a serving
     // thread (SH-3, rule 82). Own task, for the reason the health probe is
     // one: the refresh below awaits the store actor with no timeout, and a

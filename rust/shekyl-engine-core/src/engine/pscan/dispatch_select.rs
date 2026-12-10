@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use shekyl_engine_state::pending_post_block::end_date;
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
-use shekyl_types::{ChainCount, PCanonicalId};
+use shekyl_types::{ChainCount, PCanonicalId, PSlot};
 
 use super::end_date::REFERENCE_MAX_AGE;
 use crate::engine::bond_plan::{canonical_reference, is_due};
@@ -38,6 +38,11 @@ use crate::engine::bond_plan::{canonical_reference, is_due};
 /// reference: the send would waste traffic and show one origin re-offering
 /// dead bytes. The scan's own frontier, not the tip, decides the release.
 ///
+/// Held back, for the tick: a post whose persona's onion is not published
+/// (`onion_ready`, `SINGLE_STAKE_ENTRY.md` SV-Q4). The post names the
+/// persona to the market, so it goes out only once the persona can be
+/// reached; a resubmit waits the same way.
+///
 /// Ordering: lowest reference height, then persona id — pinned so a backlog
 /// replays deterministically. The posts left behind wait for subsequent
 /// ticks (one-per-tick: co-launching a backlog links the wallet's personas
@@ -46,6 +51,7 @@ pub(super) fn select_dispatch_candidate<'a>(
     posts: &'a [PendingBondPost],
     tip: ChainCount,
     held: &BTreeSet<PCanonicalId>,
+    onion_ready: impl Fn(PSlot) -> bool,
 ) -> Option<&'a PendingBondPost> {
     let canonical = canonical_reference(tip);
     posts
@@ -58,5 +64,6 @@ pub(super) fn select_dispatch_candidate<'a>(
             }
             PendingPostState::Dispatched { .. } => !held.contains(&p.persona),
         })
+        .filter(|p| onion_ready(p.p_slot))
         .min_by_key(|p| (p.reference_height, p.persona))
 }

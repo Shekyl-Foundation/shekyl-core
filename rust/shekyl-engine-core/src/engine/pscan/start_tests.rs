@@ -498,6 +498,10 @@ impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
 
     async fn persona_serving(&self, _p_slot: shekyl_types::PSlot) {}
 
+    fn onion_ready(&self, _p_slot: shekyl_types::PSlot) -> bool {
+        false
+    }
+
     async fn slot_retired(&self, _p_slot: shekyl_types::PSlot) {}
 
     async fn funding_fates(
