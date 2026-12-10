@@ -16,9 +16,19 @@
 //! 2. **Genesis.** Offered to a chain under another network's production
 //!    rules, Chain L's block 0 is refused by CEN-E1 at height 0; that
 //!    network's own table genesis connects through the same offer.
-//! 3. **Signatures.** Every body the main chain lists passes the
-//!    production stateless judgement under regtest's id, and under every
-//!    other id the same body is CEN-I18's.
+//! 3. **Signatures.** A body of every shape the main chain lists, under
+//!    every rule set in force where it appears, passes the production
+//!    stateless judgement under regtest's id, and under every other id the
+//!    same body is CEN-I18's. The judged bodies are the first of each
+//!    ([`Shape`], rule set) pair in chain order: a shape is the body's
+//!    class (a spend, a bond post by post kind and holdings, an emission)
+//!    with its spend and output counts. Each other body of a shape signs
+//!    the same frames over the same input kinds, so judging all 835 adds
+//!    no lock, and in a debug build it is 90 of the test's 114 seconds
+//!    (2026-12-10). On Chain L as pinned the first of each pair is eight
+//!    bodies, under one rule set, and the test takes 2.5 seconds.
+//!    Every class must be among them, so a chain that stopped listing one
+//!    fails the test rather than narrowing it.
 //! 4. **The wire** is the transport's, cited by path and function (`CF-R15`):
 //!    `shekyl-clearnet/src/tests.rs`,
 //!    `a_listener_refuses_every_other_networks_prefix_and_takes_its_own`.
@@ -41,6 +51,7 @@ use shekyl_chain_rules::{
 use shekyl_genesis_tool::builder::pinned_genesis;
 use shekyl_network::{Lever, Network};
 use shekyl_types::{BlockHash, BlockHeight};
+use shekyl_wire::transaction::{BondPostKind, Holdings, Input, Transaction};
 
 use crate::forged_snapshot::{whole, CHAIN_L};
 use crate::scenario::{FreeHash, Scenario, StepOutcome};
@@ -60,8 +71,58 @@ fn committed_records() -> u64 {
     u64::try_from(text.lines().count()).expect("a line count fits")
 }
 
+/// A listed body's class, as its inputs make it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Class {
+    /// `ToKey` spends and nothing else.
+    Spend,
+    /// A JoinMarket bond post, and whether it holds the complete tree.
+    JoinMarket { complete_tree: bool },
+    /// Any other bond post, by its kind byte and holdings.
+    OtherPost { kind: u8, complete_tree: bool },
+    /// A reward emission.
+    Emission,
+}
+
+/// What a listed body is, for choosing the bodies lock 3 judges: its class
+/// and how many spends and outputs it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    class: Class,
+    spends: usize,
+    outputs: usize,
+}
+
+impl Shape {
+    fn of(tx: &Transaction) -> Self {
+        let mut class = Class::Spend;
+        let mut spends = 0;
+        for input in &tx.prefix.inputs {
+            match input {
+                Input::ToKey { .. } => spends += 1,
+                Input::BondPost(post) => {
+                    let complete_tree = matches!(post.holdings, Holdings::CompleteTree);
+                    class = match post.kind {
+                        BondPostKind::JoinMarket { .. } => Class::JoinMarket { complete_tree },
+                        BondPostKind::Other(kind) => Class::OtherPost {
+                            kind,
+                            complete_tree,
+                        },
+                    };
+                }
+                Input::ArchivalRewardEmission { .. } => class = Class::Emission,
+                Input::Gen(_) => panic!("a listed body has a gen input: {:?}", tx.prefix),
+            }
+        }
+        Self {
+            class,
+            spends,
+            outputs: tx.prefix.outputs.len(),
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "reads the fetched Chain L; run in release by rust-audit-test.yml's network-identity-chain-l (ignored_set_chain_ingest.sh --run)"]
 async fn chain_l_is_regtests_alone() {
     let chain = whole(CHAIN_L);
     // The subject is the whole chain (rule 47): the read reached the
@@ -125,8 +186,9 @@ async fn chain_l_is_regtests_alone() {
         elsewhere.close().await;
     }
 
-    // Lock 3 — every listed body, under every id. Under regtest's it
-    // passes; under every other it is CEN-I18's.
+    // Lock 3 — the first body of each shape under each rule set in force,
+    // under every id. Under regtest's it passes; under every other it is
+    // CEN-I18's.
     let heights: HashMap<BlockHash, (BlockHeight, _)> = chain
         .main
         .iter()
@@ -142,17 +204,34 @@ async fn chain_l_is_regtests_alone() {
         })
         .collect();
     let regtest = Network::Regtest.network_id();
-    let mut bodies = 0usize;
+    let mut listed = 0usize;
+    let mut judged = Vec::new();
     for (height, held) in chain.main.iter().enumerate() {
         let height = BlockHeight::from_raw(u64::try_from(height).expect("a height fits"));
+        let in_force = rules.in_force(height);
+        let firsts: Vec<&Transaction> = held
+            .listed
+            .iter()
+            .filter(|tx| {
+                listed += 1;
+                let pair = (Shape::of(tx), in_force);
+                let first = !judged.contains(&pair);
+                if first {
+                    judged.push(pair);
+                }
+                first
+            })
+            .collect();
+        if firsts.is_empty() {
+            continue;
+        }
         let candidate = Candidate::new(held.block.clone(), held.listed.clone());
         let claims = ReferenceClaims::gather(&candidate, |reference| {
             heights
                 .get(reference)
                 .map(|&(height, root)| ReferenceClaim { height, root })
         });
-        let in_force = rules.in_force(height);
-        for tx in &held.listed {
+        for tx in firsts {
             judge_lone_stateless(tx, &in_force, &regtest, &claims, None)
                 .unwrap_or_else(|refused| panic!("block {height} under regtest: {refused:?}"));
             for other in OTHERS {
@@ -165,15 +244,31 @@ async fn chain_l_is_regtests_alone() {
                     Ok(_) => panic!("{other}'s id passed a body of block {height}"),
                 }
             }
-            bodies += 1;
         }
     }
-    assert!(bodies > 0, "Chain L's main chain lists bodies");
+    // The subject (rule 47): every class is among the judged bodies.
+    let classes: Vec<Class> = judged.iter().map(|(shape, _)| shape.class).collect();
+    assert!(classes.contains(&Class::Spend), "a spend is judged");
+    assert!(classes.contains(&Class::Emission), "an emission is judged");
+    for complete_tree in [false, true] {
+        assert!(
+            classes.contains(&Class::JoinMarket { complete_tree }),
+            "a JoinMarket post, complete tree {complete_tree}, is judged"
+        );
+    }
+    assert!(
+        classes
+            .iter()
+            .any(|class| matches!(class, Class::OtherPost { .. })),
+        "a non-JoinMarket bond post is judged"
+    );
     eprintln!(
-        "Chain L is regtest's alone: {} records, {} main-chain blocks, {bodies} listed bodies \
-         refused at CEN-I18 under every other network",
+        "Chain L is regtest's alone: {} records, {} main-chain blocks, {listed} listed bodies, \
+         {} judged (the first of each shape under each rule set) and refused at CEN-I18 under \
+         every other network",
         chain.records,
-        chain.main.len()
+        chain.main.len(),
+        judged.len()
     );
 
     // Lock 4 — the wire — is the transport's (module docs).
