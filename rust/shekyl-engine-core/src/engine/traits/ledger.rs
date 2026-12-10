@@ -266,6 +266,12 @@ pub(crate) trait LedgerEngine: Send + Sync + 'static {
     /// semantics as [`Self::synced_height`].
     fn bonded_slots(&self) -> Vec<u32>;
 
+    /// The bonded slots the user stopped — the `StakingBlock`'s
+    /// `stopped_slots` (`SINGLE_STAKE_ENTRY.md` SV-Q5). A stopped slot never
+    /// begins serving, this session or any later one. Same class-**a**
+    /// synchronous-read semantics as [`Self::synced_height`].
+    fn stopped_slots(&self) -> std::collections::BTreeSet<u32>;
+
     /// Retire `slot` from the live staking record this session, the way the
     /// open-time reconcile does for a durably retired persona (SP-R0 arm #2):
     /// the cursor is burned past it first, then it leaves `bonded_slots`, and

@@ -119,6 +119,12 @@ use super::{Engine, LocalLedger, StakingReadError};
 /// for it: one round trip, the serving host's claim-source shape.
 const EXIT_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long `unstake` waits for a stopped persona's host to come down: the
+/// serving task's shutdown, which stops its tor and waits for the task, takes
+/// seconds. Past the bound the stop is still saved, and the next open does not
+/// serve the persona.
+const ONION_DOWN_BOUND: Duration = Duration::from_secs(30);
+
 /// What one `unstake` did: the network verdict on the dispatched exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnstakeOutcome {
@@ -266,8 +272,10 @@ pub enum UnstakeError {
     /// was sent (Rick, 2026-11-19). For an exit, its seal was removed and the
     /// lane is open again. For a withdrawal, the plan's ending was written
     /// but its save not confirmed; nothing was ever sent for a plan, and once
-    /// the save is confirmed the funds are returned. The cause is the
-    /// save's, and names its fix.
+    /// the save is confirmed the funds are returned. For a stop
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q5), the persona was not stopped and
+    /// still serves; unstaking again saves it. The cause is the save's,
+    /// and names its fix.
     #[error("nothing was sent: {0}")]
     SealNotSaved(#[source] PersistenceError),
     /// The exit's bytes went out and its fate is the chain's: no verdict, a
@@ -728,6 +736,7 @@ where
                 UnstakeTarget::BondConfirming => return Err(UnstakeError::BondConfirming),
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
+        Self::stop_serving_persona(&engine, slot).await?;
 
         let release_rpc = engine.read().await.daemon().bounded(EXIT_FETCH_TIMEOUT);
 
@@ -743,6 +752,41 @@ where
                 height,
             },
         })
+    }
+
+    /// The persona at `slot` stops serving for good (`SINGLE_STAKE_ENTRY.md`
+    /// SV-Q5): the stop is saved first, then the persona stops being the one
+    /// this wallet serves, and the serving leg shuts its host down. A crash
+    /// after the save leaves the onion down at the next open.
+    async fn stop_serving_persona(
+        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+        slot: PSlot,
+    ) -> Result<(), UnstakeError> {
+        let (stake, lane) = {
+            let guard = engine.read().await;
+            guard
+                .persist_stop(slot)
+                .map_err(UnstakeError::SealNotSaved)?;
+            (guard.stake_handle(), guard.open_slots.serving.clone())
+        };
+        if let Some(stake) = stake {
+            stake
+                .end_serving(slot)
+                .await
+                .map_err(|e| UnstakeError::Engine {
+                    context: "stop serving",
+                    detail: e.to_string(),
+                })?;
+        }
+        if !lane.wait_down(slot, ONION_DOWN_BOUND).await {
+            tracing::warn!(
+                "staking: the unstaked persona's host was not seen to shut down within {}s, \
+                 so its onion may stay published until the wallet closes; it stays \
+                 stopped and is not served at the next open",
+                ONION_DOWN_BOUND.as_secs()
+            );
+        }
+        Ok(())
     }
 
     /// Sweep one pass of an exited persona's released collateral to this

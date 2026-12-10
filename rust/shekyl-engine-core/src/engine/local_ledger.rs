@@ -407,6 +407,10 @@ impl LedgerEngine for LocalLedger {
         self.read().ledger.staking.bonded_slots.clone()
     }
 
+    fn stopped_slots(&self) -> BTreeSet<u32> {
+        self.read().ledger.staking.stopped_slots.clone()
+    }
+
     fn retire_bonded_slot(&self, slot: u32) {
         let mut guard = self.write();
         let staking = &mut guard.ledger.staking;
@@ -415,6 +419,7 @@ impl LedgerEngine for LocalLedger {
         staking.p_slot = staking.monotone_current_slot(Some(slot));
         staking.bonded_slots.retain(|s| *s != slot);
         staking.bond_sightings.remove(&slot);
+        staking.stopped_slots.remove(&slot);
         if staking.bonded_slots.is_empty() {
             staking.staking_enabled = false;
         }
@@ -461,6 +466,10 @@ impl<L: LedgerEngine> LedgerEngine for std::sync::Arc<L> {
 
     fn bonded_slots(&self) -> Vec<u32> {
         (**self).bonded_slots()
+    }
+
+    fn stopped_slots(&self) -> BTreeSet<u32> {
+        (**self).stopped_slots()
     }
 
     fn retire_bonded_slot(&self, slot: u32) {

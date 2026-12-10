@@ -310,7 +310,7 @@ where
     // host: the count of serving threads the platform would not lower is
     // readable whether or not the host ever started (SH-3).
     let priority_failures = PriorityFailures::new();
-    let p_slot = site.p_slot;
+    let p_slot = lane.p_slot();
     let join = tokio::spawn(run_serving_task(
         tor,
         serving,
@@ -321,7 +321,6 @@ where
         },
         ServingSetup {
             config,
-            p_slot,
             store_fs_path: site.store_fs_path,
             priority_failures: priority_failures.clone(),
             synced_height: site.synced_height,
@@ -339,12 +338,10 @@ where
 }
 
 /// Facts about where the wallet was opened, which only
-/// `start_serving_if_staker` knows: which persona serves, the volume the
-/// disk probe measures, and how far the wallet has synced. Bundled so the
-/// spawn keeps a readable arity without a lint suppression.
+/// `start_serving_if_staker` knows: the volume the disk probe measures, and
+/// how far the wallet has synced. Which persona serves is the lane claim's.
+/// Bundled so the spawn keeps a readable arity without a lint suppression.
 pub(crate) struct ServingSite {
-    /// The slot of the persona this host serves.
-    pub(crate) p_slot: PSlot,
     /// The wallet's own directory — the volume the curve-tree store grows
     /// on.
     pub(crate) store_fs_path: PathBuf,
@@ -376,8 +373,6 @@ struct ServingReporters {
 /// `start_serving_if_staker` knows.
 struct ServingSetup {
     config: ServingConfig,
-    /// The slot of the persona this host serves.
-    p_slot: PSlot,
     /// The wallet's own directory — the volume the curve-tree store
     /// grows on. Tor's data dir is deliberately not used: it can be a
     /// different mount, and the disk that matters is the one the
@@ -407,7 +402,6 @@ async fn run_serving_task<P>(
     } = reporters;
     let ServingSetup {
         config,
-        p_slot,
         store_fs_path,
         priority_failures,
         synced_height,
@@ -442,7 +436,7 @@ async fn run_serving_task<P>(
     };
     // The dispatch tick sends this persona's bond post only once its onion
     // is published, and reads that off the lane (SV-Q4).
-    lane.onion_started(p_slot, host.posture());
+    lane.onion_started(host.posture());
     // The one warning per host when the OS refused to lower a serving
     // thread (SH-3, rule 82). Own task, for the reason the health probe is
     // one: the refresh below awaits the store actor with no timeout, and a

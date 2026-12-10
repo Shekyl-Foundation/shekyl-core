@@ -653,7 +653,16 @@ where
     fn persona_serving(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send {
         let engine = self.engine.clone();
         async move {
-            let stake = { engine.read().await.stake_handle() };
+            let (stake, stopped) = {
+                let guard = engine.read().await;
+                let stopped = guard.ledger.stopped_slots().contains(&p_slot.index());
+                (guard.stake_handle(), stopped)
+            };
+            // SV-Q5: a stopped persona's post is still live through its
+            // cooldown, and its onion stays down.
+            if stopped {
+                return;
+            }
             if let Some(stake) = stake {
                 if let Err(error) = stake.begin_serving(p_slot).await {
                     tracing::warn!(%error, "staking: a posted stake could not begin serving");

@@ -35,6 +35,9 @@
 //!   that keeps a probe-adopted bond safe from the phantom GC until the
 //!   P-scan's own evidence covers it, and the first-stake resume guard's
 //!   already-staked witness. See the field docs.
+//! * `stopped_slots` — the bonded slots the user unstaked: each one's
+//!   onion stays down from the save on, across every reopen, while its
+//!   cooldown, Release and drain run (`SINGLE_STAKE_ENTRY.md` SV-Q5).
 //!
 //! # Why this lives in `WalletLedger`
 //!
@@ -107,11 +110,12 @@ use shekyl_types::{BlockHeight, PCanonicalId};
 
 use crate::error::WalletLedgerError;
 
-/// Schema version of the staking block. V3.0 ships version `2`
-/// (`1` + the bond-watch probe-id cache and sighting rows).
-/// Any field addition / removal / renaming bumps this; loads that see
-/// a different version refuse rather than migrate.
-pub const STAKING_BLOCK_VERSION: u32 = 2;
+/// Schema version of the staking block: `3`, which is `2` (the bond-watch
+/// probe-id cache and sighting rows) plus the stopped slots (2026-12-10,
+/// `SINGLE_STAKE_ENTRY.md` SV-Q5). Any field addition / removal / renaming
+/// bumps this; loads that see a different version refuse rather than
+/// migrate, so a version-2 wallet file is restored from its seed.
+pub const STAKING_BLOCK_VERSION: u32 = 3;
 
 /// Archival-firewall persona bookkeeping. See module docs for scope,
 /// versioning, the hint-not-truth `bonded_slots` semantics, and the
@@ -175,6 +179,15 @@ pub struct StakingBlock {
     /// block on the wallet's canonical chain.
     #[serde(default)]
     pub bond_sightings: BTreeMap<u32, BlockHeight>,
+
+    /// The bonded slots the user unstaked (`SINGLE_STAKE_ENTRY.md` SV-Q5).
+    /// A stopped slot never serves again: the open never picks it, and no
+    /// tick begins it. It is written and saved before the host is shut
+    /// down, so a crash between the two leaves the onion down at the next
+    /// open. A slot leaves this set when it leaves [`Self::bonded_slots`]
+    /// (retired or phantom), since a slot that is not bonded never serves.
+    #[serde(default)]
+    pub stopped_slots: BTreeSet<u32>,
 }
 
 impl std::fmt::Debug for StakingBlock {
@@ -191,6 +204,7 @@ impl std::fmt::Debug for StakingBlock {
             .field("bonded_slots", &self.bonded_slots)
             .field("persona_id_cache", &"<redacted persona-history>")
             .field("bond_sightings", &"<redacted persona-history>")
+            .field("stopped_slots", &self.stopped_slots)
             .finish()
     }
 }
@@ -213,6 +227,7 @@ impl StakingBlock {
             bonded_slots: Vec::new(),
             persona_id_cache: BTreeMap::new(),
             bond_sightings: BTreeMap::new(),
+            stopped_slots: BTreeSet::new(),
         }
     }
 
@@ -227,6 +242,7 @@ impl StakingBlock {
             bonded_slots,
             persona_id_cache: BTreeMap::new(),
             bond_sightings: BTreeMap::new(),
+            stopped_slots: BTreeSet::new(),
         }
     }
 
@@ -394,6 +410,7 @@ mod tests {
                 (5, PCanonicalId::from_bytes([0x55; 32])),
             ]),
             bond_sightings: BTreeMap::from([(3, BlockHeight::from_raw(987_654_321))]),
+            stopped_slots: BTreeSet::from([2]),
         }
     }
 
@@ -406,6 +423,7 @@ mod tests {
         assert!(b.bonded_slots.is_empty());
         assert!(b.persona_id_cache.is_empty());
         assert!(b.bond_sightings.is_empty());
+        assert!(b.stopped_slots.is_empty());
         let bytes = b.to_postcard_bytes().expect("serialize");
         let back = StakingBlock::from_postcard_bytes(&bytes).expect("deserialize");
         assert_eq!(back, b);
@@ -644,6 +662,7 @@ mod tests {
             bonded in proptest::collection::vec(any::<u32>(), 0..8),
             cache in proptest::collection::btree_map(any::<u32>(), any::<[u8; 32]>(), 0..8),
             sightings in proptest::collection::btree_map(any::<u32>(), any::<u64>(), 0..8),
+            stopped in proptest::collection::btree_set(any::<u32>(), 0..8),
         ) {
             let b = StakingBlock {
                 block_version: STAKING_BLOCK_VERSION,
@@ -658,6 +677,7 @@ mod tests {
                     .into_iter()
                     .map(|(k, v)| (k, BlockHeight::from_raw(v)))
                     .collect(),
+                stopped_slots: stopped,
             };
             let bytes = b.to_postcard_bytes().expect("serialize");
             let back = StakingBlock::from_postcard_bytes(&bytes).expect("deserialize");

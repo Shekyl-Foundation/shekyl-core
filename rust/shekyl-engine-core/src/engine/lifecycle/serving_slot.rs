@@ -6,8 +6,9 @@
 //! Which persona serves when the wallet opens (`SINGLE_STAKE_ENTRY.md` SV-Q4).
 //!
 //! The serving persona is the one bonded persona whose bond the sealed record
-//! matched with no Release since. It is read at every open and handed to the
-//! stake engine's spawn; no other production path makes a persona active.
+//! matched with no Release since, and that the user has not stopped. It is
+//! read at every open and handed to the stake engine's spawn; no other
+//! production path makes a persona active.
 //! Two qualifying personas would mean two onions from one wallet, which links
 //! them, so the wallet then serves neither and the open raises the
 //! serve-persona alarm.
@@ -49,19 +50,25 @@ impl ServingAtOpen {
     }
 }
 
-/// Select the serving persona from the bonded slots and the personas whose
-/// bond the sealed record matched with no Release since (`live`).
+/// Select the serving persona from the bonded slots, the personas whose
+/// bond the sealed record matched with no Release since (`live`), and the
+/// slots the user stopped (`stopped`).
 ///
 /// A bonded slot whose persona is not in `live` (a post not yet found, or a
-/// persona already released) is not a candidate. Duplicate slots in the hint
-/// count once.
+/// persona already released) is not a candidate, and neither is a stopped
+/// slot: its onion stays down while its cooldown runs. Duplicate slots in the
+/// hint count once.
 pub(super) fn serving_slot_at_open<E>(
     bonded_slots: &[u32],
     live: &BTreeSet<PCanonicalId>,
+    stopped: &BTreeSet<u32>,
     mut id_of_slot: impl FnMut(u32) -> Result<PCanonicalId, E>,
 ) -> Result<ServingAtOpen, E> {
     let mut candidates = BTreeSet::new();
     for &slot in bonded_slots.iter().collect::<BTreeSet<_>>() {
+        if stopped.contains(&slot) {
+            continue;
+        }
         if live.contains(&id_of_slot(slot)?) {
             candidates.insert(slot);
         }
@@ -87,8 +94,26 @@ mod tests {
     }
 
     fn select(bonded: &[u32], live: &[u32]) -> ServingAtOpen {
+        select_stopped(bonded, live, &[])
+    }
+
+    fn select_stopped(bonded: &[u32], live: &[u32], stopped: &[u32]) -> ServingAtOpen {
         let live = live.iter().copied().map(id).collect();
-        serving_slot_at_open(bonded, &live, |slot| Ok::<_, ()>(id(slot))).unwrap()
+        let stopped = stopped.iter().copied().collect();
+        serving_slot_at_open(bonded, &live, &stopped, |slot| Ok::<_, ()>(id(slot))).unwrap()
+    }
+
+    /// A stopped persona never serves at open, though its bond is still
+    /// live through its cooldown; the next staked persona serves in its
+    /// place, and the two never count as two candidates. Red edit: drop the
+    /// `stopped` check.
+    #[test]
+    fn a_stopped_persona_does_not_serve() {
+        assert_eq!(select_stopped(&[3], &[3], &[3]), ServingAtOpen::Idle);
+        assert_eq!(
+            select_stopped(&[3, 4], &[3, 4], &[3]),
+            ServingAtOpen::Serve(PSlot::from_raw(4))
+        );
     }
 
     /// One live bonded persona serves; a bonded slot whose bond the record
@@ -152,7 +177,9 @@ mod tests {
     fn an_id_failure_is_the_callers() {
         let live = BTreeSet::new();
         assert_eq!(
-            serving_slot_at_open(&[1], &live, |_| Err::<PCanonicalId, _>("derive")),
+            serving_slot_at_open(&[1], &live, &BTreeSet::new(), |_| {
+                Err::<PCanonicalId, _>("derive")
+            }),
             Err("derive")
         );
     }

@@ -175,6 +175,7 @@ impl Engine<SoloSigner> {
                 serving_at_open = Some(serving_slot_at_open(
                     &ledger.staking.bonded_slots,
                     &live_bonded,
+                    &ledger.staking.stopped_slots,
                     &id_of_slot,
                 )?);
             }

@@ -221,7 +221,6 @@ fn store_path() -> PathBuf {
 /// The fixture pinner's record is read at height 0, so it counts as caught up.
 fn site(store_fs_path: PathBuf) -> ServingSite {
     ServingSite {
-        p_slot: shekyl_types::PSlot::from_raw(0),
         store_fs_path,
         synced_height: Arc::new(|| shekyl_types::BlockHeight::ZERO),
     }
@@ -229,7 +228,7 @@ fn site(store_fs_path: PathBuf) -> ServingSite {
 
 fn claim() -> LaneClaim {
     ServingLane::new()
-        .try_claim()
+        .try_claim(shekyl_types::PSlot::from_raw(0))
         .expect("a fresh lane is claimable")
 }
 
@@ -303,10 +302,11 @@ async fn the_lane_is_free_after_a_failed_start_and_carries_the_token_after_a_shu
         Arc::clone(&alarms),
         immediate(),
         site(store_path()),
-        lane.try_claim().expect("a fresh lane is claimable"),
+        lane.try_claim(shekyl_types::PSlot::from_raw(0))
+            .expect("a fresh lane is claimable"),
     );
     assert!(
-        lane.try_claim().is_err(),
+        lane.try_claim(shekyl_types::PSlot::from_raw(0)).is_err(),
         "a second host may not start while the first task holds the lane"
     );
     failed.shutdown().await;
@@ -322,7 +322,8 @@ async fn the_lane_is_free_after_a_failed_start_and_carries_the_token_after_a_shu
         Arc::clone(&alarms),
         immediate(),
         site(store_path()),
-        lane.try_claim().expect("free after the failed start"),
+        lane.try_claim(shekyl_types::PSlot::from_raw(0))
+            .expect("free after the failed start"),
     );
     let mut up = false;
     for _ in 0..200 {
@@ -338,7 +339,9 @@ async fn the_lane_is_free_after_a_failed_start_and_carries_the_token_after_a_shu
         !lane.is_poisoned(),
         "a host shut down through its task returns its token"
     );
-    let mut next = lane.try_claim().expect("free after the shutdown");
+    let mut next = lane
+        .try_claim(shekyl_types::PSlot::from_raw(0))
+        .expect("free after the shutdown");
     assert!(
         next.take_token().is_some(),
         "the next start receives the token the shutdown minted"

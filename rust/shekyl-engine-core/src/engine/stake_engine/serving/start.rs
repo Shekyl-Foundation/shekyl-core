@@ -186,7 +186,7 @@ where
             let g = self_arc.read().await;
             g.open_slots
                 .serving
-                .try_claim()
+                .try_claim(active.p_slot)
                 .map_err(|busy| match busy {
                     super::lane::LaneBusy::Claimed => ServingStartError::AlreadyRunning,
                     super::lane::LaneBusy::Poisoned => ServingStartError::LaneLost,
@@ -270,7 +270,6 @@ where
             // it can be a different mount, and the disk that matters
             // is the one the corpus lands on.
             super::task::ServingSite {
-                p_slot: active.p_slot,
                 store_fs_path: base_path.clone(),
                 // `caught_up` compares the bond record's height with how far
                 // this wallet has synced (`WSS-Q18`), read from the engine's
