@@ -86,10 +86,11 @@ best-effort and not guaranteed."*
 
 ### 3.3 Foundation complete-tree floor
 
-Each Foundation seed node posts a `CompleteTree` bond (genesis funding, if the allocation contract records any, is §5) and maintains
-**complete** copies of the archival good (every shard) across **diverse providers/jurisdictions**
-(operational choice). The public durability anchor is this **managed multi-replica
-archive** (many-nines operational target), not anonymous-market statistics alone.
+Each Foundation seed node posts a `CompleteTree` bond, funded at genesis (§5),
+and maintains **complete** copies of the archival good (every shard) across
+**diverse providers/jurisdictions** (operational choice). The public durability
+anchor is this **managed multi-replica archive** (many-nines operational
+target), not anonymous-market statistics alone.
 
 ### 3.4 Market layer (additive)
 
@@ -156,17 +157,16 @@ bodies two epochs after the shard closes, and a holder that bonds later cannot
 serve what it never held. What genesis pays for those bonds — how many nodes,
 how much, which addresses — lives only in `GENESIS_ALLOCATIONS.md` (and the
 transparency commitment in `GENESIS_TRANSPARENCY.md` §5). This disclosure does
-not restate it. As of this rejection the allocation contract records no
-Foundation allocation; that row changes in the allocation's own change, and a
-figure copied here would be a second home. The protocol grants the
-Foundation nothing another `CompleteTree` bond does not get. **The genesis
-identity set planned earlier (a genesis list of Foundation persona keys that
-alone earned durability credit) was REJECTED on 2026-12-09**; the
+not restate it, because a figure copied here would be a second home. The
+protocol grants the Foundation nothing another `CompleteTree` bond does not get.
+**The genesis identity set planned earlier (a genesis list of Foundation persona
+keys that alone earned durability credit) was REJECTED on 2026-12-09**; the
 `CompleteTree` bond on chain is the listing.
 
-**Counsel flag:** a genesis allocation to the Foundation, even one earmarked
-for archival bonds, is a representation about the distribution. Review it
-against the "no foundation allocation" language earlier materials used.
+**Counsel flag:** genesis allocates coins to the Foundation's seed nodes,
+earmarked for their archival bonds. That is a representation about the
+distribution. Review it against the "no foundation allocation" language
+earlier materials used.
 
 ### 5.2 Rotation
 
