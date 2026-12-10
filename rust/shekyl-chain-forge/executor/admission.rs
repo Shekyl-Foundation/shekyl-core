@@ -234,7 +234,9 @@ impl Controller {
     ///
     /// [`ControlFault::TooManyHeld`] for [`Admission::Controlled`], whose
     /// section is an exact search. [`Admission::Everything`] offers every
-    /// bundle inside its window and does not search.
+    /// bundle inside its window and does not search. A window that sums to
+    /// the target stays ballast: the negative control does not mint the
+    /// measured block the search would have.
     pub fn admit(
         &self,
         mode: Admission,
@@ -386,6 +388,23 @@ mod tests {
         );
         // 9 has lapsed: its window closes at 12.
         let bundles = held(&[(9, 5), (10, 5), (11, 4)]);
+        assert_eq!(
+            control.admit(Admission::Everything, at(13), &bundles),
+            Ok(Admit::Ballast(vec![at(10), at(11)]))
+        );
+    }
+
+    /// A window that is exactly the target is a section under the search
+    /// and ballast under the negative control. The control's job is to
+    /// miss the measured block, not to notice that it dumped a section.
+    #[test]
+    fn everything_does_not_mint_the_section_it_happens_to_sum_to() {
+        let control = Controller::new(9, 3);
+        let bundles = held(&[(10, 5), (11, 4)]);
+        assert_eq!(
+            control.admit(Admission::Controlled, at(13), &bundles),
+            Ok(Admit::Section(vec![at(10), at(11)]))
+        );
         assert_eq!(
             control.admit(Admission::Everything, at(13), &bundles),
             Ok(Admit::Ballast(vec![at(10), at(11)]))

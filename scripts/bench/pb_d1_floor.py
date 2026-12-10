@@ -236,9 +236,23 @@ def run_pass(pass_name, work, run, log, bench_bin):
               file=sys.stderr)
         return None
     samples = fsync_probe.read(probe_out)
+    if refusal := probe_refusal(samples):
+        print(f"pb_d1_floor: the {pass_name} pass, run {run}: {refusal}", file=sys.stderr)
+        return None
     return {"rows": [probed(row, samples) for row in rows],
             "probe": fsync_probe.summary(fsync_probe.window(samples, started, ended)),
             "seconds": round(ended - started, 3)}
+
+
+def probe_refusal(samples):
+    """Why a pass's probe cannot support a capture, or None when it recorded.
+
+    A block window may hold no sample. A pass that recorded none has no
+    control channel, and a sparse-window note would report that as success.
+    """
+    if not samples:
+        return "the probe recorded no sample"
+    return None
 
 
 def storage_refusal(fstype):
@@ -367,6 +381,9 @@ def _selftest():
           "its file system cannot be determined")
     check("tmpfs is refused", storage_refusal("tmpfs"), "tmpfs, a memory file system")
     check("ext4 is the device's storage", storage_refusal("ext4"), None)
+    check("a probe that recorded nothing is refused", probe_refusal([]),
+          "the probe recorded no sample")
+    check("one probe sample is a control channel", probe_refusal([(1.0, 2.0)]), None)
     if fails:
         print("pb_d1_floor selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1

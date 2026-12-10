@@ -13,7 +13,9 @@
 
 use shekyl_archival_retention::bundle::section_budget;
 use shekyl_archival_retention::{archival_params, MATURE_NETWORK_PAIRS};
-use shekyl_chain_forge::{max_bundle_eve_event, max_bundle_event, EventRecord, MeasuredShape};
+use shekyl_chain_forge::{
+    is_max_bundle_event, max_bundle_eve_event, max_bundle_event, Branch, EventRecord, MeasuredShape,
+};
 use shekyl_chain_ingest::admitted_draws::{bundle_for, every_draw_passes, DrawnBundle};
 use shekyl_chain_ingest::chain_drive::Driven;
 use shekyl_chain_ingest::connector::{BundleOffered, OfferBundle};
@@ -519,14 +521,18 @@ impl Forge {
         Ok((block, closes))
     }
 
-    /// The events a max-bundle step named, each at the record its block
-    /// was written at.
+    /// The events a max-bundle step named.
+    ///
+    /// A measured block is indexed at the corpus record of its own extend.
+    /// Its eve is the record immediately before that extend: the store the
+    /// block and its control connect onto. A control offered beside the
+    /// parent therefore sits inside the eve, and the measured block is the
+    /// next record. The eve stays on the main branch, at the parent's height.
     pub(super) fn measured_events(&self, named: Vec<(String, BlockHeight)>) -> Vec<EventRecord> {
         named
             .into_iter()
             .map(|(name, height)| {
-                let (record, branch) =
-                    self.record_at[usize::try_from(height.to_raw()).expect("a height fits")];
+                let (record, branch) = indexed_record(&name, height.to_raw(), &self.record_at);
                 EventRecord {
                     name,
                     height: height.to_raw(),
@@ -535,5 +541,52 @@ impl Forge {
                 }
             })
             .collect()
+    }
+}
+
+/// Where `name` at `height` is indexed, given each height's extend record.
+///
+/// An eve takes the record before the next height's extend. With no
+/// record between them that is the parent's extend. With a control
+/// offered beside the parent, it is that offer.
+fn indexed_record(name: &str, height: u64, record_at: &[(u64, Branch)]) -> (u64, Branch) {
+    let index = usize::try_from(height).expect("a height fits");
+    let (record, branch) = record_at[index];
+    if !(is_max_bundle_event(name) && name.ends_with("-eve")) {
+        return (record, branch);
+    }
+    let next = usize::try_from(height + 1).expect("a height fits");
+    let (measured, _) = record_at[next];
+    assert!(
+        measured > record,
+        "measured block at record {measured} is not after its eve at {record}"
+    );
+    (measured - 1, branch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two measured blocks in a row put the parent's control between the
+    /// parent's extend and the child. The child's eve is that offer, so
+    /// the child is the next corpus record. A ballast parent has nothing
+    /// between, and the eve is the parent's extend.
+    #[test]
+    fn an_eve_stops_at_the_record_before_its_measured_block() {
+        let main = Branch::Main;
+        let mut record_at = vec![(0, main); 7];
+        record_at[5] = (20, main);
+        record_at[6] = (22, main);
+        assert_eq!(
+            indexed_record("max-bundle-2-eve", 5, &record_at),
+            (21, main)
+        );
+        assert_eq!(indexed_record("max-bundle-2", 6, &record_at), (22, main));
+        record_at[6] = (21, main);
+        assert_eq!(
+            indexed_record("max-bundle-2-eve", 5, &record_at),
+            (20, main)
+        );
     }
 }
