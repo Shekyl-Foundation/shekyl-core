@@ -220,18 +220,6 @@ async fn the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt() {
     forge.abandon().await;
 }
 
-/// §6's four locks on Chain L (`CF-4b`): every body the lifecycle chain
-/// lists, every kind included, is regtest's alone.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "a forging of Chain L; run in release by rust-audit-test.yml's network-identity-chain-l"]
-async fn chain_l_is_regtests_alone() {
-    let plan = plan("chain-l.toml");
-    let out = tempfile::tempdir().expect("a directory");
-    let mut forge = forged_open(&plan, out.path()).await;
-    identity_locks(&mut forge).await;
-    forge.abandon().await;
-}
-
 /// The claims for `block`'s listed bodies, one per reference a body names
 /// that `chain` holds (CEN-B5).
 fn claims_for(chain: &[Mined], block: &Mined) -> ReferenceClaims {

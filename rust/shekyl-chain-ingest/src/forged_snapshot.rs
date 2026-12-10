@@ -8,9 +8,10 @@
 //! the rules an event's snapshot is built, found and opened under.
 //!
 //! Its readers: on Chain L, this crate's resumed scenarios (`chain_l`), the
-//! emission-claim bench row, which must not replay, and the wallet's body-fill
+//! emission-claim bench row, which must not replay, the wallet's body-fill
 //! walks, which open the snapshot as a daemon's chain store before the daemon
-//! starts; on Chain M, the `PB-D1` row (`benches/pb_d1.rs`), which times the
+//! starts, and the identity test (`chain_l_identity_tests`), which reads the
+//! chain whole ([`whole`]) with no snapshot; on Chain M, the `PB-D1` row (`benches/pb_d1.rs`), which times the
 //! measured blocks connecting from it. [`snapshot::ensure`](crate::snapshot::ensure) stays the only builder
 //! and [`snapshot::open_copy`](crate::snapshot::open_copy) the only way in.
 //! Both stay crate-private. A reader asks this module for a main-branch
@@ -85,6 +86,12 @@ impl PrefixBlock {
 /// The corpus does not open or read, or an offer's parent is not on the
 /// chain.
 fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
+    main_chain_read(corpus, Some(last)).0
+}
+
+/// [`main_chain_through`] record `last`, or through the corpus's last
+/// record when `last` is `None`, with the count of records read.
+fn main_chain_read(corpus: &Path, last: Option<SequenceNo>) -> (Vec<PrefixBlock>, u64) {
     let mut source = CorpusSource::open(BufReader::new(
         File::open(corpus).expect("the fetched corpus opens"),
     ))
@@ -92,6 +99,7 @@ fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
     let mut main: Vec<PrefixBlock> = Vec::new();
     let mut branch: Vec<PrefixBlock> = Vec::new();
     let mut fork = 0usize;
+    let mut records = 0u64;
     while let Some(next) = source
         .next()
         .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
@@ -120,11 +128,47 @@ fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
                 }
             }
         }
-        if next.seq >= last {
+        records += 1;
+        if last.is_some_and(|last| next.seq >= last) {
             break;
         }
     }
-    main
+    (main, records)
+}
+
+/// A hosted forged chain read through its corpus's last record: what a test
+/// of the chain's bodies reads, as the pin fetched them, with no snapshot.
+pub struct WholeChain {
+    /// The main chain after the last record, from block 0.
+    pub main: Vec<PrefixBlock>,
+    /// The corpus records read: every record the corpus holds.
+    pub records: u64,
+    /// The manifest's fixed difficulty. `None` is live LWMA.
+    pub fixed_difficulty: Option<u64>,
+    /// The rules the chain was forged under, from the manifest's schedule.
+    pub rules: ChainRules,
+}
+
+/// The hosted chain `chain`, read whole.
+///
+/// # Panics
+///
+/// If the chain is not fetched or does not match its pin, or its corpus
+/// does not read.
+#[must_use]
+pub fn whole(chain: &str) -> WholeChain {
+    let fetched = hosted::open(chain).unwrap_or_else(|fault| panic!("{fault}"));
+    let manifest = fetched.manifest().unwrap_or_else(|fault| panic!("{fault}"));
+    let (main, records) = main_chain_read(&fetched.corpus(), None);
+    WholeChain {
+        main,
+        records,
+        fixed_difficulty: manifest.schedule.fixed_difficulty,
+        rules: forged_rules(
+            manifest.schedule.settlement_epoch_blocks,
+            manifest.schedule.reorg_cap_blocks,
+        ),
+    }
 }
 
 /// One main-branch event: the corpus record that completed it, and the

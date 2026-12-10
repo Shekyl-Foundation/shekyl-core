@@ -32,6 +32,12 @@
 # under heavy load (the two RandomX switch measurements dominate); the job
 # allows 240 minutes for a 4-vCPU runner.
 #
+# Run by a pull request's job, not here: a test of Shekyl with a hosted
+# chain as its input (CHAIN_FORGE.md CF-R33), run by its own
+# rust-audit-test.yml job on the pull requests that reach the code it tests,
+# through `--run <subject>` below, which judges the set, fetches the chain
+# the subject reads, runs it alone and requires its one pass.
+#
 # Helpers, never run here: the block-path bench fixtures' writer
 # (`bench_fixture_tests::regenerate_block_path_fixtures`). It WRITES
 # committed files; a lane that rewrote a fixture and then replayed it
@@ -46,11 +52,18 @@
 # helper cannot be reached by a filter, and the run must report as many
 # passes as subjects.
 # `--check` (ignored_set_mode.sh) stops after this judgement. The per-PR
-# Rust job uses it; the run below is the nightly lane.
+# Rust job uses it; the run below is the nightly lane. `--run <subject>`
+# judges in release and runs that one pull-request subject.
 # Rule 46: the listing is captured once and judged; the run's log is
 # written and its exit kept, then the log shown; no verdict travels
 # through a pipe.
 set -euo pipefail
+run_one=''
+if [ "${1:-}" = --run ]; then
+  [ "$#" -eq 2 ] || { echo "usage: $0 [--check | --run <subject>]" >&2; exit 2; }
+  run_one=$2
+  set --
+fi
 . "$(dirname "$0")/ignored_set_mode.sh"
 ignored_set_mode "$@"
 cd "$(dirname "$0")/../../rust"
@@ -92,6 +105,15 @@ subjects=(
   'vectors_tests::replays_every_captured_chain_under_the_production_pow'
 )
 
+# Each with the hosted chain it reads, and its job.
+pull_request=(
+  # rust-audit-test.yml's network-identity-chain-l.
+  'chain_l_identity_tests::chain_l_is_regtests_alone'
+)
+pull_request_chain=(
+  'chain-l'
+)
+
 helpers=(
   'bench_fixture_tests::regenerate_block_path_fixtures'
   # The pool owner's floor figures (A6, A7): run on the floor device by the
@@ -102,7 +124,7 @@ helpers=(
   'pool_owner_floor_tests::the_owners_threads'
   'pool_owner_floor_tests::the_relayed_lane_at_the_design_load'
 )
-listed_here=("${subjects[@]}" "${helpers[@]}")
+listed_here=("${subjects[@]}" "${pull_request[@]}" "${helpers[@]}")
 list=$(cargo test --locked "${ignored_set_profile[@]}" -p shekyl-chain-ingest --features pipeline --lib -- --list --ignored)
 listed=$(sed -n 's/: test$//p' <<< "$list")
 
@@ -130,8 +152,34 @@ done <<< "$listed"
 if [ "$missing" -ne 0 ] || [ "$extra" -ne 0 ]; then
   exit 1
 fi
-echo "shekyl-chain-ingest ignored set: ${#subjects[@]} test(s) run and ${#helpers[@]} helper(s) not, exactly the listed set"
+echo "shekyl-chain-ingest ignored set: ${#subjects[@]} test(s) run here, ${#pull_request[@]} by a pull request's job and ${#helpers[@]} helper(s) not, exactly the listed set"
 ignored_set_stop_after_judgement
+
+if [ -n "$run_one" ]; then
+  chain=''
+  for i in "${!pull_request[@]}"; do
+    if [ "${pull_request[$i]}" = "$run_one" ]; then chain=${pull_request_chain[$i]}; fi
+  done
+  if [ -z "$chain" ]; then
+    echo "::error::${run_one} is not a pull-request subject of shekyl-chain-ingest's ignored set" >&2
+    exit 1
+  fi
+  python3 ../scripts/ci/fetch_test_chain.py "$chain"
+  status=0
+  cargo test --locked --release -p shekyl-chain-ingest --features pipeline --lib -- \
+    --ignored --exact --nocapture "$run_one" > chain-ingest-run.log 2>&1 || status=$?
+  cat chain-ingest-run.log
+  if [ "$status" -ne 0 ]; then
+    echo "::error::${run_one} failed."
+    exit "$status"
+  fi
+  ran=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' chain-ingest-run.log | tail -1)
+  if [ "$ran" != 1 ]; then
+    echo "::error::${ran:-0} tests ran for ${run_one}: the name no longer matches one test exactly."
+    exit 1
+  fi
+  exit 0
+fi
 
 # The forged chains the long scenarios build on (CHAIN_FORGE.md CF-4a,
 # CF-4b), pulled by their pins and checked layer by layer before anything

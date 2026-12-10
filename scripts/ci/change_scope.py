@@ -122,8 +122,9 @@ dependency, not by topic:
   `network-identity-chain-l` and `bundle-producer-audit`; CHAIN_FORGE.md
   `CF-R33`: CI tests Shekyl, using chains as fixtures, and a check runs on
   the pull requests that reach the code it tests). Each subject is a path
-  set (`FIXTURE_REACH`): the crates whose code the test tests, and the plan
-  its fixture is forged from. A subject runs when the change's reverse
+  set (`FIXTURE_REACH`): the crates whose code the test tests, the pin file
+  its hosted chain is fetched by, and a test file of its own with the reader
+  it calls. A subject runs when the change's reverse
   closure holds one of its crates, or a changed file lies under one of its
   paths. The closure is `bench_rows`' without the edges only a TEST_ONLY
   feature turns on (`Workspace.shipped_rdeps`): the ingest's
@@ -1253,30 +1254,31 @@ def bench_rows(files, tests, workspace, rows):
 # ---- The chain-fixture tests' reach -----------------------------------------
 
 # Each subject's path set: the crates whose code the test tests (module
-# docstring), and the plan its fixture is forged from at the pull request's
-# head. A path is a crate's directory or that plan file; the selftest holds
-# each directory to a workspace member and each file to a tracked file, so a
-# renamed crate or plan fails the gate instead of leaving its subject
-# unreachable.
+# docstring), the pin file its hosted chain is fetched by, and, where the
+# test is a file of its own, that file and the reader it calls. A path is a
+# crate's directory or a file; the selftest holds each directory to a
+# workspace member and each file to a tracked file, so a renamed crate or
+# file fails the gate instead of leaving its subject unreachable.
 FIXTURE_REACH = {
     # Each network's id (`Network::network_id`), the `NetworkId` type and
     # the signing frames that bind it (`shekyl-types`), the genesis table
     # (`pinned_genesis`).
-    # Chain L, forged from its plan, is the fixture the locks read.
+    # Chain L, fetched by its pin, is the fixture the locks read.
     "network_identity": (
         "rust/shekyl-network/",
         "rust/shekyl-types/",
         "rust/shekyl-genesis-tool/",
-        "rust/shekyl-chain-forge/plans/chain-l.toml",
+        "rust/shekyl-chain-forge/chains/hosted.toml",
+        "rust/shekyl-chain-ingest/src/chain_l_identity_tests.rs",
+        "rust/shekyl-chain-ingest/src/forged_snapshot.rs",
     ),
     # `WitnessRing::new` and `drawing`, and the producer task's `run`,
     # `run_drawing` and its seat (`shekyl_chain_ingest::bundle_producer`,
     # `producer_seat`).
-    # The producer plan's chain is the input both runs read.
     "bundle_producer": (
         "rust/shekyl-bundle-producer/",
         "rust/shekyl-chain-ingest/",
-        "rust/shekyl-chain-forge/plans/producer.toml",
+        "rust/shekyl-chain-forge/chains/hosted.toml",
     ),
 }
 FIXTURE_JOBS = frozenset({"rust-audit-test:network-identity-chain-l", "rust-audit-test:bundle-producer-audit"})
@@ -1830,8 +1832,11 @@ FIXTURE_SELFTEST = [
     ("rust/shekyl-p2p-transport/src/lib.rs", {"network_identity": "skip", "bundle_producer": "skip"}),
     ("rust/shekyl-chain-forge/plans/small.toml", {"network_identity": "skip", "bundle_producer": "skip"}),
     ("rust/shekyl-chain-forge/src/lib.rs", {"network_identity": "skip", "bundle_producer": "skip"}),
-    ("rust/shekyl-chain-forge/plans/chain-l.toml", {"network_identity": "run", "bundle_producer": "skip"}),
-    ("rust/shekyl-chain-forge/plans/producer.toml", {"network_identity": "skip", "bundle_producer": "run"}),
+    ("rust/shekyl-chain-forge/plans/chain-l.toml", {"network_identity": "skip", "bundle_producer": "skip"}),
+    ("rust/shekyl-chain-forge/plans/producer.toml", {"network_identity": "skip", "bundle_producer": "skip"}),
+    ("rust/shekyl-chain-forge/chains/hosted.toml", {"network_identity": "run", "bundle_producer": "run"}),
+    ("rust/shekyl-chain-ingest/src/chain_l_identity_tests.rs", {"network_identity": "run", "bundle_producer": "run"}),
+    ("rust/shekyl-chain-ingest/src/chain_l.rs", {"network_identity": "skip", "bundle_producer": "run"}),
     ("rust/Cargo.lock", {"network_identity": "run", "bundle_producer": "run"}),
     ("config/consensus_constants.json", {"network_identity": "run", "bundle_producer": "run"}),
     (RUST_WORKFLOW, {"network_identity": "run", "bundle_producer": "run"}),

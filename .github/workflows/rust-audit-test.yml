@@ -851,10 +851,13 @@ jobs:
   # does not test the forge, whose own checks are the re-forge procedure,
   # §9). Each runs on a pull request whose change reaches the code it tests
   # (scripts/ci/change_scope.py, `FIXTURE_REACH`), and skips a draft, like
-  # the Rust job (ruled 2026-11-16). The tests live in
-  # rust/shekyl-chain-forge/tests/ because the forge's executor builds
-  # their input; scripts/ci/ignored_set_chain_forge.sh runs each by its
-  # exact name after judging the crate's ignored set.
+  # the Rust job (ruled 2026-11-16). Each runs through its crate's
+  # ignored-set script, which judges the set exact and runs the one subject
+  # by its exact name. Chain L's identity test reads the hosted chain its
+  # pin fetches (shekyl-chain-ingest's chain_l_identity_tests). The producer
+  # audit forges the producer plan in process (shekyl-chain-forge's
+  # producer_audit): a live producer files bundles only for blocks its own
+  # witness ring committed, so its run needs blocks of its own.
   network-identity-chain-l:
     name: "Network identity: Chain L is regtest's alone"
     needs: changes
@@ -874,8 +877,8 @@ jobs:
           persist-credentials: false
       - name: install Rust
         uses: ./.github/actions/install-rust
-      - name: Chain L, forged, is refused on every network but regtest
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run forged_chain::chain_l_is_regtests_alone
+      - name: Chain L, fetched by its pin, is refused on every network but regtest
+        run: bash scripts/ci/ignored_set_chain_ingest.sh --run chain_l_identity_tests::chain_l_is_regtests_alone
 
   bundle-producer-audit:
     name: 'Bundle producer: a live run settles as the planned one'

@@ -154,6 +154,10 @@ pub mod chain_drive;
 mod chain_facts;
 #[cfg(all(test, feature = "pipeline"))]
 mod chain_l;
+/// Chain L is regtest's alone: the identity test's locks over the hosted
+/// chain as its pin fetches it (`CHAIN_FORGE.md` §6, `CF-R33`).
+#[cfg(all(test, feature = "pipeline"))]
+mod chain_l_identity_tests;
 #[cfg(feature = "pipeline")]
 pub mod connector;
 pub mod corpus;
