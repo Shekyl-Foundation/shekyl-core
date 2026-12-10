@@ -3841,6 +3841,7 @@ dependencies = [
  "shekyl-fcmp",
  "shekyl-network",
  "shekyl-types",
+ "shekyl-units",
  "shekyl-wire",
  "tempfile",
  "thiserror",
