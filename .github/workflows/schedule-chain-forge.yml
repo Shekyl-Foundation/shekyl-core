@@ -3,7 +3,8 @@
 # All rights reserved.
 # BSD-3-Clause
 #
-# The schedule of chain-forge.yml: the nightly forging of dev's HEAD
+# The schedule of chain-forge.yml: the nightly run at dev's HEAD of the forge's own
+# tests over the small and producer plans, and the hosted pull
 # (CHAIN_FORGE.md §9).
 #
 # A scheduled workflow runs from the default branch only, so a schedule in

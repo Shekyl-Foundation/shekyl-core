@@ -29,14 +29,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../rust"
 
-# Run by chain-forge.yml, each by its own step.
+# Run by chain-forge.yml, each by its own step, except
+# forged_chain::chain_l_is_regtests_alone: it forges Chain L, which no
+# scheduled job does since Rick's ruling of 2026-12-10, and where its four
+# locks over L's bodies run instead is with Rick.
 subjects=(
   'determinism::the_small_plan_forges_the_same_bytes_in_two_processes'
   'determinism::each_source_drawn_from_the_os_moves_the_chain'
   'determinism::the_producer_plan_forges_the_same_bytes_in_two_processes'
-  'determinism::the_shard_fill_plan_forges_its_pinned_chain'
-  'determinism::the_chain_l_plan_forges_its_pinned_chain'
-  'determinism::the_chain_m_plan_forges_its_pinned_chain'
   'forged_chain::the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt'
   'forged_chain::chain_l_is_regtests_alone'
   'producer_audit::a_live_producer_run_settles_as_the_planned_one'

@@ -8,85 +8,48 @@ name: chain-forge
 # both to the blocks.txt and manifest committed in chains/small/. Two legs
 # that both match the tree match each other.
 #
-# - x86_64 on GitHub's hosted `ubuntu-24.04`; aarch64 on the hosted
+# - The forge's determinism matters on a pull request that changes the
+#   forge (Rick, 2026-12-10): the small plan's two-process check runs only on
+#   a pull request whose diff touches rust/shekyl-chain-forge/ (its plans
+#   and committed chains included), this file or the ignored-set script.
+#   x86_64 on GitHub's hosted `ubuntu-24.04`; aarch64 on the hosted
 #   `ubuntu-24.04-arm`. The Pi 4 floor device (rule 176) is aarch64 too; its
 #   run is fleet evidence recorded with the increment, not a CI leg.
 # - The seeded primitives first (seconds): when the legs disagree, that step
-#   names the primitive.
+#   names the primitive. aarch64 also runs them on a pull request that
+#   touches the crypto beneath a chain's bytes (shekyl-crypto-pq,
+#   shekyl-fcmp, shekyl-tx-builder).
 # - Each ignored test runs through scripts/ci/ignored_set_chain_forge.sh,
 #   which holds the crate's ignored set exact and runs one subject by its
 #   exact name.
 # - Cost (measured at CF-1c): one forging of the small plan is about 29
 #   CPU-minutes, 228 s on a 16-vCPU build VM. On the hosted runners the two
 #   forgings took 316 s and 281 s (x86_64) and 204 s and 145 s (aarch64), a
-#   whole leg 14.7 and 11.2 minutes. That is over the five minutes a leg
-#   that runs on every pull request may take, so the x86_64 leg runs
-#   on every pull request in scope and the aarch64 leg nightly and on a pull
-#   request that touches the crypto beneath the chain's bytes
-#   (shekyl-crypto-pq, shekyl-fcmp, shekyl-tx-builder).
-# - Nightly, at dev's HEAD (§9): both legs, and on x86_64 the forged-chain
-#   test (the identity test's four locks and the receipt tamper test), the
-#   negative controls (each source of randomness drawn from the OS, the chain
-#   must differ), and the producer audit (two processes at the plan's spread,
-#   then the live settlement comparison). On x86_64 the nightly also
-#   replays one kept forging of the small plan with `shekyl-chain-replay`
-#   and holds the switch it derives to the manifest (CF-3): one replay of
-#   about 1,500 blocks, about 6.5 minutes on the hosted runner, nightly only
-#   (Rick, 2026-11-21). A red nightly reaches `report-dev-red`.
-# - The hosted chains (§10.4, CF-4a). Nightly, every pinned chain is forged
-#   once at dev's HEAD and held to its committed blocks.txt and to every
-#   layer its pin in chains/hosted.toml names: shard-fill on both legs,
-#   Chain L on x86_64, Chain M on its own job on the publishing runner.
-#   Chain M's publish there took 6 h 20 min at 8 hashers (run 48408475653,
-#   the build included). This check forges at 4 hashers and, only when that
-#   disagrees with the pin, again at 2, so it does not fit the hosted
-#   x86_64 job. Once, not twice (Rick, 2026-11-28): the pin was
-#   forged on another host, the publishing workflow's runner, so matching
-#   it is a stronger determinism check than two forgings on one runner,
-#   which share its CPU, its kernel and its libraries. A second forging
-#   runs only when the first disagrees, under the other environment, and
-#   names the failure: the two differ (the forge is not deterministic
-#   here), or they agree with each other and not with the pin (a merged
-#   change moved the chain without re-publishing it). The small chain,
-#   which no host publishes, keeps its two-process check on every pull
-#   request, and the negative controls are unchanged. And `hosted-pull`
-#   pulls every pinned digest fresh and checks each layer
-#   (scripts/ci/fetch_test_chain.py --all --fresh): red means the cache is
-#   gone or damaged. The fetch script's selftest runs in `scope` on every
-#   pull request in scope. Cost (CF-4a, 2026-11-18): one shard-fill forging
-#   is 257 s on a 16-vCPU build VM, about 6 minutes on the hosted x86_64
-#   runner and about 4 on aarch64, so the regeneration is nightly only; the
-#   pull check is under a minute.
-# - Chain L (CF-4b), nightly on x86_64 only: its plan forged once and held
-#   to its committed blocks.txt and pin, and the identity test's four locks
-#   over every body it lists. No pull request forges L or a prefix of it: a
-#   prefix that exercised every transaction kind would run to the Release
-#   at 5,100 of its 5,179 blocks, and the small plan already exercises every
-#   kind on every pull request in scope. aarch64 forges the small and
-#   shard-fill plans, whose primitives L shares.
-# - Cost of the hosted chains at one forging (one run, 2026-11-29, on the
-#   hosted runners; each figure a step, its test build included): Chain L
-#   adds its forging, 1,159 s, and its identity test, 503 s, on x86_64.
-#   Shard-fill's step is 513 s on x86_64 and 417 s on aarch64, against
-#   986 s and 817 s at two forgings in the last scheduled run before
-#   Chain L. Net, about 13 runner-minutes a night more: 27.7 added, 7.9
-#   and 6.7 given back.
+#   whole leg 14.7 and 11.2 minutes.
+# - No pinned chain is forged or replayed on a schedule (Rick, 2026-12-10):
+#   a pinned chain is a fixture, re-forged when there is a need to (§9), and
+#   the tests that consume it, snapshot builds included, are its check on
+#   the pull request that changes consensus. At a re-forge the publishing
+#   workflow (shekyl-test-chains) forges the plan, holds it to the committed
+#   blocks.txt, and refuses a digest other than an existing pin's.
+# - Nightly, at dev's HEAD, on x86_64: the forged-chain test over the small
+#   plan (the identity test's four locks and the receipt tamper test), the
+#   negative controls (each source of randomness drawn from the OS, the
+#   chain must differ), and the producer audit (two processes at the plan's
+#   spread, then the live settlement comparison). A red nightly reaches
+#   `report-dev-red`. And `hosted-pull` pulls every pinned digest fresh and
+#   checks each layer (scripts/ci/fetch_test_chain.py --all --fresh): red
+#   means the cache is gone or damaged. The fetch script's selftest runs in
+#   `scope` on every pull request in scope; the pull check is under a
+#   minute.
 #
 # Scope: the Rust tree and `config/`, because a forged chain's bytes depend
 # on the consensus rules, the store, the driver and the crypto beneath them,
-# and on the economics and consensus JSON the build reads. Not a required
-# check, so the `paths` filter suppressing the workflow on other changes
-# waits on nothing.
+# and on the economics and consensus JSON the build reads; `scope` then
+# narrows each leg to the forge's own changes. Not a required check, so the
+# `paths` filter suppressing the workflow on other changes waits on nothing.
 
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'rust/**'
-      - 'config/**'
-      - '.github/workflows/chain-forge.yml'
-      - '.github/actions/install-rust/**'
-      - 'scripts/ci/fetch_test_chain.py'
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
@@ -95,6 +58,7 @@ on:
       - '.github/workflows/chain-forge.yml'
       - '.github/actions/install-rust/**'
       - 'scripts/ci/fetch_test_chain.py'
+      - 'scripts/ci/ignored_set_chain_forge.sh'
   # The nightly: schedule-chain-forge.yml calls this file on `dev`, at
   # `dev`'s own ref, so dev's HEAD is forged under dev's copy of this file
   # (a schedule here would run main's copy over dev's tree). Inside a call the
@@ -112,11 +76,9 @@ on:
         required: true
   workflow_dispatch:
 
-# A scheduled or dispatched run is its own group: a push landing mid-night
-# must not cancel the nightly whose red is the issue.
-# A push run on `dev` is never cancelled once it runs (ruled 2026-11-19):
-# one runs and one waits, and a newer push replaces the waiting one, so the
-# run that finishes covers every merge since the last (06-branching.mdc).
+# A scheduled or dispatched run is its own group: nothing landing mid-night
+# cancels the nightly whose red is the issue. A pull request's newer push
+# cancels its older run.
 concurrency:
   group: chain-forge-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -135,6 +97,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       crypto: ${{ steps.diff.outputs.crypto }}
+      forge: ${{ steps.diff.outputs.forge }}
     steps:
       # A call's own commit; every other event its own ref.
       - uses: actions/checkout@v5
@@ -143,28 +106,41 @@ jobs:
           fetch-depth: 0
       - id: diff
         # A pull request's own diff against its base. Fails closed: a diff
-        # that cannot be computed counts as touching the crypto.
+        # that cannot be computed counts as touching the crypto and the
+        # forge.
         run: |
           crypto=false
+          forge=false
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base=$(python3 scripts/ci/change_scope.py --pr-base "${{ github.sha }}" "${{ github.event.pull_request.head.sha }}")
             if [ -z "$base" ] || ! files=$(git diff --name-only "$base...${{ github.event.pull_request.head.sha }}"); then
               crypto=true
-            elif printf '%s\n' "$files" | grep -qE '^rust/shekyl-(crypto-pq|fcmp|tx-builder)/'; then
-              crypto=true
+              forge=true
+            else
+              if printf '%s\n' "$files" | grep -qE '^rust/shekyl-(crypto-pq|fcmp|tx-builder)/'; then
+                crypto=true
+              fi
+              if printf '%s\n' "$files" | grep -qE '^(rust/shekyl-chain-forge/|\.github/workflows/chain-forge\.yml$|scripts/ci/ignored_set_chain_forge\.sh$)'; then
+                forge=true
+              fi
             fi
           fi
           echo "crypto=$crypto" >> "$GITHUB_OUTPUT"
+          echo "forge=$forge" >> "$GITHUB_OUTPUT"
           echo "the change touches the crypto beneath a chain: $crypto"
+          echo "the change touches the forge: $forge"
       - name: the fetch script refuses what it must (selftest)
         run: python3 scripts/ci/fetch_test_chain.py --selftest
 
   x86_64:
     name: "chain forge: determinism (x86_64)"
+    needs: scope
+    # A pull request that touches the forge, and the nightly.
+    if: github.event_name != 'pull_request' || needs.scope.outputs.forge == 'true'
     runs-on: ubuntu-24.04
-    # The nightly adds the producer plan: two forgings of about 6,000 blocks,
-    # then the live settlement comparison. 300 covers that on top of the
-    # small plan. A pull request runs only the small plan.
+    # The nightly runs the producer plan: two forgings of about 6,000 blocks,
+    # then the live settlement comparison. A pull request runs only the
+    # small plan.
     timeout-minutes: 300
     steps:
       - name: the runner
@@ -188,59 +164,8 @@ jobs:
         working-directory: rust
         run: cargo test --locked --release -p shekyl-chain-forge --test primitives_across_architectures
       - name: the small plan, forged in two processes, is the committed chain
-        # The nightly keeps one forging for the replay step below.
-        env:
-          SHEKYL_FORGE_KEEP_SMALL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}/small-forged', runner.temp) || '' }}
+        if: github.event_name == 'pull_request'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_small_plan_forges_the_same_bytes_in_two_processes
-      - name: the forged small chain replays through shekyl-chain-replay, and its switch is the manifest's (nightly)
-        # CF-3: the standalone replay binary reads the layout-5 corpus,
-        # holds every height to the trace, and derives the reorg's switch
-        # through the fork choice; the switch lines it prints must be the
-        # manifest's switches, record for record.
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: |
-          chain="$RUNNER_TEMP/small-forged"
-          test -f "$chain/corpus.e2" || { echo "::error::the small plan's test kept no forging at $chain"; exit 1; }
-          flags=$(python3 -c 'import json, sys; s = json.load(open(sys.argv[1]))["schedule"]; print(s["settlement_epoch_blocks"], s["reorg_cap_blocks"], s["fixed_difficulty"])' "$chain/manifest.json")
-          read -r seb cap difficulty <<< "$flags"
-          rc=0
-          cargo run --locked --release --manifest-path rust/Cargo.toml -p shekyl-chain-ingest \
-            --features replay-cli --bin shekyl-chain-replay -- replay \
-            --corpus "$chain/corpus.e2" --trace "$chain/trace.e2" --store "$RUNNER_TEMP/small-replay" \
-            --chain regtest --fixed-difficulty "$difficulty" \
-            --settlement-epoch-blocks "$seb" --reorg-cap "$cap" \
-            2> "$RUNNER_TEMP/small-replay.log" || rc=$?
-          cat "$RUNNER_TEMP/small-replay.log"
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::shekyl-chain-replay exited $rc on the forged small chain"
-            exit 1
-          fi
-          python3 - "$chain/manifest.json" "$RUNNER_TEMP/small-replay.log" <<'PY'
-          import json, re, sys
-          manifest = json.load(open(sys.argv[1]))
-          log = open(sys.argv[2]).read()
-          # The whole chain was compared, not only the switch: every height
-          # to the tip for roots, weights and emission, and the covered
-          # tip's checkpoint.
-          summary = re.search(r"^connected (\d+) block\(s\), popped \d+, (\d+) checkpoint digested, (\d+) root\(s\) compared, (\d+) weight row\(s\) compared, (\d+) accumulator\(s\) compared$", log, re.M)
-          if not summary:
-              sys.exit("::error::the replay printed no summary")
-          heights = manifest["tip_height"] + 1
-          checkpoints, roots, weights, accumulators = (int(summary[i]) for i in (2, 3, 4, 5))
-          if (checkpoints, roots, weights, accumulators) != (1, heights, heights, heights):
-              sys.exit(f"::error::the replay compared {checkpoints} checkpoint(s), {roots} roots, {weights} weight rows and {accumulators} accumulators; the chain has {heights} heights and one covered tip")
-          print(f"every height compared: {heights}, and the checkpoint")
-          expected = [(s["at_record"], s["fork_height"], s["depth"]) for s in manifest["switches"]]
-          derived = [
-              (int(m[1]), int(m[2]), int(m[3]))
-              for m in re.finditer(r"^switched at record (\d+): fork (\d+), (\d+) demoted, tip \d+$", log, re.M)
-          ]
-          if not expected:
-              sys.exit("::error::the manifest records no switch: the small plan's reorg is the subject")
-          if derived != expected:
-              sys.exit(f"::error::the replay switched at {derived}, the manifest records {expected}")
-          print(f"the replay's switches are the manifest's: {derived}")
-          PY
       - name: the forged chain is regtest's alone, and refuses a tampered receipt (nightly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run forged_chain::the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt
@@ -253,65 +178,12 @@ jobs:
       - name: a live producer run settles as the planned one (nightly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run producer_audit::a_live_producer_run_settles_as_the_planned_one
-      - name: the shard-fill plan forges its pinned hosted chain (nightly)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_shard_fill_plan_forges_its_pinned_chain
-      - name: the Chain L plan forges its pinned hosted chain (nightly)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_chain_l_plan_forges_its_pinned_chain
-      - name: Chain L is regtest's alone (nightly)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run forged_chain::chain_l_is_regtests_alone
-
-  chain-m:
-    name: "chain forge: Chain M forges its pinned chain (nightly)"
-    # Not a step of x86_64. That job's limit is 300 minutes on a 4-core
-    # hosted runner. Chain M's publish took 6 h 20 min (run 48408475653, the
-    # build included) on a 6-CPU gate slot. This check forges at 4 hashers
-    # and, only when that disagrees with the pin, again at 2 (CHAIN_FORGE.md
-    # §9). Scaling the 380-minute publish by those counts is about 760 and
-    # 1,520; 2,280 is their sum, so the disagreement is named rather than
-    # cancelled. The success path ends after the first forge.
-    # On the forge runner (runner04), where the chain is published: a gate
-    # runner's slot serves one repository, so this job needs a shekyl-core
-    # slot there carrying `shekyl-forge`, as the test-chains slot does for
-    # publish.yml's forge job. If none is online, the job queues. One job per
-    # throwaway container, with no route to the Foundation's own network.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, shekyl-gate, shekyl-forge]
-    timeout-minutes: 2280
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
-          submodules: recursive
-      - name: install Rust
-        uses: ./.github/actions/install-rust
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          key: chain-forge-chain-m
-      - name: the determinism environment
-        # The pin check forges under Pacific/Chatham and tr_TR.UTF-8. The
-        # gate's job image must carry both: its jobs run with no new
-        # privileges, so sudo is refused and nothing is installed here. A
-        # job image without them fails here, before the forging.
-        run: |
-          if ! locale -a | grep -qiE '^tr_TR\.utf-?8$'; then
-            echo "::error::the job image has no tr_TR.UTF-8 locale; it goes into the gate's image"
-            exit 1
-          fi
-          test -e /usr/share/zoneinfo/Pacific/Chatham || { echo "::error::the job image has no Pacific/Chatham zone"; exit 1; }
-          TZ=Pacific/Chatham date
-      - name: the Chain M plan forges its pinned hosted chain
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_chain_m_plan_forges_its_pinned_chain
 
   aarch64:
     name: "chain forge: determinism (aarch64)"
     needs: scope
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.scope.outputs.crypto == 'true'
+    # A pull request that touches the forge or the crypto beneath a chain.
+    if: github.event_name == 'pull_request' && (needs.scope.outputs.forge == 'true' || needs.scope.outputs.crypto == 'true')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:
@@ -334,10 +206,8 @@ jobs:
         working-directory: rust
         run: cargo test --locked --release -p shekyl-chain-forge --test primitives_across_architectures
       - name: the small plan, forged in two processes, is the committed chain
+        if: needs.scope.outputs.forge == 'true'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_small_plan_forges_the_same_bytes_in_two_processes
-      - name: the shard-fill plan forges its pinned hosted chain (nightly)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_shard_fill_plan_forges_its_pinned_chain
 
   hosted-pull:
     name: "chain forge: every pinned hosted chain still pulls and matches"
@@ -352,7 +222,7 @@ jobs:
         run: python3 scripts/ci/fetch_test_chain.py --all --fresh
 
   report-dev-red:
-    needs: [scope, x86_64, aarch64, chain-m, hosted-pull]
+    needs: [scope, x86_64, aarch64, hosted-pull]
     if: ${{ !cancelled() && github.event_name == 'schedule' }}
     permissions:
       actions: read
