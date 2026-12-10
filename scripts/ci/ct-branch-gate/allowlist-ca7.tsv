@@ -2,10 +2,8 @@
 # the pass over every held capture body (store/held.rs), the open leaf chunk's slice of the held
 # tail (client/open_tail.rs) and each layer's fixed-width selection and refusals, the leaf layer's
 # included (assemble_width.rs). CA-7's storage fix (#1625, CRYPTO_AUDIT.md §7), reviewed on the x86_64
-# twin of shekyl-cli and shekyl-wallet-rpc; the aarch64 Linux twin adds none, and both macOS
-# twins (aarch64 and x86_64) add the one row at assemble_width.rs, the
-# conditional_select mask inside the leaf identity select (records-was: line 132
-# before the select and the key-image walk became two functions). Its keys are path and line; the files' refresh-side
+# twin of shekyl-cli and shekyl-wallet-rpc; the aarch64 Linux and both macOS twins add none (the
+# re-read of 2026-12-08, CRYPTO_AUDIT.md §5). Its keys are path and line; the files' refresh-side
 # functions are listed with that reason, since the subject reads each file whole.
 shekyl-curve-tree/src/assemble_width.rs:132	6b190965f2f4	the leaf chunk's slot loop, exactly SELENE_CHUNK_WIDTH (38) slots for every spend
 shekyl-curve-tree/src/assemble_width.rs:133	39e150dc4747	overflow check on j * CAPTURED_IDENTITY_BYTES, j the public slot counter below 38; never taken
@@ -13,12 +11,9 @@ shekyl-curve-tree/src/assemble_width.rs:135	d5ea58fb181d	bounds checks on the he
 shekyl-curve-tree/src/assemble_width.rs:136	202344c1a98f	bounds check on the held body at the slot's offset: the body is always its layer's full width, so for j below 38 never taken; indexed by the public slot counter
 shekyl-curve-tree/src/assemble_width.rs:137	380dd0143028	bounds check on the held body at the slot's offset: the body is always its layer's full width, so for j below 38 never taken; indexed by the public slot counter
 shekyl-curve-tree/src/assemble_width.rs:141	514914d3b3b8	the loop over a slot's three fields (O, C, CM.x): a fixed bound
-shekyl-curve-tree/src/assemble_width.rs:147	f1ba091c59f8	subtle's conditional_select mask, -(c as i8), inlined through select_word at the identity's per-slot select (the macOS twins keep it at this line; Linux inlines it away): the release profile's overflow check (cmp 0x80) is taken only for c == 0x80, which a Choice (0 or 1) never is; never taken
 shekyl-curve-tree/src/assemble_width.rs:170	a6157086d130	the one refusal, on the selected source after the fixed work: a closed chunk with no held body (CaptureMissing). A spend that proceeds always falls through; a refused spend returns no path, so it has no time to protect (CA-7 design §4, Rick 2026-12-04)
-shekyl-curve-tree/src/assemble_width.rs:202	675f8dd6316a	LeafCount::new's range test on the count selected in constant time (38 when closed, the open chunk's count otherwise): a spent output's chunk always holds 1..=38 leaves, so it never refuses and its direction is the same at every position
 shekyl-curve-tree/src/assemble_width.rs:203	81e16627bf78	the ok_or on line 202's LeafCount::new, its refusal arm: the compiler files the range test's jump at either line; a spent output's chunk always holds 1..=38 leaves, so it never refuses and its direction is the same at every position
 shekyl-curve-tree/src/assemble_width.rs:190	87e56a879911	the key-image walk, exactly SELENE_CHUNK_WIDTH slots after the identity select: the same generator for every slot, real or padding, so the work does not follow the chunk's fill
-shekyl-curve-tree/src/assemble_width.rs:193	bccbaa49d67c	key_image_generator on every selected slot, inlined at the key-image walk: the hash-to-point runs once per slot of the full width, never only on the live prefix
 shekyl-curve-tree/src/assemble_width.rs:42	127deb6f2664	owned_position's walk over every owned entry: the BTreeMap iterator's node and length tests follow the map's shape and size (the wallet's registrations), never the gindex looked up; every entry is visited, with no early exit
 shekyl-curve-tree/src/assemble_width.rs:53	b2e37b905a84	branch_holds' loop over every child of a WideBranch, the layer's full width; run only by diagnose, the fold that names the failing layer after a batch's root check refused
 shekyl-curve-tree/src/assemble_width.rs:75	bd20d201b02e	allocation of one layer-width buffer: its length is chunk_width(layer), a public constant per layer

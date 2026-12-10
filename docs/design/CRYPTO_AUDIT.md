@@ -24,12 +24,13 @@ Rick's ruling of 2026-11-29. The move to 5.x could not be taken at the
 audit's end, so the row passed to the structural lane with four reopen
 triggers (§6). `CA-7` was found by CA-5's review and registered by Rick's
 ruling of 2026-11-30: the spend path's position in the curve tree decided
-branches and durations on the machine that builds the spend (§7). `CA-8` was
+branches and durations on the machine that builds the spend (§7). It closed on
+2026-12-09, when registered sessions on both hosts read flat at its two fixes. `CA-8` was
 registered by Rick's ruling of 2026-12-03, the receive side of the same
 attacker: does syncing or scanning do work that depends on which outputs are
 the wallet's? It does. Six findings, each with its owner, were ruled on
-2026-12-08 (§8). The crypto-audit lane closed then; the standing checks below
-keep the audit's results true, each with its owner.
+2026-12-08 (§8). The crypto-audit lane closed with CA-7 (2026-12-09); the standing checks
+below keep the audit's results true, each with its owner.
 
 One row per advisory or audit finding that touches a cryptographic
 dependency or primitive and cannot be closed by a routine lockfile bump. A
@@ -46,7 +47,7 @@ bump's commit is its record.
 | `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
 | `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`), the rest of fips204 and multiexp (`shekyl-multiexp`) under the shipped-binary branch gate | **CLOSED with #1610's merge (2026-12-04)**: reviewed 2026-11-30 (1,066 lines, one finding, CA-7); the three subjects enforce on every release target, after #1609, CA-7's prover fix (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29; owner the structural lane since 2026-12-08** — no shipped build compiles the backend in; 5.x cannot be taken yet, because its `Scalar` gives no bit access, which the stack's multiexp needs (§6). Reopens on a 4.x fix, a 5.x bit accessor, upstream's direction, or a build that compiles the backend in (§6) |
-| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **OPEN 2026-11-30** — the first fix is #1609: the prover reads flat on x86 and on the floor device; the wallet's assembly reads flat on x86 and, at #1609's final head, crosses on the floor device through the store's reads (2026-12-04, §7). The next fix holds every row a spend's assembly reads in memory and reads them all by one fixed pattern (Rick, 2026-12-04, §7). Closes when the gate shows no position-dependent branch on the reviewed lines, and registered sessions on the x86 host and the floor device read flat at that fix (§7) |
+| `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **CLOSED 2026-12-09 on the registered pass lines** (Rick's ruling): the prover's fix (#1609) and the storage fix (#1625) at dev, where registered sessions on the x86 host and the floor device read flat on every pass line, every null flat and every control crossing (§7). One floor sub-step diagnostic, `leaf_select`, sits at the threshold's edge, unexplained and not ordered by position; it is recorded with its reopen criterion (§7) |
 | `CA-8` | Syncing and scanning: does the wallet do CPU work that depends on which outputs are its own, timed by T8's attacker? | **OPEN 2026-12-03, under the findings' owners** — reviewed (2026-12-03, and after #1625 on 2026-12-07) and ruled (Rick, 2026-12-08): yes. Six findings, `CA-8a` to `CA-8f`, each with its owner and close criterion; the fix for `a`, `b` and `d` is constant-rate ownership work (§8) |
 | `CA-4` | ML-KEM-768 decapsulation: invalid ciphertexts slower than valid ones on one Tiger Lake laptop (about 36 ns, under 0.06 %); flat on the floor device and on an i9-13900K desktop | **ACCEPTED** by rulings of 2026-10-25 and 2026-11-21 under `RPC_CHANNEL.md` §4.3's bounds; cause unexplained (§4) |
 
@@ -1305,8 +1306,7 @@ and LLVM 14 for Mach-O. Three things changed:
 
 binutils 2.38 also prints some line-0 frames with no file, so their code is attributed to the calling
 line (`Self::input(` in `Fcmp::prove` and `verify`); 2.42 and 2.44 give the same addresses as the
-reviewed line-0 key bound to that line. Every new key is public. The 1.94.0 entries stay, because the
-GUI wallet still builds at 1.94.0. The divisor path under Memcheck reports the same 25 jumps per curve
+reviewed line-0 key bound to that line. Every new key is public. The divisor path under Memcheck reports the same 25 jumps per curve
 at 1.97.1 as at 1.94.0, every one on a reviewed line, and no other error: Memcheck counts 25 error
 contexts per curve (§2.2). The pin's record of it is a run of the probe at `ca945578e4` in ubuntu
 22.04 (valgrind 3.18.1, rustc 1.97.1): the planted control detected, the field's five operations
@@ -1315,6 +1315,23 @@ clean, and each curve's 25 jumps on reviewed lines (shekyl-dev
 Memcheck step has not yet reached valgrind in CI; its FOLLOWUPS row is the CI lane's, due before the
 next release cut. The branch gate passes on all six release targets in that dispatch at `f8cd61923d`
 (run 47561505077).
+
+**The re-read at rustc 1.97.1 (2026-12-08).** Once the GUI wallet built at 1.97.1, every
+release binary was gated again at dev `6ce03b7cf8` with each allowlist row's matches recorded: the
+line-table twins of every depends leg (aarch64 and x86_64 Linux, Windows MinGW, both macOS, FreeBSD)
+and the native x86_64 build, 26 binaries, and the GUI wallet's MSVC exe as its release job builds it.
+Every one passed with no unclassified line. 97 rows matched no binary and were removed (Rick,
+2026-12-09), in every allowlist file:
+- **81 kept only for rustc 1.94.0**: rows read before the 1.97.1 pin whose source line is unchanged,
+  which 1.97.1 no longer branches on: stack probes, prologues, loop exits and bounds checks over
+  constant or public counts in fips203, fips204 and the prover, and the GUI's MSVC rows of its 1.94.0
+  build.
+- **16 stale for other reasons**: rows read at 1.97.1 on an earlier head, which no binary branches on
+  at dev's: the 1.97.1 read's stack probes and line-0 keys in the prover, the macOS twins' overflow
+  check inside CA-7's identity select, and one `field25519` row.
+
+Nine rows only the MSVC exe matches stay. The gate passes on all 26 binaries and the MSVC exe with the
+rows removed, with the same tally on every subject.
 
 **Status: CLOSED with #1610's merge (2026-12-04), after #1609's (CA-7's fix in the prover).** All
 three subjects enforce: the allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`,
@@ -1632,10 +1649,35 @@ and the sealed store defend there. The capture table is plaintext on disk until 
   the one refusal, `CaptureMissing`, decided on the selected source after the fixed work. The
   files' refresh-side functions (the held set's load, merge, sweep and rollback updates; the tail's
   build, append and trim) are listed with that reason: their timing is CA-8's subject. The lines
-  were read on both wallet binaries for x86_64 and aarch64 Linux and for x86_64 and aarch64 macOS;
-  the macOS builds keep one never-taken overflow check inside the identity's select that Linux
-  inlines elsewhere.
-- **Not yet done.** The registered timing sessions on both hosts.
+  were read on both wallet binaries for x86_64 and aarch64 Linux and for x86_64 and aarch64 macOS.
+
+**The registered sessions at dev (2026-12-08).** Registered before they ran, at dev `6ce03b7cf8`
+(after #1625) with rustc 1.97.1, one quiet session on each host, no re-runs. Every pass line reads
+flat, on both programs and both statistics; every null is flat and every positive control crosses.
+
+| Host | Program | Pass lines (`t_raw` / `t_crop1`) | Null | Control |
+| --- | --- | --- | --- | --- |
+| x86 | prover | A-vs-B −0.09 / −0.15; A-vs-P 0.48 / 0.59 | −3.00 / −3.41 | −6.84 / −9.30 |
+| x86 | assembly | A-vs-B −0.53 / 0.69; A-vs-P −0.27 / 0.31; A-vs-R 0.26 / 1.47 | 0.81 / −0.85 | −28.91 / −89.81 |
+| floor | prover | A-vs-B −1.94 / −2.59; A-vs-P −2.33 / −2.83 | −1.29 / −0.84 | −30.92 / −43.64 |
+| floor | assembly | A-vs-B −0.14 / −0.02; A-vs-P 1.17 / 1.25; A-vs-R −0.04 / −0.09 | 0.86 / 1.06 | −182.16 / −208.34 |
+
+On the x86 host the session logged in to the host once by mistake, at the prover's start; Rick ruled
+that a flat result stands and a crossing would have been void, and the prover read flat. A spend's
+path read costs, on the floor device, 42.4 ms for one input and 563.4 ms for a batch of 22 at
+10 million leaves, and 50.6 ms and 723.0 ms at 150 million.
+
+**The `leaf_select` diagnostic (floor device).** In the sub-step diagnostic, which is not a pass
+line, `leaf_select` reads A-vs-B at `t_crop1` 4.90 (raw 2.57), at the threshold's edge; its other lines
+are flat, and so is every other step on both hosts. It is unexplained, and it is not ordered by
+position (Rick, 2026-12-09): B and P sit 37 and 18 ns below A, while M (at slot 18) and R equal A; P
+shares A's offset 0 and differs, and M differs in offset and matches. The step is one 38-slot loop of
+constant-time selects, the offset taken by `ct_eq` over every slot, with no store read and no early
+exit, and the end-to-end pass lines are flat on both hosts.
+
+**Status: CLOSED 2026-12-09** on the registered pass lines (Rick's ruling). **Reopens on** any later
+registered session in which a sub-step orders the classes by position, or the end-to-end assembly
+crosses.
 
 ## 8. `CA-8` — whether an output is ours, while the wallet syncs
 

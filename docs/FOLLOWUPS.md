@@ -18,7 +18,6 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: the chain-rules lane, as its own round — [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) (CEN-I11; recorded by the Step 0 review, `docs/design/POOL_OWNER_ROUND.md` §5b)
   - Target: pre-genesis
 
-- **The GUI builds core's crates on its own toolchain and profile, which the rustc 1.97.1 pin has not reached.** `shekyl-gui-wallet` still pins rustc 1.94.0 and sets no build profile, so its release build of core's crates runs with overflow checks off, unlike core's. The dependency-shape scan of the 1.97.1 miscompile review covered core's release graph, not the GUI's own. The three move together: the GUI's pin to 1.97.1, a profile that matches core's, and the scan over the GUI's graph (Rick, 2026-12-05: a core PR does not wait on the GUI). Once the GUI builds at 1.97.1, the Crypto Audit lane removes the 1.94.0 entries of the constant-time branch gate's allowlists (`scripts/ci/ct-branch-gate/`), which stay only while the GUI builds at 1.94.0 (Rick, 2026-12-05).
   - Owner: the GUI sync lane, in `shekyl-gui-wallet` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`: a toolchain move re-checks every shipped build of the crypto crates)
   - Target: pre-genesis
 
