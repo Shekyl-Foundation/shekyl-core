@@ -207,31 +207,25 @@ fn drain_result(outcome: &DrainOutcome) -> DrainResult {
 #[serde(deny_unknown_fields)]
 struct ExitParams {}
 
-/// `unstake` — post the terminal exit for the first live-bonded persona.
-/// **The irreversible step**: once the exit connects, the bond debits to
-/// zero and the persona can never re-bond on this record. The CLI carries
-/// the confirmation prompt (prompts are CLI-side, not RPC-side); this
-/// method fires on call.
+/// `unstake` — stop the first live-bonded persona not already stopped
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q5). **The irreversible step**: a stopped
+/// persona is not served again, and its exit, sent by the wallet once its
+/// cooldown ends, debits the bond to zero for good. The CLI carries the
+/// confirmation prompt (prompts are CLI-side, not RPC-side); this method
+/// stops on call.
 pub(crate) async fn unstake(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
 ) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "unstake")?;
 
-    // The exit's record fetch reads the engine's own daemon (RT-W12).
     let shared = {
         let state = tenants.lock().await;
         state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?
     };
     let outcome = StakeFacade::unstake(shared).await?;
     let result = match outcome {
-        UnstakeOutcome::Broadcast { tx_hash } => UnstakeResult::Broadcast {
-            tx_hash: tx_hash.to_string(),
-        },
-        UnstakeOutcome::AlreadyInChain { tx_hash, height } => UnstakeResult::AlreadyInChain {
-            tx_hash: tx_hash.to_string(),
-            confirmed_height: i64::try_from(height).unwrap_or(i64::MAX),
-        },
+        UnstakeOutcome::Stopped { onion_down } => UnstakeResult::Stopped { onion_down },
         UnstakeOutcome::Withdrawn => UnstakeResult::Withdrawn,
     };
     serde_json::to_value(result)

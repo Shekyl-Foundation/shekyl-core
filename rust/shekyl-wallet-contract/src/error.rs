@@ -438,32 +438,16 @@ wallet_rpc_error_codes! {
     /// Unstake: the only bond activity is a confirming bond post — wait
     /// for it to confirm, then unstake.
     UnstakeBondConfirming = -29515 => "UNSTAKE_BOND_CONFIRMING",
-    /// Unstake: an exit is already in progress (dispatched or awaiting
-    /// collection) — wait, then `collect_unstaked`.
+    /// Unstake: an exit is already in progress for every bonded persona
+    /// (stopped, or its exit in flight) — wait, then `collect_unstaked`.
     UnstakeExitInProgress = -29516 => "UNSTAKE_EXIT_IN_PROGRESS",
-    /// Unstake: consensus's readiness predicates refuse the exit for now
-    /// (cooldown / slash watermark / interval log); `data.detail` carries
-    /// the operands that say when the refusal lifts.
-    UnstakeNotReady = -29517 => "UNSTAKE_NOT_READY",
-    /// Unstake: the daemon holds no bond record for the resolved persona —
-    /// wallet and chain disagree; resync and retry.
-    UnstakeNoBondRecord = -29518 => "UNSTAKE_NO_BOND_RECORD",
-    /// Unstake: the exit's floor fee cannot be funded from the persona pool
-    /// yet — wait for outputs to mature or land.
-    UnstakeNotFundable = -29519 => "UNSTAKE_NOT_FUNDABLE",
-    /// Unstake: a transient condition (reference view syncing, or a
-    /// concurrent operation raced the exit's inputs); nothing was sent —
-    /// retry. `data.cause` distinguishes `"syncing"` / `"raced"`.
-    UnstakeRetryTransient = -29520 => "UNSTAKE_RETRY_TRANSIENT",
-    /// Unstake: the daemon refused the exit with a definite first-send
-    /// verdict and the sealed record was RELEASED — nothing propagated;
-    /// address the named refusal and retry at will.
-    UnstakeRefusedReleased = -29521 => "UNSTAKE_REFUSED_RELEASED",
-    /// Unstake: the exit's network fate is unknown (or retryable-refused);
-    /// its sealed record is HELD funds-safe and the one-live-exit lane
-    /// stays shut until it settles or the recovery slice disposes of it.
-    /// Do NOT retry blindly; the stall alarm names the record.
-    UnstakeFateUnknown = -29522 => "UNSTAKE_FATE_UNKNOWN",
+    // -29517 UNSTAKE_NOT_READY through -29522 UNSTAKE_FATE_UNKNOWN are
+    // RETIRED (never reuse): they answered the exit `unstake` assembled and
+    // sent. `unstake` now stops the persona and sends nothing; the cadence
+    // sends the exit once consensus admits it (SINGLE_STAKE_ENTRY.md SV-Q5),
+    // so no `unstake` call can meet a readiness, funding, transport or fate
+    // refusal. The numbers stay recorded in wallet_rpc.yaml so they are
+    // never reallocated.
     /// Collect: no confirmed exit awaits collection — unstake first, or
     /// wait for the exit to confirm and be observed.
     CollectNoExit = -29523 => "COLLECT_NO_EXIT",
@@ -1334,55 +1318,11 @@ pub enum WalletRpcError {
     UnstakeBondConfirming,
     /// `unstake` (`-29516`): an exit is already in progress.
     #[error(
-        "an exit is already in progress — wait for it to confirm, then \
-         collect the released collateral with collect_unstaked"
+        "an exit is already in progress — the stake is stopped and its exit is \
+         sent on its own once its cooldown ends; collect the released \
+         collateral with collect_unstaked once the exit confirms"
     )]
     UnstakeExitInProgress,
-    /// `unstake` (`-29517`): consensus readiness refuses for now;
-    /// `data.detail` carries the predicate's own operands (when it lifts).
-    #[error("the exit is not ready yet — see data.detail for when it lifts")]
-    UnstakeNotReady {
-        /// The readiness predicate's own rendering.
-        detail: String,
-    },
-    /// `unstake` (`-29518`): the daemon holds no bond record.
-    #[error(
-        "the daemon holds no bond record for this persona — the wallet and \
-         chain disagree; resync and retry"
-    )]
-    UnstakeNoBondRecord,
-    /// `unstake` (`-29519`): the exit fee cannot be funded from the pool yet.
-    #[error("the exit cannot be funded from the persona pool yet — see data.detail")]
-    UnstakeNotFundable {
-        /// The assembly's own reason.
-        detail: String,
-    },
-    /// `unstake` (`-29520`): transient — retry. `data.cause` says which.
-    #[error("a transient condition refused the exit; nothing was sent — retry")]
-    UnstakeRetryTransient {
-        /// `"syncing"` or `"raced"`.
-        cause: &'static str,
-        /// The refusing stage's own rendering.
-        detail: String,
-    },
-    /// `unstake` (`-29521`): refused before anything was sent, seal released
-    /// — retry at will after addressing `data.detail`.
-    #[error("the exit was refused before anything was sent — see data.detail, then retry")]
-    UnstakeRefusedReleased {
-        /// The daemon's verdict rendering.
-        detail: String,
-    },
-    /// `unstake` (`-29522`): the exit was sent; its record is held
-    /// funds-safe until it lands or its end date passes (WR-Q3).
-    #[error(
-        "the exit was sent and its record is held funds-safe; do not retry. \
-         Check staking_info: by the height it names, this exit will either \
-         have completed or been withdrawn with its funds returned"
-    )]
-    UnstakeFateUnknown {
-        /// The transport/verdict rendering.
-        detail: String,
-    },
     /// `collect_unstaked` (`-29523`): nothing awaits collection.
     #[error(
         "no confirmed exit awaits collection — unstake first, or wait for \
@@ -1716,12 +1656,6 @@ impl WalletRpcError {
             Self::UnstakeNothingStaked => WalletRpcErrorCode::UnstakeNothingStaked,
             Self::UnstakeBondConfirming => WalletRpcErrorCode::UnstakeBondConfirming,
             Self::UnstakeExitInProgress => WalletRpcErrorCode::UnstakeExitInProgress,
-            Self::UnstakeNotReady { .. } => WalletRpcErrorCode::UnstakeNotReady,
-            Self::UnstakeNoBondRecord => WalletRpcErrorCode::UnstakeNoBondRecord,
-            Self::UnstakeNotFundable { .. } => WalletRpcErrorCode::UnstakeNotFundable,
-            Self::UnstakeRetryTransient { .. } => WalletRpcErrorCode::UnstakeRetryTransient,
-            Self::UnstakeRefusedReleased { .. } => WalletRpcErrorCode::UnstakeRefusedReleased,
-            Self::UnstakeFateUnknown { .. } => WalletRpcErrorCode::UnstakeFateUnknown,
             Self::CollectNoExit => WalletRpcErrorCode::CollectNoExit,
             Self::CollectNotSpendableYet => WalletRpcErrorCode::CollectNotSpendableYet,
             Self::CollectDustRemainder => WalletRpcErrorCode::CollectDustRemainder,
@@ -1769,10 +1703,6 @@ impl WalletRpcError {
             Self::SubmitRejected { data } => Some(data.clone()),
             Self::RescanBlocked { detail }
             | Self::DrainUnanchorable { detail }
-            | Self::UnstakeNotReady { detail }
-            | Self::UnstakeNotFundable { detail }
-            | Self::UnstakeRefusedReleased { detail }
-            | Self::UnstakeFateUnknown { detail }
             | Self::CollectSyncing { detail }
             | Self::CollectDaemonUnreachable { detail }
             | Self::ShardStillOpen { detail }
@@ -1810,9 +1740,6 @@ impl WalletRpcError {
             // wait-vs-retry without parsing prose (F-2).
             Self::DrainInFlight | Self::CollectPassInFlight => Some(json!({ "cause": "pending" })),
             Self::DrainInputRaced | Self::CollectInputRaced => Some(json!({ "cause": "raced" })),
-            Self::UnstakeRetryTransient { cause, detail } => {
-                Some(json!({ "cause": cause, "detail": detail }))
-            }
             Self::MessageSigUnsupportedScheme { scheme } => Some(json!({ "scheme": scheme })),
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
@@ -2932,12 +2859,11 @@ impl From<DrainToPrincipalError> for WalletRpcError {
 }
 
 impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
-    /// The `unstake` code table (PR-C): `-29513..-29522`, every arm named —
-    /// no engine refusal falls through to `-32603` (the round-5 lesson from
-    /// `-29512`). The two dispatch dispositions stay distinct because they
-    /// demand opposite client behavior: `-29521` (refused before sending,
-    /// seal released — retry at will) vs `-29522` (sent, seal held until it
-    /// lands or its end date passes — do not re-fire).
+    /// The `unstake` code table: `-29513..-29516` and the save's own codes,
+    /// every arm named — no engine refusal falls through to `-32603`. The
+    /// call sends nothing (`SINGLE_STAKE_ENTRY.md` SV-Q5), so it has no
+    /// readiness, funding, transport or fate codes (`-29517..-29522`,
+    /// retired).
     fn from(err: shekyl_engine_core::UnstakeError) -> Self {
         use shekyl_engine_core::UnstakeError as E;
         match err {
@@ -2945,47 +2871,10 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
             E::ExitInProgress => Self::UnstakeExitInProgress,
-            E::NotReady { detail } => Self::UnstakeNotReady { detail },
-            E::NoBondRecord => Self::UnstakeNoBondRecord,
-            E::ExitNotFundable { detail } => Self::UnstakeNotFundable { detail },
-            E::Resyncing { detail } => Self::UnstakeRetryTransient {
-                cause: "syncing",
-                detail,
-            },
-            E::InputRaced => Self::UnstakeRetryTransient {
-                cause: "raced",
-                detail: "a concurrent operation raced the exit's inputs".into(),
-            },
-            // A pre-seal daemon outage is transient like the two above, on the
-            // same generic retry code with its own cause; NOT -32603.
-            E::DaemonUnreachable { detail } => Self::UnstakeRetryTransient {
-                cause: "daemon",
-                detail,
-            },
-            // Not that retry. A failed peer check and a service at this
-            // computer are the daemon-target codes, the same ones every
-            // other wallet verb uses.
-            E::DaemonTarget(fault) => from_daemon_fault(fault, "unstake"),
-            E::FeeEstimate(e) => e.into(),
-            E::FeeUnreasonable {
-                reason,
-                rate,
-                bound,
-            } => Self::DaemonFeeUnreasonable {
-                reason,
-                rate,
-                bound,
-            },
-            E::ExitRefusedAndReleased { detail } => Self::UnstakeRefusedReleased { detail },
-            // The seal's save was not confirmed: nothing was sent and the
-            // seal was removed, so the lane is open. The save's cause
-            // answers, never -29522 (Rick, 2026-11-19).
+            // The stop's save was not confirmed: the persona was not
+            // stopped and still serves. The save's cause answers (Rick,
+            // 2026-11-19).
             E::SealNotSaved(error) => from_unsaved_send(&error, SaveOf::Staking),
-            E::ExitFateUnknown { detail } => {
-                tracing::warn!(detail = %detail, "unstake dispatch fate unknown; seal held");
-                Self::UnstakeFateUnknown { detail }
-            }
-            E::Signer(fault) => fault.into(),
             E::Engine { context, detail } => internal_detail(context, detail),
         }
     }
@@ -3858,102 +3747,21 @@ mod tests {
         assert_eq!(wire.code().as_i32(), -32603);
     }
 
-    /// This bites against any `unstake` refusal falling through to `-32603`
-    /// (the classification gap `-29512` was minted to close, #601 r5): every
-    /// user-recoverable façade arm maps to its own `-295xx` code, and the two
-    /// dispatch dispositions get DIFFERENT codes because they demand opposite
-    /// client behavior (released ⇒ retry at will; held ⇒ do not re-fire).
-    /// It does NOT cover the engine's own arm selection.
+    /// Every `unstake` refusal maps to its own named code, never `-32603`.
+    /// Red edit: map an arm to `internal_detail`, and its code is `-32603`.
     #[test]
-    fn every_unstake_refusal_has_a_named_code_and_dispositions_differ() {
+    fn every_unstake_refusal_has_a_named_code() {
         use shekyl_engine_core::UnstakeError as E;
         let cases: Vec<(WalletRpcError, i32)> = vec![
             (E::NotStaker.into(), -29513),
             (E::NothingStaked.into(), -29514),
             (E::BondConfirming.into(), -29515),
             (E::ExitInProgress.into(), -29516),
-            (
-                E::NotReady {
-                    detail: "cooldown".into(),
-                }
-                .into(),
-                -29517,
-            ),
-            (E::NoBondRecord.into(), -29518),
-            (
-                E::ExitNotFundable {
-                    detail: "immature".into(),
-                }
-                .into(),
-                -29519,
-            ),
-            (
-                E::Resyncing {
-                    detail: "lagging".into(),
-                }
-                .into(),
-                -29520,
-            ),
-            (E::InputRaced.into(), -29520),
-            (
-                E::DaemonUnreachable {
-                    detail: "connection refused".into(),
-                }
-                .into(),
-                -29520,
-            ),
-            (
-                E::ExitRefusedAndReleased {
-                    detail: "refused".into(),
-                }
-                .into(),
-                -29521,
-            ),
-            (
-                E::ExitFateUnknown {
-                    detail: "timeout".into(),
-                }
-                .into(),
-                -29522,
-            ),
         ];
         for (err, code) in &cases {
             assert_eq!(err.code().as_i32(), *code, "{err}");
             assert_ne!(err.code().as_i32(), -32603, "no fall-through: {err}");
         }
-        let fee_query: WalletRpcError =
-            E::FeeEstimate(FeeEstimatorError::Daemon(DaemonFault::Unreachable)).into();
-        assert_eq!(
-            fee_query.code().as_i32(),
-            -29102,
-            "a failed fee QUERY keeps the shared retry-the-daemon code"
-        );
-        let fee_refused: WalletRpcError = E::FeeUnreasonable {
-            reason: "per-weight rate above ceiling",
-            rate: 9,
-            bound: 3,
-        }
-        .into();
-        assert_eq!(
-            fee_refused.code().as_i32(),
-            -29109,
-            "a refused fee ANSWER keeps the shared sanity-ceiling code"
-        );
-        // The shared-transient pair splits on data.cause, the -29511 shape.
-        let syncing: WalletRpcError = E::Resyncing {
-            detail: "lagging".into(),
-        }
-        .into();
-        assert_eq!(syncing.data().expect("data")["cause"], "syncing");
-        let raced: WalletRpcError = E::InputRaced.into();
-        assert_eq!(raced.data().expect("data")["cause"], "raced");
-        // A pre-seal daemon outage joins the same generic retry code on its
-        // own cause — retryable, never -32603.
-        let daemon: WalletRpcError = E::DaemonUnreachable {
-            detail: "connection refused".into(),
-        }
-        .into();
-        assert_eq!(daemon.data().expect("data")["cause"], "daemon");
     }
 
     /// The `collect_unstaked` table: named codes for the exit-collection
@@ -4558,7 +4366,7 @@ mod tests {
 
     /// A staking seal whose save was not confirmed answers with the save's
     /// own code, by cause, from every staking call that seals (Rick,
-    /// 2026-11-19): never `-29522` or `-29107`, whose "sent, held" and
+    /// 2026-11-19): never `-29107`, whose "sent, held" and
     /// "may have propagated" are false when nothing was sent. The words are
     /// a staking transaction's: the seal was removed, so the remedy ends in
     /// a retry, never "discard the send". Red edit: map `SealNotSaved` to
@@ -4975,21 +4783,6 @@ mod tests {
         assert!(!none.contains("daemon-address"), "{none}");
         let peer = from_daemon_fault(DaemonFault::PeerCheck, DAEMON_TEXT).message();
         assert!(peer.contains("did not connect"), "{peer}");
-
-        // The exit reports the same codes, not a retry. Red edit: map
-        // `UnstakeError::DaemonTarget` to `UnstakeRetryTransient`.
-        use shekyl_engine_core::UnstakeError;
-        let exit_peer: WalletRpcError = UnstakeError::DaemonTarget(DaemonFault::PeerCheck).into();
-        assert_eq!(exit_peer.code(), WalletRpcErrorCode::DaemonPeerCheckFailed);
-        let exit_service: WalletRpcError = UnstakeError::DaemonTarget(DaemonFault::Service(Some(
-            "127.0.0.1:11030".parse().unwrap(),
-        )))
-        .into();
-        assert_eq!(exit_service.code(), WalletRpcErrorCode::DaemonIsAService);
-        assert_ne!(
-            exit_service.code(),
-            WalletRpcErrorCode::UnstakeRetryTransient
-        );
     }
 
     /// A daemon fault answers the same code whichever operation met it, and
@@ -5046,9 +4839,7 @@ mod tests {
     /// staking lane that quotes a fee.
     #[test]
     fn a_failed_fee_query_names_its_cause() {
-        use shekyl_engine_core::{
-            CollectUnstakedError, DrainToPrincipalError, FirstStakeError, UnstakeError,
-        };
+        use shekyl_engine_core::{CollectUnstakedError, DrainToPrincipalError, FirstStakeError};
         let wrong_network = DaemonFault::Identity(IdentityMismatch::Network {
             ours: Network::Mainnet,
             theirs: Network::Testnet,
@@ -5069,10 +4860,9 @@ mod tests {
             ),
         ] {
             let fee = FeeEstimatorError::Daemon(fault);
-            let lanes: [(&str, WalletRpcError); 4] = [
+            let lanes: [(&str, WalletRpcError); 3] = [
                 ("send", SendError::Fee(fee).into()),
                 ("drain", DrainToPrincipalError::FeeEstimate(fee).into()),
-                ("unstake", UnstakeError::FeeEstimate(fee).into()),
                 ("collect", CollectUnstakedError::FeeEstimate(fee).into()),
             ];
             for (lane, err) in lanes {
@@ -5092,9 +4882,7 @@ mod tests {
     /// its own code. Red edit: map a lane's `Signer` arm to an internal error.
     #[test]
     fn a_signer_fault_answers_the_same_on_every_signing_path() {
-        use shekyl_engine_core::{
-            CollectUnstakedError, DrainToPrincipalError, InternalSignFault, UnstakeError,
-        };
+        use shekyl_engine_core::{CollectUnstakedError, DrainToPrincipalError, InternalSignFault};
         let internal = SignFault::Internal(InternalSignFault::MembershipSelfCheck);
         for (fault, code) in [
             (internal, WalletRpcErrorCode::SignerFailed),
@@ -5103,10 +4891,9 @@ mod tests {
                 WalletRpcErrorCode::InputUnspendable,
             ),
         ] {
-            let lanes: [(&str, WalletRpcError); 4] = [
+            let lanes: [(&str, WalletRpcError); 3] = [
                 ("send", SendError::Sign(fault).into()),
                 ("drain", DrainToPrincipalError::Signer(fault).into()),
-                ("unstake", UnstakeError::Signer(fault).into()),
                 ("collect", CollectUnstakedError::Signer(fault).into()),
             ];
             for (lane, err) in lanes {

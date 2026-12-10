@@ -1372,27 +1372,22 @@ pub struct DrainResult {
     pub confirmed_height: Option<i64>,
 }
 
-/// `unstake` result (PR-C): the sealed-then-dispatched exit's receipt, or
-/// the withdrawal of a stake that was still a plan
-/// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled 2026-11-26). Internally
-/// tagged on `verdict`, so the exit arms keep the [`DrainResult`] wire shape
-/// (`tx_hash`, `verdict`, `confirmed_height` iff `ALREADY_IN_CHAIN`) and the
-/// withdrawal carries no transaction because none was sent.
+/// `unstake` result: the persona was stopped, or a stake that was still a
+/// plan was withdrawn (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
+/// 2026-11-26). Neither sends a transaction: a stopped persona's exit is sent
+/// by the wallet on its own once consensus admits it
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q5). Internally tagged on `verdict`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "verdict", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum UnstakeResult {
-    /// The exit was sealed and broadcast.
-    Broadcast {
-        /// Transaction hash (lowercase hex).
-        tx_hash: String,
-    },
-    /// A previously-sealed identical exit was found confirmed at submit
-    /// time.
-    AlreadyInChain {
-        /// Transaction hash (lowercase hex).
-        tx_hash: String,
-        /// The daemon-claimed confirming height (untrusted display metadata).
-        confirmed_height: i64,
+    /// The persona was stopped: its stop is saved and it is not served
+    /// again. Its exit follows once its cooldown ends and its slashes are
+    /// settled; collect the released collateral with `collect_unstaked`.
+    Stopped {
+        /// Whether its onion was seen taken down before the reply. `false`
+        /// means the host did not report down in time; it is not served at
+        /// the next open either way.
+        onion_down: bool,
     },
     /// The stake was still a plan and was withdrawn. Nothing was sent; its
     /// funds return to this wallet.

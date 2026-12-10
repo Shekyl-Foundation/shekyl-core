@@ -124,13 +124,14 @@
 #                                                   P-lane CONTRACT PIN below
 #                                                   applied)
 #   SPECIFIED (PR-C — the composed exit; SHIPPED 2026-09-03):
-#     unstake                                      (the irreversible Release
-#                                                   POST for the first
-#                                                   live-bonded persona. No
-#                                                   parameters — persona,
-#                                                   fee, and amount are all
-#                                                   engine-resolved; see
-#                                                   UnstakeParams)
+#     unstake                                      (the irreversible stop
+#                                                   of the first live-bonded
+#                                                   persona; the wallet
+#                                                   sends its Release once
+#                                                   consensus admits it
+#                                                   (SINGLE_STAKE_ENTRY.md
+#                                                   SV-Q5). No parameters —
+#                                                   see UnstakeParams)
 #     collect_unstaked                             (the terminal sweep of
 #                                                   the released collateral
 #                                                   to principal, one capped
@@ -356,8 +357,9 @@
 #                            -29538..-29544 (the fill, WSS-Q4) and -29545 live on
 #                            `stake`, as does -29546;
 #                            -29507..-29511 live on `drain`
-#                            (WI-RPC-5); -29513..-29522 and -29528 live on
-#                            `unstake` and -29523..-29527 and -29529 on
+#                            (WI-RPC-5); -29513..-29516 live on
+#                            `unstake` (-29517..-29522 and -29528 are
+#                            retired) and -29523..-29527 and -29529 on
 #                            `collect_unstaked` (PR-C; -29513 is shared by
 #                            the exit pair); -29530..-29533 are a staker's
 #                            open-time refusals; -29534..-29537 live on
@@ -724,7 +726,15 @@ info:
   # -29503 like every other moved record. operator_alarm gains the
   # condition serve-persona and its alarm serve-persona-ambiguous
   # {persona_count} (SV-Q4: more than one persona may serve, so none does).
-  # api_version stays 1.
+  # unstake stops the persona and sends nothing (SV-Q5): its stop is
+  # saved, its onion is taken down, and the wallet sends the Release by
+  # itself once the cooldown ends and the slashes are settled.
+  # UnstakeResult's verdicts are STOPPED {onion_down} and WITHDRAWN;
+  # BROADCAST, ALREADY_IN_CHAIN, tx_hash and confirmed_height are gone.
+  # -29516 UNSTAKE_EXIT_IN_PROGRESS also answers a persona already
+  # stopped. -29517 UNSTAKE_NOT_READY through -29522 UNSTAKE_FATE_UNKNOWN
+  # are retired, never reused: each answered an exit unstake assembled and
+  # sent, which it no longer does. api_version stays 1.
   version: 0.37.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -1128,12 +1138,10 @@ components:
         - -29514   # UNSTAKE_NOTHING_STAKED
         - -29515   # UNSTAKE_BOND_CONFIRMING
         - -29516   # UNSTAKE_EXIT_IN_PROGRESS
-        - -29517   # UNSTAKE_NOT_READY
-        - -29518   # UNSTAKE_NO_BOND_RECORD
-        - -29519   # UNSTAKE_NOT_FUNDABLE
-        - -29520   # UNSTAKE_RETRY_TRANSIENT
-        - -29521   # UNSTAKE_REFUSED_RELEASED
-        - -29522   # UNSTAKE_FATE_UNKNOWN
+        # -29517 UNSTAKE_NOT_READY through -29522 UNSTAKE_FATE_UNKNOWN are
+        # RETIRED (never reuse): each answered an exit unstake assembled and
+        # sent. unstake now stops the persona and the wallet sends the exit
+        # once consensus admits it (SV-Q5).
         - -29523   # COLLECT_NO_EXIT
         - -29524   # COLLECT_NOT_SPENDABLE_YET
         - -29525   # COLLECT_DUST_REMAINDER
@@ -1398,8 +1406,8 @@ components:
                                           wallet could not read. Distinct from
                                           -29102 (no answer) and -29109 (an
                                           answer refused as unreasonable)
-          -29119 SIGNER_FAILED            build (a send, stake, drain,
-                                          unstake or collect_unstaked): the
+          -29119 SIGNER_FAILED            build (a send, stake, drain or
+                                          collect_unstaked): the
                                           wallet's own signer hit an
                                           internal fault — a bug, never
                                           the request's doing (data:
@@ -1921,65 +1929,27 @@ components:
                                           sets the balance the exit must
                                           debit exactly — wait for it to
                                           confirm, then unstake
-          -29516 UNSTAKE_EXIT_IN_PROGRESS unstake: an exit is already in
-                                          progress (dispatched, or confirmed
-                                          and awaiting collection) — wait,
-                                          then collect_unstaked; never a
-                                          second post (one live exit per
-                                          persona; the exit debits the whole
-                                          bonded total, so a second is doomed
-                                          by construction)
-          -29517 UNSTAKE_NOT_READY        unstake: consensus's own readiness
-                                          predicates refuse for now (release
-                                          cooldown, slash-settlement
-                                          watermark, interval log);
-                                          data.detail carries the predicate's
-                                          own operands — WHEN the refusal
-                                          lifts, not just that it applies.
-                                          One code for the family: the
-                                          remedy class is "wait" for all arms
-          -29518 UNSTAKE_NO_BOND_RECORD   unstake: the daemon holds no bond
-                                          record for the resolved persona —
-                                          the wallet and chain disagree
-                                          about this stake; resync and retry
-          -29519 UNSTAKE_NOT_FUNDABLE     unstake: the exit's floor fee
-                                          cannot be funded from the persona
-                                          pool yet (nothing spendable, an
-                                          output mid-drain, or a shortfall
-                                          data.detail names) — wait for
-                                          outputs to mature or land, then
-                                          retry
-          -29520 UNSTAKE_RETRY_TRANSIENT  unstake: a transient condition
-                                          refused BEFORE anything was sealed
-                                          or sent — data.cause is "syncing"
-                                          (reference view lagging; sync and
-                                          retry) or "raced" (a concurrent
-                                          operation took an input; plain
-                                          retry). Automation MUST branch on
-                                          data.cause, never message prose
-          -29521 UNSTAKE_REFUSED_RELEASED unstake: the exit was refused
-                                          BEFORE any byte left the wallet
-                                          and the sealed record was
-                                          RELEASED — nothing propagated;
-                                          address data.detail's refusal and
-                                          retry at will. Distinct from
-                                          -29522 because the two demand
-                                          OPPOSITE client behavior
-          -29522 UNSTAKE_FATE_UNKNOWN     unstake: the exit was sent and
-                                          the chain decides its fate — no
-                                          verdict, a retryable one, or a
-                                          daemon's terminal verdict, which
-                                          never ends a sent record. The
-                                          sealed record is HELD funds-safe
-                                          and the one-live-exit lane stays
-                                          shut. Do NOT re-fire. Check
-                                          staking_info: by the height its
-                                          in_flight entry names
-                                          (funds_return_at), this exit
-                                          will either have completed or
-                                          been withdrawn with its funds
-                                          returned, and outcomes says
-                                          which
+          -29516 UNSTAKE_EXIT_IN_PROGRESS unstake: every bonded persona is
+                                          already exiting (stopped, its exit
+                                          sent, or confirmed and awaiting
+                                          collection) — wait, then
+                                          collect_unstaked; a stopped
+                                          persona's exit is sent by the
+                                          wallet on its own, once its
+                                          cooldown ends
+          -29517 (RETIRED — never reuse)  was UNSTAKE_NOT_READY; -29518
+                                          UNSTAKE_NO_BOND_RECORD, -29519
+                                          UNSTAKE_NOT_FUNDABLE, -29520
+                                          UNSTAKE_RETRY_TRANSIENT, -29521
+                                          UNSTAKE_REFUSED_RELEASED and
+                                          -29522 UNSTAKE_FATE_UNKNOWN are
+                                          retired with it. Each answered an
+                                          exit unstake assembled and sent;
+                                          unstake now stops the persona and
+                                          the wallet sends the exit once
+                                          consensus admits it
+                                          (SINGLE_STAKE_ENTRY.md SV-Q5). The
+                                          numbers are retired, not freed
           -29523 COLLECT_NO_EXIT          collect_unstaked: no confirmed
                                           exit awaits collection — unstake
                                           first, or wait for the exit to
@@ -2029,9 +1999,7 @@ components:
                                           -29527 ("wait for sync") and NOT
                                           -32603: a reachable daemon outage
                                           is operator-diagnosable, not an
-                                          internal fault. The analogous
-                                          unstake failure joins -29520 on
-                                          data.cause "daemon". data.detail
+                                          internal fault. data.detail
                                           carries the transport's reason
           -29530 STAKE_STATE_UNREADABLE   open (staker): the sealed staking-scan
                                           state would not load; a staker does
@@ -4314,57 +4282,59 @@ components:
       type: object
       additionalProperties: false
       description: >
-        Post the terminal Release exit for the first live-bonded persona.
-        THE IRREVERSIBLE STEP: once the exit connects, the bond debits to
-        zero and the persona can never re-bond on this record. NO
-        parameters, and that is the contract: the persona is
-        engine-resolved (first live-bonded slot — the wire never names a
-        slot; a multi-bonded wallet exits one persona per invocation and
-        re-invokes), the fee is the canonical P-lane floor (CONTRACT PIN),
-        the exit pays the persona's OWN base address (the P↔principal edge
-        is drawn only by collect_unstaked's later, separate sweep), and
-        the released amount is the record's whole bonded total (consensus
-        requires the exact debit). A request carrying `p_slot`, `amount`,
-        or `fee` is -32602 via deny_unknown_fields. Confirmation prompts
-        are CLI-side, never RPC-side: this method fires on call.
+        Stop the first live-bonded persona not already stopped
+        (SINGLE_STAKE_ENTRY.md SV-Q5). THE IRREVERSIBLE STEP: the stop is
+        saved before anything else, the persona is not served again, and
+        the wallet sends its terminal Release by itself once the cooldown
+        ends and its slashes are settled; that exit debits the bond to zero
+        for good. NO parameters, and that is the contract: the persona is
+        engine-resolved (the wire never names a slot; a multi-bonded wallet
+        stops one persona per invocation and re-invokes), and the exit's
+        fee, destination (the persona's OWN base address; the
+        P↔principal edge is drawn only by collect_unstaked's later sweep)
+        and amount (the whole bonded total) are the wallet's. A request
+        carrying `p_slot`, `amount`, or `fee` is -32602 via
+        deny_unknown_fields. Confirmation prompts are CLI-side, never
+        RPC-side: this method stops on call.
       properties: {}
 
     UnstakeResult:
       type: object
       required: [verdict]
       description: >
-        Either the exit's receipt or the withdrawal of a stake that was
-        still a plan. The exit was durably sealed BEFORE dispatch
-        (persist-then-send) and then submitted; the DrainResult
-        dispatch-verdict shape. When the network confirms it,
-        collect_unstaked completes the arc. Failure dispositions are
-        first-class here because the path is irreversible: -29521 means
-        the seal was RELEASED (retry at will); -29522 means it is HELD
-        funds-safe until it lands or its end date passes (do not re-fire;
-        staking_info names the height) — see the code table. A seal saved
-        but not confirmed on disk sent nothing: it was removed, and the
-        save's own code answers by cause (-29120, -29128..-29134), after
-        which a retry exits the same bond. A stake not yet sent is
-        withdrawn instead (verdict WITHDRAWN): nothing is posted, the
-        stake's outcome is `withdrawn`, and its funds return to the
-        principal balance by a drain the wallet sends; a stake already
+        Either the stop of a bonded persona or the withdrawal of a stake
+        that was still a plan; neither sends a transaction. STOPPED: the
+        stop is saved and the persona is not served again; the wallet sends
+        its exit once consensus admits it, and collect_unstaked completes
+        the arc once that exit confirms (staking_info shows it in_flight).
+        A stop whose save was not confirmed on disk did not stop the
+        persona, which still serves: the save's own code answers by cause
+        (-29120, -29128..-29134), after which a retry stops it. A stake not
+        yet sent is withdrawn instead (verdict WITHDRAWN): nothing is
+        posted, the stake's outcome is `withdrawn`, and its funds return to
+        the principal balance by a drain the wallet sends; a stake already
         signed is not withdrawn and answers -29515.
-      properties:
-        tx_hash:
-          $ref: "#/components/schemas/Hex32"
-          description: Present iff verdict is BROADCAST or ALREADY_IN_CHAIN.
-        verdict:
-          type: string
-          enum: [BROADCAST, ALREADY_IN_CHAIN, WITHDRAWN]
-          description: >
-            BROADCAST is the normal arm; ALREADY_IN_CHAIN means a
-            previously-sealed identical exit was found confirmed at
-            submit time; WITHDRAWN means the stake was still a plan and
-            was withdrawn, with no transaction.
-        confirmed_height:
-          type: integer
-          format: int64
-          description: Present iff verdict is ALREADY_IN_CHAIN.
+      oneOf:
+        - type: object
+          required: [verdict, onion_down]
+          additionalProperties: false
+          properties:
+            verdict:
+              type: string
+              const: STOPPED
+            onion_down:
+              type: boolean
+              description: >
+                Whether the persona's onion was seen taken down before the
+                reply. false means the host did not report down in time;
+                the persona is not served at the next open either way.
+        - type: object
+          required: [verdict]
+          additionalProperties: false
+          properties:
+            verdict:
+              type: string
+              const: WITHDRAWN
 
     CollectUnstakedParams:
       type: object

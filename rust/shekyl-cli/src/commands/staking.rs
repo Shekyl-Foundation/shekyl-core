@@ -435,35 +435,31 @@ fn serving_posture_display(posture: Option<&str>) -> String {
     }
 }
 
-/// `stake release` — post the terminal Release for the staked bond (PR-C).
+/// `stake release` — stop the staked bond for good (`SINGLE_STAKE_ENTRY.md`
+/// SV-Q5).
 ///
 /// The RPC method is still `unstake`. The word a person types is release.
 ///
-/// **The irreversible step**: once the release confirms on-chain, the bond is
-/// permanently closed — the collateral returns to the staking side, and
-/// staking again means a whole new bond. The CLI confirms BEFORE firing
-/// (prompts are CLI-side, not RPC-side), and the prompt names the
-/// irreversibility rather than reading like an ordinary send. No amount,
+/// **The irreversible step**: a stopped stake is not served again, and the
+/// wallet posts its release by itself once consensus admits it, closing the
+/// bond for good; staking again means a whole new bond. The CLI confirms
+/// BEFORE stopping (prompts are CLI-side, not RPC-side), and the prompt names
+/// the irreversibility rather than reading like an ordinary send. No amount,
 /// fee, or target is shown as a choice because none exists: the release
-/// covers the whole bond, the fee is set automatically, and the wallet
-/// picks the bonded stake (rule 81 — no slot vocabulary).
+/// covers the whole bond, the fee is set automatically, and the wallet picks
+/// the bonded stake (rule 81 — no slot vocabulary).
 pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> CommandResult {
     require_open(rpc)?;
-    presentation.say("Release posts the permanent close of this wallet's staked bond.");
-    presentation.say("This cannot be undone: once the release confirms, the bond is closed");
-    presentation.say("for good, and staking again later means posting a whole new bond.");
-    presentation.say("The released funds return to your staking balance first; collect");
-    presentation.say("them to this wallet afterwards with \"stake collect\".");
+    presentation.say("Release stops this wallet's stake for good: it stops earning now.");
+    presentation.say("This cannot be undone: the wallet then posts the release by itself once");
+    presentation.say("the stake's waiting period ends, and staking again later means a whole");
+    presentation.say("new bond. The released funds return to your staking balance first;");
+    presentation.say("collect them to this wallet afterwards with \"stake collect\".");
     presentation.say("If your stake has not been sent yet, this withdraws it instead:");
     presentation.say("nothing is posted, and its funds come back to this wallet by themselves.");
 
-    super::confirm_money(presentation, "Post the release?", "stake release", yes)?;
+    super::confirm_money(presentation, "Stop the stake?", "stake release", yes)?;
 
-    presentation.say("Posting the release (this may take a while)...");
-    // The server object is the result. Human formatting decodes it once.
-    // An unrecognized verdict is still a posted transaction: the hash is
-    // shown rather than dropped. That arm is the newer-server case, not
-    // an unused branch.
     match rpc.call("unstake", json!({})) {
         Ok(val) => Ok(val),
         Err(e) => Err(rpc.report("Failed to release", &e)),
@@ -473,16 +469,17 @@ pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> 
 pub(crate) fn show_release(val: &Value) {
     match serde_json::from_value::<UnstakeResult>(val.clone()) {
         Ok(result) => match result {
-            UnstakeResult::Broadcast { tx_hash } => {
-                crate::out_line!("Release posted: {tx_hash}");
-                crate::out_line!("When the network confirms it, run \"stake collect\" to move");
-                crate::out_line!("the released funds back into this wallet's balance.");
-            }
-            UnstakeResult::AlreadyInChain { tx_hash, .. } => {
-                crate::out_line!("An identical release is already confirmed: {tx_hash}");
-                crate::out_line!("Run \"stake collect\" to move the released funds back into");
-                crate::out_line!("this wallet's balance (it may take a moment for the wallet's");
-                crate::out_line!("own scan to observe the confirmation).");
+            UnstakeResult::Stopped { onion_down } => {
+                crate::out_line!("Your stake is stopped and earns nothing more.");
+                if !onion_down {
+                    crate::out_line!("It did not report stopping in time; it is not served again");
+                    crate::out_line!("once this wallet is next opened.");
+                }
+                crate::out_line!("The wallet posts the release by itself when the waiting period");
+                crate::out_line!("ends, and \"stake info\" shows it on the way. Once it confirms,");
+                crate::out_line!(
+                    "run \"stake collect\" to move the released funds into this wallet."
+                );
             }
             UnstakeResult::Withdrawn => {
                 crate::out_line!("Your stake had not been sent yet, so it was withdrawn.");
@@ -490,9 +487,10 @@ pub(crate) fn show_release(val: &Value) {
                 crate::out_line!("themselves; \"stake info\" shows them on the way.");
             }
         },
+        // A newer server's verdict: echo it rather than guess what it did.
         Err(_) => {
-            let tx_hash = val.get("tx_hash").and_then(|v| v.as_str()).unwrap_or("?");
-            crate::out_line!("Release posted (verdict not recognized): {tx_hash}");
+            let verdict = val.get("verdict").and_then(|v| v.as_str()).unwrap_or("?");
+            crate::out_line!("Release answered (verdict not recognized): {verdict}");
         }
     }
 }

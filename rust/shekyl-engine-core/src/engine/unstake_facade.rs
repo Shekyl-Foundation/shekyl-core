@@ -5,9 +5,18 @@
 
 //! The **public** exit façade (PR-C): the composed `unstake` verb, discharged
 //! across two named actions on [`StakeFacade`] —
-//! [`StakeFacade::unstake`] (the irreversible `Release` **post**) and
-//! [`StakeFacade::collect_unstaked`] (the **terminal sweep** of the released
-//! collateral to principal).
+//! [`StakeFacade::unstake`] (the irreversible **stop**, `SINGLE_STAKE_ENTRY.md`
+//! SV-Q5) and [`StakeFacade::collect_unstaked`] (the **terminal sweep** of the
+//! released collateral to principal).
+//!
+//! ## What `unstake` does
+//!
+//! It saves the persona's stop, then takes its onion down. That is the whole
+//! user step. The persona serves out its cooldown (CEN-J16: the cooldown
+//! elapsed and its slashes settled), and the cadence driver's release leg
+//! (`cadence/release.rs`) then sends its `Release` exit on its own, once
+//! consensus admits it. A stop is never undone: the stopped persona is not
+//! served again, at this open or any later one.
 //!
 //! ## Why two verbs, not one
 //!
@@ -30,9 +39,9 @@
 //! precedent: the user never names a slot). `unstake` picks the **first
 //! eligible live-bonded slot** — the [`live_bonded_personas`] set (confirmed
 //! JoinMarket bond, not pending-release, not retired), minus any persona
-//! whose exit is already sealed in flight, intersected with the persisted
-//! slot↔id cache, lowest slot first; a multi-bonded wallet exits
-//! one persona per invocation. `collect_unstaked` picks the first slot
+//! already stopped or whose exit is already sealed in flight, intersected
+//! with the persisted slot↔id cache, lowest slot first; a multi-bonded
+//! wallet stops one persona per invocation. `collect_unstaked` picks the first slot
 //! whose persona has an **observed confirmed exit**
 //! ([`PScanState::pending_releases`]). Neither verb copies
 //! `drain_to_principal`'s active-persona resolution: the persona being
@@ -72,16 +81,14 @@
 //!
 //! ## Failure disposition (the irreversible-path posture)
 //!
-//! `unstake` inherits the dispatch seam's contract: seal-before-send; a
-//! refusal before any byte left the wallet (the persona-pairing check)
-//! releases the seal (retry at will); every failure after the bytes went out,
-//! a daemon's terminal verdict included, HOLDS it (funds-safe; BD-Q3 Rule 2:
-//! the daemon holds valid bytes, so only the chain decides). A held exit ends
-//! at its end date (WR-Q3), and `staking_info` names that height. The error
-//! arms below keep those dispositions distinct
-//! ([`UnstakeError::ExitRefusedAndReleased`] vs
-//! [`UnstakeError::ExitFateUnknown`]) because they demand opposite caller
-//! behavior.
+//! `unstake` sends nothing, so it has one failure after its resolution: the
+//! stop's save was not confirmed ([`UnstakeError::SealNotSaved`]), and the
+//! persona still serves. Once the stop is saved the step is taken. A host
+//! that is not seen to come down within its bound is reported, not refused
+//! ([`UnstakeOutcome::Stopped`]); the serving leg keeps shutting it down. The
+//! exit's own failures are the release leg's (`release_dispatch` keeps the
+//! seal-before-send dispositions), and the leg looks again at the next
+//! block or settlement close.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -99,25 +106,18 @@ use super::drain_dispatch::DrainRequestError;
 use super::drain_orchestrator::{
     DrainError, DrainIntent, DrainMoved, DrainOrchestrationError, NoExitOwed,
 };
-use super::emission_source::EmissionSourceError;
 use super::error::PersistenceError;
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
-use super::release_dispatch::ReleaseRequestError;
 use super::signer::EngineSignerKind;
-use super::stake_engine::StakeEngineError;
 use super::stake_facade::StakeFacade;
 use super::staking_read::live_bonded_personas;
 
-use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
+use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, SubmitSuccess};
 use super::{Engine, LocalLedger, StakingReadError};
-
-/// The bound on the exit's record fetch, on the wallet's daemon re-bounded
-/// for it: one round trip, the serving host's claim-source shape.
-const EXIT_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long `unstake` waits for a stopped persona's host to come down: the
 /// serving task's shutdown, which stops its tor and waits for the task, takes
@@ -125,24 +125,18 @@ const EXIT_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// serve the persona.
 const ONION_DOWN_BOUND: Duration = Duration::from_secs(30);
 
-/// What one `unstake` did: the network verdict on the dispatched exit.
+/// What one `unstake` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnstakeOutcome {
-    /// The exit bytes are held by the daemon and network-exposed (accepted
-    /// or already pooled), not yet settled. Once its connect is observed,
-    /// [`StakeFacade::collect_unstaked`] takes over.
-    Broadcast {
-        /// The locally computed tx id.
-        tx_hash: TxHash,
-    },
-    /// A previously-sealed identical exit was found confirmed in the main
-    /// chain at submit time.
-    AlreadyInChain {
-        /// The locally computed tx id.
-        tx_hash: TxHash,
-        /// Daemon-claimed confirming-block height (untrusted; a release-path
-        /// discriminant, never settlement truth).
-        height: u64,
+    /// The persona was stopped (`SINGLE_STAKE_ENTRY.md` SV-Q5): its stop is
+    /// saved, and it is not served again. Its exit is sent on its own once
+    /// its cooldown has elapsed and its slashes have settled; once that exit
+    /// is observed, [`StakeFacade::collect_unstaked`] takes over.
+    Stopped {
+        /// Whether the persona's host was seen to shut down, its onion with
+        /// it, within the wait `unstake` gives it. When not, the serving leg
+        /// keeps shutting it down, and the next open does not serve it.
+        onion_down: bool,
     },
     /// The stake was still a plan, not yet signed, so it was withdrawn
     /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled 2026-11-26). Nothing was
@@ -151,12 +145,9 @@ pub enum UnstakeOutcome {
     Withdrawn,
 }
 
-/// Why [`StakeFacade::unstake`] refused, flattened for the `pub` boundary
-/// (the [`DrainToPrincipalError`](super::drain_facade::DrainToPrincipalError)
-/// shape). Arms are cut by remedy (rule 82); renderings follow the exit
-/// path's bond-parity posture (`release_dispatch` module docs): the exit
-/// never draws the P→principal edge, so its refusals may name `P`-side
-/// operands to the `P`-side caller.
+/// Why [`StakeFacade::unstake`] refused. Arms are cut by remedy (rule 82).
+/// The exit's own refusals are not here: the release leg sends it and looks
+/// again when one lifts (`cadence/release.rs`).
 #[derive(Debug, thiserror::Error)]
 pub enum UnstakeError {
     /// This wallet runs no stake engine — it is not an archival staker, and
@@ -175,127 +166,28 @@ pub enum UnstakeError {
          to confirm, then unstake"
     )]
     BondConfirming,
-    /// An exit is already in progress for every bonded persona: either a
-    /// dispatched exit not yet confirmed (one live exit per persona), or a
-    /// confirmed exit awaiting collection. The next step is waiting or
-    /// [`StakeFacade::collect_unstaked`], never a second post.
+    /// An exit is already in progress for every bonded persona: stopped and
+    /// serving out its cooldown, a dispatched exit not yet confirmed (one
+    /// live exit per persona), or a confirmed exit awaiting collection. The
+    /// exit is sent on its own; the next step is waiting or
+    /// [`StakeFacade::collect_unstaked`], never a second stop.
     #[error(
-        "an exit is already in progress — wait for it to confirm, then collect \
-         the released collateral with collect_unstaked"
+        "an exit is already in progress — the stake is stopped and its exit is \
+         sent on its own once its cooldown ends; collect the released collateral \
+         with collect_unstaked once the exit confirms"
     )]
     ExitInProgress,
-    /// The record refuses to exit **yet** — consensus's own readiness
-    /// predicates (cooldown, slash-settlement watermark, interval log).
-    /// `detail` is the predicate's own rendering, which carries the operands
-    /// that say when the refusal lifts (the `ReleaseNotReady` arms,
-    /// `stake_engine/types.rs`) — one remedy class (wait), so one arm
-    /// (rule 82).
-    #[error("the exit is not ready: {detail}")]
-    NotReady {
-        /// The readiness predicate's own rendering.
-        detail: String,
-    },
-    /// The daemon holds no bond record for the resolved persona — the wallet
-    /// and the chain disagree about this stake; resync before exiting.
-    #[error(
-        "the daemon holds no bond record for this persona — the wallet and \
-         chain disagree; resync and retry"
-    )]
-    NoBondRecord,
-    /// The exit's funding inputs are no longer current — retry against a
-    /// fresh snapshot.
-    #[error(
-        "the exit's funding inputs are no longer current — another live record \
-         holds one, or a reservation was released mid-assembly; retry"
-    )]
-    InputRaced,
-    /// The wallet's reference view lags the chain — transient; let the
-    /// wallet sync and retry.
-    #[error("the wallet's reference view is still syncing: {detail}")]
-    Resyncing {
-        /// The assembly's own (public chain-fact) reason.
-        detail: String,
-    },
-    /// A daemon query needed to prepare the exit failed transiently — a
-    /// connection/status failure fetching the bond record, or the dispatch-tip
-    /// clock read. All are pre-seal, so nothing propagated: check the daemon
-    /// and retry. NOT an internal fault: every other P-lane verb
-    /// keeps working over a reachable daemon, so an opaque `-32603` on exactly
-    /// this one is the hard-to-diagnose shape rule 82 forbids.
-    #[error("the daemon could not be reached to prepare the exit: {detail}")]
-    DaemonUnreachable {
-        /// Which daemon query failed, and the transport's own reason.
-        detail: String,
-    },
-    /// The wallet's daemon target refused before any daemon answered: a
-    /// failed peer check, or a service at this computer. Nothing was sent.
-    /// Retrying cannot succeed; the fault is the remedy (`-29213`, `-29214`).
-    #[error("the daemon target refused: {0}")]
-    DaemonTarget(shekyl_rpc_client::DaemonFault),
-    /// The exit's floor fee cannot be funded from the persona pool **yet**
-    /// (no spendable funding, an output still mid-drain, or a shortfall the
-    /// assembly names). Wait for outputs to mature or land, then retry —
-    /// the walk's own retry family.
-    #[error("the exit cannot be funded from the persona pool yet: {detail}")]
-    ExitNotFundable {
-        /// The assembly's own reason (bond-parity rendering).
-        detail: String,
-    },
-    /// The daemon fee-estimate query failed — check the daemon connection
-    /// and retry (the shared `-29102` remedy shape `drain` and
-    /// `collect_unstaked` already use).
-    #[error("exit fee estimate failed: {0}")]
-    FeeEstimate(FeeEstimatorError),
-    /// The daemon *answered* the fee query and the wallet refused the
-    /// answer (sanity ceiling) — retrying the connection does not help (the
-    /// shared `-29109` remedy shape). Carries the violation's public chain
-    /// facts, never wallet amounts.
-    #[error("exit fee estimate refused by the wallet's sanity ceiling ({reason})")]
-    FeeUnreasonable {
-        /// Which interim check refused.
-        reason: &'static str,
-        /// Offending per-weight rate (atomic units).
-        rate: u64,
-        /// The violated bound (atomic units per weight).
-        bound: u64,
-    },
-    /// The exit was refused **before any byte left the wallet** (the
-    /// persona-pairing check), and the seam has already released its seal —
-    /// nothing propagated, and retrying (after addressing the named refusal)
-    /// is safe.
-    #[error("the exit was refused and nothing was sent: {detail}")]
-    ExitRefusedAndReleased {
-        /// The daemon's verdict rendering.
-        detail: String,
-    },
     /// A save of the staking records was not confirmed on disk, so nothing
-    /// was sent (Rick, 2026-11-19). For an exit, its seal was removed and the
-    /// lane is open again. For a withdrawal, the plan's ending was written
-    /// but its save not confirmed; nothing was ever sent for a plan, and once
-    /// the save is confirmed the funds are returned. For a stop
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q5), the persona was not stopped and
-    /// still serves; unstaking again saves it. The cause is the save's,
-    /// and names its fix.
+    /// was sent (Rick, 2026-11-19). For a stop (`SINGLE_STAKE_ENTRY.md`
+    /// SV-Q5), the persona was not stopped and still serves; unstaking again
+    /// saves it. For a withdrawal, the plan's ending was written but its save
+    /// not confirmed; nothing was ever sent for a plan, and once the save is
+    /// confirmed the funds are returned. The cause is the save's, and names
+    /// its fix.
     #[error("nothing was sent: {0}")]
     SealNotSaved(#[source] PersistenceError),
-    /// The exit's bytes went out and its fate is the chain's: no verdict, a
-    /// retryable one, or a daemon's terminal verdict, which never ends a
-    /// submitted record (BD-Q3 Rule 2). The sealed record HOLDS — funds-safe,
-    /// and the one-live-exit lane stays shut — until the exit lands or its
-    /// end date passes and it is withdrawn with its funds returned (WR-Q3).
-    /// `staking_info` names that height. Do NOT retry.
-    #[error("the exit's network fate is unknown; its sealed record is held: {detail}")]
-    ExitFateUnknown {
-        /// The transport/verdict rendering.
-        detail: String,
-    },
-    /// The wallet's signer refused the exit: `-29119`, or the code of the
-    /// fault the user can act on. Nothing was sent.
-    #[error("the signer refused the exit: {0}")]
-    Signer(shekyl_tx_builder::SignFault),
-    /// A non-transient engine fault: a sealed-state read, the fee quote, a
-    /// corrupted resident key, or the assembly itself. Fail closed; not
-    /// retryable by waiting.
+    /// A non-transient engine fault: a sealed-state read or the resolution
+    /// over an incomplete slot index. Fail closed; not retryable by waiting.
     #[error("engine state ({context}): {detail}")]
     Engine {
         /// Which stage refused.
@@ -448,9 +340,9 @@ pub enum CollectUnstakedError {
 
 /// The sealed evidence both resolutions read: the P-scan state (live bonds,
 /// observed exits, per-slot funding), the pending-post block (in-flight
-/// seals), and the persisted slot↔id cache. One read, plain (not the seam's
-/// generation-coherent basis — resolution only *proposes*; every race is
-/// re-checked at the seam's own seal admission).
+/// seals), the persisted slot↔id cache, and the saved stops. One read, plain
+/// (not the seam's generation-coherent basis — resolution only *proposes*;
+/// every race is re-checked at the seam's own seal admission).
 struct ExitEvidence {
     pscan: Option<PScanState>,
     pending: Option<PendingPostBlock>,
@@ -458,17 +350,20 @@ struct ExitEvidence {
     /// `u32` keys (postcard state, rule 118); [`read_exit_evidence`] converts
     /// at the boundary so everything transform-shaped speaks the typed slot.
     id_by_slot: BTreeMap<PSlot, PCanonicalId>,
+    /// The personas `unstake` has stopped (`SINGLE_STAKE_ENTRY.md` SV-Q5).
+    stopped: BTreeSet<PSlot>,
 }
 
 /// The `unstake` resolution verdict, separated from I/O so the ladder is
 /// unit-testable state-by-state.
 #[derive(Debug, PartialEq, Eq)]
 enum UnstakeTarget {
-    /// Exit this slot (the first live-bonded slot).
-    Post(PSlot),
+    /// Stop this slot (the first live-bonded slot not already stopped).
+    Stop(PSlot),
     /// Nothing live-bonded, but a stake is still a plan: withdraw it.
     Withdraw(PCanonicalId),
-    /// Nothing live-bonded, but exits are in flight or awaiting collection.
+    /// Nothing left to stop, but exits are owed, in flight or awaiting
+    /// collection.
     ExitInProgress,
     /// Nothing live-bonded, but a bond post is confirming.
     BondConfirming,
@@ -495,25 +390,30 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
     };
 
     let live = live_bonded_personas(pscan);
-    // A persona whose exit is already sealed (dispatched, unconfirmed) is still
-    // in the confirmed-bond set — the exit is not yet observed — but it must
-    // not be an unstake target. Re-resolving it re-posts nothing (the seam
-    // refuses `ExitInProgress`), and while its seal is outstanding it would
-    // block every OTHER live bond from exiting; a held seal (-29522) on the
-    // lowest slot would strand them with no recovery verb. Exclude
-    // the mid-exit personas and target the lowest ELIGIBLE bond — the ladder's
+    // A persona already stopped, or whose exit is already sealed (dispatched,
+    // unconfirmed), is still in the confirmed-bond set — the exit is not yet
+    // observed — but it must not be an unstake target: its exit is owed or
+    // in flight, and while it held the lowest slot it would shadow every
+    // OTHER live bond, which could then never be stopped. Exclude the
+    // mid-exit personas and target the lowest ELIGIBLE bond — the ladder's
     // order is unchanged, the candidate set is not. When every live bond is
-    // already sealing, `candidates` is empty and the `sealed_exit` fall-through
-    // below returns `ExitInProgress`.
-    let sealing: BTreeSet<PCanonicalId> = evidence
+    // mid-exit, `candidates` is empty and the fall-through below returns
+    // `ExitInProgress`.
+    let mut exiting: BTreeSet<PCanonicalId> = evidence
         .pending
         .as_ref()
         .map(|p| p.releases().iter().map(|u| u.persona).collect())
         .unwrap_or_default();
+    exiting.extend(
+        evidence
+            .stopped
+            .iter()
+            .filter_map(|slot| evidence.id_by_slot.get(slot).copied()),
+    );
     let candidates: BTreeSet<PCanonicalId> = live
         .iter()
         .copied()
-        .filter(|id| !sealing.contains(id))
+        .filter(|id| !exiting.contains(id))
         .collect();
     let live_slots = address_personas(
         &evidence.id_by_slot,
@@ -523,17 +423,13 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
          resolve an exit over an incomplete index",
     )?;
     if let Some((first, _)) = live_slots.first() {
-        return Ok(UnstakeTarget::Post(*first));
+        return Ok(UnstakeTarget::Stop(*first));
     }
 
-    // Nothing live-bonded. Name the in-progress states before concluding
-    // "nothing staked": an observed exit (awaiting collection), a sealed
-    // exit (dispatched, unconfirmed), then an in-flight bond post.
-    let sealed_exit = evidence
-        .pending
-        .as_ref()
-        .is_some_and(|p| !p.releases().is_empty());
-    if !pscan.pending_releases().is_empty() || sealed_exit {
+    // Nothing left to stop. Name the in-progress states before concluding
+    // "nothing staked": a live bond mid-exit (stopped or its exit sealed),
+    // an observed exit (awaiting collection), then an in-flight bond post.
+    if live.len() > candidates.len() || !pscan.pending_releases().is_empty() {
         return Ok(UnstakeTarget::ExitInProgress);
     }
     Ok(evidence
@@ -682,18 +578,17 @@ where
     P: PendingTxEngine,
     Engine<S, D, LocalLedger, E, R, P, WalletFile>: Send + Sync,
 {
-    /// Post the terminal `Release` exit for the first live-bonded persona —
-    /// **the irreversible step**: once the exit connects, the bond debits to
-    /// zero and the persona can never re-bond on this record.
+    /// Stop the first live-bonded persona (`SINGLE_STAKE_ENTRY.md` SV-Q5) —
+    /// **the irreversible step**: the stop is saved, the persona's onion
+    /// comes down, and it is never served again. Its terminal `Release` exit
+    /// is the cadence driver's to send, once its cooldown has elapsed and its
+    /// slashes have settled; once that exit connects, the bond debits to zero
+    /// and the persona can never re-bond on this record. A stake still a
+    /// plan is withdrawn instead (BD-Q3 as ruled 2026-11-26).
     ///
-    /// The wire carries no slot, no fee, no destination: the persona is the
-    /// first live-bonded slot (engine-resolved; a multi-bonded wallet exits
-    /// one persona per invocation), the fee is the canonical P-lane floor,
-    /// and the exit pays `P`'s own base address (never the principal — the
-    /// P↔principal edge is drawn only by the later, separate
-    /// [`Self::collect_unstaked`] sweep). The record fetch reads the
-    /// wallet's own daemon, through its one connection (RT-W12): this
-    /// computer, or an enrolled channel.
+    /// The wire carries no slot: the persona is the first live-bonded slot
+    /// not already stopped (engine-resolved; a multi-bonded wallet stops one
+    /// persona per invocation).
     pub async fn unstake(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
     ) -> Result<UnstakeOutcome, UnstakeError> {
@@ -713,9 +608,9 @@ where
             g.pending_gate.clone()
         };
         // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3): register
-        // this user-initiated exit — its drains and the terminal release —
-        // on the foreground gauge, so the cadence driver's epoch-claim leg
-        // yields rather than racing it to the funding set.
+        // this user-initiated stop or withdrawal on the foreground gauge, so
+        // the cadence driver's legs yield rather than racing it to the
+        // staking records.
         let _foreground = ForegroundSession::enter(UserPendingPost::Unstake, &gate);
         let evidence = read_exit_evidence(&engine)
             .await
@@ -728,7 +623,7 @@ where
                 context: "exit resolution",
                 detail: detail.to_owned(),
             })? {
-                UnstakeTarget::Post(slot) => slot,
+                UnstakeTarget::Stop(slot) => slot,
                 UnstakeTarget::Withdraw(persona) => {
                     return super::plan_withdraw::withdraw_plan(engine, gate, persona).await;
                 }
@@ -736,32 +631,20 @@ where
                 UnstakeTarget::BondConfirming => return Err(UnstakeError::BondConfirming),
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
-        Self::stop_serving_persona(&engine, slot).await?;
-
-        let release_rpc = engine.read().await.daemon().bounded(EXIT_FETCH_TIMEOUT);
-
-        let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
-        let receipt = Engine::submit_release(engine, &release_rpc, slot, &witness)
-            .await
-            .map_err(flatten_unstake_error)?;
-
-        Ok(match receipt.submit {
-            SubmitSuccess::Broadcast { hash, .. } => UnstakeOutcome::Broadcast { tx_hash: hash },
-            SubmitSuccess::AlreadyInChain { hash, height } => UnstakeOutcome::AlreadyInChain {
-                tx_hash: hash,
-                height,
-            },
-        })
+        let onion_down = Self::stop_serving_persona(&engine, slot).await?;
+        Ok(UnstakeOutcome::Stopped { onion_down })
     }
 
     /// The persona at `slot` stops serving for good (`SINGLE_STAKE_ENTRY.md`
     /// SV-Q5): the stop is saved first, then the persona stops being the one
     /// this wallet serves, and the serving leg shuts its host down. A crash
-    /// after the save leaves the onion down at the next open.
+    /// after the save leaves the onion down at the next open. Once the save
+    /// is confirmed the step is taken, so a failure after it is reported in
+    /// the answer, never as a refusal: a refusal would read as "not stopped".
     async fn stop_serving_persona(
         engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
         slot: PSlot,
-    ) -> Result<(), UnstakeError> {
+    ) -> Result<bool, UnstakeError> {
         let (stake, lane) = {
             let guard = engine.read().await;
             guard
@@ -770,15 +653,16 @@ where
             (guard.stake_handle(), guard.open_slots.serving.clone())
         };
         if let Some(stake) = stake {
-            stake
-                .end_serving(slot)
-                .await
-                .map_err(|e| UnstakeError::Engine {
-                    context: "stop serving",
-                    detail: e.to_string(),
-                })?;
+            if let Err(e) = stake.end_serving(slot).await {
+                tracing::warn!(
+                    error = %e,
+                    "staking: the stopped persona could not be taken off the serving \
+                     slot; the serving leg shuts its host down"
+                );
+            }
         }
-        if !lane.wait_down(slot, ONION_DOWN_BOUND).await {
+        let onion_down = lane.wait_down(slot, ONION_DOWN_BOUND).await;
+        if !onion_down {
             tracing::warn!(
                 "staking: the unstaked persona's host was not seen to shut down within {}s, \
                  so its onion may stay published until the wallet closes; it stays \
@@ -786,7 +670,7 @@ where
                 ONION_DOWN_BOUND.as_secs()
             );
         }
-        Ok(())
+        Ok(onion_down)
     }
 
     /// Sweep one pass of an exited persona's released collateral to this
@@ -1003,126 +887,19 @@ where
             .map(|(&slot, &id)| (PSlot::from_raw(slot), id))
             .collect()
     };
+    let stopped = g
+        .ledger
+        .stopped_slots()
+        .into_iter()
+        .map(PSlot::from_raw)
+        .collect();
     let (pscan, pending) = g.sealed_staking_records()?;
     Ok(ExitEvidence {
         pscan,
         pending,
         id_by_slot,
+        stopped,
     })
-}
-
-/// Flatten the crate-internal exit-seam error onto the `pub` boundary,
-/// keeping the seal dispositions distinct (module docs).
-fn flatten_unstake_error(e: ReleaseRequestError) -> UnstakeError {
-    match e {
-        ReleaseRequestError::NotStaker => UnstakeError::NotStaker,
-        ReleaseRequestError::NoBondRecord => UnstakeError::NoBondRecord,
-        // Lands on the existing resyncing disposition rather than a new one:
-        // the operator remedy is identical ("wait for the daemon, retry"),
-        // and the public surface already speaks that word. The distinction
-        // the crate-internal variant keeps — daemon-behind-network versus
-        // tree-behind-daemon — is a diagnostic the `detail` carries, not a
-        // second thing for a caller to branch on.
-        ReleaseRequestError::DaemonSyncing => UnstakeError::Resyncing {
-            detail: e.to_string(),
-        },
-        ReleaseRequestError::ReleasePending => UnstakeError::ExitInProgress,
-        // NOT ExitInProgress: a confirming bond post is
-        // not an exit, and the remedies point at different verbs — wait then
-        // UNSTAKE, never "wait then collect_unstaked" (a collect here answers
-        // NoExit). Resolution normally catches this state first, but the
-        // seam's admission is authoritative in the GC-bridge window — a
-        // confirmed match whose pending-post seal has not yet retired — and
-        // the seam's refusal must land on the same arm resolution would have
-        // picked.
-        ReleaseRequestError::BondPostPending => UnstakeError::BondConfirming,
-        ReleaseRequestError::InputRaced => UnstakeError::InputRaced,
-        ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(not_ready)) => {
-            UnstakeError::NotReady {
-                detail: not_ready.to_string(),
-            }
-        }
-        ReleaseRequestError::Stake(StakeEngineError::Assembly(
-            ref a @ (super::bond_assembly::BondAssemblyError::ReferenceResyncing { .. }
-            | super::bond_assembly::BondAssemblyError::OutputNotYetRegistered { .. }),
-        )) => UnstakeError::Resyncing {
-            detail: a.to_string(),
-        },
-        ReleaseRequestError::Stake(StakeEngineError::Assembly(
-            ref a @ (super::bond_assembly::BondAssemblyError::NoSpendableFunding
-            | super::bond_assembly::BondAssemblyError::OutputNotYetDrained { .. }
-            | super::bond_assembly::BondAssemblyError::InsufficientFunding { .. }
-            | super::bond_assembly::BondAssemblyError::OutputsUnfillable { .. }),
-        )) => UnstakeError::ExitNotFundable {
-            detail: a.to_string(),
-        },
-        ReleaseRequestError::Stake(e) => match e.sign_fault() {
-            Some(fault) => UnstakeError::Signer(fault),
-            None => UnstakeError::Engine {
-                context: "exit assembly",
-                detail: e.to_string(),
-            },
-        },
-        // Typed through, never Engine/-32603: the two fee
-        // failure classes keep the remedy split every other P-lane verb
-        // already carries — a refused ANSWER is -29109 (reconnecting cannot
-        // help), a failed QUERY is -29102 (check the daemon and retry).
-        ReleaseRequestError::Fee(FeeEstimatorError::DaemonFeeUnreasonable(v)) => {
-            UnstakeError::FeeUnreasonable {
-                reason: v.reason(),
-                rate: v.rate(),
-                bound: v.bound(),
-            }
-        }
-        // A target refusal on the fee query is not a fee problem and not a
-        // retry. The fee arm is reached before the record fetch.
-        ReleaseRequestError::Fee(FeeEstimatorError::Daemon(fault)) if fault.has_own_remedy() => {
-            UnstakeError::DaemonTarget(fault)
-        }
-        ReleaseRequestError::Fee(e) => UnstakeError::FeeEstimate(e),
-        // The fetch's inner class decides the disposition: a transport
-        // failure or a refusal is a reachable daemon outage (retryable), a
-        // malformed response is an untrusted-input rejection (internal).
-        // A target refusal is neither: it is the fault, and it is not retried.
-        ReleaseRequestError::Fetch(e) => match e {
-            EmissionSourceError::Rpc(error) if error.fault().has_own_remedy() => {
-                UnstakeError::DaemonTarget(error.fault())
-            }
-            EmissionSourceError::Rpc(error) => UnstakeError::DaemonUnreachable {
-                detail: error.to_string(),
-            },
-            EmissionSourceError::Malformed(detail) => UnstakeError::Engine {
-                context: "bond record fetch",
-                detail,
-            },
-        },
-        // Pre-seal daemon-tip failure: retryable, never the opaque internal
-        // -32603 a sealed-store read gets.
-        ReleaseRequestError::Target(fault) => UnstakeError::DaemonTarget(fault),
-        ReleaseRequestError::DaemonUnreachable { context, detail } => {
-            UnstakeError::DaemonUnreachable {
-                detail: format!("{context}: {detail}"),
-            }
-        }
-        ReleaseRequestError::State { context, detail } => UnstakeError::Engine { context, detail },
-        ReleaseRequestError::Submit(submit) => match submit {
-            // The seam removed the unconfirmed seal; nothing was sent, and
-            // the answer is the save's own code (Rick, 2026-11-19).
-            BroadcastSubmitError::SealNotSaved(error) => UnstakeError::SealNotSaved(error),
-            submit @ BroadcastSubmitError::PersonaMismatch { .. } => {
-                // The one class the seam's release predicate names
-                // (`released_on_first_send_failure`): the seal is already
-                // released, nothing propagated. A terminal verdict is not
-                // here: the seam holds that record (BD-Q3 Rule 2).
-                UnstakeError::ExitRefusedAndReleased {
-                    detail: submit.to_string(),
-                }
-            }
-            submit @ BroadcastSubmitError::Submit(_) => UnstakeError::ExitFateUnknown {
-                detail: submit.to_string(),
-            },
-        },
-    }
 }
 
 /// Flatten the crate-internal drain-seam error onto the collect boundary

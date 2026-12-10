@@ -9,7 +9,6 @@ CEN-A7's per-block transaction-count bound is `10^6` (`shekyl_wire::READ_LEN_CAP
 `PRINCIPAL_STAKE_LIFECYCLE.md` §4a PR-row table: the dated UPDATE / Corrected chains accrete instead of resolving; PR-P4's row is the extreme case.
 The leaf-era archival data-scope schema (sets A/B/C, "B + C") survives outside its owner after `PDM-Q6` re-keyed `V3_STAKER_ARCHIVAL.md` §*Archival data scope* and its two declared consumers (`PUBLIC_NARRATIVE_FAQ.md`, `FOUNDATION_ARCHIVAL_DISCLOSURE.md`; #797).
 `CEN-L8`'s settlement clause has no production caller; census home is already the slash pass.
-`release_readiness` query (frozen §2 surface) deferred — blocker: persona addressing.
 `LmdbHashKey::from_bytes` / `Key::compare` still `expect` on redb's fixed-width promise.
 Collected-total earmark warning (§12.3 carve UX, ruled 2026-09-04 with the carve countersign).
 §12.3 carve UNMEASURED bound — rule-21 measurement obligation with a named expected resolution.

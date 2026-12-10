@@ -78,15 +78,16 @@
 //!
 //! ## Reachability (the gate PR-C lifted)
 //!
-//! This seam stays `pub(crate)`; its production caller is
-//! [`StakeFacade::unstake`](super::unstake_facade) — the composed `unstake`
-//! verb (PR-C), which lifted the exit lane's reachability gate
-//! (`docs/api/wallet_rpc.yaml`: `unstake` shipped, no longer RESERVED) and
-//! retired the staging allow this seam carried. What protects the
-//! irreversible path now that it is reachable: the consensus-ordered
-//! readiness refusal below, the engine-side persona resolution (no wire
-//! slot), the CLI-side confirmation, and the funds-safe seal semantics —
-//! see the façade's module docs.
+//! This seam stays `pub(crate)`; its production caller is the cadence
+//! driver's release leg (`cadence/release.rs`), which posts the exit of a
+//! persona the user stopped with `unstake` once consensus admits it
+//! (`SINGLE_STAKE_ENTRY.md` SV-Q5). The user's `unstake` is the irreversible
+//! step: it saves the stop, and a stopped persona is never served again.
+//! What protects the path: the CLI-side confirmation on the stop, the
+//! consensus-ordered readiness refusal below, the engine-side persona
+//! resolution (no wire slot), and the funds-safe seal semantics. The caller
+//! is background work, so the seal yields to a user operation in flight
+//! ([`ReleaseRequestError::ForegroundHold`]).
 //!
 //! [`submit_bound`]: BroadcastSubmitter::submit_bound
 
@@ -267,6 +268,14 @@ pub(crate) enum ReleaseRequestError {
          holds one, or a reservation was released mid-assembly; retry"
     )]
     InputRaced,
+    /// A user-initiated staking operation was in flight at the seal: the
+    /// background exit yields, and nothing was sealed or sent. Re-evaluated
+    /// on the next chain advance.
+    #[error(
+        "a user-initiated staking operation is in flight; the background \
+         exit yields and re-evaluates next tick"
+    )]
+    ForegroundHold,
     /// The assembled bytes' dispatch failed at (or behind) the submit choke
     /// point; the exit was assembled and sealed, and its network fate is the
     /// error's to name. **What happened to the sealed record depends on the
@@ -280,6 +289,13 @@ pub(crate) enum ReleaseRequestError {
     /// passes (WR-Q3).
     #[error("release broadcast: {0}")]
     Submit(#[from] BroadcastSubmitError),
+}
+
+/// Outcome of the locked seal attempt. Yielding to foreground is a
+/// distinct decision from any [`SealAdmission`] — not `Option::None`.
+enum ReleaseSealAttempt {
+    YieldToForeground,
+    Decided(SealAdmission),
 }
 
 /// A funding or assembly refusal reaches the caller through the stake
@@ -397,9 +413,6 @@ where
     /// `SpentRecordsDurablyPruned::for_test`.
     ///
     /// [`ClaimSourceFor`]: super::emission_source::ClaimSourceFor
-    // The `dead_code` staging allow retired with PR-C: the production caller
-    // the rule-21 note reserved landed as
-    // [`StakeFacade::unstake`](super::unstake_facade), which calls this seam.
     pub(crate) async fn submit_release<T: WalletChainReader>(
         self_arc: Arc<RwLock<Self>>,
         release_rpc: &T,
@@ -422,7 +435,7 @@ where
             )
         };
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
+        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate.clone());
 
         // The daemon's fee snapshot, validated here so the RPC layer keeps the
         // -29109 (refused answer) vs -29102 (failed query) remedy split. The
@@ -690,14 +703,25 @@ where
             reference_height,
             terminal: None,
         };
-        let (admission, durability) = store
+        let (attempt, durability) = store
             .seal_reporting(
                 move |block| {
+                    // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3),
+                    // the authoritative half, as the claim seam has it: under
+                    // the pending write lock, so a user operation begun before
+                    // this instant makes the background exit yield, and one
+                    // begun after selects around its reservation.
+                    if pending_gate.foreground_in_flight() {
+                        return (false, ReleaseSealAttempt::YieldToForeground);
+                    }
                     // One locked decision, shared with the bond-post/claim/drain
                     // seams: persona dedup first (remedy: wait), then cross-kind
                     // gindex overlap (remedy: retry), then the generation guard.
                     let admission = block.seal_release(sealed, dispatch_tip, snapshot_generation);
-                    (admission == SealAdmission::Admit, admission)
+                    (
+                        admission == SealAdmission::Admit,
+                        ReleaseSealAttempt::Decided(admission),
+                    )
                 },
                 move |block| block.remove_release(&persona).is_some(),
             )
@@ -712,12 +736,17 @@ where
                     ReleaseRequestError::state("pending-release seal", e)
                 }
             })?;
-        match admission {
-            SealAdmission::Admit => {}
-            SealAdmission::PersonaLive => return Err(ReleaseRequestError::ReleasePending),
+        match attempt {
+            ReleaseSealAttempt::Decided(SealAdmission::Admit) => {}
+            ReleaseSealAttempt::YieldToForeground => {
+                return Err(ReleaseRequestError::ForegroundHold)
+            }
+            ReleaseSealAttempt::Decided(SealAdmission::PersonaLive) => {
+                return Err(ReleaseRequestError::ReleasePending)
+            }
             // Same remedy — retry against a fresh snapshot — so both map to
             // the one retryable refusal, whose message names every cause.
-            SealAdmission::InputRaced | SealAdmission::Stale => {
+            ReleaseSealAttempt::Decided(SealAdmission::InputRaced | SealAdmission::Stale) => {
                 return Err(ReleaseRequestError::InputRaced)
             }
         }

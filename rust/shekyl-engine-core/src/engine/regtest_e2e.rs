@@ -7301,7 +7301,7 @@ async fn e2e_release_accepted_and_connected() {
 async fn e2e_unstake_collect_retire_composed_arc() {
     use super::emission_source::fetch_claim_source_for;
     use super::stake_engine::PSlot;
-    use super::traits::DaemonEngine;
+    use super::traits::{DaemonEngine, LedgerEngine};
     use super::unstake_facade::{
         CollectOutcome, CollectUnstakedError, UnstakeError, UnstakeOutcome,
     };
@@ -7403,39 +7403,69 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         "fixture must start at the holdings floor"
     );
 
-    // 1. The PRODUCT verb posts the exit, with the bond path's own
-    //    reference-spendability retry ladder (mining until the wallet's
-    //    reference view can prove the funding).
-    let mut posted = None;
-    for attempt in 0..24 {
-        match StakeFacade::unstake(fixture.arc.clone()).await {
-            Ok(outcome) => {
-                posted = Some(outcome);
-                break;
-            }
-            Err(e @ (UnstakeError::Resyncing { .. } | UnstakeError::ExitNotFundable { .. })) => {
-                eprintln!("unstake attempt {attempt}: {e}; mining more");
-                daemon.generate_blocks(3).await;
-                refresh(&fixture.arc).await;
-            }
-            Err(e) => daemon.panic_with_log("unstake", e),
-        }
-    }
-    let posted = posted.expect("unstake must post within the retry ladder");
-    let (UnstakeOutcome::Broadcast { tx_hash: exit_hash }
-    | UnstakeOutcome::AlreadyInChain {
-        tx_hash: exit_hash, ..
-    }) = posted
-    else {
-        panic!("a bonded persona's unstake posts an exit, never a withdrawal: {posted:?}");
-    };
-    eprintln!("unstake POSTED via the product facade: {exit_hash:?}");
+    // 1. The PRODUCT verb stops the persona (`SINGLE_STAKE_ENTRY.md`
+    //    SV-Q5): it sends nothing, and the stop is saved.
+    let stopped = StakeFacade::unstake(fixture.arc.clone())
+        .await
+        .unwrap_or_else(|e| daemon.panic_with_log("unstake", e));
+    assert_eq!(
+        stopped,
+        UnstakeOutcome::Stopped { onion_down: true },
+        "a bonded persona's unstake stops it, never a withdrawal"
+    );
+    assert!(
+        fixture
+            .arc
+            .read()
+            .await
+            .ledger
+            .stopped_slots()
+            .contains(&SLOT),
+        "the stop is saved"
+    );
 
     // The one-live-exit lane, observed through the public verb: a second
-    // unstake refuses with guidance, never a second irreversible post.
+    // unstake refuses with guidance, never a second stop.
     match StakeFacade::unstake(fixture.arc.clone()).await {
         Err(UnstakeError::ExitInProgress) => {}
         other => panic!("a second unstake must refuse ExitInProgress, got {other:?}"),
+    }
+
+    // The cadence's release leg sends the exit on its own once consensus
+    // admits it, mining between looks until the wallet's reference view can
+    // prove the funding (the bond path's reference-spendability ladder).
+    // The leg runs alone: the full cadence's claim leg would race step 4's
+    // collect.
+    let mut leg = super::cadence::release_leg(std::sync::Arc::downgrade(&fixture.arc));
+    let mut sealed = false;
+    for attempt in 0..24 {
+        leg.fire(daemon.status().await.height.0).await;
+        let (_, pending) = fixture
+            .arc
+            .read()
+            .await
+            .sealed_staking_records()
+            .expect("the staking records read");
+        if pending.is_some_and(|p| p.releases().iter().any(|r| r.persona == fixture.persona_id)) {
+            sealed = true;
+            break;
+        }
+        eprintln!("release leg look {attempt}: no exit sent yet; mining more");
+        daemon.generate_blocks(3).await;
+        refresh(&fixture.arc).await;
+    }
+    assert!(
+        sealed,
+        "the release leg must send the stopped persona's exit within the ladder"
+    );
+    eprintln!("the release leg sent the stopped persona's exit");
+
+    // The exit in flight does not reopen the lane.
+    match StakeFacade::unstake(fixture.arc.clone()).await {
+        Err(UnstakeError::ExitInProgress) => {}
+        other => {
+            panic!("an unstake over an exit in flight must refuse ExitInProgress, got {other:?}")
+        }
     }
 
     // 2. Connect: presence + zero (the PR-B observable, now behind the verb).

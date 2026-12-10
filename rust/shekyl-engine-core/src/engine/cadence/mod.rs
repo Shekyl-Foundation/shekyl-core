@@ -8,13 +8,15 @@
 //! One engine-owned loop that schedules the wallet's non-interactive
 //! maintenance legs — the entry points that were built with no scheduler
 //! (submit lifecycle, serving liveness, per-epoch claim, terminal-reject
-//! prune/resubmit). The design doc §1 records why this overturns the
-//! prior "cadence is the embedding runtime's" policy: none of these legs
+//! prune/resubmit), and the stopped persona's exit. The design doc §1
+//! records why this overturns the prior "cadence is the embedding
+//! runtime's" policy: none of these legs
 //! is interactive, all of them fail silently when unstarted, and the
 //! embedder-called-tick shape already produced exactly that failure once.
 //!
-//! Legs live in sibling modules ([`submit`], [`serving`], [`claim`]); this
-//! file is the scheduler — trait, loop, watchdog, handle, registry.
+//! Legs live in sibling modules ([`submit`], [`serving`], [`claim`],
+//! [`release`]); this file is the scheduler — trait, loop, watchdog, handle,
+//! registry.
 //!
 //! # Tick architecture (§2)
 //!
@@ -44,6 +46,7 @@
 mod body_store;
 mod claim;
 mod outcomes;
+mod release;
 mod serving;
 mod submit;
 
@@ -399,6 +402,10 @@ where
             alarms: Arc::clone(alarms),
             logged: Arc::default(),
         }),
+        Box::new(release::StoppedReleaseLeg {
+            engine: Weak::clone(&engine),
+            state: Arc::default(),
+        }),
         Box::new(EpochClaimLeg {
             engine: Weak::clone(&engine),
             alarms: Arc::clone(alarms),
@@ -408,6 +415,28 @@ where
         // order costs the legs before it nothing.
         Box::new(BodyStoreLeg::new(engine, shard_alarms.clone())),
     ]
+}
+
+/// The stopped persona's exit leg alone, as [`production_legs`] builds it,
+/// for a walk that drives the exit without the claim leg, which would race
+/// the walk's own collect.
+#[cfg(test)]
+pub(crate) fn release_leg<S, D, L, E, R, P>(
+    engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
+) -> Box<dyn CadenceLeg>
+where
+    S: EngineSignerKind + Send + Sync + 'static,
+    D: DaemonEngine,
+    L: LedgerEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+    Engine<S, D, L, E, R, P, WalletFile>: Send + Sync + 'static,
+{
+    Box::new(release::StoppedReleaseLeg {
+        engine,
+        state: Arc::default(),
+    })
 }
 
 /// Convenience for production spawns: the default fixed-rate poll.

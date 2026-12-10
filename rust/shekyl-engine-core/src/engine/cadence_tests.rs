@@ -326,6 +326,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
         "serving-liveness",
         "terminal-reject",
         "pending-outcomes",
+        "stopped-release",
         "epoch-claim",
         "body-store",
     ] {
@@ -336,12 +337,13 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     }
     // Fire order is the §3 retire-before-assemble registration order.
     assert_eq!(
-        fired[..6],
+        fired[..7],
         [
             ("submit-lifecycle", 1),
             ("serving-liveness", 1),
             ("terminal-reject", 1),
             ("pending-outcomes", 1),
+            ("stopped-release", 1),
             ("epoch-claim", 1),
             ("body-store", 1)
         ],

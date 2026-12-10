@@ -94,6 +94,7 @@ fn evidence(
             .iter()
             .map(|&(s, id)| (PSlot::from_raw(s), persona(id)))
             .collect(),
+        stopped: BTreeSet::new(),
     }
 }
 
@@ -124,7 +125,7 @@ fn the_two_resolutions_never_trade_personas() {
     // is pending-release and excluded from the live set.
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::Post(PSlot::from_raw(2)),
+        UnstakeTarget::Stop(PSlot::from_raw(2)),
     );
     // `collect` sees persona 1 (slot 1) — the only observed exit.
     assert_eq!(
@@ -282,78 +283,6 @@ fn collect_resolves_lowest_exited_slot_with_rows_and_completes_on_empty() {
     );
 }
 
-/// A failed peer check and a service at this computer stay that fault
-/// through the exit, on the fee query and on the record fetch. Red edit:
-/// map either to `DaemonUnreachable`, and unstake reports a retry.
-#[test]
-fn a_target_refusal_is_not_an_unreachable_daemon() {
-    use shekyl_rpc_client::{DaemonFault, RpcError};
-
-    let peer = flatten_unstake_error(ReleaseRequestError::Fetch(EmissionSourceError::Rpc(
-        RpcError::PeerCheck("not a socket".into()),
-    )));
-    assert!(
-        matches!(peer, UnstakeError::DaemonTarget(DaemonFault::PeerCheck)),
-        "{peer:?}"
-    );
-    let view = "127.0.0.1:11030".parse().unwrap();
-    let service = flatten_unstake_error(ReleaseRequestError::Fee(FeeEstimatorError::Daemon(
-        DaemonFault::Service(Some(view)),
-    )));
-    assert!(
-        matches!(
-            service,
-            UnstakeError::DaemonTarget(DaemonFault::Service(Some(got))) if got == view
-        ),
-        "{service:?}"
-    );
-}
-
-/// This bites against the seam's two pending refusals collapsing onto
-/// one façade arm (`BondPostPending` mapped to
-/// `ExitInProgress` sent a just-bonded wallet to `collect_unstaked`,
-/// which answers `NoExit` — the GC-bridge window makes the seam arm
-/// reachable past resolution). The two remedies point at different
-/// verbs, so the arms must stay distinct. It does NOT cover the RPC
-/// code mapping (error.rs's table test).
-#[test]
-fn the_two_pending_refusals_flatten_to_their_own_arms() {
-    assert!(matches!(
-        flatten_unstake_error(ReleaseRequestError::ReleasePending),
-        UnstakeError::ExitInProgress
-    ));
-    assert!(matches!(
-        flatten_unstake_error(ReleaseRequestError::BondPostPending),
-        UnstakeError::BondConfirming
-    ));
-}
-
-/// A daemon's terminal verdict on the exit reaches the caller as the held
-/// disposition, never as "released, retry at will": the seam keeps that
-/// record (BD-Q3 Rule 2), so a retry would only meet the one-live-exit
-/// lane. The pre-transport pairing refusal is the one released class.
-#[test]
-fn only_the_pairing_refusal_flattens_to_released() {
-    use crate::engine::error::TerminalErrorKind;
-    use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitterError};
-
-    let terminal = BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal {
-        kind: TerminalErrorKind::DoubleSpend,
-    });
-    assert!(matches!(
-        flatten_unstake_error(ReleaseRequestError::Submit(terminal)),
-        UnstakeError::ExitFateUnknown { .. }
-    ));
-    let mismatch = BroadcastSubmitError::PersonaMismatch {
-        bytes_persona: shekyl_types::PCanonicalId::from_bytes([1; 32]),
-        submitter_persona: shekyl_types::PCanonicalId::from_bytes([2; 32]),
-    };
-    assert!(matches!(
-        flatten_unstake_error(ReleaseRequestError::Submit(mismatch)),
-        UnstakeError::ExitRefusedAndReleased { .. }
-    ));
-}
-
 /// The façade's structural pins, `drain_facade`-tripwire style (comment
 /// lines stripped; the test module excluded from the scan):
 ///
@@ -367,8 +296,9 @@ fn only_the_pairing_refusal_flattens_to_released() {
 ///    `arm1_watch_pruning_live` (never `for_test`), and the sweep
 ///    intent is built ONLY from `NoExitOwed::for_released` on
 ///    the same evidence the resolution read.
-/// 3. **The sweep rides the drain seam** (`submit_drain`) and the post
-///    rides the exit seam (`submit_release`) — no other dispatch path.
+/// 3. **The sweep rides the drain seam** (`submit_drain`), and the façade
+///    sends no exit: `unstake` stops the persona, and the exit is the
+///    cadence release leg's (`SINGLE_STAKE_ENTRY.md` SV-Q5).
 #[test]
 fn facade_cannot_steer_slot_or_mint_test_witnesses() {
     let (production, _tests) = include_str!("unstake_facade.rs")
@@ -399,8 +329,12 @@ fn facade_cannot_steer_slot_or_mint_test_witnesses() {
         "the sweep intent is built only from the observed-exit witness mint"
     );
     assert!(
-        code.contains("Engine::submit_release(") && code.contains("Engine::submit_drain("),
-        "the two verbs ride exactly the two production seams"
+        code.contains("Engine::submit_drain("),
+        "collect rides the drain seam"
+    );
+    assert!(
+        !code.contains("submit_release"),
+        "unstake sends no exit; the release leg does once the cooldown ends"
     );
 }
 
@@ -418,7 +352,7 @@ fn lowest_slot_is_independent_of_cache_insertion_order() {
     let ev = evidence(Some(state), None, &[(9, 2), (3, 1)]);
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::Post(PSlot::from_raw(3)),
+        UnstakeTarget::Stop(PSlot::from_raw(3)),
         "lowest live slot posts first, regardless of cache insertion order"
     );
 
@@ -435,6 +369,40 @@ fn lowest_slot_is_independent_of_cache_insertion_order() {
         resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
         CollectTarget::Sweep(PSlot::from_raw(3), persona(1)),
         "lowest exited slot with rows sweeps first"
+    );
+}
+
+/// A stopped persona is not stopped again, and does not shadow the next
+/// bond (`SINGLE_STAKE_ENTRY.md` SV-Q5): with slot 1 stopped, `unstake`
+/// stops slot 2, and with both stopped it answers that an exit is in
+/// progress, never "nothing staked" and never slot 1 again. Red edit: drop
+/// the stopped slots from `resolve_unstake_target`'s exclusion, and slot 1
+/// resolves again.
+#[test]
+fn a_stopped_persona_is_not_a_target_again() {
+    let state = || {
+        pscan(
+            vec![bond_match(1, JOIN), bond_match(2, JOIN)],
+            BTreeMap::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+    };
+    let mut ev = evidence(Some(state()), None, &[(1, 1), (2, 2)]);
+    assert_eq!(
+        resolve_unstake_target(&ev).expect("resolvable"),
+        UnstakeTarget::Stop(PSlot::from_raw(1)),
+        "the test's own subject: nothing stopped, the lowest bond is the target"
+    );
+    ev.stopped.insert(PSlot::from_raw(1));
+    assert_eq!(
+        resolve_unstake_target(&ev).expect("resolvable"),
+        UnstakeTarget::Stop(PSlot::from_raw(2)),
+    );
+    ev.stopped.insert(PSlot::from_raw(2));
+    assert_eq!(
+        resolve_unstake_target(&ev).expect("resolvable"),
+        UnstakeTarget::ExitInProgress,
     );
 }
 
@@ -583,7 +551,7 @@ fn a_sealed_exit_is_excluded_so_the_next_live_bond_can_exit() {
     let ev = evidence(Some(state), Some(block), &[(1, 1), (2, 2)]);
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::Post(PSlot::from_raw(2)),
+        UnstakeTarget::Stop(PSlot::from_raw(2)),
         "the sealed-exit persona 1 is excluded; the next live bond (slot 2) is the target"
     );
 }
@@ -679,22 +647,19 @@ async fn retry_target(
 }
 
 /// An exit whose seal was saved but not confirmed on disk sent nothing
-/// (Rick, 2026-11-19): it answers with the save's own cause, never
-/// `-29522`'s "sent, seal held"; the seal is removed under the seal's own
-/// guard, so no pending record is left and no other writer ever saw it;
-/// and a retry resolves the same bond as its target again, never "an exit
-/// is in progress". The test first asserts its own subject: a confirmed
-/// seal closes the lane. Red edits: drop the `SealNotSaved` arm from
-/// `flatten_unstake_error`, and the answer is `ExitFateUnknown`; drop the
-/// unseal from `seal_reporting`, and the seal stays and the retry resolves
-/// `ExitInProgress`.
+/// (Rick, 2026-11-19): the seam refuses with the save's own cause; the seal
+/// is removed under the seal's own guard, so no pending record is left and
+/// no other writer ever saw it; and the bond is unsealed again, so the
+/// release leg's next look exits it, never "an exit is in progress". The
+/// test first asserts its own subject: a confirmed seal closes the lane.
+/// Red edit: drop the unseal from `seal_reporting`, and the seal stays and
+/// the bond resolves `ExitInProgress`.
 #[tokio::test]
 async fn an_unconfirmed_exit_seal_answers_its_save_code_and_reopens_the_lane() {
     use crate::engine::dispatch_durability::require_confirmed;
     use crate::engine::error::PersistenceError;
     use crate::engine::pending_post_gate::PendingPostGate;
     use crate::engine::pscan::dispatch::PendingPostStore;
-    use crate::engine::transaction_submitter::BroadcastSubmitError;
     use shekyl_engine_file::{Durability, Unconfirmed};
 
     let confirmed = PendingPostStore::new(
@@ -714,18 +679,16 @@ async fn an_unconfirmed_exit_seal_answers_its_save_code_and_reopens_the_lane() {
         PendingPostGate::new(),
     );
     let durability = seal_exit(&unconfirmed).await;
-    // What the seam's `submit_bound` hands back for that durability.
-    let refused = BroadcastSubmitError::SealNotSaved(
-        require_confirmed(durability).expect_err("an unconfirmed seal is refused before any send"),
-    );
+    // What the seam's `submit_bound` refuses for that durability.
+    let refused =
+        require_confirmed(durability).expect_err("an unconfirmed seal is refused before any send");
     assert!(
         matches!(
-            flatten_unstake_error(ReleaseRequestError::Submit(refused)),
-            UnstakeError::SealNotSaved(PersistenceError::DurabilityUnconfirmed(
-                Unconfirmed::FileSystem(ref name)
-            )) if name == "FAT32"
+            refused,
+            PersistenceError::DurabilityUnconfirmed(Unconfirmed::FileSystem(ref name))
+                if name == "FAT32"
         ),
-        "the save's cause is the answer"
+        "the save's cause is the refusal"
     );
     let left = unconfirmed
         .read(Clone::clone)
@@ -738,8 +701,8 @@ async fn an_unconfirmed_exit_seal_answers_its_save_code_and_reopens_the_lane() {
     );
     assert_eq!(
         retry_target(&unconfirmed).await,
-        UnstakeTarget::Post(PSlot::from_raw(1)),
-        "a retry exits the same bond, never an exit in progress"
+        UnstakeTarget::Stop(PSlot::from_raw(1)),
+        "the same bond is unsealed again, never an exit in progress"
     );
 }
 
@@ -770,19 +733,17 @@ impl crate::engine::pscan::dispatch::PendingSealStore for StdArc<ReadOnlyPending
     }
 }
 
-/// An exit whose seal's save fails outright answers the save's cause, as an
-/// unconfirmed one does, never an internal fault (Rick, 2026-11-19): here a
-/// read-only wallet file, which the contract answers as `SAVE_NOT_WRITABLE`
-/// with its target. Nothing was written, so no pending record is left. Red
-/// edit: fold a failed seal save into `SealError::Store`, and the release
-/// path answers `Engine` (`-29107`).
+/// An exit whose seal's save fails outright is refused with the save's
+/// cause, as an unconfirmed one is, never an internal fault (Rick,
+/// 2026-11-19): here a read-only wallet file. Nothing was written, so no
+/// pending record is left. Red edit: fold a failed seal save into
+/// `SealError::Store`, and the refusal is a store fault.
 #[tokio::test]
 async fn a_failed_exit_seal_answers_its_save_cause() {
     use crate::engine::error::PersistenceError;
     use crate::engine::pending_post_gate::PendingPostGate;
     use crate::engine::pscan::dispatch::PendingPostStore;
     use crate::engine::pscan::pending_store::SealError;
-    use crate::engine::transaction_submitter::BroadcastSubmitError;
 
     let store = PendingPostStore::new(StdArc::new(ReadOnlyPending), PendingPostGate::new());
     let failed = store
@@ -810,18 +771,12 @@ async fn a_failed_exit_seal_answers_its_save_cause() {
     let SealError::NotSaved(cause) = failed else {
         panic!("a failed save is the save's cause, not a store fault: {failed:?}");
     };
-    // What the release seam hands back for it.
-    let answer = flatten_unstake_error(ReleaseRequestError::Submit(
-        BroadcastSubmitError::SealNotSaved(cause),
-    ));
     assert!(
         matches!(
-            answer,
-            UnstakeError::SealNotSaved(PersistenceError::WalletFile(
-                shekyl_engine_file::WalletFileError::ReadOnly { .. }
-            ))
+            cause,
+            PersistenceError::WalletFile(shekyl_engine_file::WalletFileError::ReadOnly { .. })
         ),
-        "{answer:?}"
+        "{cause:?}"
     );
 }
 
@@ -989,50 +944,20 @@ fn per_slot_zero_does_not_forge_lane_wide_completion() {
     );
 }
 
-// ── WSS-Q14 class-C observation ─────────────────────────────────────────
-//
-// `submit_release` gates the exit on the sync witness before it reads the
-// bond record as truth. The refusal's **public disposition** is observable
-// here; the full-path bite (drive `submit_release` against a syncing
-// transport and watch it decline) is owed and blocked — that method hangs
-// off the seven-generic `Engine`, and this crate has no async `Engine`
-// fixture to drive it with. Falsifier: when one exists, write it.
-//
-// What this does observe is not nothing, and it is the half that a caller
-// actually sees: an exit refused for sync reasons must arrive at the public
-// boundary as `Resyncing` (wait and retry), never as `NoBondRecord` (you
-// have nothing staked) — the two send an operator to opposite places.
-
-/// The sync refusal reaches the public boundary as the resyncing
-/// disposition, carrying a detail that names the daemon.
-///
-/// This bites against the refusal being flattened onto a wrong-remedy arm;
-/// it does **not** observe `submit_release` itself declining.
-#[test]
-fn a_sync_refusal_flattens_to_the_resyncing_disposition() {
-    let flattened = super::flatten_unstake_error(ReleaseRequestError::DaemonSyncing);
-    match flattened {
-        UnstakeError::Resyncing { detail } => assert!(
-            detail.contains("synchroniz"),
-            "the detail must name the daemon's state so the remedy is legible: {detail}"
-        ),
-        other => panic!("a sync refusal must not present as a different remedy: {other:?}"),
-    }
-}
-
 /// The signer's fault keeps its type from the assembly to every public
 /// staking error, on each road a refusal takes. A stake signs nothing at
-/// its request (`SINGLE_STAKE_ENTRY.md` SV-Q1), so it has no such road.
+/// its request (`SINGLE_STAKE_ENTRY.md` SV-Q1), and an unstake sends no
+/// exit (SV-Q5), so neither has such a road.
 /// Red edit: drop the `sign_fault` check from any one of the mappings.
 #[test]
 fn a_signer_fault_keeps_its_type_through_every_staking_lane() {
     use crate::engine::bond_assembly::BondAssemblyError;
     use crate::engine::drain_assembly::DrainAssemblyError;
     use crate::engine::drain_facade::DrainToPrincipalError;
+    use crate::engine::stake_engine::StakeEngineError;
     use shekyl_tx_builder::{InternalSignFault, SignFault};
 
     let fault = SignFault::Internal(InternalSignFault::MembershipSelfCheck);
-    let bond = || StakeEngineError::Assembly(BondAssemblyError::Signer(fault));
     let drain = || StakeEngineError::DrainAssembly(DrainAssemblyError::Signer(fault));
 
     assert!(matches!(
@@ -1061,10 +986,6 @@ fn a_signer_fault_keeps_its_type_through_every_staking_lane() {
     assert!(matches!(
         flatten_collect_error(DrainRequestError::Stake(drain())),
         CollectUnstakedError::Signer(f) if f == fault
-    ));
-    assert!(matches!(
-        flatten_unstake_error(ReleaseRequestError::Stake(bond())),
-        UnstakeError::Signer(f) if f == fault
     ));
 }
 

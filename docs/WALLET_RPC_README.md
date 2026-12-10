@@ -49,15 +49,16 @@ One RESERVED method remains Engine-gated: `match_transfer_to_request`
 (gated on an Engine match method). **`unstake` shipped with PR-C
 (2026-09-03), and its reachability gate — held since PR-P4 and narrowed
 by every intervening landing without lifting — is LIFTED**: the composed
-exit landed as two named actions (`unstake` posts the irreversible exit;
+exit landed as two named actions (`unstake` stops the persona for good, and
+the wallet posts the exit by itself once consensus admits it,
+`SINGLE_STAKE_ENTRY.md` SV-Q5;
 `collect_unstaked` sweeps the released collateral, its reply carrying the
 two-part completion fact), with the RESERVED→shipped reconciliation recorded in
 the OpenAPI census (a single overloaded verb was rejected for
 irreversible-step mis-selection; the sweep could not ride `drain`'s
-firewall-pinned active-persona shape). Codes `-29513..-29529`; the two
-dispatch dispositions (`-29521` refused before sending, released /
-`-29522` sent and held until it lands or its end date passes) are
-distinct because they demand opposite client behavior. `staking_info`
+firewall-pinned active-persona shape). Codes `-29513..-29516` and
+`-29523..-29529`; `-29517..-29522` and `-29528` are retired, never reused.
+`staking_info`
 reports every staking record in flight (`in_flight`), with the amount
 each still holds (`reserved`, `null` until the staking scan has run), and
 how each kind last ended without landing (`outcomes`); a held exit's

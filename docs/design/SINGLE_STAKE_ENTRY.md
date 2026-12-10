@@ -148,7 +148,10 @@ of the wallet's personas.
 
 The persisted stop comes before the shutdown. `unstake` still withdraws an
 unsigned plan (BD §3.6) and still answers `-29515` for a signed post.
-`-29517 UNSTAKE_NOT_READY` goes: the wallet waits instead of refusing. A
+`-29517 UNSTAKE_NOT_READY` goes: the wallet waits instead of refusing.
+Built with it, beyond the ruling's text: `-29518` through `-29522` retire too,
+because each answered an exit `unstake` assembled and sent, and `unstake` now
+sends nothing. A
 stopped persona's claims, Release and drain name that persona explicitly
 (at the ground `cadence/claim.rs:261` and `drain_facade.rs:354` read
 `active`).
@@ -287,7 +290,13 @@ FOLLOWUPS row.
 - `unstake` on a live bond writes a persisted stop, then shuts the host
   down, and returns. The cadence posts the Release when J16 admits it and
   drains after it.
-- `-29517` is removed from the contract.
+- `-29517` through `-29522` are retired in the contract (never reused):
+  `unstake` sends nothing, so it meets no readiness, funding, transport or
+  fate refusal. Its reply is `STOPPED {onion_down}` or `WITHDRAWN`.
+- The cadence's `stopped-release` leg (`cadence/release.rs`) sends the
+  Release once J16 admits it: a cooldown not elapsed waits for the next
+  close, a slash still settling or a transient fault waits for the next
+  advance, and it yields to a foreground send.
 - Claims, Release and drain take the persona they act for.
 
 ## 5. Tests
@@ -327,6 +336,8 @@ Filled as the build commits land on this pull request.
 | SV-Q4: the two-candidates alarm row; the serving slot at open | `c95191d7b7`, `ece115fd12` |
 | SV-Q4: one serving persona, begun at its due | `67a9542184`, `6ff7d31a0c` |
 | SV-Q7: a fresh gap after another persona's stop (pending-post v18) | `eeb7b512b5` |
-| SV-Q4: the post waits for `Ready`; the ref-age walk moves to the `tor` lane | "engine: send a bond post only once its onion is Ready" |
+| SV-Q4: the post waits for `Ready`; the ref-age walk moves to the `tor` lane | `14ef9c6c3b` |
 | SV-Q4: the post waits for `Found` | after `TSR-W3` (§3.1) |
-| SV-Q5, SV-Q6: the exit | not yet built |
+| SV-Q5: `unstake` saves the stop and takes the onion down | `a9cdbf4cc6` |
+| SV-Q5: the cadence sends a stopped persona's Release; `-29517..-29522` retired | "engine: send a stopped persona's Release on the cadence" |
+| SV-Q5, SV-Q6: the drain and claims, per persona | not yet built |
