@@ -437,11 +437,11 @@ pub fn crossover_q(
 
 /// Bond collateral at risk on **one** sustained-failure slash, SKL.
 ///
-/// **Scope pinned at source (`FOUNDATION_GENESIS_IDENTITY_SET.md` §3.2).** For a
+/// **Scope pinned at source (`ARCHIVAL_BOND_GATE4.md` §4.2).** For a
 /// **`ShardSetCompact`** record — the *market archiver* this arm models — a failed
 /// challenge on shard `s` slashes ***shard `s`'s bond*; other shards stay
 /// bonded**; the post-slash holding is *"still bonded on remaining shards"*
-/// (per-shard bonds). Only the foundation's `CompleteTree` kind takes the *whole*
+/// (per-shard bonds). Only the `CompleteTree` kind takes the *whole*
 /// bond ("floor-or-whole"). So the exposure is **one** `ARCHIVAL_BOND_FLOOR`, not
 /// the holding's `4096 ×` total — a correction of ~1/`MAX_HOLDINGS_SHARDS`.
 ///

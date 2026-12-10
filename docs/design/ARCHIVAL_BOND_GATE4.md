@@ -668,8 +668,10 @@ applies `slash(P, s)`.
 
 **Atomic write set (entire slash on block connect):**
 
-1. `bonded_total_atomic -= FLOOR` (or **whole balance** for `CompleteTree` — FOUNDATION §3.2)
-2. `holdings` loses shard *s* (or full release for foundation)
+1. `bonded_total_atomic -= FLOOR` (or the **whole balance** for `CompleteTree`: one nominal
+   floor bond covers every shard, so a slash smaller than that bond would be a no-op)
+2. `holdings` loses shard *s* (or, for `CompleteTree`, the record is demoted and its holdings
+   cleared: `ARCHIVAL_CONSENSUS_STATE.md`, the 2026-08-16 correction)
 3. Re-establish `bonded_total_atomic == bond_floor(holdings)` — **`==` pin prevents
    partial-slash theater**; last-shard slash → `0` → out of Market for good on this record
    (re-entry is a new persona's `JoinMarket`; a `0`-record cannot `Reinstate`, P2B-9 Pin 1)
@@ -874,12 +876,12 @@ blobs are rejected at decode (pre-genesis posture: reset data-dir).
 
 ```text
 bond_floor(ShardSetCompact(set)) = ARCHIVAL_BOND_FLOOR × |set|
-bond_floor(CompleteTree)         = ARCHIVAL_BOND_FLOOR × 1   // nominal; FOUNDATION §3.1
+bond_floor(CompleteTree)         = ARCHIVAL_BOND_FLOOR × 1   // nominal: one bond for every shard
 ```
 
-Foundation `CompleteTree` is **excluded from `Market`** but posts **one** floor bond per
-`P`, not `FLOOR × all-shards`. Otherwise genesis foundation slots would owe
-`FLOOR × |all shards|`.
+`CompleteTree` is **excluded from `Market`** but posts **one** floor bond per
+`P`, not `FLOOR × all-shards`. Otherwise a whole-corpus holder would owe
+`FLOOR × |all shards|`, a bond that grows with the chain.
 
 ### 8.2 Numeric cluster (pinned 2026-06-07)
 
@@ -918,9 +920,8 @@ can start no earlier. The shipped values are 2 and 1.
 |-----|----------------|
 | [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) | Mint consumer; §6.4+ amended for join |
 | [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) | §2.4 tx legs; FSM retool target |
-| [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md) | `Market`, `E_join`, no pre-join bits |
+| [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md) | `Market`, `E_join`, no pre-join bits; re-bond after slash (the 2026-08-16 correction: a slashed `CompleteTree` is demoted) |
 | [`ARCHIVAL_FIREWALL_GATE6.md`](ARCHIVAL_FIREWALL_GATE6.md) | Timing + bond-funding around join |
-| [`FOUNDATION_GENESIS_IDENTITY_SET.md`](FOUNDATION_GENESIS_IDENTITY_SET.md) | Re-bond after slash |
 
 ---
 
