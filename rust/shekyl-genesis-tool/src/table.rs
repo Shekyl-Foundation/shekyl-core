@@ -27,9 +27,7 @@ use shekyl_network::GenesisTimestamp;
 use zeroize::Zeroizing;
 
 use crate::builder::{build_genesis_tx, genesis_block};
-use crate::recipients::{
-    load_and_validate, RecipientEntry, RecipientsFile, GENESIS_RECIPIENT_AMOUNT_ATOMIC,
-};
+use crate::recipients::{load_and_validate, RecipientEntry, RecipientsFile};
 use crate::txkey::genesis_tx_key;
 use crate::wallets::wallets_from_seeds;
 use crate::{invalid, GenesisToolError};
@@ -45,6 +43,11 @@ pub const REGTEST_GENESIS_SEEDS: [[u8; 32]; 5] = [
     *b"shekyl-regtest-genesis-wallet-04",
     *b"shekyl-regtest-genesis-wallet-05",
 ];
+
+/// What regtest's genesis pays each of its test wallets: 20,000 SKL
+/// (1 SKL = 10⁹ atomic). A property of this fixture alone, which a regtest
+/// harness spends; every other network's allocation is its recipients file.
+pub const REGTEST_GENESIS_AMOUNT_ATOMIC: u64 = 20_000_000_000_000;
 
 /// `<repo>/config/genesis_recipients.<name>.json`.
 #[must_use]
@@ -183,7 +186,7 @@ pub fn regtest_recipients() -> Result<RecipientsFile, GenesisToolError> {
             .map(|w| RecipientEntry {
                 label: format!("Regtest test wallet {}", w.index),
                 address: w.address,
-                amount_atomic: GENESIS_RECIPIENT_AMOUNT_ATOMIC,
+                amount_atomic: REGTEST_GENESIS_AMOUNT_ATOMIC,
             })
             .collect(),
     })
