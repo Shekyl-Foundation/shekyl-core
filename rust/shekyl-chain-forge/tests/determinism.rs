@@ -429,7 +429,7 @@ fn each_source_drawn_from_the_os_moves_the_chain() {
 /// the spread varied and every drawn input the OS's, is `CF-R18` (3)'s, and
 /// is held on settlement state (`producer_audit.rs`).
 #[test]
-#[ignore = "two producer-plan forgings, minutes each; run by chain-forge.yml's nightly"]
+#[ignore = "two producer-plan forgings, minutes each; run by chain-forge.yml"]
 fn the_producer_plan_forges_the_same_bytes_in_two_processes() {
     let outs = forge_in_two_processes("producer", "plans/producer.toml");
     if let Some(difference) = first_difference(outs[0].path(), outs[1].path()) {

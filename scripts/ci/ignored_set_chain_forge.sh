@@ -29,10 +29,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../rust"
 
-# Run by chain-forge.yml, each by its own step, except
-# forged_chain::chain_l_is_regtests_alone: it forges Chain L, which no
-# scheduled job does since Rick's ruling of 2026-12-10, and where its four
-# locks over L's bodies run instead is with Rick.
+# Run by chain-forge.yml, each by its own step, on the pull requests that
+# can change what it tests (the workflow's header names which).
 subjects=(
   'determinism::the_small_plan_forges_the_same_bytes_in_two_processes'
   'determinism::each_source_drawn_from_the_os_moves_the_chain'

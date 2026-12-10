@@ -117,6 +117,21 @@ dependency, not by topic:
   and not the block path's; the push to `dev` captures every row whatever
   this says.
 
+- `forge_identity`, `forge_producer`, `forge_crypto`: `run` or `skip`, for
+  the chain forge's checks whose subject is code outside the forge
+  (`chain-forge.yml`; Rick, 2026-12-10: a check runs on the pull requests
+  that can change what it tests, and nowhere else). Each subject is a path
+  set (`FORGE_REACH`): the crates whose code the check tests. A subject
+  runs when the change's reverse closure holds a package one of its paths
+  lies in, or a changed file lies under one, the closure `bench_rows` uses.
+  `identity` is the network identity Chain L is held to
+  (`chain_l_is_regtests_alone`): each network's id, the `NetworkId` type
+  and the signing frames that bind it, the genesis table. `producer` is
+  the bundle producer the producer plan and its audit run: the witness
+  ring and the producer task, as a node runs them. `crypto` is the seeded
+  primitives probed across architectures. `run` wherever `rust_tests` is
+  `all`; `skip` for a docs-only change.
+
 A pull request is scoped from its merge commit's first parent, the `dev`
 the commit under test was built on (`--pr-base`). The event's
 `pull_request.base.sha` can be an older or a newer `dev`, and its diff then
@@ -135,7 +150,10 @@ Usage:
   change_scope.py --base <sha> --head <sha>   # writes docs_only=…, build_jobs=…,
                                               # rust_job=…, rust_tests=…,
                                               # rust_doc_pkgs=…,
-                                              # bench_rows=…
+                                              # bench_rows=…,
+                                              # forge_identity=…,
+                                              # forge_producer=…,
+                                              # forge_crypto=…
                                               # to $GITHUB_OUTPUT
   change_scope.py --files a b c               # classify the given paths
   change_scope.py --pr-base MERGE PR_HEAD     # prints the `dev` a pull request's
@@ -434,7 +452,8 @@ def changed_files(base, head):
 
 
 def emit(docs_only, rust_job="run", rust_tests="all", rust_doc_pkgs="", bench_rows="all", sim_narrations="run",
-         build_jobs="run"):
+         build_jobs="run", forge=None):
+    forge = forge or {subject: "run" for subject in FORGE_REACH}
     lines = [
         f"docs_only={'true' if docs_only else 'false'}",
         f"build_jobs={build_jobs}",
@@ -443,6 +462,7 @@ def emit(docs_only, rust_job="run", rust_tests="all", rust_doc_pkgs="", bench_ro
         f"rust_doc_pkgs={rust_doc_pkgs}",
         f"bench_rows={bench_rows}",
         f"sim_narrations={sim_narrations}",
+        *(f"forge_{subject}={forge[subject]}" for subject in FORGE_REACH),
     ]
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
@@ -1178,6 +1198,40 @@ def bench_rows(files, tests, workspace, rows):
     return " ".join(hit) if hit else "none"
 
 
+# ---- The chain forge's reach -------------------------------------------------
+
+# Each subject's path set: the crates whose code the check tests (module
+# docstring). A path is a crate's directory; the selftest holds each to a
+# workspace member, so a renamed crate fails the gate instead of leaving
+# its subject unreachable.
+FORGE_REACH = {
+    # Each network's id (`Network::network_id`), the `NetworkId` type and
+    # the signing frames that bind it (`shekyl-types`), the genesis table
+    # (`pinned_genesis`).
+    "identity": ("rust/shekyl-network/", "rust/shekyl-types/", "rust/shekyl-genesis-tool/"),
+    # `WitnessRing::new` and `drawing`, and the producer task's `run`,
+    # `run_drawing` and its seat (`shekyl_chain_ingest::bundle_producer`,
+    # `producer_seat`): the forge has no producer of its own.
+    "producer": ("rust/shekyl-bundle-producer/", "rust/shekyl-chain-ingest/"),
+    # The seeded primitives `primitives_across_architectures.rs` probes.
+    "crypto": ("rust/shekyl-crypto-pq/", "rust/shekyl-fcmp/", "rust/shekyl-tx-builder/"),
+}
+
+
+def forge_reach(files, tests, workspace):
+    """{subject: `run` or `skip`} for the chain forge's subjects over the
+    changed `files` and the `rust_tests` packages `tests`."""
+    if tests == "all":
+        return {subject: "run" for subject in FORGE_REACH}
+    closure = workspace.linked_rdeps(tests) if isinstance(tests, set) else set()
+    return {
+        subject: "run"
+        if any(workspace.package_of(p) in closure for p in spec) or any(under(f, p) for f in files for p in spec)
+        else "skip"
+        for subject, spec in FORGE_REACH.items()
+    }
+
+
 def sim_narrations_scope(files):
     """(`run` or `skip`, reason) for the sim's narration pins over the
     changed `files`."""
@@ -1634,7 +1688,8 @@ def rust_selftest(inputs, trees):
             print(f"WRONG: {job} is not a job the workflows define")
             bad += 1
     bad += path_crate_selftest(workspace)
-    return bad + bench_selftest(inputs, trees, workspace, owners, workflows)
+    return (bad + bench_selftest(inputs, trees, workspace, owners, workflows)
+            + forge_selftest(inputs, trees, workspace, owners, workflows))
 
 
 # (path, rows that must be in scope, rows that must not; "all"/"none" exact)
@@ -1673,6 +1728,44 @@ BENCH_SELFTEST = [
     (LEDGER, "all", None),
     ("scripts/ci/check_doc_links.py", "none", None),
 ]
+
+
+# The chain forge's reach: (changed file, {subject: expected}). The
+# identity's three crates each reach it, and so does a crate the genesis
+# table links (the FCMP++ crate); the chain store reaches the producer
+# task's crate and not the identity; a wallet crate and the P2P transport
+# reach none; an input every crate shares runs every subject.
+FORGE_SELFTEST = [
+    ("rust/shekyl-genesis-tool/src/builder.rs", {"identity": "run", "crypto": "skip"}),
+    ("rust/shekyl-network/src/lib.rs", {"identity": "run"}),
+    ("rust/shekyl-types/src/lib.rs", {"identity": "run", "producer": "run", "crypto": "run"}),
+    ("rust/shekyl-fcmp/src/lib.rs", {"identity": "run", "crypto": "run"}),
+    ("rust/shekyl-chain-store/src/lib.rs", {"identity": "skip", "producer": "run", "crypto": "skip"}),
+    ("rust/shekyl-bundle-producer/src/ring.rs", {"identity": "skip", "producer": "run", "crypto": "skip"}),
+    ("rust/shekyl-engine-core/src/lib.rs", {"identity": "skip", "producer": "skip", "crypto": "skip"}),
+    ("rust/shekyl-p2p-transport/src/lib.rs", {"identity": "skip", "producer": "skip", "crypto": "skip"}),
+    ("rust/Cargo.lock", {"identity": "run", "producer": "run", "crypto": "run"}),
+]
+
+
+def forge_selftest(inputs, trees, workspace, owners, workflows):
+    bad = 0
+    # Rule 47: each subject's paths are workspace members' directories, so a
+    # renamed or moved crate fails here instead of leaving its subject
+    # unreachable.
+    for subject, spec in FORGE_REACH.items():
+        for path in spec:
+            member = workspace.package_of(path)
+            if member is None or workspace.dir_of[member].rstrip("/") != path.rstrip("/"):
+                print(f"WRONG: forge subject {subject}: {path} is not a workspace member's directory")
+                bad += 1
+    for path, want in FORGE_SELFTEST:
+        _, tests, _ = rust_scope([path], inputs, trees, workspace, owners, workflows)
+        got = forge_reach([path], tests, workspace)
+        ok = all(got[subject] == value for subject, value in want.items())
+        print(f"[{'ok' if ok else 'WRONG'}] {path}: " + " ".join(f"forge_{k}={v}" for k, v in got.items()))
+        bad += 0 if ok else 1
+    return bad
 
 
 def bench_selftest(inputs, trees, workspace, owners, workflows):
@@ -1726,6 +1819,7 @@ def main():
             bench = "none"
             narrations = "skip"
             build = "skip"
+            forge = {subject: "skip" for subject in FORGE_REACH}
         else:
             workspace = Workspace.read()
             owners = read_owners()
@@ -1734,6 +1828,7 @@ def main():
             docs = doc_pkgs(workspace, tests)
             bench = bench_rows(files, tests, workspace, read_gated_rows())
             narrations, why = sim_narrations_scope(files)
+            forge = forge_reach(files, tests, workspace)
             build, build_why = build_scope(files, inputs, trees, workspace, owners, workflows)
             more = more + [f"sim narrations {narrations}: {why}", f"OS builds {build}: {build_why}"]
     except Exception as e:  # fail closed on anything
@@ -1742,7 +1837,7 @@ def main():
         return 0
     for r in reasons + more:
         print(f"scope: {r}")
-    emit(docs_only, job, rust_tests_value(tests), docs, bench, narrations, build)
+    emit(docs_only, job, rust_tests_value(tests), docs, bench, narrations, build, forge)
     return 0
 
 

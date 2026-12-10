@@ -299,7 +299,7 @@ async fn forged(plan: &Plan, live: bool) -> (tempfile::TempDir, Forge) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "two producer-plan forgings, minutes each; run by chain-forge.yml's nightly"]
+#[ignore = "two producer-plan forgings, minutes each; run by chain-forge.yml"]
 async fn a_live_producer_run_settles_as_the_planned_one() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plans/producer.toml");
     let plan = Plan::parse(&std::fs::read_to_string(path).expect("reads")).expect("parses");

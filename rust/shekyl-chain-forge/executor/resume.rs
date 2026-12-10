@@ -19,8 +19,9 @@
 //! the one the tip's coinbase was built with, and the ballast, the spends
 //! and the joins are walked off the prefix's bodies
 //! ([`Forge::walk_prefix`]). A resumed forging writes the same bytes as one
-//! from genesis (`tests/forged_chain.rs`); the nightly still forges from
-//! genesis and holds that to the pin.
+//! from genesis: resumed at Chain M's `drawn-epoch-eve` on 2026-12-08, all
+//! four files were equal (`CHAIN_FORGE.md` `CF-R22`). A chain is published
+//! from genesis, and held to its committed `blocks.txt` there (§9).
 
 use std::fs::File;
 use std::io::BufWriter;

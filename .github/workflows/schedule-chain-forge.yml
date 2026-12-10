@@ -3,9 +3,10 @@
 # All rights reserved.
 # BSD-3-Clause
 #
-# The schedule of chain-forge.yml: the nightly run at dev's HEAD of the forge's own
-# tests over the small and producer plans, and the hosted pull
-# (CHAIN_FORGE.md §9).
+# The schedule of chain-forge.yml: the nightly hosted pull at dev's HEAD, every
+# pinned chain pulled fresh and checked against its pin (CHAIN_FORGE.md §9).
+# The forge's own tests run on the pull requests that can change what they
+# test, never on a schedule.
 #
 # A scheduled workflow runs from the default branch only, so a schedule in
 # chain-forge.yml itself would run main's copy of it over dev's tree. This file

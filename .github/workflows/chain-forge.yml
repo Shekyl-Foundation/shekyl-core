@@ -8,46 +8,56 @@ name: chain-forge
 # both to the blocks.txt and manifest committed in chains/small/. Two legs
 # that both match the tree match each other.
 #
-# - The forge's determinism matters on a pull request that changes the
-#   forge (Rick, 2026-12-10): the small plan's two-process check runs only on
-#   a pull request whose diff touches rust/shekyl-chain-forge/ (its plans
-#   and committed chains included), this file or the ignored-set script.
+# - A check runs on the pull requests that can change what it tests, and
+#   nowhere else (Rick, 2026-12-10). `scope` decides it per check: `forge`
+#   when the diff touches rust/shekyl-chain-forge/ (its plans and committed
+#   chains included), this file or the ignored-set script; `identity`,
+#   `producer` and `crypto` when the change reaches the code that check
+#   tests, by crate reach (scripts/ci/change_scope.py, `FORGE_REACH`).
+#     forge:             the small plan in two processes, its four locks and
+#                        the receipt tamper test, the negative controls
+#                        (each source of randomness drawn from the OS, the
+#                        chain must differ), and every step below.
+#     producer:          the producer plan in two processes (its bytes do not
+#                        depend on threads, hashers, zone, locale or
+#                        directory, CF-R18 (1)), and the live comparison (a
+#                        producer drawing from the OS settles as the planned
+#                        one, CF-R18 (3)). Both run production's producer:
+#                        the witness ring, the producer task and its seat.
+#     identity:          Chain L forged and held to regtest's identity (its
+#                        network id, genesis and signing domain); it runs at
+#                        the genesis change.
+#     crypto:            the seeded primitives, on both architectures.
 #   x86_64 on GitHub's hosted `ubuntu-24.04`; aarch64 on the hosted
-#   `ubuntu-24.04-arm`. The Pi 4 floor device (rule 176) is aarch64 too; its
-#   run is fleet evidence recorded with the increment, not a CI leg.
+#   `ubuntu-24.04-arm`, the primitives and the small plan. The Pi 4 floor
+#   device (rule 176) is aarch64 too; its run is fleet evidence recorded
+#   with the increment, not a CI leg.
 # - The seeded primitives first (seconds): when the legs disagree, that step
-#   names the primitive. aarch64 also runs them on a pull request that
-#   touches the crypto beneath a chain's bytes (shekyl-crypto-pq,
-#   shekyl-fcmp, shekyl-tx-builder).
+#   names the primitive.
 # - Each ignored test runs through scripts/ci/ignored_set_chain_forge.sh,
 #   which holds the crate's ignored set exact and runs one subject by its
 #   exact name.
 # - Cost (measured at CF-1c): one forging of the small plan is about 29
 #   CPU-minutes, 228 s on a 16-vCPU build VM. On the hosted runners the two
 #   forgings took 316 s and 281 s (x86_64) and 204 s and 145 s (aarch64), a
-#   whole leg 14.7 and 11.2 minutes.
+#   whole leg 14.7 and 11.2 minutes. On the nightly of 2026-11-28 (run
+#   46143651431) the producer plan's two processes took 2,064 s and the
+#   live comparison 404 s.
 # - No pinned chain is forged or replayed on a schedule (Rick, 2026-12-10):
 #   a pinned chain is a fixture, re-forged when there is a need to (§9), and
 #   the tests that consume it, snapshot builds included, are its check on
 #   the pull request that changes consensus. At a re-forge the publishing
 #   workflow (shekyl-test-chains) forges the plan, holds it to the committed
 #   blocks.txt, and refuses a digest other than an existing pin's.
-# - Nightly, at dev's HEAD, on x86_64: the forged-chain test over the small
-#   plan (the identity test's four locks and the receipt tamper test), the
-#   negative controls (each source of randomness drawn from the OS, the
-#   chain must differ), and the producer audit (two processes at the plan's
-#   spread, then the live settlement comparison). A red nightly reaches
-#   `report-dev-red`. And `hosted-pull` pulls every pinned digest fresh and
-#   checks each layer (scripts/ci/fetch_test_chain.py --all --fresh): red
-#   means the cache is gone or damaged. The fetch script's selftest runs in
-#   `scope` on every pull request in scope; the pull check is under a
-#   minute.
+# - Nightly, at dev's HEAD, only `hosted-pull`: it pulls every pinned digest
+#   fresh and checks each layer (scripts/ci/fetch_test_chain.py --all
+#   --fresh); red means the cache is gone or damaged, and reaches
+#   `report-dev-red`. The fetch script's selftest runs in `scope` on every
+#   pull request in scope; the pull check is under a minute.
 #
-# Scope: the Rust tree and `config/`, because a forged chain's bytes depend
-# on the consensus rules, the store, the driver and the crypto beneath them,
-# and on the economics and consensus JSON the build reads; `scope` then
-# narrows each leg to the forge's own changes. Not a required check, so the
-# `paths` filter suppressing the workflow on other changes waits on nothing.
+# Scope: the Rust tree and `config/`, every input the crate reach reads, so
+# the `paths` filter drops only changes no check here can see. Not a
+# required check, so the filter suppressing the workflow waits on nothing.
 
 on:
   pull_request:
@@ -92,12 +102,14 @@ env:
 
 jobs:
   scope:
-    name: "chain forge: does the change touch the crypto beneath a chain"
+    name: "chain forge: which checks the change can move"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      crypto: ${{ steps.diff.outputs.crypto }}
       forge: ${{ steps.diff.outputs.forge }}
+      identity: ${{ steps.diff.outputs.identity }}
+      producer: ${{ steps.diff.outputs.producer }}
+      crypto: ${{ steps.diff.outputs.crypto }}
     steps:
       # A call's own commit; every other event its own ref.
       - uses: actions/checkout@v5
@@ -105,42 +117,57 @@ jobs:
           ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
           fetch-depth: 0
       - id: diff
-        # A pull request's own diff against its base. Fails closed: a diff
-        # that cannot be computed counts as touching the crypto and the
-        # forge.
+        # A check runs on the pull requests that can change what it tests,
+        # and nowhere else (Rick, 2026-12-10). `forge`: the diff touches the
+        # forge (its crate, plans and committed chains included), this file
+        # or its ignored-set script. `identity`, `producer`, `crypto`: the
+        # change reaches the code that check tests, by crate reach
+        # (scripts/ci/change_scope.py, `FORGE_REACH`). A pull request is
+        # scoped from its merge commit's first parent. Fails closed: a scope
+        # that cannot be computed runs every check. Another event (a manual
+        # dispatch) runs every check.
         run: |
-          crypto=false
-          forge=false
+          forge=true identity=true producer=true crypto=true
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base=$(python3 scripts/ci/change_scope.py --pr-base "${{ github.sha }}" "${{ github.event.pull_request.head.sha }}")
-            if [ -z "$base" ] || ! files=$(git diff --name-only "$base...${{ github.event.pull_request.head.sha }}"); then
-              crypto=true
-              forge=true
-            else
-              if printf '%s\n' "$files" | grep -qE '^rust/shekyl-(crypto-pq|fcmp|tx-builder)/'; then
-                crypto=true
+            head="${{ github.sha }}"
+            base=$(python3 scripts/ci/change_scope.py --pr-base "$head" "${{ github.event.pull_request.head.sha }}")
+            if [ -n "$base" ] && files=$(git diff --name-only "$base" "$head"); then
+              if ! printf '%s\n' "$files" | grep -qE '^(rust/shekyl-chain-forge/|\.github/workflows/chain-forge\.yml$|scripts/ci/ignored_set_chain_forge\.sh$)'; then
+                forge=false
               fi
-              if printf '%s\n' "$files" | grep -qE '^(rust/shekyl-chain-forge/|\.github/workflows/chain-forge\.yml$|scripts/ci/ignored_set_chain_forge\.sh$)'; then
-                forge=true
+              reach="$RUNNER_TEMP/reach"
+              if GITHUB_OUTPUT="$reach" python3 scripts/ci/change_scope.py --base "$base" --head "$head"; then
+                for subject in identity producer crypto; do
+                  value=$(sed -n "s/^forge_$subject=//p" "$reach")
+                  case "$value" in
+                    skip) eval "$subject=false" ;;
+                    run) ;;
+                    *) echo "::warning::no forge_$subject from the classifier; running it (fail-closed)" ;;
+                  esac
+                done
               fi
             fi
           fi
-          echo "crypto=$crypto" >> "$GITHUB_OUTPUT"
-          echo "forge=$forge" >> "$GITHUB_OUTPUT"
-          echo "the change touches the crypto beneath a chain: $crypto"
-          echo "the change touches the forge: $forge"
+          for subject in forge identity producer crypto; do
+            echo "$subject=${!subject}" >> "$GITHUB_OUTPUT"
+            echo "$subject: ${!subject}"
+          done
       - name: the fetch script refuses what it must (selftest)
         run: python3 scripts/ci/fetch_test_chain.py --selftest
 
   x86_64:
     name: "chain forge: determinism (x86_64)"
     needs: scope
-    # A pull request that touches the forge, and the nightly.
-    if: github.event_name != 'pull_request' || needs.scope.outputs.forge == 'true'
+    # A pull request whose change one of the steps below tests, and a manual
+    # dispatch, which runs them all. No scheduled run (CF-R30).
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request'
+          && (needs.scope.outputs.forge == 'true' || needs.scope.outputs.identity == 'true'
+              || needs.scope.outputs.producer == 'true' || needs.scope.outputs.crypto == 'true'))
     runs-on: ubuntu-24.04
-    # The nightly runs the producer plan: two forgings of about 6,000 blocks,
-    # then the live settlement comparison. A pull request runs only the
-    # small plan.
+    # A forge pull request runs every step: the small plan, the producer
+    # plan's two forgings and its live comparison, and a forging of Chain L.
     timeout-minutes: 300
     steps:
       - name: the runner
@@ -161,29 +188,39 @@ jobs:
           workspaces: rust
           key: chain-forge-x86_64
       - name: the seeded primitives give x86_64's answers
+        if: needs.scope.outputs.forge == 'true' || needs.scope.outputs.crypto == 'true'
         working-directory: rust
         run: cargo test --locked --release -p shekyl-chain-forge --test primitives_across_architectures
       - name: the small plan, forged in two processes, is the committed chain
-        if: github.event_name == 'pull_request'
+        if: needs.scope.outputs.forge == 'true'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_small_plan_forges_the_same_bytes_in_two_processes
-      - name: the forged chain is regtest's alone, and refuses a tampered receipt (nightly)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      - name: the forged chain is regtest's alone, and refuses a tampered receipt
+        if: needs.scope.outputs.forge == 'true'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run forged_chain::the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt
-      - name: each source of randomness, drawn from the OS, moves the chain (nightly)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      - name: each source of randomness, drawn from the OS, moves the chain
+        if: needs.scope.outputs.forge == 'true'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::each_source_drawn_from_the_os_moves_the_chain
-      - name: the producer plan forges the same bytes in two processes (nightly)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      # The producer plan runs production's bundle producer (the witness
+      # ring, the producer task and its seat): the forge has none of its own.
+      - name: the producer plan forges the same bytes in two processes
+        if: needs.scope.outputs.forge == 'true' || needs.scope.outputs.producer == 'true'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run determinism::the_producer_plan_forges_the_same_bytes_in_two_processes
-      - name: a live producer run settles as the planned one (nightly)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      - name: a live producer run settles as the planned one
+        if: needs.scope.outputs.forge == 'true' || needs.scope.outputs.producer == 'true'
         run: bash scripts/ci/ignored_set_chain_forge.sh --run producer_audit::a_live_producer_run_settles_as_the_planned_one
+      - name: Chain L, forged, is regtest's alone
+        if: needs.scope.outputs.forge == 'true' || needs.scope.outputs.identity == 'true'
+        run: bash scripts/ci/ignored_set_chain_forge.sh --run forged_chain::chain_l_is_regtests_alone
 
   aarch64:
     name: "chain forge: determinism (aarch64)"
     needs: scope
-    # A pull request that touches the forge or the crypto beneath a chain.
-    if: github.event_name == 'pull_request' && (needs.scope.outputs.forge == 'true' || needs.scope.outputs.crypto == 'true')
+    # A pull request that touches the forge or reaches the seeded
+    # primitives, and a manual dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request'
+          && (needs.scope.outputs.forge == 'true' || needs.scope.outputs.crypto == 'true'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:
