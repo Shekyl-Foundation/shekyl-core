@@ -416,9 +416,12 @@ on-chain anchor ([`ARCHIVAL_BOND_GATE4.md`](ARCHIVAL_BOND_GATE4.md)). Off-chain 
   drain) + create `P_new` (fresh `JoinMarket`): two independent lifecycle ops, **no bond migration**
   (S-5, §10.12). It provides **correlation, not decorrelation** (T-A1 portfolio re-linkage), which
   is exactly why **long-lived `P` is the committed architecture** (S-5). `p_slot` (§9.2) derives a
-  *fresh* persona — **not** a rotation of an existing one; the sim's step-0 "over-enumeration (new
-  slot; burn old)" is that same unlink-relink (reversion: per-root subkey only, never
-  cross-authorizing master — [`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md) §*Step 0*).
+  *fresh* persona — **not** a rotation of an existing one, and **not** a genesis reserve slot.
+  The 2026-06 step-0 close called unlink-and-relink "over-enumeration (new slot; burn old)",
+  with a per-root subkey as the only reversion and never a cross-authorizing master
+  ([`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md) §*Step 0*). **The genesis reserve list
+  that close described is REJECTED 2026-12-09.** `p_slot` stays the wallet's derivation index
+  for the next persona.
 
 ---
 
@@ -558,8 +561,11 @@ artifact where one exists.
       [`kat_archival_p_derive_v1.rs`](../../rust/shekyl-crypto-pq/tests/kat_archival_p_derive_v2.rs).
 - [ ] Pin off-chain announce/backing presentation wire (daemon + wallet). **R2 transport half
       pinned** (GF-5 broadcast, §10.5 / §10.13); the *wire* half is the residual (§10.13 carry).
-- [ ] Pin rotation ceremony (over-enumeration; holdings/bond migration). **→ R3** (§11; §2.3 P2B-1
-      two-rotation split + `p_slot` over-enumeration already pinned, §9.2).
+- [ ] Pin the persona-replacement ceremony (a new `CompleteTree` bond at the next
+      `p_slot`, then a release of the old one). **→ R3** (§11; §2.3 P2B-1
+      two-rotation split + the `p_slot` derivation already pinned, §9.2). The
+      genesis reserve list that the 2026-06 close called over-enumeration is
+      REJECTED 2026-12-09.
 - [x] Pin network rendezvous requirement for production archival serving — **R2** (§10.2 heavy-path
       onion-rendezvous, no clearnet fallback; §10.9 isolation). **code:** partial, inert (2d-2).
 - [ ] Pin wallet defaults: emission batching, drain decorrelation, bond-funding ramp
@@ -603,13 +609,15 @@ artifact where one exists.
 ```text
 master_seed_64   // wallet file — same as principal ([account.rs](../../rust/shekyl-crypto-pq/src/account.rs))
 network          // the network (NI-R7: no seed format) — same salt_for() as principal
-p_slot: u32      // rotation slot; genesis default 0; increment on pure over-enumeration rotation
+p_slot: u32      // wallet derivation index; the next persona is the next index, starting at 0
 ```
 
-**Slot rule:** `p_slot` is wallet-persisted stake metadata (not consensus). Rotation burns the
-old slot's operational use and derives `P_new` at `p_slot' = p_slot + 1` (or next free slot
-per wallet policy — numeric rule pinned at implementation; minimum requirement: **new slot ⇒
-new keys**). Consensus sees only the resulting `P_canonical_id`.
+**Slot rule:** `p_slot` is wallet-persisted stake metadata (not consensus), and it is not a
+genesis reserve slot. Replacing a persona burns the old index's operational use and derives
+`P_new` at `p_slot' = p_slot + 1` (or the next free index per wallet policy — numeric
+rule pinned at implementation; minimum requirement: **new index ⇒ new keys**). Consensus
+sees only the resulting `P_canonical_id`. The genesis reserve list is REJECTED 2026-12-09
+(§3).
 
 ### 9.3 HKDF pipeline (mirrors `account.rs`)
 
@@ -1931,8 +1939,10 @@ it is a distinct timing surface → routed to the **S-2 exposure ledger** (R5), 
 - **Rotation network leg → pinned in R2.** `P_new` must not share principal clearnet path (§4
   invariant 4): HS key `p_slot`-bound + seed-derived (§10.7), independent guards + restore-flow
   non-co-activation (§10.9). R3 owns only the *timing/portfolio* face of rotation.
-- **`p_slot` over-enumeration ceremony** — two-rotation split (backing-UTXO vs. `P` pseudonym
-  rotation) + `new slot ⇒ new keys` pinned (§3, §9.2).
+- **`p_slot` derivation** — two-rotation split (backing-UTXO vs. `P` pseudonym
+  replacement) + `new index ⇒ new keys` pinned (§3, §9.2). The 2026-06 name
+  "over-enumeration ceremony" described a genesis reserve list; that list is
+  REJECTED 2026-12-09.
 - **Epoch batching + `W` vs cap (GF-11, no new pin)** — `MAX_SETTLEMENT_EPOCHS_PER_EMISSION = 15`
   blunts drip cadence; `W = 26 > 15` so the **batch cap binds** — a `P` cannot widen its claim window
   to the forfeiture horizon to thin its fingerprint (§2.3). Consensus fact, not a lever R3 spends.

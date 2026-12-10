@@ -231,19 +231,21 @@ pin — swan-4, 2026-06-11).** Three distinct properties travel under the
 word "floor"; conflating them produced the swan-2/-3 extinction
 over-claim and is named here so it cannot recur:
 
-1. **Retention (the guarantee).** Every active genesis `CompleteTree`
-   seat holds **all of B + C, permanently** — complete over all deep
-   history, held continuously, **no sunset** (per this gate-list's
-   item 5: foundation withdrawal is rejected as mutable-governance +
-   gap risk). Consequence: a market-side replica count of **zero on
+1. **Retention (the guarantee).** Every bonded, good-standing
+   `CompleteTree` record holds **all of B + C, permanently** — complete
+   over all deep history, held continuously. There is no genesis seat
+   count (the identity set is REJECTED 2026-12-09), and the foundation
+   does not withdraw its own copies when the market grows (per this
+   gate-list's item 5: foundation withdrawal is rejected as
+   mutable-governance + gap risk). Consequence: a market-side replica count of **zero on
    any shard is never data loss** — it is a transition to
    **foundation-as-sole-source**, an availability state. Simulation
    reads that count market holder-set wipe-outs (`extT`/`shkExt` in
    `STAKER_ARCHIVAL_SIM.md` §L17) measure this availability exposure,
    not irrecoverability.
 2. **Internal redundancy (foundation operations).** The guarantee's
-   own durability is the six seed nodes' replica-complete trees across
-   diverse providers and jurisdictions (the "many nines" managed-archive
+   own durability is the replica-complete trees of the seed nodes it
+   bonds, across diverse providers and jurisdictions (the "many nines" managed-archive
    number above), plus the W4 treasury requirement that
    floor-operating reserves be crisis-uncorrelated with the token
    price. This is ops policy with authority, not consensus code.
@@ -299,9 +301,10 @@ owned by [`design/ARCHIVAL_BOND_GATE4.md`](design/ARCHIVAL_BOND_GATE4.md): one
 path that takes the whole balance and demotes the record (§4.2), and the
 `holdings_kind` byte (§3.4.1). Rejected with it: a zero bond with a skip-slash
 branch, and per-shard rows for the complete tree. The economic consequence this
-document owns: one failed sample knocks one whole seed node out of the
-durability floor until it bonds again, so the six seed nodes are a margin for
-challenge failure, not only geographic diversity.
+document owns: one failed sample knocks one whole bond out of the
+durability floor until that persona bonds again. The nodes that provide
+the margin are however many seed nodes are bonded. That count is not a
+consensus constant, and this section does not restate it.
 **Reward economics — fully outside the formula.** Foundation archivers
 draw **no slice** of the market reward pot and do **not** enter scarcity
 denominators. The entire pot flows to the market; the foundation is a
@@ -310,16 +313,17 @@ present in the challenge path, **invisible to all reward math**). Partial
 exclusion (out of denominator but earning on nominal stake) is rejected —
 it buys a foundation-earnings line item with no benefit.
 
-### Foundation seed nodes: ordinary `CompleteTree` bonds, funded in genesis (the genesis identity set REJECTED 2026-12-09)
+### Foundation seed nodes: ordinary `CompleteTree` bonds (the genesis identity set REJECTED 2026-12-09)
 
 Genesis enumerates no archiver identity. Each Foundation seed node posts an
-ordinary `CompleteTree` bond from its first blocks, paid for by its 60 SHEKYL
-genesis output ([`GENESIS_ALLOCATIONS.md`](GENESIS_ALLOCATIONS.md)). The bond on
-chain is the whole listing: it names the persona and its holdings, anyone can
-challenge it, and nothing in consensus reads who posted it. The seed nodes must
-bond from the start because every daemon discards a shard's bodies two epochs
-after the shard closes, and a holder that bonds later cannot serve what it
-never held.
+ordinary `CompleteTree` bond from its first blocks. The coins for that bond
+are a genesis allocation. How many nodes, how much, and which addresses live
+only in [`GENESIS_ALLOCATIONS.md`](GENESIS_ALLOCATIONS.md) and are not restated
+here. The bond on chain is the whole listing: it names the persona and its
+holdings, anyone can challenge it, and nothing in consensus reads who posted
+it. The seed nodes must bond from the start because every daemon discards a
+shard's bodies two epochs after the shard closes, and a holder that bonds
+later cannot serve what it never held.
 
 **Durability credit follows the bond, not an identity.** Any bonded,
 good-standing `CompleteTree` record covers every shard in `durability_count`

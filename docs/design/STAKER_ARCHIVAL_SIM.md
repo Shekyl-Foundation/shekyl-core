@@ -1157,7 +1157,8 @@ floor's coverage of those windows. What the framing missed, swan-4 adds:
 
 - **Foundation re-seed bottleneck (`reseed_rate`).** Post-trough, every
   zero-market-holder shard must re-seed from the foundation seeds —
-  `N_active = 3` public endpoints, a serialized, bandwidth-bound source
+  this run's three public endpoints (recorded here as `N_active = 3`; not a
+  protocol seat count), a serialized, bandwidth-bound source
   (contrast L10's market backfill, which parallelizes across holders).
   `reseed_rate = k` caps network-wide fresh fetches of zero-serving-holder
   shards at *k* per epoch (0 = unlimited, legacy byte-identical; 3 ≈ one
@@ -1339,10 +1340,14 @@ predictable adaptivity does not apply. Landed in the authority pin's
 internal-redundancy requirement (`V3_STAKER_ARCHIVAL.md`), alongside the
 **domain-diversity condition**: during a sole-source window the shard's
 availability is the foundation's uptime with effective domain count 1 in
-the L15 sense unless the `N_active = 3` seats sit in distinct failure
-domains — internal redundancy counts toward the diversity floor only if
-they do, otherwise the "degraded" verdicts here are degraded further
-than the rows imply.
+the L15 sense unless the seed nodes sit in distinct failure domains.
+This run modeled three seats (`N_active = 3`, `reseed_rate = 3`). The
+authority pin no longer has that count (the identity set is REJECTED
+2026-12-09): domain diversity is required of whatever seed nodes are
+bonded, and these rows stay the record of the three-seat run. Internal
+redundancy counts toward the diversity floor only if the seats in the
+run are domain-diverse; otherwise the "degraded" verdicts here are
+degraded further than the rows imply.
 
 *Closure observation — the scarcity servo and foundation seeding compose
 correctly through the sole-source window.* The foundation is not in
@@ -1444,7 +1449,7 @@ authority** (the swan-2 "completeness requirement" converted to documenting
 an existing guarantee — landed in `V3_STAKER_ARCHIVAL.md`), **foundation
 re-seed bandwidth named as an availability-SLO sizing input with a
 provisioning recommendation — ~4× steady-state flow, the crisis multiple,
-plus the `N_active` domain-diversity condition** (Finding 4 / swan-4 —
+plus this run's domain-diversity condition (`N_active = 3` seats in the model; the count is not a protocol constant)** (Finding 4 / swan-4 —
 internal maintenance SLO, not a user promise; surge seeding is the
 foundation's own action and not gameable, so the §3.3 static-margin
 objection doesn't apply), and **foundation treasury diversification as a
@@ -3910,20 +3915,26 @@ commitments* (2026-06). Summary:
 - **Durability anchor:** foundation managed-N complete archive (public number), market
   additive — not market `D*=0.999`.
 - **Foundation:** permanent complete-tree seeds; **no decaying L12 floor**; fully
-  outside reward formula; a genesis-enumerated identity set (REJECTED 2026-12-09: the
-  seeds post ordinary `CompleteTree` bonds, funded in genesis); **`market_R` ≠
+  outside reward formula; ordinary `CompleteTree` bonds (the genesis-enumerated
+  identity set is REJECTED 2026-12-09; genesis funding is
+  [`GENESIS_ALLOCATIONS.md`](../GENESIS_ALLOCATIONS.md)'s alone); **`market_R` ≠
   `durability_count`** enumerated per consumer.
 - **Step 1 (L15d/L16d)** validated: historical class passes on covered set; L15 wall
   localizes to seeding/instantaneous path.
 
 **Remaining pre-genesis (lifecycle, not soundness):** counsel review of
-`docs/design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`; operational provisioning
-of over-enumerated identity set and reserve custody (REJECTED 2026-12-09 with the
-identity set: nothing is enumerated, so there is no reserve to keep).
+`docs/design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`.
 
-**Closed (2026-06):** key rotation → pure over-enumeration (reversion: per-root
-subkey only; never cross-authorizing master); foundation bond default → none
-(full uniform per-shard only if policy posts bonds).
+**Closed (2026-06), rotation half REJECTED 2026-12-09.** Foundation bond
+default → none (full uniform per-shard only if policy posts bonds). Key
+rotation was closed the same day as pure over-enumeration of a genesis
+identity set (reserve slots; reversion: per-root subkey only; never a
+cross-authorizing master). **That rotation close is REJECTED 2026-12-09
+(Rick)** with the identity set: a persona is replaced by a new
+`CompleteTree` bond under a new persona and a release of the old one.
+There is no genesis reserve list. A wallet derives the next persona at
+`p_slot` ([`ARCHIVAL_FIREWALL_GATE6.md`](ARCHIVAL_FIREWALL_GATE6.md) §9.2);
+that index is not a genesis slot.
 
 ### Soundness pass ordering
 

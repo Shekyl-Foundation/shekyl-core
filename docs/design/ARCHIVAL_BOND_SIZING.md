@@ -95,7 +95,7 @@ Run the staking sim on the economy's real purse and report, by year: holders per
 
 ## 10. Where the 0.75 SKL floor comes from (the sim-to-chain mapping, closed 2026-06-07)
 
-This is the mapping §5 questions. It was recorded in `FOUNDATION_GENESIS_IDENTITY_SET.md` §9.3, which is retired (`docs/completed/`), and lives here now.
+This is the mapping §5 questions. It was recorded in the retired identity-set document (`docs/completed/FOUNDATION_GENESIS_IDENTITY_SET.md`) and lives here now.
 
 1. **Sim pin.** `bond_rate* = 0.75`, from the gate-4 fine sweep. The sim's `bond_rate` (`shekyl-staking-sim` `AgentParams.bond_rate`) is dimensionless.
 2. **Capital scale.** One sim `Agent.capital` unit is declared equal to 1 SKL (`COIN = 10⁹` atomic, `shekyl-units`). Sim capital is liquid bond-posting capacity, not a consensus minimum stake; the chain has none.

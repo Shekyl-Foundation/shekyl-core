@@ -7768,10 +7768,14 @@ nothing writes it.
 Foundation persona keys, three active and nine reserve, and only a listed
 `CompleteTree` holder counted toward `durability_count`. Genesis enumerates no
 archiver identity. Any bonded, good-standing `CompleteTree` record covers every
-shard. The Foundation's seed nodes are funded in genesis and post ordinary
-`CompleteTree` bonds, and a seed node rotates its persona the way any archiver
-does. The CompleteTree posture warning loses its fifth item ("durability credit
-is genesis-gated"), which described this gate to users.
+shard. The Foundation's seed nodes post ordinary `CompleteTree` bonds, and a
+seed node rotates its persona the way any archiver does. Genesis funding for
+those bonds is an allocation; the amount and the addresses live only in
+`GENESIS_ALLOCATIONS.md` and are not restated here. As of this rejection that
+contract records no Foundation allocation. The CompleteTree posture warning
+loses its fifth item ("durability credit is genesis-gated"), which described
+this gate to users, and its reinstatement sentence says a fresh `CompleteTree`
+bond under a new persona.
 
 **Why.** "I hate carveouts." The set was designed before `CompleteTree` was
 built, as an exception for named identities. The `CompleteTree` bond on chain

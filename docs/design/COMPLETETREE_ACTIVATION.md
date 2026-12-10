@@ -56,7 +56,7 @@ at close):
 - Market exclusion is a **shape rule**: `market_member_at_epoch` early-returns
   on the holdings-kind byte (E-2, `ARCHIVAL_CONSENSUS_STATE.md` §3.3).
   Identity is never read by the market gate
-  (RULING 2026-07-19; its record, `completed/FOUNDATION_GENESIS_IDENTITY_SET.md` §2, is RETIRED 2026-12-09).
+  (RULING 2026-07-19; its record, `../completed/FOUNDATION_GENESIS_IDENTITY_SET.md`, is RETIRED 2026-12-09).
 - Slash side is live for CompleteTree — not exempt
   (`ARCHIVAL_CHALLENGE_MECHANISM.md` §6, closed 2026-08-07).
 - A foundation record's holdings cannot change — and since 2026-09-20
@@ -370,7 +370,7 @@ inside the m-of-n window (nothing to reinstate — the node just resumes serving
 crossing the window slashes; for a CompleteTree record the slash **demotes**
 to market kind with holdings cleared and collateral taken; from there
 **Reinstate** reinstates as a market participant, or continued failure degrades
-out entirely. Return to CompleteTree posture is a **fresh foundation bond
+out entirely. Return to CompleteTree posture is a **fresh `CompleteTree` bond
 under a new persona** (`RecordExists` blocks the slot). The
 `ARCHIVAL_CONSENSUS_STATE.md` "CompleteTree resume" phrasing was drift and is
 corrected.
@@ -428,7 +428,7 @@ so the contract and the served string cannot drift.
 > This bond declares your node a whole-corpus archival backstop. It is not a staking product:
 > **1. It never earns.** CompleteTree holdings are excluded from the reward market by holdings shape, permanently. This is not a phase or a promotion path.
 > **2. The obligation grows forever.** You commit to storing and serving every frozen shard the chain ever produces. Disk consumption is unbounded and monotone. Your drive space is your commitment.
-> **3. The penalty side is fully live.** You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh foundation bond under a new persona.
+> **3. The penalty side is fully live.** You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh CompleteTree bond under a new persona.
 > **4. Capital is locked at zero yield.** The bond floor is nominal, but it is collateral against the largest possible obligation.
 > To proceed, confirm that you are choosing a non-earning, unbounded-storage service posture.
 > CLI: type exactly: `serve without reward` — RPC: set `acknowledge_non_earning_unbounded: true`.

@@ -19,10 +19,11 @@ Foundation** and its seed nodes play, and what is **not** promised. It exists be
 
 1. **Durability security includes a disclosed foundation layer** — not hidden
    centralization discovered post-launch.
-2. **Genesis funds the Foundation's six seed nodes** (60 SHEKYL each, 360 in
-   all, for their archival bonds; `GENESIS_ALLOCATIONS.md`). That is a genesis
-   fact to disclose. Genesis enumerates no privileged archiver identity: the
-   identity set once planned here was REJECTED on 2026-12-09.
+2. **Genesis funding of the seed nodes' archival bonds is an allocation**,
+   recorded only in `GENESIS_ALLOCATIONS.md`. This disclosure does not restate
+   the amount, the number of nodes, or the addresses. Genesis enumerates no
+   privileged archiver identity: the identity set once planned here was
+   REJECTED on 2026-12-09.
 3. **User-facing materials must not overclaim** trustlessness or instantaneous
    availability where the spec does not support them.
 
@@ -37,7 +38,7 @@ availability statements to users.
 | Topic | Disclosure |
 |---|---|
 | **User promise** | Permanent retention of **every complete transaction for all of chain history** (the archival good, `PDM-Q6`; the proof tree is on every node and is not at risk); best-effort retrieval latency (no real-time bound). See §3.0. |
-| **Foundation role** | The Foundation's seed nodes, funded in genesis, post ordinary `CompleteTree` bonds and operate **complete** replicas of the archival good (every shard, `CompleteTree`) at public endpoints; auditable via challenges (per transaction, against the fingerprints every node keeps) and third-party fetch tests. |
+| **Foundation role** | The Foundation's seed nodes post ordinary `CompleteTree` bonds and operate **complete** replicas of the archival good (every shard, `CompleteTree`) at public endpoints; auditable via challenges (per transaction, against the fingerprints every node keeps) and third-party fetch tests. Genesis funding for those bonds is recorded only in `GENESIS_ALLOCATIONS.md`. |
 | **Economics** | Foundation archivers **do not participate in market archival reward** (no slice, not in scarcity denominator). Not a profit-extraction path via protocol rewards. |
 | **Bonds** | **Nominal uniform retention bond** per seed node's persona (`ARCHIVAL_BOND_FLOOR` × 1, standard slash path — not zero, not per-shard economic skin). |
 | **Permanence** | The Foundation holds **no protocol privilege**: any `CompleteTree` bond counts the same. Nothing sunsets because nothing is privileged. Decentralization = market redundancy **above** floor. |
@@ -85,7 +86,7 @@ best-effort and not guaranteed."*
 
 ### 3.3 Foundation complete-tree floor
 
-Genesis funds the Foundation's seed nodes (see §5); each posts a `CompleteTree` bond and maintains
+Each Foundation seed node posts a `CompleteTree` bond (genesis funding, if the allocation contract records any, is §5) and maintains
 **complete** copies of the archival good (every shard) across **diverse providers/jurisdictions**
 (operational choice). The public durability anchor is this **managed multi-replica
 archive** (many-nines operational target), not anonymous-market statistics alone.
@@ -147,19 +148,20 @@ not foundation withdrawal.
 
 ## 5. Genesis funding and key lifecycle
 
-### 5.1 Genesis funds the seed nodes; it enumerates no identity
+### 5.1 Genesis enumerates no identity; funding is the allocation contract
 
-Genesis pays each of the Foundation's six seed nodes 60 SHEKYL, 360 SHEKYL in
-all, beside the five founder allocations (`GENESIS_ALLOCATIONS.md`,
-`GENESIS_TRANSPARENCY.md` §5). The funds exist so each seed node can post a
+Genesis lists no archiver identity. Each seed node posts an ordinary
 `CompleteTree` bond from its first blocks: every daemon discards a shard's
 bodies two epochs after the shard closes, and a holder that bonds later cannot
-serve what it never held. The allocation is public and its addresses are
-published.
-
-Genesis lists no archiver identity and grants no protocol privilege. **The
-genesis identity set planned earlier (a genesis list of Foundation persona keys
-that alone earned durability credit) was REJECTED on 2026-12-09**; the
+serve what it never held. What genesis pays for those bonds — how many nodes,
+how much, which addresses — lives only in `GENESIS_ALLOCATIONS.md` (and the
+transparency commitment in `GENESIS_TRANSPARENCY.md` §5). This disclosure does
+not restate it. As of this rejection the allocation contract records no
+Foundation allocation; that row changes in the allocation's own change, and a
+figure copied here would be a second home. The protocol grants the
+Foundation nothing another `CompleteTree` bond does not get. **The genesis
+identity set planned earlier (a genesis list of Foundation persona keys that
+alone earned durability credit) was REJECTED on 2026-12-09**; the
 `CompleteTree` bond on chain is the listing.
 
 **Counsel flag:** a genesis allocation to the Foundation, even one earmarked

@@ -668,8 +668,8 @@ applies `slash(P, s)`.
 
 **Atomic write set (entire slash on block connect):**
 
-1. `bonded_total_atomic -= FLOOR` (or the **whole balance** for `CompleteTree`, which holds one
-   floor bond for every shard, so any smaller slash would be a no-op)
+1. `bonded_total_atomic -= FLOOR` (or the **whole balance** for `CompleteTree`: one nominal
+   floor bond covers every shard, so a slash smaller than that bond would be a no-op)
 2. `holdings` loses shard *s* (or, for `CompleteTree`, the record is demoted and its holdings
    cleared: `ARCHIVAL_CONSENSUS_STATE.md`, the 2026-08-16 correction)
 3. Re-establish `bonded_total_atomic == bond_floor(holdings)` — **`==` pin prevents
@@ -920,9 +920,8 @@ can start no earlier. The shipped values are 2 and 1.
 |-----|----------------|
 | [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) | Mint consumer; §6.4+ amended for join |
 | [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) | §2.4 tx legs; FSM retool target |
-| [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md) | `Market`, `E_join`, no pre-join bits |
+| [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md) | `Market`, `E_join`, no pre-join bits; re-bond after slash (the 2026-08-16 correction: a slashed `CompleteTree` is demoted) |
 | [`ARCHIVAL_FIREWALL_GATE6.md`](ARCHIVAL_FIREWALL_GATE6.md) | Timing + bond-funding around join |
-| [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md) | Re-bond after slash (the 2026-08-16 correction: a slashed `CompleteTree` is demoted) |
 
 ---
 
