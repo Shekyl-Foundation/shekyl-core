@@ -332,17 +332,29 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
         .expect("the rung quotes");
     let inputs_b = build_inputs(&daemon, &arc_b, &address_b, payment_b).await;
     // Maturity can mine more blocks before the build, and the fee can move.
-    // Two inputs shows the floor only while the largest output still covers
-    // on its own and the change it leaves is under the floor.
+    // Two inputs shows the floor only when the largest output still covers
+    // on its own, the change it leaves is under the floor, and the next
+    // output lifts that change to the floor. A short change whose remainder
+    // falls short of the floor is a cover the floor keeps, so the count
+    // would not show the rule.
     let (at_build, layers_at_build) = rungs(&arc_b).await;
     let fee_at_build = fee_of(&at_build, 1, 2, layers_at_build);
+    let fee_two = fee_of(&at_build, 2, 2, layers_at_build);
     let floor_at_build = marginal(&at_build, layers_at_build, 2);
+    let mut ordered = amounts_b.clone();
+    ordered.sort_unstable();
+    let remainder = ordered.iter().rev().nth(1).copied().unwrap_or(0);
     let change_at_build = bigger.checked_sub(payment_b.saturating_add(fee_at_build));
+    let with_remainder = bigger
+        .checked_add(remainder)
+        .and_then(|covered| covered.checked_sub(payment_b.saturating_add(fee_two)));
     assert!(
-        change_at_build.is_some_and(|change| change >= 1 && change < floor_at_build),
+        change_at_build.is_some_and(|change| change >= 1 && change < floor_at_build)
+            && with_remainder.is_some_and(|change| change >= floor_at_build),
         "the fee moved while the output matured, so the input count does not show the floor; \
-         change {change_at_build:?}, floor {floor_at_build}, fee {fee_at_build}, \
-         payment {payment_b}, output {bigger}"
+         change {change_at_build:?}, change with the remainder {with_remainder:?}, \
+         floor {floor_at_build}, fee {fee_at_build}, two-input fee {fee_two}, \
+         payment {payment_b}, output {bigger}, remainder {remainder}"
     );
     assert_eq!(
         inputs_b, 2,
