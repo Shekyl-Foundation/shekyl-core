@@ -368,7 +368,12 @@ ARMED_SLOW=(
   # At 1e57ef45da, before the filter was removed, deleting the economic
   # pass left the dust build at one input (273.87s) and returning the cover
   # before the floor left the second build at one input (left 1, right 2,
-  # 268.25s). This gate is the floor on a live regtest daemon.
+  # 268.25s). At 39c6ec3ce9 (2026-12-10), on a release daemon built from
+  # this tree, the same test was green in 114.82s. Returning the cover
+  # before the floor panicked at regtest_e2e_dust.rs:347, left 1, right 2
+  # ("a short change did not take the other input"), in 113.20s. The
+  # economic pass has no site on this commit. This gate is the floor on a
+  # live regtest daemon.
   engine::regtest_e2e::dust::a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
