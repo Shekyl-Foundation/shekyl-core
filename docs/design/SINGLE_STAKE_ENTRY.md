@@ -218,6 +218,15 @@ principal's change beside the persona's output, shipped with a warning.
 unchanged. The row is renamed, not closed; whether the funding should
 leave change-free is a question for the GF-7 owner.
 
+### 3.5 Moved to its own round (2026-12-10): nothing reopens a staking wallet
+
+Moving the Foundation posture off the startup option (SV-Q1) showed that
+the option had only hidden a gap: it staked again at each launch, and
+nothing reopens a staking wallet after a reboot or a wallet-server crash.
+Rick gave the gap its own round, which this build does not wait for:
+[`STAKING_WALLET_RESTART.md`](STAKING_WALLET_RESTART.md) (OPEN), with one
+FOLLOWUPS row.
+
 ## 4. The build
 
 ### 4.1 One entry (SV-Q1, SV-Q2)

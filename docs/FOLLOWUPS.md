@@ -499,6 +499,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `GF-7` — [`ARCHIVAL_FIREWALL_GATE6.md`](design/ARCHIVAL_FIREWALL_GATE6.md)
   - Target: pre-genesis
 
+- **Nothing reopens a staking wallet after a reboot or a wallet-server crash.** The stake engine starts only inside a client's `open_wallet`, so a closed wallet's scan, serving, bond post, claims and exit stop until a person opens it (SWR-F1…SWR-F4). Blocked on the round's rulings (SWR-Q1…SWR-Q5; the 2026-10-12 per-user custody ruling stands). Falsify by a shipped start path that reaches `wrap_and_start_tasks` (`shekyl-wallet-rpc/src/lifecycle.rs`) with no `open_wallet` request, exercised by a test that kills the wallet server and finds the staking wallet's persona scan and serving running again with no client call.
+  - Owner: `SWR-Q` — [`STAKING_WALLET_RESTART.md`](design/STAKING_WALLET_RESTART.md)
+  - Target: pre-genesis
+
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**
   - Target: pre-genesis
 

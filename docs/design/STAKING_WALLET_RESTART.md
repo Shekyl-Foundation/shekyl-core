@@ -1,0 +1,86 @@
+# Staking wallet restart: nothing reopens a staking wallet
+
+**Status:** OPEN, Round 0 (posed 2026-12-10, nothing ruled). The
+maintainer gave this question its own design round (2026-12-10) when the
+single stake entry moved the Foundation posture off a startup option
+([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) SV-Q1). No code is
+built for it; the one FOLLOWUPS row names the falsifier.
+
+**Ground:** `shekyl-core` `feat/single-stake-entry` at `3c4cdfc28b`.
+Every `file:line` below was read at that commit.
+
+**Identifier families:** `SWR-F1…SWR-Fn` (findings) and `SWR-Q1…SWR-Qn`
+(questions), registered in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md)
+§2 at birth. The two prefixes were checked distinct from each other and
+from every registered family (`check_index_prefix_uniqueness.py`).
+
+## 1. The gap
+
+A stake runs for many epochs. The wallet that holds it runs only while a
+front end keeps it open. After a reboot, a logout, or a crash of
+`shekyl-wallet-rpc`, nothing opens it again, so nothing of the stake's
+lifecycle runs until a person does.
+
+- **SWR-F1 — only a client's `open_wallet` starts a stake engine.**
+  `shekyl-wallet-rpc` opens a wallet only on the `open_wallet` method,
+  with its password (`rust/shekyl-wallet-rpc/src/lifecycle.rs:310`; the
+  Argon2 `Engine::open_full` at `:364`). Its option table has no row that
+  opens a wallet at start (`rust/shekyl-wallet-rpc/src/table.rs:67`).
+  `wrap_and_start_tasks` (`lifecycle.rs:631`) is the only production call
+  of `StakeFacade::start_pscan_if_staker` and the open-time call of
+  `start_serving_if_staker`, and only an open reaches it.
+- **SWR-F2 — no shipped front end outlives its own process.** `shekyl-cli`
+  runs the wallet server inside itself (`spawn_in_process`,
+  `rust/shekyl-cli/src/rpc_client.rs:301`), so the wallet closes when the
+  CLI exits. The GUI embeds the engine in its own process.
+- **SWR-F3 — no unit supervises a wallet, by ruling.** The packaging ships
+  `shekyld@.service` and `shekyl-rpc-tunnel.service`
+  (`contrib/packaging/linux/`) and no wallet unit. The decision log
+  (2026-10-12, item 1) rejects the wallet as a system service: it breaks
+  per-user custody, and the wallet stays a per-user process.
+- **SWR-F4 — what stops while the wallet is closed.** The persona scan;
+  serving (the onion host); the bond post at its due; the epoch emission
+  claims, which expire below the claim-window floor
+  (`WindowExpired`, `engine/emission_claim.rs:353`; paths under `engine/`
+  are in `rust/shekyl-engine-core/src/engine/`); the resubmission of a saved funding
+  at open (`SINGLE_STAKE_ENTRY.md` SV-Q2, W2); and the automatic Release
+  and drain after an unstake (SV-Q5). Missed serving counts toward a
+  slash, `m` misses of the last `n` observed epochs
+  ([`ARCHIVAL_CHALLENGE_MECHANISM.md`](ARCHIVAL_CHALLENGE_MECHANISM.md) §1).
+
+The Foundation's startup option hid this: it staked again at every
+launch, so a launch looked like the thing that kept a stake alive. It
+never was. A launch staked; it did not reopen the stake it had made.
+
+## 2. Questions — OPEN, nothing ruled
+
+- **SWR-Q1 — what starts a staking wallet without a person.** A per-user
+  service (a systemd user unit with lingering, a launchd agent, a
+  per-user scheduled task on Windows) that runs `shekyl-wallet-rpc` and
+  opens one named wallet at start. That needs a new option row
+  ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) Part B, brought for ruling),
+  and it must fit SWR-F3's per-user ruling.
+- **SWR-Q2 — where an unattended open gets its password.** The candidates
+  are a mode-checked `wallet-password-file` (the IG-Q24 shape the CLI
+  already has), the operating system's per-user key store, or an open
+  that needs no password because it holds no spend key (SWR-Q3). Each
+  puts a secret, or the means to reach one, where no person is watching
+  (`00-mission` priority 1).
+- **SWR-Q3 — whether the unattended open is the full wallet.** A staking
+  wallet left running holds the principal's spend key in memory. A
+  reduced open could serve, claim, post and drain, and refuse to send
+  principal funds. Whether that split exists in the key layout, or would
+  need one, is the first thing this round reads.
+- **SWR-Q4 — what a crash loop does.** The restart policy, and how a
+  wallet that fails to open on every restart (a bad password file, a
+  locked file, a refused network) is made visible rather than retried
+  silently.
+- **SWR-Q5 — what the user is told.** A staking wallet that is closed
+  says nothing, because nothing of it runs. How the user learns that
+  their stake is not being served (rule 82): at the next open, from the
+  daemon, or from the supervisor.
+
+## 3. Out of scope
+
+The stake verb itself and its crash windows are `SINGLE_STAKE_ENTRY.md`'s.
+This round changes only what opens a wallet that already stakes.
