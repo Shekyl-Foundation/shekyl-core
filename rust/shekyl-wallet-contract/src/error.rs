@@ -53,9 +53,12 @@ pub enum RejectCause {
 }
 
 /// The Foundation CompleteTree terms, stated to the operator on the path
-/// that would take them on (`COMPLETETREE_ACTIVATION.md` §5, approved
-/// verbatim — **a defect in this text is a finding for the round record,
-/// never an edit here**).
+/// that would take them on (`COMPLETETREE_ACTIVATION.md` §5).
+///
+/// Item 5 ("durability credit is genesis-gated") was removed on 2026-12-09
+/// with the genesis identity set, and the reinstatement sentence says a
+/// fresh CompleteTree bond. A wording change lands in this constant, in
+/// `docs/api/wallet_rpc.yaml`, and in §5 together.
 ///
 /// # One text, two surfaces, and a gate that keeps them one
 ///
@@ -78,9 +81,8 @@ Foundation CompleteTree posture — read before confirming.
 This bond declares your node a whole-corpus archival backstop. It is not a staking product:
 1. It never earns. CompleteTree holdings are excluded from the reward market by holdings shape, permanently. This is not a phase or a promotion path.
 2. The obligation grows forever. You commit to storing and serving every frozen shard the chain ever produces. Disk consumption is unbounded and monotone. Your drive space is your commitment.
-3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh foundation bond under a new persona.
+3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh CompleteTree bond under a new persona.
 4. Capital is locked at zero yield. The bond floor is nominal, but it is collateral against the largest possible obligation.
-5. Durability credit is genesis-gated. Unless your identity is in the genesis foundation enumeration, this node also receives no durability_count credit — it is a pure donation to the network. Donations are welcome and genuinely valuable; they are simply not compensated.
 To proceed, confirm that you are choosing a non-earning, unbounded-storage service posture.
 CLI: type exactly: `serve without reward` — RPC: set `acknowledge_non_earning_unbounded: true`.";
 

@@ -41,7 +41,7 @@ The seat that matters is therefore one that does serve. An operator with one phy
 
 ## 5. The finding: the bond was never set against the real purse
 
-The 0.75 comes from the staking sim's dimensionless `bond_rate* = 0.75`. `FOUNDATION_GENESIS_IDENTITY_SET.md` §9.3 maps it to coins by declaring one sim capital unit equal to 1 SKL, with a reference actor holding 20 units. Nothing ties that scale to what the chain pays stakers.
+The 0.75 comes from the staking sim's dimensionless `bond_rate* = 0.75`. §10 below records how it was mapped to coins: one sim capital unit was declared equal to 1 SKL, with a reference actor holding 20 units. Nothing ties that scale to what the chain pays stakers.
 
 What a seat earns against its bond (Claude's arithmetic from the table, N = 90, baseline, as built; age weighting ignored; 100 holders a shard is an assumption for illustration):
 
@@ -92,3 +92,15 @@ Two readings follow.
 The [gate-7 dense-shards arm](STAKER_ARCHIVAL_SIM.md#gate-7-on-the-byte-fold--results-2026-12-03) stays deleted with `blocks_per_shard` (Rick, 2026-12-07). Its successor in `ABS-` asks whether the lock result holds when a different shard size changes the bond per byte.
 
 Run the staking sim on the economy's real purse and report, by year: holders per shard, pairs in total, and the return on a seat's bond, for shapes 1, 2 and 4. Predictions first. Any change to the bond is consensus, so it comes to Rick before anything is cut.
+
+## 10. Where the 0.75 SKL floor comes from (the sim-to-chain mapping, closed 2026-06-07)
+
+This is the mapping §5 questions. It was recorded in the retired identity-set document (`docs/completed/FOUNDATION_GENESIS_IDENTITY_SET.md`) and lives here now.
+
+1. **Sim pin.** `bond_rate* = 0.75`, from the gate-4 fine sweep. The sim's `bond_rate` (`shekyl-staking-sim` `AgentParams.bond_rate`) is dimensionless.
+2. **Capital scale.** One sim `Agent.capital` unit is declared equal to 1 SKL (`COIN = 10⁹` atomic, `shekyl-units`). Sim capital is liquid bond-posting capacity, not a consensus minimum stake; the chain has none.
+3. **Reference endowment.** The baseline storage-rich actor has `C = 20` and `S = 22` shard units. At `bond_rate* = 0.75` it seats `min(⌊20 / 0.75⌋, 22) = 22` shards, bound by storage. An actor holding 20 SKL with a 750,000,000-atomic floor gets the same arithmetic.
+4. **Formula.** `ARCHIVAL_BOND_FLOOR = bond_rate* × COIN = 750,000,000` atomic, 0.75 SKL per shard. A `CompleteTree` record posts one bond at this floor.
+5. **Emitted as** `archival_bond_floor_atomic` in `config/consensus_constants.json`.
+
+**Reopen if** a survey of real storage and capital shifts the reference profile, the sim's endowment model moves, or `COIN` changes. §5's finding, that the scale was never set against the purse, is the open question this note parks.

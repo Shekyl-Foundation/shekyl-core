@@ -201,9 +201,8 @@ post-slash reinstatement); good-standing is an **interval set**, not a monotone 
 > record **demotes** it — kind flips to `ShardSetCompact` and holdings are
 > cleared atomically — so what Re-bond reinstates is a **market**
 > participant, never the foundation posture. Returning to `CompleteTree`
-> requires a **fresh foundation bond under a new persona** (`RecordExists`
-> blocks the slashed slot; matches `FOUNDATION_GENESIS_IDENTITY_SET.md`
-> reserve-activation). Re-bond remains first-class here; only the
+> requires a **fresh `CompleteTree` bond under a new persona** (`RecordExists`
+> blocks the slashed slot). Re-bond remains first-class here; only the
 > "CompleteTree resumes as CompleteTree" reading was drift.
 
 Example:
