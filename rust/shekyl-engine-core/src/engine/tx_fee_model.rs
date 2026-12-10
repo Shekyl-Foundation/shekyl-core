@@ -95,7 +95,7 @@ pub(crate) fn converge_fee(
 /// is the fewer. `None` when a quote does not fit in `u64`, or `inputs` is
 /// already the most the fee model prices and there is no further input.
 ///
-/// The economic filter, the change floor, and the selector replay — its
+/// The change floor and the selector replay — its
 /// thresholds and the driver's price for one more input — all read the
 /// threshold from here. A second subtraction of two fees is a second
 /// definition.

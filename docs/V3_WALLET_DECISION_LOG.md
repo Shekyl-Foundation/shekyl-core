@@ -7761,7 +7761,7 @@ never be mined.
 stays, because the tx-key retention check and invariant I-2 read it, but
 nothing writes it.
 
-## 2026-12-09 — Rate-triggered input cleanup is REJECTED
+## 2026-12-09 — Rate-triggered cleanup and the economic filter are REJECTED
 
 **Decision** (Rick, 2026-12-09, on #1785). REJECTED: adding inputs because
 the fee rate is low. The rejected shape is the research's cleanup arm: a
@@ -7770,18 +7770,25 @@ two of the smallest economic outputs, and a trigger of more than 24
 economic outputs. No code symbol and no FOLLOWUPS row. The quirk in which
 those extra inputs did not count toward the cover goes with the arm.
 
-A send does two other things, and neither one consults whether the rate is
-low. An output worth no more than one input's marginal fee, at the rung the
-send pays, is not a candidate; the cover is largest-first over the rest,
-and falls back to largest-first over every output when those cannot cover,
-so the filter never refuses a send today's selector would build. A change
-worth less than one input's marginal fee at the high rung takes one more
-input, the largest remaining, when that output lifts the change to the
-floor. A remainder that leaves the change short of the floor is not taken,
-and no smaller remainder is tried. The marginal fee is the difference of
-two `converge_fee` quotes for the same outputs. Both rules sit above `OutputSelector`, whose surface
-stays as ruled. An output the filter skipped is still spendable, and the
-balance is unchanged.
+REJECTED, same day: an economic filter that withholds an output worth no
+more than one input's marginal fee when the other outputs can cover. Under
+largest-first the filter is inert. The replay's filter arm equalled
+largest-first in every cell, and the live gate stayed green with the
+filtered pass skipped. No code symbol and no FOLLOWUPS row.
 
-**Reopen** only if stressnet shows uneconomic outputs per wallet still
-growing across an alpha with these rules in place.
+**Reopen** the filter only if the cover stops being largest-first.
+**Reopen** the cleanup only if stressnet shows uneconomic outputs per wallet
+still growing across an alpha with the change floor in place.
+
+A send does one other thing, and it does not consult whether the rate is
+low. A change worth less than one input's marginal fee, at the rung the
+send pays, takes one more input, the largest remaining, when that output
+lifts the change to the floor. A remainder that leaves the change short of
+the floor is not taken, and no smaller remainder is tried. The marginal fee
+is the difference of two `converge_fee` quotes for the same outputs. The
+floor sits above `OutputSelector`, whose surface stays as ruled. An output
+below the floor is still spendable, and the balance is unchanged.
+
+The floor's first threshold was the high rung. At the neutral state the
+ladder's high is 66_666 and its standard is 1_332 (`ladder.rs`), about
+50×, which put the floor near 34 SKL. The floor is the rung the send pays.

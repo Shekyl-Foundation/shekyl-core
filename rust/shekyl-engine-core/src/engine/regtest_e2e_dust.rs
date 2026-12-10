@@ -3,20 +3,18 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The two dust rules on the production send path, against a live regtest
+//! The change floor on the production send path, against a live regtest
 //! daemon. A miner funds the two wallets, so a later coinbase is not an
-//! input of either build. Each half is an absolute input count:
+//! input of either build. Each half is an absolute input count, at one
+//! input's marginal fee on the rung the send pays:
 //!
-//! - the filter: a wallet holding one large output and one output worth less
-//!   than one input's marginal fee at the standard rung sends, and the dust
-//!   is not an input. Deleting the economic pass leaves this build at one
-//!   input: the dust cannot lift the change to the high rung. The unit test
-//!   `a_fallback_whose_largest_remainder_cannot_reach_the_floor_keeps_the_cover`
-//!   is the edit that goes red for that check.
-//! - the floor: a wallet holding two outputs that each cover the payment
-//!   sends an amount whose change would fall under one input's marginal fee
-//!   at the high rung, and the build takes both. Returning the cover before
-//!   `apply_change_floor` leaves this build at one input.
+//! - a wallet holding one large output and one output worth less than that
+//!   fee sends, and the dust is not an input: adding it does not lift the
+//!   change to the floor;
+//! - a wallet holding two outputs that each cover the payment sends an
+//!   amount whose change would fall under that fee, and the build takes
+//!   both. Returning the cover before `apply_change_floor` leaves this
+//!   build at one input.
 
 #![cfg(test)]
 
@@ -74,7 +72,7 @@ async fn spend_layers(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> ProofLayers {
         .unwrap_or(ProofLayers::ONE)
 }
 
-async fn rungs(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> (FeeRate, FeeRate, ProofLayers) {
+async fn rungs(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> (FeeRate, ProofLayers) {
     let estimates = arc
         .read()
         .await
@@ -82,7 +80,7 @@ async fn rungs(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> (FeeRate, FeeRate, Proo
         .get_fee_estimates()
         .await
         .expect("fee estimates");
-    (estimates.standard, estimates.high, spend_layers(arc).await)
+    (estimates.standard, spend_layers(arc).await)
 }
 
 fn marginal(rate: &FeeRate, layers: ProofLayers, n_out: usize) -> u64 {
@@ -203,11 +201,10 @@ async fn send(
         .unwrap_or_else(|err| panic!("{what} was refused: {err:?}"));
 }
 
-/// Both dust rules, on wallets a miner funded and the production build
-/// spent. The dust build stays one input if the economic pass is deleted:
-/// the dust cannot lift the change to the high rung. Red for the floor:
-/// return the cover before `apply_change_floor` — the short-change build
-/// takes one input.
+/// The change floor, on wallets a miner funded and the production build
+/// spent. The dust cannot lift the change to the rung the send pays, so
+/// that build stays one input. Red for the floor: return the cover before
+/// `apply_change_floor` — the short-change build takes one input.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "regtest: the send path's dust rules against a live daemon; needs SHEKYLD_BIN"]
 async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input() {
@@ -227,29 +224,27 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
     let address_b = wallet_b.primary_address().encode().expect("address");
     let arc_b = Arc::new(RwLock::new(wallet_b));
 
-    let (standard, high, layers) = rungs(&arc_miner).await;
+    let (standard, layers) = rungs(&arc_miner).await;
     let paid_marginal = marginal(&standard, layers, 2);
-    let high_marginal = marginal(&high, layers, 2);
     let dust = paid_marginal / 2;
     assert!(
         dust >= 1 && dust < paid_marginal,
         "dust {dust} marginal {paid_marginal}"
     );
-    // The change the filter build will leave is under the high rung. Adding
-    // the dust keeps a change and does not reach the floor, so the build
-    // stays one input.
+    // Adding the dust keeps a change and does not reach the floor, so the
+    // build stays one input.
     let change_target = paid_marginal - dust + 10_000;
     assert!(
-        change_target < high_marginal,
-        "change {change_target} is not under the high rung {high_marginal}"
+        change_target < paid_marginal,
+        "change {change_target} is not under the floor {paid_marginal}"
     );
     // A's later send is one input and two outputs. The spare SKL keeps that
     // payment positive if the fee rises between this quote and the build.
     let one = fee_of(&standard, 1, 2, layers);
     let fund_a = one + change_target + SKL;
     // B's self-split pays one input and two outputs. Each piece clears that
-    // fee and the high rung, so the other piece is an input the floor can add.
-    let piece = one + high_marginal + SKL;
+    // fee and the floor, so the other piece is an input the floor can add.
+    let piece = one + paid_marginal + SKL;
     let fund_b = piece.saturating_mul(2);
     // The miner pays the dust, A's large output, and B, and keeps a change.
     let recipients = vec![
@@ -278,13 +273,12 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
     refresh(&arc_a).await;
     refresh(&arc_b).await;
 
-    let (standard, high, layers) = rungs(&arc_a).await;
+    let (standard, layers) = rungs(&arc_a).await;
     let paid_marginal = marginal(&standard, layers, 2);
-    let high_marginal = marginal(&high, layers, 2);
     assert!(
-        dust < paid_marginal && change_target < high_marginal,
+        dust < paid_marginal && change_target < paid_marginal,
         "after funding, the dust {dust} is no longer under the marginal {paid_marginal}, \
-         or the change {change_target} is over the high rung {high_marginal}"
+         or the change {change_target} is over it"
     );
     let amounts_a = unspent_amounts(&arc_a).await;
     let mut held_a = amounts_a.clone();
@@ -302,12 +296,12 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
     let inputs = build_inputs(&daemon, &arc_a, &address_a, payment).await;
     assert_eq!(
         inputs, 1,
-        "the dust output was selected; paid marginal {paid_marginal}, high {high_marginal}, \
+        "the dust output was selected; paid marginal {paid_marginal}, \
          amounts {amounts_a:?}, payment {payment}"
     );
 
     // B splits its one output in two, each large enough to cover a payment
-    // whose change is under the high rung.
+    // whose change is under the rung the send pays.
     let half = fund_b / 2;
     send(
         &daemon,
@@ -321,25 +315,25 @@ async fn a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_in
     .await;
     daemon.generate_blocks(20).await;
     refresh(&arc_b).await;
-    let (standard, high, layers) = rungs(&arc_b).await;
-    let high_marginal = marginal(&high, layers, 2);
+    let (standard, layers) = rungs(&arc_b).await;
+    let paid_marginal = marginal(&standard, layers, 2);
     let amounts_b = unspent_amounts(&arc_b).await;
     let bigger = amounts_b.iter().copied().max().unwrap_or(0);
     let fee_b = fee_of(&standard, 1, 2, layers);
-    let short_change = 1_000.min(high_marginal.saturating_sub(1)).max(1);
+    let short_change = 1_000.min(paid_marginal.saturating_sub(1)).max(1);
     assert!(
         bigger > fee_b + short_change + 1_000_000 && amounts_b.len() >= 2,
-        "B's outputs {amounts_b:?} cannot leave a short change under {high_marginal}"
+        "B's outputs {amounts_b:?} cannot leave a short change under {paid_marginal}"
     );
     let payment_b = bigger - fee_b - short_change;
-    // The rules the build will apply, stated so a reader sees both halves
-    // are the send path's and not a second copy.
-    let _rules = DustRules::for_transfer(&standard, &high, OutputCount::clamped(2), layers, &[])
-        .expect("the rungs quote");
+    // The rule the build will apply, stated so a reader sees it is the send
+    // path's and not a second copy.
+    let _rules = DustRules::for_transfer(&standard, OutputCount::clamped(2), layers, &[])
+        .expect("the rung quotes");
     let inputs_b = build_inputs(&daemon, &arc_b, &address_b, payment_b).await;
     assert_eq!(
         inputs_b, 2,
-        "a short change did not take the other input; high marginal {high_marginal}, \
+        "a short change did not take the other input; marginal {paid_marginal}, \
          amounts {amounts_b:?}, payment {payment_b}"
     );
 }

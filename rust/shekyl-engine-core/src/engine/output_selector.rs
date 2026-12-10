@@ -44,10 +44,9 @@
 //! [`OutputSelector`] impl; the trait surface does not
 //! re-open."
 //!
-//! The two dust rules sit above this trait, in
-//! [`super::fee_convergence::converge_transfer`]: an output worth no more
-//! than one input's marginal fee is not offered to `select_outputs`, and a
-//! change under the high rung's marginal fee takes one more input after the
+//! The change floor sits above this trait, in
+//! [`super::fee_convergence::converge_transfer`]: a change under one input's
+//! marginal fee at the rung the send pays takes one more input after the
 //! cover when that input lifts the change to the floor. The trait's
 //! arguments do not change.
 //!

@@ -454,14 +454,12 @@ where
                 .map_err(|err| map_fee_estimator_error(&err.into()))
         };
 
-        // The two dust rules, above the selector: an output worth no more
-        // than one input's marginal fee at this send's rung is not a
-        // candidate, and a change under that fee at the high rung takes one
-        // more input. The fault is this path's error and diagnostic.
-        let high_rung = fee_snapshot.high();
+        // The change floor, above the selector: a change under one input's
+        // marginal fee at the rung this send pays takes one more input when
+        // that input lifts the change to the floor. The fault is this path's
+        // error and diagnostic.
         let rules = DustRules::for_transfer(
             &rate,
-            &high_rung,
             OutputCount::clamped(payment_count.saturating_add(1)),
             fee_layers,
             &group_payees,

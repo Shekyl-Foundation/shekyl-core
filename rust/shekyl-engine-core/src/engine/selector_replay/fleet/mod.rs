@@ -129,14 +129,12 @@ struct Outcome {
     /// At the end: wallets from which largest-first cannot build the
     /// smallest payment.
     no_send: u64,
-    /// At the end: outputs held. `dust` is the scanner's threshold, not the
-    /// send filter. `below_send_fee` is a one-input send's fee. `under_marginal`
-    /// is one more input's fee at the reference rate, the filter's threshold.
+    /// At the end: outputs held. `dust` is the scanner's threshold.
+    /// `below_send_fee` is a one-input send's fee.
     outputs: u64,
     dust: u64,
     dust_value: u64,
     below_send_fee: u64,
-    under_marginal: u64,
     /// Fees paid by delivered sends.
     fees: u64,
     /// Delivered sends by input count.
@@ -272,7 +270,6 @@ impl<'a> Fleet<'a> {
     fn close(mut self) -> Outcome {
         let dust_limit =
             dust_threshold(&self.rates.reference.rate, marginal_input_weight_at_d_ref());
-        let marginal = self.rates.reference.marginal(1, 2);
         for wallet in &self.wallets {
             self.outcome.outputs += count(wallet.len());
             for &amount in wallet {
@@ -281,7 +278,6 @@ impl<'a> Fleet<'a> {
                     self.outcome.dust_value += amount;
                 }
                 self.outcome.below_send_fee += u64::from(amount < self.send_fee);
-                self.outcome.under_marginal += u64::from(amount <= marginal);
             }
             self.outcome.no_large_output +=
                 u64::from(!wallet.iter().any(|&amount| amount >= self.send_fee));
@@ -578,14 +574,9 @@ impl Row {
 fn replay_all(cells: &[Cell]) -> Vec<Row> {
     let jobs: Vec<(usize, Strategy, u64)> = (0..cells.len())
         .flat_map(|cell| {
-            [
-                Strategy::Baseline,
-                Strategy::Filter,
-                Strategy::Floor,
-                Strategy::Both,
-            ]
-            .into_iter()
-            .flat_map(move |strategy| (0..SEEDS).map(move |seed| (cell, strategy, seed)))
+            [Strategy::Baseline, Strategy::Floor]
+                .into_iter()
+                .flat_map(move |strategy| (0..SEEDS).map(move |seed| (cell, strategy, seed)))
         })
         .collect();
     let next = AtomicUsize::new(0);
@@ -715,8 +706,8 @@ fn print_the_report() {
 
 /// One seed of the cell the research reports its headline from. The replay
 /// runs, sends, refuses over the legacy cap, and is the same run twice.
-/// Both rules, on the same requests, take no more one-input sends than
-/// largest-first: the floor adds an input or leaves the selection.
+/// The floor, on the same requests, takes no more one-input sends than
+/// largest-first: it adds an input or leaves the selection.
 /// [`replay`] asserts that value is conserved.
 #[test]
 fn a_replay_is_reproducible_and_reaches_its_subjects() {
@@ -733,13 +724,13 @@ fn a_replay_is_reproducible_and_reaches_its_subjects() {
     assert!(baseline.over_cap > 0, "{baseline:?}");
     assert!(baseline.held > 50 && baseline.released > 50, "{baseline:?}");
 
-    let both = replay(cell, Strategy::Both, 0);
-    assert_eq!(both, replay(cell, Strategy::Both, 0));
-    assert!(both.completed > 5_000, "{both:?}");
+    let floored = replay(cell, Strategy::Floor, 0);
+    assert_eq!(floored, replay(cell, Strategy::Floor, 0));
+    assert!(floored.completed > 5_000, "{floored:?}");
     let sends =
         |outcome: &Outcome, inputs: usize| outcome.inputs.get(&inputs).copied().unwrap_or(0);
     assert!(
-        sends(&both, 1) <= sends(&baseline, 1),
+        sends(&floored, 1) <= sends(&baseline, 1),
         "the floor adds an input or leaves the selection"
     );
 }
@@ -825,7 +816,7 @@ fn a_report_row_names_its_cell_in_four_columns() {
     );
     let row = Row {
         cell,
-        strategy: Strategy::Both,
+        strategy: Strategy::Floor,
         runs: vec![Outcome {
             completed: 3,
             inputs: BTreeMap::from([(1, 2), (2, 1)]),
@@ -859,7 +850,7 @@ fn a_report_row_names_its_cell_in_four_columns() {
         assert_eq!(row.len(), header.len(), "{row:?}");
         assert_eq!(
             &row[..5],
-            ["payments", "flat", "2.5% kept", "8 at depth 4", "Both",].map(str::to_owned)
+            ["payments", "flat", "2.5% kept", "8 at depth 4", "Floor",].map(str::to_owned)
         );
     }
     assert!(markdown.contains("## Probe\n"), "{markdown}");

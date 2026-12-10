@@ -133,10 +133,9 @@ fn write_preamble(out: &mut String) {
          and an amount in SKL is the same. The one-input share and the entropy are per seed the \
          same way; the other input-count shares pool the seeds. The reference rate is \
          {REFERENCE_RATE} atomic units per weight \
-         unit, and the high rung is that rate scaled by the shipped ladder's high over standard \
-         at the neutral state. Scanner dust is the wallet's dust threshold. Under marginal is an \
-         output worth no more than one more input's fee at the reference rate, which the send \
-         filter does not offer. A released send holds its inputs for {RELEASE_AFTER_SLOTS} slots.\n"
+         unit. Scanner dust is the wallet's dust threshold. The floor is one more input's \
+         fee at the rate the send pays. A released send holds its inputs for \
+         {RELEASE_AFTER_SLOTS} slots.\n"
     )
     .expect("a string");
     out.push_str(
@@ -170,9 +169,8 @@ fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
     out.push_str(
         "| workload | fees | held sends | input cap | selector | completed | over cap | short \
          | unaffordable | unplanned | held | released | no large output | no send | outputs \
-         | scanner dust | scanner dust SKL | under 1-input fee | under marginal | fees SKL \
-         | fees vs baseline |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+         | scanner dust | scanner dust SKL | under 1-input fee | fees SKL | fees vs baseline |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for cell in cells {
         let mut baseline_fees = None;
@@ -196,7 +194,7 @@ fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
             writeln!(
                 out,
                 "| {workload} | {fee_label} | {held} | {cap} | {:?} | {} | {} | {} | {} | {} \
-                 | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {against} |",
+                 | {} | {} | {} | {} | {} | {} | {} | {} | {} | {against} |",
                 row.strategy,
                 row.band(|run| run.completed),
                 row.band(|run| run.over_cap),
@@ -211,7 +209,6 @@ fn write_outcomes(out: &mut String, cells: &[Cell], rows: &[Row]) {
                 row.band(|run| run.dust),
                 skl_band(row, |run| run.dust_value),
                 row.band(|run| run.below_send_fee),
-                row.band(|run| run.under_marginal),
                 skl_band(row, |run| run.fees),
             )
             .expect("a string");
