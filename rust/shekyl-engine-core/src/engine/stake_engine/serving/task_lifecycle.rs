@@ -12,7 +12,7 @@ use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason};
 use shekyl_p_host::{PinReport as HostPinReport, StoreFacts, StoreIdentity};
 use shekyl_tor_control_wallet::service::OnionIdentity;
 
-use crate::engine::refresh::RefreshSlot;
+use crate::engine::stake_engine::serving::lane::{LaneClaim, ServingLane};
 
 /// Longer than any wait in this suite.
 ///
@@ -226,10 +226,10 @@ fn site(store_fs_path: PathBuf) -> ServingSite {
     }
 }
 
-fn claim() -> SlotGuard {
-    RefreshSlot::new()
+fn claim() -> LaneClaim {
+    ServingLane::new()
         .try_claim()
-        .expect("fresh slot is claimable")
+        .expect("a fresh lane is claimable")
 }
 
 async fn settle_until(
@@ -279,6 +279,70 @@ async fn the_board_stops_saying_not_serving_as_soon_as_the_host_is_up() {
          started; nothing would correct it for a whole refresh cadence",
     );
     handle.shutdown().await;
+}
+
+/// **The lane holds one host at a time and hands the shutdown's token to the
+/// next** (`SINGLE_STAKE_ENTRY.md` SV-Q4). A failed start gives the lane
+/// back free; a host that ran gives it back only after its shutdown, carrying
+/// the token the next start consumes.
+///
+/// Red edit: drop the `lane.release(..)` around `host.shutdown()` in
+/// `run_serving_task` (shut down without releasing) and the lane reads
+/// poisoned here instead of free.
+#[tokio::test]
+async fn the_lane_is_free_after_a_failed_start_and_carries_the_token_after_a_shutdown() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let alarms = Arc::new(OperatorAlarms::new());
+    let lane = ServingLane::new();
+
+    let failed = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(true),
+        Arc::clone(&alarms),
+        immediate(),
+        site(store_path()),
+        lane.try_claim().expect("a fresh lane is claimable"),
+    );
+    assert!(
+        lane.try_claim().is_err(),
+        "a second host may not start while the first task holds the lane"
+    );
+    failed.shutdown().await;
+    assert!(
+        !lane.is_claimed(),
+        "a start that published nothing frees the lane"
+    );
+
+    let served = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site(store_path()),
+        lane.try_claim().expect("free after the failed start"),
+    );
+    let mut up = false;
+    for _ in 0..200 {
+        if served.posture().is_some() {
+            up = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(up, "the second host started");
+    served.shutdown().await;
+    assert!(
+        !lane.is_poisoned(),
+        "a host shut down through its task returns its token"
+    );
+    let mut next = lane.try_claim().expect("free after the shutdown");
+    assert!(
+        next.take_token().is_some(),
+        "the next start receives the token the shutdown minted"
+    );
+    next.start_failed(None);
 }
 
 /// **The posture snapshot is the live serving truth, and absent before

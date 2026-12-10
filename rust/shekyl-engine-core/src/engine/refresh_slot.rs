@@ -33,14 +33,15 @@
 /// their own [`RefreshSlot`] because those two *share* a flag — they
 /// must never run concurrently.
 ///
-/// Serving reuses [`RefreshSlot`] (this file's primitive) rather than a
-/// third copy of the same `AtomicBool`. P-scan keeps [`PScanSlot`](crate::engine::pscan::task::PScanSlot) so
-/// that workflow's call sites do not move in this slice.
+/// Serving holds a [`ServingLane`](crate::engine::stake_engine::serving::lane::ServingLane)
+/// rather than a flag: besides single flight it carries the token one host's
+/// shutdown hands the next (`SINGLE_STAKE_ENTRY.md` SV-Q4). P-scan keeps
+/// [`PScanSlot`](crate::engine::pscan::task::PScanSlot).
 pub(crate) struct OpenTaskSlots {
     /// The 2d-1 P-scan task. Independent of [`Self::serving`].
     pub pscan: super::pscan::task::PScanSlot,
     /// The SH-2b-2 serving host. Independent of [`Self::pscan`].
-    pub serving: RefreshSlot,
+    pub serving: super::stake_engine::serving::lane::ServingLane,
 }
 
 impl OpenTaskSlots {
@@ -48,7 +49,7 @@ impl OpenTaskSlots {
     pub(crate) fn new() -> Self {
         Self {
             pscan: super::pscan::task::PScanSlot::new(),
-            serving: RefreshSlot::new(),
+            serving: super::stake_engine::serving::lane::ServingLane::new(),
         }
     }
 }

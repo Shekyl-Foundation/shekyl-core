@@ -86,7 +86,9 @@ pub mod serve_set;
 pub mod signer;
 
 pub use daemon_tip::DaemonTipCache;
-pub use host::{HostError, PersonaServing, PersonaServingHost, ServeCounters};
+pub use host::{
+    HostError, OnionDown, PersonaServing, PersonaServingHost, ServeCounters, StartFailed,
+};
 pub use runtime::{PriorityFailures, SERVING_BLOCKING, SERVING_WORKERS};
 pub use serve_set::{
     PinError, PinReport, PinnedServeSet, ReportedSet, ServeObligation, ServeSet, ServeSetPinner,

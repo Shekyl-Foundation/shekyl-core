@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use super::disk::{spawn_disk_probe, DISK_HEADROOM_WARN_BYTES};
 use super::health::spawn_health_probe;
 
-use crate::engine::refresh_slot::SlotGuard;
+use super::lane::LaneClaim;
 use crate::engine::stake_timing::{
     draw_serving_launch_delay, OsRngGapAdapter, DEFAULT_SERVING_LAUNCH_WINDOW,
 };
@@ -274,9 +274,11 @@ impl Drop for ServingHandle {
 /// Spawn the serving lifecycle. Returns immediately; the host itself starts
 /// after the §10.9 standoff.
 ///
-/// `_slot_guard` is the single-flight claim. Held for the task's whole life
-/// and released on exit, so a second `start_serving_if_staker` cannot publish
-/// a second onion against the same identity and Tor data directory.
+/// `lane` is the serving lane's claim (`SINGLE_STAKE_ENTRY.md` SV-Q4). Held
+/// for the task's whole life, so no second `start_serving_if_staker` publishes
+/// a second onion beside this one. The task hands the claim's token to the
+/// host's start and gives the token back when it ends: the one the host's
+/// shutdown returned, or the one a failed start handed back.
 pub(crate) fn spawn_serving_task<P>(
     tor: WalletTorControlConfig,
     serving: PersonaServing,
@@ -284,7 +286,7 @@ pub(crate) fn spawn_serving_task<P>(
     alarms: Arc<OperatorAlarms>,
     config: ServingConfig,
     site: ServingSite,
-    slot_guard: SlotGuard,
+    lane: LaneClaim,
 ) -> ServingHandle
 where
     P: ServeSetPinner + Send + Sync + 'static,
@@ -313,7 +315,7 @@ where
             synced_height: site.synced_height,
         },
         cancel_token.clone(),
-        slot_guard,
+        lane,
     ));
     ServingHandle {
         posture: posture_rx,
@@ -378,7 +380,7 @@ async fn run_serving_task<P>(
     reporters: ServingReporters,
     setup: ServingSetup,
     cancel: CancellationToken,
-    _slot_guard: SlotGuard,
+    mut lane: LaneClaim,
 ) where
     P: ServeSetPinner + Send + Sync + 'static,
 {
@@ -415,7 +417,8 @@ async fn run_serving_task<P>(
     // gives up on is one this task cannot retry (its inputs are consumed).
     // Defuse: that report is the reason, and the guard must not relabel it
     // check-stopped.
-    let Some(host) = start_host(tor, serving, pinner, &alarms, &priority_failures).await else {
+    let Some(host) = start_host(tor, serving, pinner, &alarms, &priority_failures, &mut lane).await
+    else {
         guard.defuse();
         return;
     };
@@ -532,8 +535,10 @@ async fn run_serving_task<P>(
     }
 
     // Ordered teardown: tor first, then the listener (§9.7 item 4).
-    // Reached whether the post-start read finished or cancel won it.
-    host.shutdown().await;
+    // Reached whether the post-start read finished or cancel won it. The
+    // token goes back to the lane only once the onion is gone, so the next
+    // host cannot start beside this one.
+    lane.release(host.shutdown().await);
     // Awaited, not aborted. Cancel has fired, so a clean translator settles
     // not-serving and defuses its guard. Abort would drop that guard as
     // check-stopped and skip the reason. A panicked translator has already
@@ -706,13 +711,24 @@ async fn start_host<P>(
     pinner: P,
     alarms: &OperatorAlarms,
     priority_failures: &PriorityFailures,
+    lane: &mut LaneClaim,
 ) -> Option<PersonaServingHost<P>>
 where
     P: ServeSetPinner + Send + Sync + 'static,
 {
-    match PersonaServingHost::start(tor, serving, pinner, priority_failures).await {
-        Ok(host) => Some(host),
-        Err(HostError::Pin(PinError::MembersAlreadyPruned { shard_ids })) => {
+    let predecessor = lane.take_token();
+    let error =
+        match PersonaServingHost::start(tor, serving, pinner, priority_failures, predecessor).await
+        {
+            Ok(host) => return Some(host),
+            Err(failed) => {
+                // Nothing was published; the token is unspent.
+                lane.start_failed(failed.predecessor);
+                failed.error
+            }
+        };
+    match error {
+        HostError::Pin(PinError::MembersAlreadyPruned { shard_ids }) => {
             // Terminal by the store's own contract: chain replay, not retry.
             // Latched, so it outlives the task that reported it.
             report(
@@ -723,7 +739,7 @@ where
             );
             None
         }
-        Err(_) => {
+        _ => {
             // A dead curve-tree actor, an unreachable daemon, a refused
             // loopback bind. Nothing serves until the operator acts, and the
             // board is where they find out.

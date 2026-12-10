@@ -419,7 +419,32 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
     /// this call was made from. `priority_failures` is the caller's counter
     /// for threads the platform refused to lower; it is readable through
     /// the serving status whether or not this call returns a host.
+    ///
+    /// # The predecessor's token
+    ///
+    /// `predecessor` is the [`OnionDown`] the wallet's previous host
+    /// returned from [`Self::shutdown`], or `None` for the wallet's first
+    /// host (`SINGLE_STAKE_ENTRY.md` SV-Q4). It is consumed only when a host
+    /// is returned. A failed start published nothing, so the error hands the
+    /// token back ([`StartFailed::predecessor`]) for the next attempt.
     pub async fn start(
+        tor: WalletTorControlConfig,
+        serving: PersonaServing,
+        pinner: P,
+        priority_failures: &PriorityFailures,
+        predecessor: Option<OnionDown>,
+    ) -> Result<Self, StartFailed> {
+        match Self::start_inner(tor, serving, pinner, priority_failures).await {
+            // The started host spends the token.
+            Ok(host) => {
+                let _spent = predecessor;
+                Ok(host)
+            }
+            Err(error) => Err(StartFailed { error, predecessor }),
+        }
+    }
+
+    async fn start_inner(
         mut tor: WalletTorControlConfig,
         serving: PersonaServing,
         pinner: P,
@@ -659,12 +684,42 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
     /// the length of the teardown, which is a worse failure than being
     /// offline: a witness reaching it gets a connection refused mid-window
     /// rather than an unreachable service it can retry.
-    pub async fn shutdown(self) {
+    ///
+    /// Returns the [`OnionDown`] the wallet's next host takes: minted here,
+    /// after the onion is gone, and nowhere else (SV-Q4).
+    pub async fn shutdown(self) -> OnionDown {
         self.tor.shutdown().await;
         // Then the endpoint, then its runtime. The listener is closed —
         // not merely told to close — by the time this returns (`SH-3`).
         self.bound.stop().await;
+        OnionDown {
+            _minted_by_shutdown: (),
+        }
     }
+}
+
+/// Proof that a host's onion is no longer published: what
+/// [`PersonaServingHost::shutdown`] returns once tor has `DEL_ONION`'d it and
+/// been reaped (`SINGLE_STAKE_ENTRY.md` SV-Q4).
+///
+/// The next host's [`PersonaServingHost::start`] consumes it, so a wallet's
+/// second onion cannot start while its first is still up. Only
+/// `shutdown` constructs one, and it is neither `Clone` nor `Copy`: one
+/// shutdown admits one start.
+#[derive(Debug)]
+#[must_use = "the next host's start needs the token; dropping it leaves the wallet unable to serve"]
+pub struct OnionDown {
+    _minted_by_shutdown: (),
+}
+
+/// A [`PersonaServingHost::start`] that returned no host. Nothing was
+/// published, so the predecessor's token comes back with the reason.
+#[derive(Debug)]
+pub struct StartFailed {
+    /// Why no host started.
+    pub error: HostError,
+    /// The token that was offered, unspent.
+    pub predecessor: Option<OnionDown>,
 }
 
 impl<P: ServeSetPinner> std::fmt::Debug for PersonaServingHost<P> {

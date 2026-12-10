@@ -62,11 +62,13 @@
 //!
 //! Split the way `pscan/` already is: [`task`] is the running loop,
 //! [`tor_config`] is the fingerprint-minimal `WalletTorControlConfig` surface,
-//! [`start`] is the Engine construction site.
+//! [`start`] is the Engine construction site, and [`lane`] is the one-host-at-a-time
+//! claim a start takes.
 
 pub(crate) mod daemon_tip;
 pub(crate) mod disk;
 pub(crate) mod health;
+pub(crate) mod lane;
 pub(crate) mod receipt_key;
 #[cfg(test)]
 mod receipt_round_trip_tests;

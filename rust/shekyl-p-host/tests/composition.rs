@@ -620,6 +620,7 @@ async fn the_serving_endpoint_outlives_tor_incarnations() {
         },
         &pinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect("host starts without a working tor — the endpoint does not need one");
@@ -741,7 +742,7 @@ async fn the_serving_endpoint_outlives_tor_incarnations() {
     assert_eq!(lookup_failures, 0);
     assert_eq!(sign_failures, 0);
 
-    host.shutdown().await;
+    let _down = host.shutdown().await;
 }
 
 #[tokio::test]
@@ -765,6 +766,7 @@ async fn shutdown_stops_the_listener() {
         },
         &pinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect("start");
@@ -775,12 +777,66 @@ async fn shutdown_stops_the_listener() {
         "serving before stop"
     );
 
-    host.shutdown().await;
+    let _down = host.shutdown().await;
 
     assert!(
         TcpStream::connect(addr).await.is_err(),
         "the listener is gone once shutdown resolves"
     );
+}
+
+#[tokio::test]
+async fn the_shutdown_token_admits_the_next_host_and_a_failed_start_returns_it() {
+    // SV-Q4: the next host starts on the token the previous host's shutdown
+    // returned. A start that fails published nothing, so the token comes
+    // back for the next attempt rather than being spent. Red edit: drop
+    // `predecessor` in `start`'s error arm and the second assertion fails.
+    let store = Arc::new(LeafStore::open_ephemeral().expect("open store"));
+    let pinner = StorePinner::new(Arc::clone(&store), &[], BlockHeight::from_raw(0));
+    let serving = || PersonaServing {
+        identity: identity(),
+        virtual_port: 80,
+        max_streams: 8,
+        key: Arc::new(RefusingKey),
+        tip: tip_at(10_000),
+        bodies: empty_bodies(),
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = PersonaServingHost::start(
+        churning_tor(&dir),
+        serving(),
+        &pinner,
+        &PriorityFailures::new(),
+        None,
+    )
+    .await
+    .expect("first host starts with no predecessor");
+    let down = first.shutdown().await;
+
+    let failed = PersonaServingHost::start(
+        churning_tor(&dir),
+        serving(),
+        DeadPinner,
+        &PriorityFailures::new(),
+        Some(down),
+    )
+    .await
+    .expect_err("a dead pinner starts nothing");
+    let down = failed
+        .predecessor
+        .expect("the failed start hands back the token it was offered");
+
+    let second = PersonaServingHost::start(
+        churning_tor(&dir),
+        serving(),
+        &pinner,
+        &PriorityFailures::new(),
+        Some(down),
+    )
+    .await
+    .expect("the returned token admits the next host");
+    let _down = second.shutdown().await;
 }
 
 #[test]
@@ -841,6 +897,7 @@ async fn overlapping_refreshes_cannot_install_an_older_witness_last() {
         },
         &pinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect("start");
@@ -864,7 +921,7 @@ async fn overlapping_refreshes_cannot_install_an_older_witness_last() {
         "the stamp must come from the last attempt to run, not the last to finish"
     );
 
-    host.shutdown().await;
+    let _down = host.shutdown().await;
 }
 
 #[tokio::test]
@@ -899,6 +956,7 @@ async fn a_refresh_pins_shards_gained_since_the_host_started() {
         },
         &pinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect("start");
@@ -930,7 +988,7 @@ async fn a_refresh_pins_shards_gained_since_the_host_started() {
         "the gained shard must be servable — an unrefreshed host loses it here"
     );
 
-    host.shutdown().await;
+    let _down = host.shutdown().await;
 }
 
 #[tokio::test]
@@ -1276,6 +1334,7 @@ async fn a_failing_refresh_is_visible_when_both_store_clocks_are_frozen() {
         },
         &pinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect("start");
@@ -1317,7 +1376,7 @@ async fn a_failing_refresh_is_visible_when_both_store_clocks_are_frozen() {
         Staleness::Current { lag: 0 }
     );
 
-    host.shutdown().await;
+    let _down = host.shutdown().await;
 }
 
 #[tokio::test]
@@ -1344,6 +1403,7 @@ async fn a_failed_refresh_leaves_the_previous_pins_in_place() {
         },
         &pinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect("start");
@@ -1370,7 +1430,7 @@ async fn a_failed_refresh_leaves_the_previous_pins_in_place() {
         HELD_FRAME.len() as u64
     );
 
-    host.shutdown().await;
+    let _down = host.shutdown().await;
 }
 
 #[tokio::test]
@@ -1390,10 +1450,15 @@ async fn start_refuses_a_pinner_that_cannot_pin() {
         },
         DeadPinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect_err("a dead pinner cannot start a host");
-    assert!(matches!(err, HostError::Pin(PinError::Pinner { .. })));
+    assert!(matches!(err.error, HostError::Pin(PinError::Pinner { .. })));
+    assert!(
+        err.predecessor.is_none(),
+        "the token offered comes back unspent"
+    );
 }
 
 #[tokio::test]
@@ -1508,6 +1573,7 @@ async fn host_staleness_uses_the_live_witness() {
         },
         &pinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect("start");
@@ -1527,7 +1593,7 @@ async fn host_staleness_uses_the_live_witness() {
         "ingest without refresh is stale on the host"
     );
 
-    host.shutdown().await;
+    let _down = host.shutdown().await;
 }
 
 // ---------------------------------------------------------------------------
@@ -1956,6 +2022,7 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
         },
         &pinner,
         &PriorityFailures::new(),
+        None,
     )
     .await
     .expect("start");
@@ -2031,5 +2098,5 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
         "a persona must recover when its daemon does"
     );
 
-    host.shutdown().await;
+    let _down = host.shutdown().await;
 }

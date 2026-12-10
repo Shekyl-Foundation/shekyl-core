@@ -2109,6 +2109,11 @@ impl From<ServingStartError> for WalletRpcError {
             ServingStartError::AlreadyRunning => {
                 internal_detail("serving start", "task already running")
             }
+            // Reached only after a serving task died with its host up (a
+            // panic), so it is an internal fault, not a state a client acts on.
+            ServingStartError::LaneLost => {
+                internal_detail("serving start", "a host ended without stopping its onion")
+            }
             ServingStartError::RecoveredPendingReopen => Self::StakeRecoveredPendingReopen,
             // Each source can name a local path (the derived tor directory) or
             // the refused URL; those stay in the server log.

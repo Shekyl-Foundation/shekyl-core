@@ -984,7 +984,7 @@ impl<
             .field("capability", &self.capability)
             .field("refresh_running", &self.refresh_slot.is_claimed())
             .field("pscan_running", &self.open_slots.pscan.is_claimed())
-            .field("serving_running", &self.open_slots.serving.is_claimed())
+            .field("serving", &self.open_slots.serving)
             .field("refresh", &"<redacted: RefreshEngine>")
             .field("refresh_kind", &std::any::type_name::<R>())
             .field("economics_kind", &std::any::type_name::<E>())
