@@ -515,6 +515,24 @@ The oracle tests the daemon's promise, not the store's: once `get_info` has repo
 
 On 2026-11-03, captures at the same heights judged by pinning each tip to the latest flush or FUA the live log showed failed 1 of 157 and 3 of 167. Each failure was that pin one step early: `dm-log-writes` rewrites its entry count only on a FUA or a mark (Linux `drivers/md/dm-log-writes.c`, the log thread's `super` flag), and redb's commit of a file that did not grow ends in a plain write and a bare flush, which the live count does not show. The 2026-11-01 captures are chain layout v33 and cannot be replayed by a v35 binary, which opens a fresh store over an older layout (§11.1).
 
+**§1.3a.9 PB-D1 on Chain M: the record**
+
+PB-D1 is read on Chain M's four `max-bundle` blocks (`CHAIN_FORGE.md` `CF-7`), by `scripts/bench/pb_d1_floor.py` over `rust/shekyl-chain-ingest/benches/pb_d1.rs`. Each block is connected onto a copy of its parent's snapshot, beside its control (the same block without the section), for three rounds a block with the two alternating first. The snapshots are built on a build host and copied to the floor device with their seals; the device runs only the timed passes, under a 4 GiB memory cap (Rick, 2026-12-11).
+
+*The floor memory budget of the sync path* (heaptrack on an x86 build VM, shekyl-core `b98b26f63e`, a production replay of Chain M from genesis; shekyl-dev `claude/chain-forge-logs-20261210/pb-d1-memory/`). Live heap, by allocation site, at records 311, 713 and 1,114:
+
+| Part | Live heap | Bound |
+| --- | --- | --- |
+| The process's base (everything not below) | about 15 MB, flat | — |
+| RandomX caches (`shekyl-pow-randomx` `cache.rs`) | 537 MB: two 256 MiB caches, flat across the replay | PB-R1's three places, 768 MiB |
+| Hasher VM scratchpads (`shekyl-chain-ingest` `pow.rs`) | 31 MB, flat | the hasher count |
+| In-flight block bytes (the pipeline window) | 3 to 18 MB | the window |
+| redb's page cache (read cache and write buffer) | 5, 368, 698 MB: about 0.86 GB per 1,000 full blocks | `CACHE_SIZE`, 1 GiB |
+
+At most about 1.6 GB, inside the floor's 4 GiB. No allocation site other than the page cache grows with blocks connected, and a process that builds two snapshots holds 5.68 MB at exit against one's 5.64 MB: no leak, and the RandomX caches are released. The page cache's ceiling is redb's (`max_cache_size` over its read cache and write buffer), read from its source, not reached on Chain M (it would be near record 1,570). `CACHE_SIZE` is redb's default made explicit (`store/mod.rs`), never sized for the floor: the DRS line's, with these figures.
+
+*The trace check, apart.* A snapshot build peaks at 2.44 to 2.65 GB because of the tables digest it takes at each indexed event (`tables_digest.rs`), which holds its whole preimage, 805 MB at the fourth event, beside the rows it reads, about 445 MB. A daemon's sync does not take it. PB-D1's memory is the timed regions' (each row's resident high-water mark, reset as its region begins), recorded apart from the whole process's peak, which includes the untimed digest after each connect.
+
 ### 1.4 Non-unification (DRS-D3) — load-bearing rationale
 
 **Do not** defend DRS-D3 with “overhead” or “less code.” Efficiency loses to
