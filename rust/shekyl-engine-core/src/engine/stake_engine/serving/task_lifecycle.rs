@@ -651,11 +651,12 @@ async fn a_failed_start_lands_on_the_board() {
 
 /// **A second host starts on the first one's shutdown.** Two serving tasks
 /// run in sequence on one admission and one wallet directory. The first's
-/// shutdown mints the witness that its Tor has gone; the second claims it,
-/// claims the same Tor root, and comes up. Neither leaves the board saying
-/// a Tor is unproven. Fails if a clean shutdown does not settle the
-/// admission (a wallet closed and reopened in one program would never
-/// serve again), or if the first instance keeps its root past its stop.
+/// shutdown mints the witness that its Tor has gone; the second claims it
+/// and comes up. Neither leaves the board saying a Tor is unproven. Fails
+/// if a clean shutdown does not settle the admission (a wallet closed and
+/// reopened in one program would never serve again). The Tor place's
+/// binary never passes the pin, so no instance here claims its root: what
+/// a stop does with a claimed root is the supervisor's own tests'.
 #[tokio::test]
 async fn a_second_host_starts_on_the_first_ones_shutdown() {
     let dir = tempfile::tempdir().expect("tmp");
