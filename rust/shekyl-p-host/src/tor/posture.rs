@@ -171,8 +171,8 @@ mod tests {
     /// **The posture follows the instance's own states.** `restarting` and
     /// `bootstrapping` pass, with or without a cause left from before;
     /// `waiting` and `impaired` are degraded with the cause's kind, route
-    /// or no route; a route with nothing wrong named is ready; a stop wins
-    /// over all of it. Fails if a passing state reads as degraded, if a
+    /// or no route; a route with nothing wrong named is ready; an end wins
+    /// over what was said, and a stop over all of it. Fails if a passing state reads as degraded, if a
     /// named fault hides behind a route that is up, or if a stopped
     /// instance reads as anything else.
     #[test]
@@ -213,6 +213,13 @@ mod tests {
             }),
         ));
         assert_eq!(transport.posture(), TorPosture::Degraded { cause: None });
+
+        transport.ended = true;
+        assert_eq!(
+            transport.posture(),
+            TorPosture::Ended,
+            "an instance that ended by itself is not degraded with no cause"
+        );
 
         transport.stopped = true;
         assert_eq!(transport.posture(), TorPosture::Stopped);

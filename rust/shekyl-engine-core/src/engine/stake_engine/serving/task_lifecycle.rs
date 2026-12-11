@@ -6,6 +6,7 @@
 //! The serving task's lifecycle, driven against the operator alarm board.
 
 use super::*;
+use crate::engine::stake_engine::serving::admission::Admission;
 use shekyl_curve_tree::{BlockHeight, LeafStore};
 use shekyl_onion_key::OnionKeypair;
 use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason};
@@ -222,12 +223,40 @@ fn store_path() -> PathBuf {
 /// Where the fixture wallet was opened: `store_fs_path`, synced at height 0.
 /// The fixture pinner's record is read at height 0, so it counts as caught up.
 fn site(store_fs_path: PathBuf) -> ServingSite {
+    site_on(store_fs_path, Admission::for_test())
+}
+
+/// [`site`], on an admission the test shares between hosts.
+fn site_on(store_fs_path: PathBuf, admission: &'static Admission) -> ServingSite {
     ServingSite {
         store_fs_path,
         synced_height: Arc::new(|| shekyl_types::BlockHeight::ZERO),
-        admission: crate::engine::stake_engine::serving::admission::Admission::for_test(),
+        admission,
     }
 }
+
+/// Whether the serve-set row is armed: the host is up.
+async fn host_is_up(alarms: &OperatorAlarms) -> bool {
+    settle_until(alarms, |b| {
+        b.condition(AlarmCondition::ServeSetIntegrity).arming() == Arming::Armed
+    })
+    .await
+}
+
+/// The alarm live on the transport row.
+fn transport_alarm(alarms: &OperatorAlarms) -> Option<shekyl_operator_alarm::OperatorAlarm> {
+    alarms
+        .board()
+        .condition(AlarmCondition::TransportLiveness)
+        .live()
+        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+}
+
+/// What the board says when no host can start in this process again.
+const TOR_UNPROVEN: shekyl_operator_alarm::OperatorAlarm =
+    shekyl_operator_alarm::OperatorAlarm::TransportDegraded {
+        cause: Some(shekyl_operator_alarm::DegradedCause::Ended),
+    };
 
 fn claim() -> SlotGuard {
     RefreshSlot::new()
@@ -616,6 +645,135 @@ async fn a_failed_start_lands_on_the_board() {
         Arming::Disarmed(DisarmedReason::NotServing),
         "a host that never started still watches the volume row — \
          unwatched would look like the probe was never wired"
+    );
+    handle.shutdown().await;
+}
+
+/// **A second host starts on the first one's shutdown.** Two serving tasks
+/// run in sequence on one admission and one wallet directory. The first's
+/// shutdown mints the witness that its Tor has gone; the second claims it,
+/// claims the same Tor root, and comes up. Neither leaves the board saying
+/// a Tor is unproven. Fails if a clean shutdown does not settle the
+/// admission (a wallet closed and reopened in one program would never
+/// serve again), or if the first instance keeps its root past its stop.
+#[tokio::test]
+async fn a_second_host_starts_on_the_first_ones_shutdown() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let admission = Admission::for_test();
+    for round in ["first", "second"] {
+        let alarms = Arc::new(OperatorAlarms::new());
+        let handle = spawn_serving_task(
+            churning_tor(&dir),
+            serving_identity(),
+            pinner(false),
+            Arc::clone(&alarms),
+            immediate(),
+            site_on(store_path(), admission),
+            claim(),
+        );
+        assert!(host_is_up(&alarms).await, "the {round} host did not start");
+        handle.shutdown().await;
+        assert_eq!(
+            transport_alarm(&alarms),
+            None,
+            "the {round} host's shutdown left its Tor unproven"
+        );
+    }
+}
+
+/// **One host serves in a process at a time.** While the first host is up,
+/// a second serving task on the same admission does not start a host: its
+/// own board never arms the serve-set row. It also leaves the admission as
+/// it found it, so after the first shuts down a third starts. Fails if two
+/// persona Tors can run in one process, or if a refused start costs the
+/// process its admission.
+#[tokio::test]
+async fn a_second_host_is_refused_while_the_first_serves() {
+    let first_dir = tempfile::tempdir().expect("tmp");
+    let second_dir = tempfile::tempdir().expect("tmp");
+    let admission = Admission::for_test();
+    let start = |dir: &tempfile::TempDir, alarms: &Arc<OperatorAlarms>| {
+        spawn_serving_task(
+            churning_tor(dir),
+            serving_identity(),
+            pinner(false),
+            Arc::clone(alarms),
+            immediate(),
+            site_on(store_path(), admission),
+            claim(),
+        )
+    };
+
+    let first_alarms = Arc::new(OperatorAlarms::new());
+    let first = start(&first_dir, &first_alarms);
+    assert!(
+        host_is_up(&first_alarms).await,
+        "the first host did not start"
+    );
+
+    let second_alarms = Arc::new(OperatorAlarms::new());
+    let second = start(&second_dir, &second_alarms);
+    // No signal marks a refusal, so this waits out the time a start takes
+    // here (the first took milliseconds) and reads that nothing armed.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        second_alarms
+            .board()
+            .condition(AlarmCondition::ServeSetIntegrity)
+            .arming(),
+        Arming::Disarmed(DisarmedReason::NotServing),
+        "a second host started while the first was serving"
+    );
+    assert_eq!(transport_alarm(&second_alarms), None);
+    second.shutdown().await;
+    first.shutdown().await;
+
+    let third_alarms = Arc::new(OperatorAlarms::new());
+    let third = start(&second_dir, &third_alarms);
+    assert!(
+        host_is_up(&third_alarms).await,
+        "the refused start cost the process its admission"
+    );
+    third.shutdown().await;
+}
+
+/// **An abandoned hold is said on the board.** A serving task that
+/// panicked between its claim and its shutdown dropped its hold, and
+/// nothing proves its Tor has gone. The next serving task does not start a
+/// host and raises the transport alarm that tells the operator to restart.
+/// Fails if that task is refused silently, as it would be were the
+/// admission left held.
+#[tokio::test]
+async fn a_start_after_an_abandoned_hold_raises_the_transport_alarm() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let admission = Admission::for_test();
+    let (hold, _predecessor) = admission.claim().expect("the first start");
+    drop(hold);
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let handle = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site_on(store_path(), admission),
+        claim(),
+    );
+    let raised = settle_until(&alarms, |b| {
+        b.condition(AlarmCondition::TransportLiveness)
+            .live()
+            .is_some()
+    })
+    .await;
+    assert!(raised, "a start the process cannot admit said nothing");
+    assert_eq!(transport_alarm(&alarms), Some(TOR_UNPROVEN));
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ServeSetIntegrity)
+            .arming(),
+        Arming::Disarmed(DisarmedReason::NotServing),
     );
     handle.shutdown().await;
 }

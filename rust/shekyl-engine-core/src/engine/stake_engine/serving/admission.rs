@@ -75,49 +75,71 @@ impl Admission {
         self.standing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Take what admits a start.
-    pub(crate) fn claim(&self) -> Result<Predecessor, NotAdmitted> {
+    /// Take what admits a start, and the hold on it.
+    pub(crate) fn claim(&'static self) -> Result<(Hold, Predecessor), NotAdmitted> {
         let mut standing = self.lock();
-        match std::mem::replace(&mut *standing, Standing::Held) {
-            Standing::Free(predecessor) => Ok(predecessor),
+        let predecessor = match std::mem::replace(&mut *standing, Standing::Held) {
+            Standing::Free(predecessor) => predecessor,
             Standing::Unclaimed => match FirstInProcess::take() {
-                Some(first) => Ok(Predecessor::First(first)),
+                Some(first) => Predecessor::First(first),
                 // Something else in this process took the first start, and
                 // nothing here knows how it stands.
                 None => {
                     *standing = Standing::Lost;
-                    Err(NotAdmitted::Lost)
+                    return Err(NotAdmitted::Lost);
                 }
             },
-            Standing::Held => Err(NotAdmitted::Held),
+            Standing::Held => return Err(NotAdmitted::Held),
             Standing::Lost => {
                 *standing = Standing::Lost;
-                Err(NotAdmitted::Lost)
+                return Err(NotAdmitted::Lost);
             }
-        }
+        };
+        Ok((Hold { admission: self }, predecessor))
+    }
+}
+
+/// One host's hold on the admission, from its claim until its start fails
+/// or its shutdown returns.
+///
+/// A hold dropped any other way belonged to a serving task that panicked or
+/// lost its runtime between the two. Nothing proves that host's Tor has
+/// gone, so the drop leaves the admission lost, and the next start in this
+/// process says so on the operator's board in place of waiting for a host
+/// that will never hand anything back.
+pub(crate) struct Hold {
+    admission: &'static Admission,
+}
+
+impl Hold {
+    /// The start failed and handed its predecessor back.
+    pub(crate) fn hand_back(self, predecessor: Predecessor) {
+        self.release(Standing::Free(predecessor));
     }
 
-    /// A start failed and handed its predecessor back.
-    pub(crate) fn hand_back(&self, predecessor: Predecessor) {
-        *self.lock() = Standing::Free(predecessor);
-    }
-
-    /// The host that held the admission has shut down.
-    pub(crate) fn settle(
-        &self,
-        shutdown: Result<OnionDropped, StillUp>,
-    ) -> Result<(), NotAdmitted> {
-        let mut standing = self.lock();
+    /// The host has shut down.
+    pub(crate) fn settle(self, shutdown: Result<OnionDropped, StillUp>) -> Result<(), NotAdmitted> {
         match shutdown {
             Ok(dropped) => {
-                *standing = Standing::Free(Predecessor::Dropped(dropped));
+                self.release(Standing::Free(Predecessor::Dropped(dropped)));
                 Ok(())
             }
             Err(_still_up) => {
-                *standing = Standing::Lost;
+                self.release(Standing::Lost);
                 Err(NotAdmitted::Lost)
             }
         }
+    }
+
+    fn release(self, standing: Standing) {
+        *self.admission.lock() = standing;
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        *self.admission.lock() = Standing::Lost;
     }
 }
 
@@ -130,15 +152,31 @@ mod tests {
     /// the hand-back one claim is admitted and the next refused again.
     /// Fails if two hosts can be admitted at once, or a failed start leaves
     /// the process unable to serve. What a shutdown settles needs a host to
-    /// mint its witness, and is the serving task's lifecycle tests'.
+    /// mint its witness, and is the serving task's lifecycle tests'
+    /// (`a_second_host_starts_on_the_first_ones_shutdown`).
     #[test]
     fn one_host_is_admitted_and_a_failed_start_hands_it_back() {
         let admission = Admission::for_test();
-        let first = admission.claim().expect("the first start");
+        let (hold, first) = admission.claim().expect("the first start");
         assert_eq!(admission.claim().err(), Some(NotAdmitted::Held));
 
-        admission.hand_back(first);
+        hold.hand_back(first);
         let _held = admission.claim().expect("handed back");
         assert_eq!(admission.claim().err(), Some(NotAdmitted::Held));
+    }
+
+    /// **A hold dropped without a hand-back or a settlement loses the
+    /// admission.** A serving task that panics between its claim and its
+    /// shutdown drops its hold; the next claim is refused as lost, which is
+    /// the refusal the serving task raises the alarm on. Fails if an
+    /// abandoned hold leaves the admission held, where every later start
+    /// would be refused as "another wallet is serving" with no alarm.
+    #[test]
+    fn an_abandoned_hold_loses_the_admission() {
+        let admission = Admission::for_test();
+        let (hold, _predecessor) = admission.claim().expect("the first start");
+        drop(hold);
+        assert_eq!(admission.claim().err(), Some(NotAdmitted::Lost));
+        assert_eq!(admission.claim().err(), Some(NotAdmitted::Lost));
     }
 }

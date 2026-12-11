@@ -20,7 +20,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::admission::{Admission, NotAdmitted};
+use super::admission::{Admission, Hold, NotAdmitted};
 use super::disk::{spawn_disk_probe, DISK_HEADROOM_WARN_BYTES};
 use super::health::spawn_health_probe;
 use super::tor_config::TorPlace;
@@ -423,7 +423,7 @@ async fn run_serving_task<P>(
     // gives up on is one this task cannot retry (its inputs are consumed).
     // Defuse: that report is the reason, and the guard must not relabel it
     // check-stopped.
-    let Some((host, engine)) =
+    let Some((host, engine, hold)) =
         start_host(tor, serving, pinner, &alarms, &priority_failures, admission).await
     else {
         guard.defuse();
@@ -545,7 +545,7 @@ async fn run_serving_task<P>(
     // Reached whether the post-start read finished or cancel won it. What
     // the shutdown returns admits the next host in this process, or shows
     // that none can start (`TOR_PERSONA_HOST_ROUND.md` §1.2).
-    let tor_gone = admission.settle(host.shutdown().await);
+    let tor_gone = hold.settle(host.shutdown().await);
     // The instance's waits were owned on this engine; its run has returned
     // or was lost, and either way nothing waits on it now.
     drop(engine);
@@ -729,13 +729,13 @@ async fn start_host<P>(
     pinner: P,
     alarms: &OperatorAlarms,
     priority_failures: &PriorityFailures,
-    admission: &Admission,
-) -> Option<(PersonaServingHost<P>, EngineService<MonotonicClock>)>
+    admission: &'static Admission,
+) -> Option<(PersonaServingHost<P>, EngineService<MonotonicClock>, Hold)>
 where
     P: ServeSetPinner + Send + Sync + 'static,
 {
-    let predecessor = match admission.claim() {
-        Ok(predecessor) => predecessor,
+    let (hold, predecessor) = match admission.claim() {
+        Ok(claimed) => claimed,
         Err(NotAdmitted::Held) => {
             // Another wallet in this process is serving. The rows stay
             // not-serving, which is what this wallet is.
@@ -755,9 +755,9 @@ where
     let started =
         PersonaServingHost::start(tor, serving, pinner, priority_failures, predecessor).await;
     let error = match started {
-        Ok(host) => return Some((host, engine)),
+        Ok(host) => return Some((host, engine, hold)),
         Err(StartFailed { error, predecessor }) => {
-            admission.hand_back(predecessor);
+            hold.hand_back(predecessor);
             error
         }
     };

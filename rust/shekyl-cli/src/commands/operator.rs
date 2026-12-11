@@ -305,8 +305,8 @@ fn transport_cause(cause: Nullable<TransportCauseView>) -> &'static str {
             ": Tor did not reconnect after this computer's clock changed"
         }
         Some(TransportCauseView::Internal(())) => {
-            ": a fault in the wallet, not in Tor; reopen the wallet, and \
-            please report it"
+            ": a fault in the wallet, not in Tor; close this program and \
+            start it again, and please report it"
         }
     }
 }
