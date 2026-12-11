@@ -163,10 +163,11 @@ impl Transport {
 
     /// The posture this reads as.
     ///
-    /// A stop wins, then an end. Then a state in which the instance names something
-    /// wrong, whether or not a route is up: a Tor that runs and cannot
-    /// reach its network is degraded. Then the route. Everything else is
-    /// passing.
+    /// A stop wins, then an end. Then a state in which the instance names
+    /// something wrong with the transport: `waiting`, or `impaired` with a
+    /// cause. An `impaired` with no cause is the onion's own facet, which
+    /// the reachability row carries, and the route decides the transport.
+    /// Then the route. Everything else is passing.
     pub(crate) fn posture(&self) -> TorPosture {
         if self.stopped {
             return TorPosture::Stopped;
@@ -174,10 +175,20 @@ impl Transport {
         if let Some(fault) = self.ended {
             return TorPosture::Ended { fault };
         }
-        if let Some((TorState::Waiting | TorState::Impaired, cause)) = &self.said {
-            return TorPosture::Degraded {
-                cause: cause.as_ref().and_then(TransportFault::of),
+        if let Some((state, cause)) = &self.said {
+            let transport_fault = match state {
+                TorState::Waiting => true,
+                TorState::Impaired => cause.is_some(),
+                TorState::Restarting
+                | TorState::Bootstrapping
+                | TorState::Usable
+                | TorState::Unknown { .. } => false,
             };
+            if transport_fault {
+                return TorPosture::Degraded {
+                    cause: cause.as_ref().and_then(TransportFault::of),
+                };
+            }
         }
         if self.routed {
             return TorPosture::Ready {
@@ -209,12 +220,13 @@ mod tests {
     }
 
     /// **The posture follows the instance's own states.** `restarting` and
-    /// `bootstrapping` pass, with or without a cause left from before;
-    /// `waiting` and `impaired` are degraded with the cause's kind, route
-    /// or no route; a route with nothing wrong named is ready; an end wins
-    /// over what was said, and a stop over all of it. Fails if a passing state reads as degraded, if a
-    /// named fault hides behind a route that is up, or if a stopped
-    /// instance reads as anything else.
+    /// `bootstrapping` pass, with or without a cause left from before.
+    /// `waiting` is degraded, and so is `impaired` when it names a cause.
+    /// An `impaired` with no cause is the onion, so a route that is up
+    /// stays ready. An end wins over what was said, and a stop over all of
+    /// it. Fails if a passing state reads as degraded, if a named fault
+    /// hides behind a route that is up, if an onion fault raises a
+    /// transport alarm, or if a stopped instance reads as anything else.
     #[test]
     fn the_posture_follows_the_instances_states() {
         let mut transport = Transport::default();
@@ -253,6 +265,17 @@ mod tests {
             }),
         ));
         assert_eq!(transport.posture(), TorPosture::Degraded { cause: None });
+
+        transport.note(&said(TorState::Waiting, None));
+        assert_eq!(transport.posture(), TorPosture::Degraded { cause: None });
+
+        // The onion's facet, with the route up: not a transport fault.
+        transport.routed = true;
+        transport.note(&said(TorState::Impaired, None));
+        assert_eq!(transport.posture(), TorPosture::Ready { warning: None });
+        transport.routed = false;
+        transport.note(&said(TorState::Impaired, None));
+        assert_eq!(transport.posture(), TorPosture::Starting);
 
         transport.ended = Some(InstanceFault::Internal);
         assert_eq!(
