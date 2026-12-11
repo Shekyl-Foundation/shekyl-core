@@ -183,9 +183,9 @@ mod tests {
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
         assert_eq!(CORE_RPC_VERSION, 262_160);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 15);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 16);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 15);
+        assert_eq!(CORE_RPC_VERSION_MINOR, 16);
         assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.16");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
