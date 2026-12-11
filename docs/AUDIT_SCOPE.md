@@ -148,16 +148,20 @@ For the protocol specification of these properties, see
    - File: `rust/shekyl-crypto-pq/src/montgomery.rs`
 
 2. **Unclamped DH safety analysis**
-   - Sender-side: `construct_output`, `rederive_combined_ss` in `output.rs`
-   - Recipient-side: `scan_output`, `scan_output_recover` in `output.rs`
-   - `encapsulate` / `decapsulate` in `kem.rs`
+   - The production path is in `output.rs`. Sender: `construct_output`,
+     whose ephemeral DH runs in `encapsulate_from` (shared with
+     `rederive_combined_ss`). Recipient: `x25519_shared_secret`, which
+     `scan_output` and `scan_output_recover` run
+   - `kem.rs`'s `HybridX25519MlKem` (`encapsulate` / `decapsulate`) is a
+     test fixture: no production path calls it, and it is not the path
+     under review
    - Verify: with the view secret interpreted as `Scalar::from_bytes_mod_order`
      (already reduced mod ℓ), does the absence of clamping introduce any
      information leakage or DH-output bias beyond what low-order rejection
      addresses?
    - Verify: is there a timing or side-channel distinction between clamped
      and unclamped scalar multiplication in `curve25519-dalek`?
-   - Files: `rust/shekyl-crypto-pq/src/output.rs`, `rust/shekyl-crypto-pq/src/kem.rs`
+   - File: `rust/shekyl-crypto-pq/src/output.rs`
 
 3. **Low-order point rejection completeness**
    - The check is `(Scalar::from(8) * point).is_identity()`
@@ -196,8 +200,11 @@ For the protocol specification of these properties, see
      the account's keys (a persona's,
      `rust/shekyl-engine-core/src/engine/pscan/persona_scanner.rs:116`).
      `x25519_shared_secret` (`rust/shekyl-crypto-pq/src/output.rs`) forms the
-     DH scalar through `ed25519_sk_as_montgomery_scalar`, the one place it is
-     formed; the KEM's `decapsulate` calls it
+     view secret's DH scalar through `ed25519_sk_as_montgomery_scalar`, the
+     one place that scalar is formed
+   - The sender's ephemeral scalar is a different scalar: `construct_output`
+     forms it from the per-output seed, in `encapsulate_from`
+     (`rust/shekyl-crypto-pq/src/output.rs:395`)
    - Verify both sides: no call site clamps, or derives an X25519 key or
      scalar other than through these
 
