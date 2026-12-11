@@ -559,7 +559,15 @@ today. A caller in that time gets no introduction, not a closed port.
 
 ## 9. Tests
 
-On real Tor, as the brief's section 5 sets them:
+On real Tor, as the brief's section 5 sets them.
+
+**Scope (Rick, 2026-12-11).** W3's tests cover the persona's new code
+only: the host bodies, probe recognition, the alarm producer and the
+witnesses. Beside them run one two-process test with the daemon and the
+floor-device falsifier from the FOLLOWUPS row. The shared supervisor's
+own test matrix is not run again for the persona: the driver and the core
+are the daemon's, already tested there.
+
 
 - **Isolation as production runs it:** a daemon and a wallet with a
   persona, two processes, each with its own Tor and root; each probe
