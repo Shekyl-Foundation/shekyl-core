@@ -1,9 +1,10 @@
 # TSR-W3 Round 0: the persona host on the shared Tor supervisor
 
-**Status:** OPEN, Round 0 (rule 126), 2026-12-10. Nothing here is ruled.
-It proposes answers to the seven items Rick's opening brief of 2026-12-10
-sets (§2 to §8), and the seam with the single-stake round (§1). It stops
-for Rick's reading before any build commit. Bound, not reopened:
+**Status:** OPEN, Round 0 (rule 126), 2026-12-10. Rick read it on
+2026-12-10 and ruled `TSR-Q24` (§1.1) and `TSR-Q25` (§1.2). `TSR-Q29`
+(§6) is written as his reading states it and awaits his word. `TSR-Q26`,
+`TSR-Q27`, `TSR-Q28` and `TSR-Q30` are proposed. `TSR-F30` is a question
+to the wallet lane on #1790. Bound, not reopened:
 [`TOR_SUPERVISOR_LIFT_ROUND.md`](TOR_SUPERVISOR_LIFT_ROUND.md) §0.2 and
 §0.3.
 
@@ -76,7 +77,7 @@ this one, and two things about it change with the name (§1.2): a shutdown
 can fail to mint one, and `start` no longer reads "no token" as "first
 persona".
 
-### 1.1 `OnionConfirmed` (`TSR-Q24`, PROPOSED)
+### 1.1 `OnionConfirmed` (`TSR-Q24`, RULED 2026-12-10)
 
 **`TSR-F28`: the core's `Reachable` is wider than "confirmed".** The brief
 says confirmed means "the node's own probe arrived and its directory check
@@ -94,7 +95,8 @@ before it calls `inbound`
 (`shekyl-tor-supervisor/src/driver/mod.rs:635–651`). That makes a bond
 gate depend on the order of two log lines, which is not a contract.
 
-**Proposal, as a rule 126 A1 reopening entry.**
+**Ruled (Rick, 2026-12-10): the field, as a rule 126 A1 reopening
+entry.**
 
 - **The frozen surface:** `InstanceHost::inbound`'s input, `Inbound`. A1
   freezes dispatch inputs with the signature, so a field on a variant is
@@ -103,14 +105,17 @@ gate depend on the order of two log lines, which is not a contract.
   bond gate is ruled to wait for.
 - **The amended contract:** `Inbound::Reachable` carries how the
   directories answered, `directories: Held | Unmatched`. No method of
-  `InstanceHost` or `Beside` changes. The daemon's host ignores the field
-  and its status keeps reading `reachable` for both.
-- **The alternative that edits nothing:** the persona's host keeps the
-  last `Said::DirectoriesUnmatched` it was told and reads it at `inbound`.
-  It meets A1 as written and rests the gate on the order of two calls in
-  the driver, with a test that pins that order.
-
-This round recommends the field. Rick rules which.
+  `InstanceHost` or `Beside` changes.
+- **The daemon reads it too.** Its restricted status says which of the
+  two stands, so a `reachable` that rests on the probe alone is told
+  apart from one the directories agreed with. That is a change to
+  `daemon_status`'s `tor.onion` on the wire: it takes the next RPC minor
+  when it is written, and its words come to `INPUT_GRAMMAR.md` with it.
+  The build proposes the wire's shape and names; this round does not.
+- **Refused:** the persona's host keeping the last
+  `Said::DirectoriesUnmatched` it was told and reading it at `inbound`.
+  It edits nothing, and it rests the bond gate on the order of two calls
+  in the driver.
 
 **The shape.**
 
@@ -173,7 +178,7 @@ on #1615 showed a stranger on a bad link can still fail for minutes after
 it. That limit is stated in the persona's words and is not engineered
 around.
 
-### 1.2 `OnionDropped` (`TSR-Q25`, PROPOSED)
+### 1.2 `OnionDropped` (`TSR-Q25`, RULED 2026-12-10)
 
 **`TSR-F29`: no `DEL_ONION` is sent at a stop, today or after W3.** The
 brief's "its `DEL_ONION` answered", the old host's comment
@@ -229,6 +234,12 @@ control actor's shutdown, which reaps the child inside its grace and kills
 it past that (`shekyl-tor-supervisor/src/driver/mod.rs:457–493`). An
 instance that never launched a Tor returns the same way, and its onion
 was never up.
+
+**What the witness does not say.** A's descriptor outlives A's Tor: the
+directories hold it for up to three hours after the exit (§6.3), and a
+caller in that time gets no introduction. B waits on the exit of A's Tor,
+never on the descriptor's expiry. `OnionDropped` says the onion answers
+nobody; it does not say the directories have forgotten it.
 
 **When none can be minted (rule 82).** If the instance's task panicked or
 was cancelled, `run` did not return and nothing proves the Tor is gone.
@@ -357,7 +368,7 @@ words, with the limit beside it.
 
 ---
 
-## 6. One timeline for a persona's first publish (`TSR-Q29`, PROPOSED)
+## 6. One timeline for a persona's first publish (`TSR-Q29`, AWAITS RICK'S WORD)
 
 ### 6.1 The anchors, on their own clocks
 
@@ -366,7 +377,7 @@ words, with the limit beside it.
 | BD-Q2's due | `max(a + 1 + s, request)`; `s ~ U[0, W]` drawn once and persisted (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, ruled) | the daemon's claimed block count | yes: the chain moves while the machine sleeps |
 | SV-Q7's gap | the drop of A's onion, plus a fresh `U[0, W]`; `W` is `DEFAULT_ENTRY_GAP_WINDOW`, 600 blocks (proposed, not ruled) | block count | yes |
 | The launch standoff | `U[0, 10 min]` before the host starts, at every start (`shekyl-engine-core/src/engine/stake_timing.rs:165–215`, "UNDERIVED, and deliberately named as such") | a tokio sleep: awake time | no |
-| `TSR-F27`'s delay | on each instance's first publish after a boot (ruled in; shape open) | to be settled here | |
+| `TSR-F27`'s delay | on each instance's first publish after a boot (lift round §10) | none added: §6.2 item 3 | |
 
 Two axes, blocks and awake seconds. They are not added.
 
@@ -384,33 +395,24 @@ Two axes, blocks and awake seconds. They are not added.
    block count read when `OnionDropped` is minted. The standoff then runs
    in awake time. So the order is: both block anchors reached, then the
    standoff, then start.
-3. **What counts as a boot: every start of the process.** The persona
-   already waits at every start. For the daemon, a delay keyed on the
-   host's boot needs a boot identity on every platform, and a delay on
-   every start costs inbound reachability for the delay's length after
-   each restart while outbound dials and sync do not wait. This round
-   proposes every start for both, for one reason: the observer cannot
-   tell a host boot from a process restart either, and a rule that treats
-   them differently tells it which one happened.
-4. **The daemon's share** is a draw from its own source, of the same
-   window as the persona's standoff, taken before it starts its instance:
-   the daemon waits in its own composition, as the persona's serving task
-   does, and `Start` is not edited. Its Tor therefore starts late by the
-   draw, and with it the daemon's Tor dials, not only its onion. If Rick
-   wants the daemon's outbound Tor up at once and only the onion held,
-   that needs a value on `Start` (`first_publish_after`), which is an A1
-   reopening of what L2 landed, with `TSR-F27`'s ruling as its evidence.
+3. **The daemon waits for nothing.** Its Tor starts at once and its onion
+   publishes when Tor is ready. No delay is added to the daemon's start
+   and no value is added to `Start`.
+4. **`TSR-F27` and `TSR-F31` are one stated limit, not a mechanism: a
+   persona and a node on one host share uptime.** They start after the
+   same boot and stop at the same shutdown or link loss. The persona's
+   standoff spreads its start from the daemon's by a draw; nothing
+   spreads the stop. What an observer can do with that is small:
+   - A crawler cannot time an onion's drop to minutes. Rick's reading
+     cites the floor-device run on #1615, where our own answer key
+     reached the onion on 28 of 62 dials. A failed dial is therefore weak
+     evidence that an onion has gone, so only long outages correlate
+     between two addresses, and slowly.
+   - The exact time of a publish is visible only to a directory that
+     holds both descriptors.
 
-**What a delay at every start costs, in full.** Every daemon pays it,
-with a persona beside it or not, since a daemon cannot know a wallet will
-serve one. That includes each seed and each fleet node at every restart
-and every release, for a mean of five minutes and at most ten: no inbound
-over Tor for that long, and under the rule-meeting form no Tor dials
-either. Every test that waits on the daemon's onion sets the window to
-zero through the start value, as the persona's tests set theirs, or pays
-it. The boot-keyed form costs a boot identity read on every platform and
-leaks which kind of start happened. This is the trade the lift round left
-open, and it is Rick's.
+   **Reopening criterion:** evidence that an onion's liveness can be
+   polled reliably at minute resolution.
 
 **`TSR-F30`: "the persona's challenge window" has no source.** The lift
 round sizes the persona's share against it and says "the persona cannot
@@ -420,8 +422,9 @@ is the response window W₂, 500 blocks
 says whether a challenger dials once or retries inside it. The code
 already makes the persona wait up to ten minutes at every start. This
 round therefore sizes nothing against a challenge window and keeps the
-ten minutes, whose own reopening criterion stands. If the wallet lane
-holds a tighter bound, it replaces this paragraph.
+ten minutes, whose own reopening criterion stands. Rick's reading
+(2026-12-10) sends the question to the wallet lane on #1790 and keeps the
+ten minutes until it is answered; the answer replaces this paragraph.
 
 ### 6.3 The wargame
 
@@ -449,18 +452,15 @@ address when B's bond post lands on chain. Facts from Tor's specification
 | --- | --- | --- |
 | To pair A's drop with B's appearance | A stops answering when its Tor exits, within seconds, to anyone polling. B's first upload is seen by B's directories, which can date it once B's address is public. | SV-Q7's gap and BD-Q2's due: B appears at the later of two draws over hundreds of blocks from A's drop. The pairing signal is one sample from that spread per succession. |
 | To pair B's appearance with B's bond post | The post is gated on `OnionConfirmed`, so it follows B's first publish by at least one check. | Nothing hides the order: publish, then post. It is forced, as principal sync before the onion is. What is blurred is the interval, by the check's own drawn delays. The staker's documentation says the post follows the onion. |
-| To pair a daemon's new onion with the persona's republish at a start | Two first uploads in one window, at different directories. | The two independent draws of §6.2. One boot gives one sample of the difference of two uniform draws; the minimum over `n` boots shrinks as `window / (n + 1)`, the same arithmetic the standoff's own doc states. |
+| To pair a daemon's onion with a persona's on one host | Both appear after a boot and both stop answering at a shutdown or a link loss. | Not prevented: the stated limit of §6.2 item 4. The persona's standoff spreads the two first uploads by one draw, and the uploads go to different directories. A failed dial does not date a drop to minutes, so the pairing needs long outages and many of them. |
 
 **`TSR-F31`: a shared shutdown links what a spread boot does not.** The
 daemon's onion and the persona's stop answering at the same moment when
-the host stops or loses its link. An observer that knows both addresses
-sees that, whatever the boot's spread. The lift round states shared fate
-as a residual for link loss, resume and a clock step; a stop belongs in
-the same list. So the delay keeps a daemon's onion unlinked from the
-persona while it lives, and does not keep it unlinked after it has gone.
-This round states that as the number the lift round asks for and adds no
-mechanism: the answer to shared fate is separate hosts, which the operator
-chooses.
+the host stops or loses its link, whatever spread the boot had. The lift
+round states shared fate as a residual for link loss, resume and a clock
+step; a stop belongs in the same list. It is recorded with `TSR-F27` as
+the one limit of §6.2 item 4. The answer to shared fate is separate
+hosts, which the operator chooses.
 
 ---
 
