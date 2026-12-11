@@ -1,8 +1,16 @@
 # FCMP++ 4-Scalar Leaf Circuit Audit Scope
 
-> **Last updated:** 2026-08-26
+> **Last updated:** 2026-12-11
 >
 > **Phase:** 9 — Security Audit Preparation
+>
+> **The code under review is first-party.** The FCMP++ crates came from
+> monero-oxide through Shekyl's fork and have been Shekyl's own since
+> 2026-12-04: `shekyl-fcmp-proofs`, `shekyl-fcmp-membership`, `shekyl-gbp`,
+> `shekyl-gbp-circuit`, `shekyl-ec-gadgets`, `shekyl-ec-divisors`,
+> `shekyl-helioselene`, `shekyl-bulletproofs` and `shekyl-curve-generators`
+> (`rust/`). The fork is no longer a source. Each crate's README records where
+> it came from and every upstream change read since (Materials, below).
 >
 > **Pointer (2026-08-26):** spend-path hybrid remains Ed25519 + ML-DSA-65 (this
 > doc). Address v2 adds a 48-byte SLH-DSA-192s field for message signing —
@@ -39,8 +47,10 @@ extension preserves the zero-knowledge proof system's security properties.
    - Review chunk size and branching factor impact (Selene: 38, Helios: 18)
      with 4-scalar leaves vs. upstream 3-scalar leaves
 
-2. **Shekyl fork modifications to monero-fcmp-plus-plus**
-   - `FcmpPpLeaf` struct changes (3→4 scalar tuple, 96→128 bytes per leaf)
+2. **Shekyl's modifications in the first-party FCMP++ crates**
+   (`shekyl-fcmp-membership`, `shekyl-fcmp-proofs` and the crates they build on)
+   - The leaf, `ShekylLeaf` (`rust/shekyl-fcmp/src/leaf.rs`): 3→4 scalars,
+     96→128 bytes per leaf
    - Circuit constraint additions for the 4th scalar
    - Generalized Schnorr Protocol (GSP) transcript changes
    - Key image and pseudo-output public input handling unchanged (verify)
@@ -52,9 +62,15 @@ extension preserves the zero-knowledge proof system's security properties.
      by the derivation-side exceptional-value guard)
    - `k = H_ℓ(pqc_pk)`: cSHAKE256 under `shekyl/pqc-leaf-key-v1`, 64-byte read
      reduced mod ℓ, implemented once in
-     `rust/shekyl-crypto-pq/src/derivation.rs` (`pqc_key_scalar` — the single
-     source). The forwarding-only entry point stays forwarding-only:
-     `shekyl_fcmp::leaf::PqcKeyScalar::from_pqc_public_key`
+     `rust/shekyl-crypto-pq/src/leaf_commitment.rs:126` (`pqc_key_scalar` — the
+     single source)
+   - The consensus entry: `shekyl_fcmp::leaf::PqcKeyScalar::from_pqc_auth` →
+     `shekyl_crypto_pq::signature::pqc_leaf_key_bytes` (the whole key for a
+     solo slot; the committed form `0x02 ‖ n ‖ m ‖ h_1 ‖ … ‖ h_n` for a
+     multisig one, never the revealed signer keys) →
+     `PqcKeyScalar::from_pqc_public_key`, which forwards to `pqc_key_scalar`.
+     The choice of bytes is in scope: the bytes a spend's slot hashes must be
+     the bytes the spent output's leaf committed to
    - Blind derivation `r` (HKDF, `shekyl-pqc-leaf-blind ‖ idx ‖ ctr`) and the
      NUMS generators `PQC_LEAF_COMMITMENT_G_K` / `_J`
    - Public input handling: the verifier derives `K = k·G_k` from each
@@ -64,13 +80,19 @@ extension preserves the zero-knowledge proof system's security properties.
      fix-falsifier `pl_d1_fix_falsifier.rs`)
 
 4. **Cross-check: the consensus caller of proof verification**
-   - The `I15` rule (`rust/shekyl-chain-rules/src/rules/tx_against.rs`,
-     `I15::verify`) assembles the inputs of `shekyl_fcmp::proof::verify`:
-     key images, pseudo-outs, PQC key scalars, tree root, depth and the
-     transaction's network-bound signable hash
-   - Verify that the caller passes each input in transaction order, with no
-     truncation or misalignment between the transaction's inputs and the
-     proof's
+   - `I15::verify` (`rust/shekyl-chain-rules/src/rules/tx_against.rs`)
+     proves a set of spends, named by input slot: it assembles the inputs of
+     `shekyl_fcmp::proof::verify` (key images, pseudo-outs, PQC key scalars,
+     tree root, depth and the transaction's network-bound signable hash)
+   - Three rows call it, each with its own set: every input of a spend
+     (CEN-I15), an emission's `ToKey` fee inputs (CEN-J26) and a bond post's
+     funding spends (CEN-J27). Daemon-rpc's K12, the pool's door, reaches the
+     same body (`shekyl_mempool::stateless` → `judge_lone_stateless` →
+     `judge_proofs`)
+   - The pseudo-outs are indexed by spend ordinal; the auths, and the key
+     images and key scalars taken from them, by input slot. Verify that
+     alignment for each caller's set: the `n`-th named slot's key image and
+     key scalar meet the `n`-th pseudo-out, with no truncation or shift
 
 ### Out-of-Scope
 
@@ -155,18 +177,24 @@ For the protocol specification of these properties, see
    - Verify: the composition `HKDF(unclamped_dh_ss || ml_kem_ss)` remains
      a secure combiner when the DH scalar is a mod-ℓ-reduced Ed25519 scalar
 
-5. **The X25519 derivation's call sites**
-   - `ed25519_pk_to_x25519_pk` (`rust/shekyl-crypto-pq/src/montgomery.rs`) is
-     the one derivation of a recipient's X25519 key from its view key. Its
-     callers: the wallet's transfer, proof and drain paths
-     (`rust/shekyl-engine-core/src/engine/`) and the genesis tool
-   - The account's KEM keys are derived from the seed in
-     `rust/shekyl-crypto-pq/src/account.rs` (`rederive_account`).
-     `check_pqc_public_key_matches_view` there checks the X25519 half of a
-     PQC public key against the view key; the address-derivation vectors
-     call it
-   - Verify: no call site clamps, or derives an X25519 key other than through
-     the canonical derivation
+5. **The X25519 derivation's call sites, public and secret**
+   - Public: `ed25519_pk_to_x25519_pk` (`rust/shekyl-crypto-pq/src/montgomery.rs`)
+     is the one derivation of a recipient's X25519 key from its view key.
+     Every production caller: `shekyl-tx-builder` `src/outputs.rs:118`;
+     `shekyl-crypto-pq` `src/coinbase.rs:49`, `src/archival_p.rs:725`,
+     `src/account.rs:502` (`rederive_account`, the account's KEM keys from
+     the seed) and `:588` (`check_pqc_public_key_matches_view`, which the
+     address-derivation vectors call); `shekyl-engine-core`
+     `src/engine/drain_dispatch.rs:318` and `src/engine/proofs.rs:367`;
+     `shekyl-genesis-tool` `src/builder.rs:88`
+   - Secret: the view secret is the X25519 secret. `shekyl-engine-core`
+     `src/engine/view_material.rs:257` takes it from the account's keys (a
+     persona's, `src/engine/pscan/persona_scanner.rs:116`).
+     `x25519_shared_secret` (`shekyl-crypto-pq` `src/output.rs`) forms the DH
+     scalar through `ed25519_sk_as_montgomery_scalar`, the one place it is
+     formed; the KEM's `decapsulate` calls it
+   - Verify both sides: no call site clamps, or derives an X25519 key or
+     scalar other than through these
 
 ### Key Questions for the Reviewer
 
@@ -197,15 +225,17 @@ For the protocol specification of these properties, see
 
 | Material | Location | Description |
 |----------|----------|-------------|
-| Forked monero-oxide repository | `shekyl/monero-oxide` (branch `fcmp++`) | Shekyl's fork with 4-scalar modifications |
-| Diff from upstream | `git diff 92af05e0..HEAD` in monero-oxide | Precise changeset under review |
+| The first-party FCMP++ crates | `rust/shekyl-fcmp-proofs`, `rust/shekyl-fcmp-membership`, `rust/shekyl-gbp`, `rust/shekyl-gbp-circuit`, `rust/shekyl-ec-gadgets`, `rust/shekyl-ec-divisors`, `rust/shekyl-helioselene`, `rust/shekyl-bulletproofs`, `rust/shekyl-curve-generators` | The proof system with the 4-scalar modifications; Shekyl's own code since 2026-12-04 |
+| Their provenance | Each crate's `README.md`, "Provenance" | `shekyl-fcmp-proofs`, `shekyl-bulletproofs` and `shekyl-curve-generators` came from Shekyl's fork at `2753111c50`, on upstream `066229801a`; the other six from the fork at `100473a166` |
+| Upstream changes read since | Each README's "Upstream commits read" (the three above) or "Every change since the audited commit" ("since it was vendored" for `shekyl-ec-divisors`) | Every upstream change ported or rejected, with the reason |
+| The upstream watch | `rust/UPSTREAM_WATCH.toml` | monero-oxide's `fcmp++` branch, reviewed through `676a83a` (2026-12-03); a later commit on a mapped path fails the weekly run |
 | `shekyl-fcmp` crate | `rust/shekyl-fcmp/` | Rust FCMP++ integration: leaf hashing, proof calls |
 | `shekyl-crypto-pq` crate | `rust/shekyl-crypto-pq/` | PQC crypto: KEM, output construction/scanning, Montgomery conversion |
 | FCMP++ specification | `docs/FCMP_PLUS_PLUS.md` | Full technical reference |
 | PQC specification | `docs/POST_QUANTUM_CRYPTOGRAPHY.md` | PQC key derivation, DH semantics, X25519 binding |
 | X25519 derivation test vectors | `docs/test_vectors/PQC_TEST_VECTOR_005_X25519_DERIVATION.json` | Pinned Ed25519→X25519 derivation, unclamped DH, combined_ss |
-| 4-scalar leaf proof test vectors | `tests/data/fcmp_test_vectors/` | FCMP++ proof test vectors |
-| Stressnet results | `stressnet_reports/` | 4-week sustained-load test data |
+| 4-scalar leaf vectors | `docs/test_vectors/PQC_LEAF_COMMITMENT_KAT.json`; `a_seeded_proof_is_pinned_byte_for_byte` (`rust/shekyl-fcmp/src/proof.rs`) | The leaf commitment's pinned vectors; a seeded proof pinned byte for byte |
+| Stressnet results | `stressnet_reports/`, written by `tests/stressnet/monitor.py` | 4-week sustained-load test data |
 
 ---
 
