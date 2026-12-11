@@ -66,10 +66,10 @@ fn codes(r: Result<DaemonConfig, Vec<Diagnostic>>) -> Vec<(Code, String)> {
 fn the_defaults_build_a_managed_tor_clearnet_node_on_mainnet() {
     let c = build_from(&[], "").unwrap();
     assert_eq!(c.network, Network::Mainnet);
-    assert_eq!(c.data_dir, home_root());
+    assert_eq!(c.data_dir, home_root().join("mainnet"));
     assert_eq!(
         c.logging.file,
-        home_root().join("logs").join("shekyld-mainnet.log")
+        home_root().join("mainnet").join("shekyld-mainnet.log")
     );
     assert_eq!(c.logging.directive().as_str(), "warn");
     assert_eq!(
