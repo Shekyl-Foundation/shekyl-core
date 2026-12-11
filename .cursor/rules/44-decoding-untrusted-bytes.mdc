@@ -42,8 +42,9 @@ is bounded before it sizes anything.
   read.
 - **Convert an input value with a checked conversion, never `as`.** In
   every repository, a decoder turns a value from the input into another
-  numeric type with `try_from` (or a `checked_*` method) and refuses on
-  failure, whether or not the workspace denies the cast lints. No crate- or
+  numeric type with `from` where the conversion cannot fail, and `try_from`
+  (or a `checked_*` method) where it can, refusing on failure, whether or
+  not the workspace denies the cast lints. No crate- or
   module-wide allow of the cast lints covers a decoder; a cast allow there
   is per site, on a value the input does not reach, with a one-line
   rationale for why the value is preserved.
