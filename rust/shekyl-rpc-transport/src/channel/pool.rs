@@ -766,16 +766,11 @@ impl Pool {
     ///
     /// [`ChannelFault`], from lending, the exchange, the budget, or the
     /// revocation recheck.
-    pub async fn post(
-        &self,
-        route: &str,
-        body: Vec<u8>,
-        within: Duration,
-    ) -> Result<Vec<u8>, ChannelFault> {
+    pub async fn post(&self, body: Vec<u8>, within: Duration) -> Result<Vec<u8>, ChannelFault> {
         let mut lent = self.lend().await?;
         let exchange = async {
             lent.session().confirm().await?;
-            lent.session().post(route, body).await
+            lent.session().post(body).await
         };
         match exchange_end(tokio::time::timeout(within, exchange).await.ok()) {
             ExchangeEnd::Answer(body) => {

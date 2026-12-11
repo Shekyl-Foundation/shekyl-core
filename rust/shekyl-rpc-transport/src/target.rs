@@ -337,7 +337,7 @@ mod tests {
         let DaemonTransport::Channel(channel) = session else {
             panic!("an enrolled channel opens the channel");
         };
-        let call = channel.post(shekyl_rpc_client::json_rpc_route(), b"{}".to_vec());
+        let call = channel.post(b"{}".to_vec());
         assert!(
             call.await.is_err(),
             "the silent leg is the first call's fault"

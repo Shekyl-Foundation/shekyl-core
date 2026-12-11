@@ -269,10 +269,7 @@ async fn fetch_version(inner: &DaemonTransport) -> Result<Value, HandshakeFail> 
         "params": {},
     }))
     .map_err(|e| HandshakeFail::Transport(RpcError::InternalError(e.to_string())))?;
-    let raw = inner
-        .post(shekyl_rpc_client::json_rpc_route(), body)
-        .await
-        .map_err(HandshakeFail::Transport)?;
+    let raw = inner.post(body).await.map_err(HandshakeFail::Transport)?;
     let envelope: Value = serde_json::from_slice(&raw).map_err(unreadable_reply)?;
     if let Some(error) = envelope.get("error") {
         // A daemon of another RPC major has no method by this name: the
@@ -308,14 +305,10 @@ impl Rpc for DaemonClient {
     /// Every request this wallet makes funnels here, which is why the
     /// identity handshake is gated at this one point: no wallet operation can
     /// reach the daemon before the tuple has been checked (`VC-4`).
-    fn post(
-        &self,
-        route: &str,
-        body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+    fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         async move {
             self.ensure_identity().await?;
-            self.inner.post(route, body).await
+            self.inner.post(body).await
         }
     }
 }
@@ -506,10 +499,7 @@ mod tests {
     /// daemon around it.
     async fn first_request_error(reply: String, expectation: DaemonExpectation) -> RpcError {
         let (_node, client) = client_for(reply, expectation);
-        match client
-            .post(shekyl_rpc_client::json_rpc_route(), Vec::new())
-            .await
-        {
+        match client.post(Vec::new()).await {
             Ok(_) => panic!("the request must be refused before it reaches the daemon"),
             Err(e) => e,
         }
@@ -955,12 +945,10 @@ mod tests {
         );
     }
 
-    /// **The handshake is posted on the daemon's one path.** The transport
-    /// appends the route to its base URL, so the request line must read
-    /// `POST /json_rpc` — a route carrying its own slash would put
-    /// `//json_rpc` on the wire, which the daemon's router does not match.
+    /// **The handshake is posted on the daemon's one path.** The request
+    /// line must read `POST /json_rpc`, which the daemon's router matches.
     ///
-    /// The edit that turns this red is posting `JSON_RPC_PATH` as the route.
+    /// The edit that turns this red is the owner's leg posting another path.
     #[tokio::test]
     async fn the_version_read_is_posted_on_the_daemons_one_path() {
         let reply = version_reply(|_| {});

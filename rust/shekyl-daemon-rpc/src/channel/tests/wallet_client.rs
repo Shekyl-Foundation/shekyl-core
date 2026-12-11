@@ -74,43 +74,19 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
             Duration::from_secs(5),
         )
     };
-    assert_eq!(
-        connect()
-            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
-            .await
-            .unwrap_err(),
-        first
-    );
-    assert_eq!(
-        local_wallet()
-            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
-            .await
-            .unwrap_err(),
-        first
-    );
+    assert_eq!(connect().post(body.to_vec()).await.unwrap_err(), first);
+    assert_eq!(local_wallet().post(body.to_vec()).await.unwrap_err(), first);
     served.enroll(&key, &[CeilingWord::Wallet]);
     let wallet = connect();
-    let reply = wallet
-        .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
-        .await
-        .unwrap();
-    assert_eq!(
-        local_wallet()
-            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
-            .await
-            .unwrap(),
-        reply
-    );
+    let reply = wallet.post(body.to_vec()).await.unwrap();
+    assert_eq!(local_wallet().post(body.to_vec()).await.unwrap(), reply);
     // The fixture deliberately has no node handles. Version reaches the handler
     // and returns that application's typed refusal over the admitted channel.
     let version: Value = serde_json::from_slice(&reply).unwrap();
     assert_eq!(code(&version), Some("daemon.unready"), "{version}");
     served.channel.client_remove(HOST, fingerprint).unwrap();
     assert_eq!(
-        wallet
-            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
-            .await
-            .unwrap_err(),
+        wallet.post(body.to_vec()).await.unwrap_err(),
         client::ChannelFault::Revoked { fingerprint }
     );
     let other = StaticKeypair::generate().unwrap();
@@ -122,9 +98,7 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     let wrong = connect();
     for _ in 0..2 {
         assert!(matches!(
-            wrong
-                .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
-                .await,
+            wrong.post(body.to_vec()).await,
             Err(client::ChannelFault::NotRecognised { .. })
         ));
     }
@@ -162,9 +136,7 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     );
     for _ in 0..2 {
         assert!(matches!(
-            wallet
-                .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body.to_vec())
-                .await,
+            wallet.post(body.to_vec()).await,
             Err(client::ChannelFault::NotTheDaemon { .. })
         ));
     }
@@ -204,13 +176,7 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
         Duration::from_secs(5),
     );
     let mine_stop = br#"{"jsonrpc":"2.0","id":1,"method":"mine_stop","params":{}}"#;
-    let reply = wallet
-        .post(
-            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
-            mine_stop.to_vec(),
-        )
-        .await
-        .unwrap();
+    let reply = wallet.post(mine_stop.to_vec()).await.unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("grant.outside")
@@ -221,13 +187,7 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
         .client_set(HOST, fingerprint, &[CeilingWord::Admin])
         .unwrap();
     assert_eq!(connect_console(), Preset::Admin.grants());
-    let reply = wallet
-        .post(
-            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
-            mine_stop.to_vec(),
-        )
-        .await
-        .unwrap();
+    let reply = wallet.post(mine_stop.to_vec()).await.unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("grant.outside"),
@@ -239,13 +199,7 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
         target,
         Duration::from_secs(5),
     );
-    let reply = wallet
-        .post(
-            shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
-            mine_stop.to_vec(),
-        )
-        .await
-        .unwrap();
+    let reply = wallet.post(mine_stop.to_vec()).await.unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("daemon.unready")
@@ -281,7 +235,6 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
         client::Leg::ip(served.addr, None),
     );
     let mine_stop = br#"{"jsonrpc":"2.0","id":1,"method":"mine_stop","params":{}}"#;
-    let route = shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
     let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
 
     let wallet = client::WalletChannel::new(
@@ -292,7 +245,7 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
     let engine = wallet.clone();
     // A persona read's channel, re-bounded from the wallet's (RT-W12).
     let reader = wallet.bounded(Duration::from_secs(10));
-    let reply = engine.post(route, version.to_vec()).await.unwrap();
+    let reply = engine.post(version.to_vec()).await.unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("daemon.unready"),
@@ -305,17 +258,14 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
 
     served.channel.client_remove(HOST, fingerprint).unwrap();
     let revoked = client::ChannelFault::Revoked { fingerprint };
+    assert_eq!(engine.post(version.to_vec()).await.unwrap_err(), revoked);
     assert_eq!(
-        engine.post(route, version.to_vec()).await.unwrap_err(),
-        revoked
-    );
-    assert_eq!(
-        wallet.post(route, version.to_vec()).await.unwrap_err(),
+        wallet.post(version.to_vec()).await.unwrap_err(),
         revoked,
         "one pool: the revocation stopped it for every clone"
     );
     assert_eq!(
-        reader.post(route, version.to_vec()).await.unwrap_err(),
+        reader.post(version.to_vec()).await.unwrap_err(),
         revoked,
         "a persona read meets the wallet's revocation"
     );
@@ -326,7 +276,7 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
     );
     wallet.reopen();
     assert_eq!(
-        engine.post(route, version.to_vec()).await.unwrap_err(),
+        engine.post(version.to_vec()).await.unwrap_err(),
         revoked,
         "connecting again before the operator acts: still said as revoked"
     );
@@ -341,13 +291,13 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
         )
         .expect("enrolled again");
     assert_eq!(
-        engine.post(route, version.to_vec()).await.unwrap_err(),
+        engine.post(version.to_vec()).await.unwrap_err(),
         revoked,
         "a stopped pool dials no more on its own"
     );
 
     wallet.reopen();
-    let reply = engine.post(route, mine_stop.to_vec()).await.unwrap();
+    let reply = engine.post(mine_stop.to_vec()).await.unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("daemon.unready"),
@@ -357,7 +307,7 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
         engine.granted().map(|(_, g)| g),
         Some(Preset::Admin.grants())
     );
-    let reply = reader.post(route, mine_stop.to_vec()).await.unwrap();
+    let reply = reader.post(mine_stop.to_vec()).await.unwrap();
     assert_eq!(
         code(&serde_json::from_slice(&reply).unwrap()),
         Some("daemon.unready"),
@@ -387,7 +337,6 @@ async fn a_persona_read_waits_on_the_wallets_pool() {
         key,
         client::Leg::ip(served.addr, None),
     );
-    let route = shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
     let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
     let wallet = client::WalletChannel::new(
         tokio::runtime::Handle::current(),
@@ -407,7 +356,7 @@ async fn a_persona_read_waits_on_the_wallets_pool() {
         "the subject"
     );
 
-    let mut read = Box::pin(reader.post(route, version.to_vec()));
+    let mut read = Box::pin(reader.post(version.to_vec()));
     assert!(
         tokio::time::timeout(Duration::from_millis(500), &mut read)
             .await
@@ -459,7 +408,6 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
         key,
         client::Leg::ip(served.addr, None),
     );
-    let route = shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
     let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
     let open_comes_to = |want: usize, within: Duration| {
         let sessions = std::sync::Arc::clone(&served.channel.sessions);
@@ -489,10 +437,10 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     );
 
     let (a, b, c, d) = tokio::join!(
-        wallet.post(route, version.to_vec()),
-        wallet.post(route, version.to_vec()),
-        wallet.post(route, version.to_vec()),
-        wallet.post(route, version.to_vec()),
+        wallet.post(version.to_vec()),
+        wallet.post(version.to_vec()),
+        wallet.post(version.to_vec()),
+        wallet.post(version.to_vec()),
     );
     for reply in [a, b, c, d] {
         reply.expect("an answer");
@@ -506,7 +454,7 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     tokio::time::sleep(client::EXTRA_SESSION_IDLE).await;
     open_comes_to(1, Duration::from_secs(10)).await;
     wallet
-        .post(route, version.to_vec())
+        .post(version.to_vec())
         .await
         .expect("the kept session answers");
     open_comes_to(1, Duration::from_secs(1)).await;
@@ -520,7 +468,7 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     wallet.reopen();
     open_comes_to(0, Duration::from_secs(5)).await;
     wallet
-        .post(route, version.to_vec())
+        .post(version.to_vec())
         .await
         .expect("a session under the new grant");
     assert_eq!(
