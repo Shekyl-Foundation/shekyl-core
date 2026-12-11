@@ -37,7 +37,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_p_host::{OnionReading, OnionReadings};
-use shekyl_tor_control_client::supervisor::InboundCause;
 use shekyl_tor_status::OnionFault;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -128,30 +127,18 @@ pub fn apply(alarms: &OperatorAlarms, reading: OnionReading) {
         OnionReading::Unreachable { cause, age } => {
             alarms.arm(row);
             alarms.raise(OperatorAlarm::OnionUnreachable {
-                cause: fault(cause),
+                cause: cause.fault(),
                 age,
             });
         }
     }
 }
 
-/// The instance's cause, in the status vocabulary.
-fn fault(cause: InboundCause) -> OnionFault {
-    match cause {
-        InboundCause::ProbeTimedOut => OnionFault::ProbeMissed,
-        InboundCause::UploadsRefused => OnionFault::UploadsRefused,
-        InboundCause::ClockBehind { behind } => OnionFault::ClockBehind(behind.as_secs()),
-        InboundCause::DescriptorNotFound => OnionFault::DescriptorMissing,
-        InboundCause::PublishedElsewhere => OnionFault::PublishedElsewhere,
-        InboundCause::GuardsRefused => OnionFault::GuardsRefused,
-        InboundCause::GuardsUnfilled => OnionFault::GuardsUnfilled,
-        InboundCause::NetworkDown => OnionFault::NetworkDown,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    use shekyl_tor_control_client::supervisor::InboundCause;
 
     use super::*;
     use crate::{Arming, ConditionState, RaisedAlarm};
@@ -260,16 +247,17 @@ mod tests {
     #[test]
     fn each_cause_keeps_its_own_word() {
         let named = [
-            fault(InboundCause::ProbeTimedOut),
-            fault(InboundCause::UploadsRefused),
-            fault(InboundCause::ClockBehind {
+            InboundCause::ProbeTimedOut.fault(),
+            InboundCause::UploadsRefused.fault(),
+            InboundCause::ClockBehind {
                 behind: Duration::from_secs(90),
-            }),
-            fault(InboundCause::DescriptorNotFound),
-            fault(InboundCause::PublishedElsewhere),
-            fault(InboundCause::GuardsRefused),
-            fault(InboundCause::GuardsUnfilled),
-            fault(InboundCause::NetworkDown),
+            }
+            .fault(),
+            InboundCause::DescriptorNotFound.fault(),
+            InboundCause::PublishedElsewhere.fault(),
+            InboundCause::GuardsRefused.fault(),
+            InboundCause::GuardsUnfilled.fault(),
+            InboundCause::NetworkDown.fault(),
         ];
         for (at, one) in named.iter().enumerate() {
             assert_ne!(*one, OnionFault::Unchecked);

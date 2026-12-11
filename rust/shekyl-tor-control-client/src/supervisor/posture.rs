@@ -78,6 +78,29 @@ pub enum InboundCause {
     NetworkDown,
 }
 
+impl InboundCause {
+    /// This cause as the status carries it ([`shekyl_tor_status::OnionFault`]).
+    ///
+    /// The wire's [`shekyl_tor_status::OnionCause`] is this value plus the
+    /// unknown arm only a decode produces. The clock's lag is whole seconds,
+    /// which is the unit the status names. `Unchecked` is not a cause the
+    /// instance gives: a reader derives it from the evidence's age.
+    #[must_use]
+    pub fn fault(self) -> shekyl_tor_status::OnionFault {
+        use shekyl_tor_status::OnionFault;
+        match self {
+            Self::ProbeTimedOut => OnionFault::ProbeMissed,
+            Self::UploadsRefused => OnionFault::UploadsRefused,
+            Self::ClockBehind { behind } => OnionFault::ClockBehind(behind.as_secs()),
+            Self::DescriptorNotFound => OnionFault::DescriptorMissing,
+            Self::PublishedElsewhere => OnionFault::PublishedElsewhere,
+            Self::GuardsRefused => OnionFault::GuardsRefused,
+            Self::GuardsUnfilled => OnionFault::GuardsUnfilled,
+            Self::NetworkDown => OnionFault::NetworkDown,
+        }
+    }
+}
+
 /// How the directories answered in the check that found the onion
 /// reachable (`TOR_PERSONA_HOST_ROUND.md` §1.1, `TSR-Q24`). The probe came
 /// back in both; they differ in what stands beside it.
