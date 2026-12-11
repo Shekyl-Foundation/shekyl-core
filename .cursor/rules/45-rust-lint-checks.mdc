@@ -52,23 +52,42 @@ Agents do not "fix CI later" — local runs must match.
 
 `#[allow(...)]` is permitted only when:
 
-1. A specific lint produces a false positive, AND
+1. The lint is wrong for this site, or a rule names the allow (the
+   `unsafe_code` allow below, rule 44's per-site cast allows), AND
 2. The attribute is **scoped as narrowly as possible** (item-level, not
    crate-level), AND
-3. A `// SAFETY:` or `// CLIPPY:` comment immediately precedes it
-   explaining *which* invariant makes the lint inappropriate.
+3. It carries its reason, in a `// CLIPPY:` comment immediately above it
+   or in the attribute's `reason = "…"` field: *which* invariant makes
+   the lint inappropriate here.
+
+`// SAFETY:` goes above `unsafe` only, where it says why that block or
+impl is sound. An `unsafe_code` allow needs no separate reason, because the
+`// SAFETY:` comment on each `unsafe` block it covers carries it. Every
+other allow carries its own, as item 3 says.
 
 Crate-level `#![allow(...)]` requires explicit review and a `FOLLOWUPS.md`
 entry to revisit.
 
 ## `unsafe`
 
-Every crate root carries
-`#![deny(unsafe_code)]`. Logic does not need `unsafe`. An exception is a
-reviewed, scoped block with a `SAFETY` comment: code that must call the
-operating system or a C library allows `unsafe_code` on the item or module
-that makes the call, never on the crate, with a `// SAFETY:` comment on each
-`unsafe` block and a `# Safety` section on each `unsafe fn`.
+Logic does not need `unsafe`. Each workspace sets `unsafe_code` in its
+manifest (`[workspace.lints.rust]`, or `[lints.rust]` in a single-package
+tree), so the level reaches every target: each library, binary, test,
+bench, example and build script. It is `forbid` where no crate carries
+`unsafe`, and `deny` where some must. A package sets the level in its own
+`[lints.rust]` when it does not inherit the workspace's lints (a crate that
+must carry `unsafe` in a `forbid` workspace, a member that keeps its own
+lint set) or sits outside the workspace.
+
+Under `deny`, each library and binary root also carries
+`#![deny(unsafe_code)]`, because a compiler flag (`-A unsafe_code` in
+`RUSTFLAGS`) can lower a manifest `deny` and cannot lower a root attribute or
+a manifest `forbid`.
+
+An exception is a reviewed, scoped block with a `SAFETY` comment: code that
+must call the operating system or a C library allows `unsafe_code` on the
+item or module that makes the call, never on the crate, with a `// SAFETY:`
+comment on each `unsafe` block and a `# Safety` section on each `unsafe fn`.
 
 No crate in any repository lifts the deny at its root. shekyl-core's gate
 for it, and the kinds of its code that carry `unsafe`, are core rule
