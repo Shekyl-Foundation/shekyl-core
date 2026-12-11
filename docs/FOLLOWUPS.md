@@ -541,9 +541,6 @@ Default. Lands before genesis if it should exist at launch.
 - **Emission leg: verify reward→identity binding is structural, not [`design/ARCHIVAL_FIREWALL_GATE6.md`](./design/ARCHIVAL_FIREWALL_GATE6.md)**
   - Target: pre-genesis
 
-- **FCMP++ circuit: confirm `incomplete_add_pub` need not constrain `c` [`completed/SHEKYL_OXIDE_UNVENDOR.md`](./completed/SHEKYL_OXIDE_UNVENDOR.md)**
-  - Target: pre-genesis
-
 - **Corpus-freeze guards: align `address_derivation_freeze` error message [`rust/shekyl-crypto-pq/src/archival_p_freeze.rs`](../rust/shekyl-crypto-pq/src/archival_p_freeze.rs)**
   - Target: pre-genesis
 
@@ -1309,10 +1306,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`P2P_3_IMPLEMENTATION_ROUND.md`](design/P2P_3_IMPLEMENTATION_ROUND.md) — fleet reachability is the round's operational surface
 
-- **One decision of the first-party round: the fork repository's fate (`Shekyl-Foundation/monero-oxide`, which no gate reads now).** The crates themselves, serai's included, are first-party and an upstream watch reads both upstreams (2026-12-04); CA-1's removal landed with #1632 (`CRYPTO_AUDIT.md` §1.1).
-  - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
-  - Target: pre-genesis
-
 - **curve25519-dalek moves to 5.x when the stack can take it; until then RUSTSEC-2026-0620 is ignored (`CA-6`).** No shipped build compiles the advisory's AVX-512 backend in. The blocker (2026-12-08): 5.x's `Scalar` does not implement `PrimeFieldBits`, which `Ciphersuite::F` and multiexp need on the Ed25519 scalar, and the ecosystem's replacement is unsettled (upstream monero-oxide issue 219; curve25519-dalek issue 937).
   - Owner: the structural lane (from the crypto-audit lane, 2026-12-08) — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, the four reopen triggers; the ignores are in `rust/.cargo/audit.toml` and the fork's `deny.toml`)
   - Target: pre-genesis
@@ -1361,9 +1354,6 @@ Exceptional deferral with a named blocker. This list stays tiny.
   - Target: post-genesis
 
 - **PQC multisig hardware-wallet integration / BIP-39 derivation parity.** Named blocker: vendor SDK availability and outreach; `HARDWARE_WALLETS.md` authoring is the prerequisite.
-  - Target: post-genesis
-
-- **`monero-oxide` un-pin / 40-commit upstream merge.** Named blocker: the vendored pin is intentional at genesis; Operation B is not a launch dependency (`MONERO_OXIDE_VENDOR_STATUS.md`).
   - Target: post-genesis
 
 - **Offline schema-aware prune/copy tooling (rule-21 reversion clause).** `shekyl-blockchain-prune` retired (inert since LMDB v6: version guard pinned at 5; copy list held 16 of 49 tables), and `shekyl-mdb-copy` went with LMDB. Reopen on post-genesis operator demand for an offline compact the daemon's own discard cannot serve, or when S-PRUNE reaches execution in [`DAEMON_REDB_STORE.md`](design/DAEMON_REDB_STORE.md) — then rebuild in Rust with the table set derived from the schema source of truth, never hand-maintained (precedent: the `SHEKYL_LMDB_TABLES` X-macro, rule 47).
