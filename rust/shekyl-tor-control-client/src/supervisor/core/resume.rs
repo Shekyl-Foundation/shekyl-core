@@ -63,6 +63,11 @@
 //! | `RoundTrack::started_at` | this node's wait for Tor's round to end, or to count as stuck | the wake |
 //! | `RoundTrack::first`'s moment | this node's wait for the round before its probe | the wake |
 //! | `lifetime_from` | the descriptor's lifetime at the directories, which their clocks run | left where it is; the sleep is counted ([`Core::overdue_due`]) |
+//!
+//! A network return places only the check ([`Core::schedule_at_floor`]):
+//! the `Scheduled` row and, with no probe in hand, a new one at the floor.
+//! It does not restart an in-flight bound, a directory check or a round.
+//! Those rows are this node's waits, and a wake is what restarts them.
 
 use std::time::Duration;
 

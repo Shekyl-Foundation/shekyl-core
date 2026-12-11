@@ -78,11 +78,14 @@ impl Core {
     /// republish is sent and no probe is added: Tor's report is the only
     /// signal, and its timing is Tor's.
     ///
-    /// When that statement ends, the facet is `Publishing` again and a
-    /// check is put at `probe_after_min`, as at a wake
-    /// ([`Core::probe_resumed`]): a scheduled probe moves there, and with
-    /// none in hand one is scheduled under a round's gates. `Reachable`
-    /// returns with that check and not before.
+    /// When that statement ends, [`Core::schedule_at_floor`] places the
+    /// next check: a scheduled probe moves there, and with none in hand
+    /// one is scheduled under a round's gates. A probe in flight, a
+    /// refetch and a judgment are left to finish. A wake
+    /// ([`Core::probe_resumed`]) places that same check and also restarts
+    /// this node's own waits. A facet this edge had set to `NetworkDown`
+    /// is `Publishing` again, and `Reachable` returns with that check and
+    /// not before. A facet already down for another cause keeps it.
     ///
     /// The statement ends when Tor clears it, when another cause replaces
     /// it, and when Tor leaves Running. This reads the state, not the
@@ -114,7 +117,7 @@ impl Core {
         if held {
             self.inbound = Inbound::Publishing { since: now };
         }
-        self.check_after_network_returned(now);
+        self.schedule_at_floor(now);
         held
     }
 }
