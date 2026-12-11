@@ -2426,6 +2426,7 @@ spec = [
 ]
 cleared = [
   { through = "4cf51449666fc9286c4bc174ca502f08d01d5863", reason = "4cf5144966 (Rick's review fix on #1791): the probe's sleep total is read beside the take and the status age uses the total the core has folded. It changes where the supervisor reads the machine's sleep, not when Tor begins an upload round after a wake, which is the reading; the run was a freeze, in which that total does not move." },
+  { through = "f0b3d887bd90a6a77b662b435bf13c66059cd8d6", reason = "f0b3d887bd sets WAKE_FLOOR to 152 s from this capture: the constant's own change, with no other code in the path set." },
 ]
 
 [[constant]]
