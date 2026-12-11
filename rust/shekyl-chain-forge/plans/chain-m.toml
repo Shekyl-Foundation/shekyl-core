@@ -1,0 +1,88 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# Chain M, the max-bundle chain (CHAIN_FORGE.md CF-7, CF-E35, CF-R22,
+# CF-R24): the block PB-D1 times (DAEMON_REDB_STORE.md §1.3a.7, shape 8),
+# the costliest shape to verify filled to the design-load limit beside a
+# bundle section at its full budget, every draw served.
+#
+# The schedule is 200-block epochs with a reorg cap of 10: the shortest
+# epoch whose horizon (the floor, 200 blocks) is no longer than the epoch,
+# so the count rule runs as it does in production, and the first at which
+# a section can reach its budget. Its response window is 10 blocks.
+#
+# D is 324 personas holding 20 shards each: 6,480 drawable pairs, whose
+# section budget at 200 blocks an epoch is the mature network's at the
+# shipped epoch, 584 draws. The max-bundle step states that target, four
+# sections of 584, and the forge holds it to the budget the plan's D gives.
+# How the sections are reached is not planned: which pairs a block draws
+# follows its hash, so no count is known before its block exists. The
+# forge's admission controller chooses, at each block of the drawn epoch,
+# which held bundles it admits, by an exact search over those inside their
+# windows for a section at the target, reading each count from production
+# on the chain as it stands, and stops at the first block after which the
+# sections left cannot be formed (CHAIN_FORGE.md CF-7).
+#
+# The drawn epoch's attempts resume from the checkpoint at its eve,
+# drawn-epoch-eve: that event's snapshot, built by a replay from genesis
+# (forge --resume-at). The nightly forges the whole chain from genesis.
+#
+# The ballast is 1-in/16-out spends to the miner. The fan-out's blocks, one
+# coinbase maturity of them, spend as few kept coinbases as feed twice a
+# block of the design load once their outputs mature, each into 16 equal
+# outputs; every block after carries ballast of the miner's watched outputs
+# weighing the design load (30 two-in/two-out spends at the chain's layers,
+# priced at the daemon's rate) or the limit in force while that is lower.
+# A ballast spend of a watched output pays one atomic unit to 15 outputs and
+# the rest to a change output, the one watched, so its value lasts many
+# fees. The fan-out is small so that
+# few empty blocks come before it: the effective median is at most twice
+# the long-term median, which is taken over every block, so ballast blocks
+# must be most of the chain before the design-load limit is in force at a
+# measured block (the max-bundle step refuses one where it is not). No
+# weight, limit or budget is written here; each is read when the block is
+# built.
+#
+# The measured blocks' spends are the shape the floor sweep found costliest
+# to verify per unit of weight at the chain's layers (its composition
+# table, the batched column): 19 inputs at 2 layers, 13 at 3 and 4. The
+# chain's layers are read when each measured block is built.
+#
+# The seed is SHA-256("shekyl/chain-forge/chain-m-plan-v1").
+
+chain = "chain-m"
+seed = "0fa4602b1f87a660fa931f81116513ab17e97b3fd9870edc59b981f94f5a9307"
+network = "regtest"
+fixed_difficulty = 1
+block_seconds = 1
+schedule = { settlement_epoch_blocks = 200, reorg_cap_blocks = 10 }
+
+[[step]]
+do = "fan-out"
+outputs = 16
+
+[[step]]
+do = "ballast"
+shards = 20
+
+[[step]]
+event = "personas-joined"
+do = "join-all"
+personas = 324
+shards = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+
+[[step]]
+event = "drawn-epoch-eve"
+do = "ballast-to-drawn-epoch"
+
+[[step]]
+do = "max-bundle"
+sections = 4
+budget = 584
+measured = { source = "docs/benchmarks/gap7_block_verify_pi4_rust_20261128T062911Z.txt", outputs = 2, by_layers = [
+    { layers = 2, inputs = 19 },
+    { layers = 3, inputs = 13 },
+    { layers = 4, inputs = 13 },
+] }

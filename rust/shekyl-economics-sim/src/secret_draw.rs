@@ -33,7 +33,7 @@ use serde::Serialize;
 
 use shekyl_archival_retention::{
     draw_count, draw_horizon, draw_target, CHALLENGE_RESPONSE_BLOCKS, FAILURE_WINDOW_M,
-    FAILURE_WINDOW_N, SETTLEMENT_EPOCH_BLOCKS,
+    FAILURE_WINDOW_N, MATURE_NETWORK_PAIRS, SETTLEMENT_EPOCH_BLOCKS,
 };
 
 use crate::engine::SimParams;
@@ -280,7 +280,7 @@ pub fn clearing_correlation() -> Option<f64> {
 
 /// The pair counts the evidence set runs at: a genesis set of 4,096 pairs,
 /// and maturity.
-pub const EVIDENCE_PAIRS: [u32; 2] = [4_096, 324_000];
+pub const EVIDENCE_PAIRS: [u32; 2] = [4_096, MATURE_NETWORK_PAIRS];
 
 /// The dropouts the evidence set runs at, in per-mille.
 pub const EVIDENCE_DROPOUT_PERMILLE: [u32; 3] = [0, 100, 300];

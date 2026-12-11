@@ -170,12 +170,14 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
         return Ok(());
     }
     let count_at_close = (served.to_raw() + 1) * forge.schedule.blocks().get();
-    let closing = &forge.chain[usize::try_from(count_at_close - 1).expect("small")].archival;
+    let closing = &forge
+        .mined_at(BlockHeight::from_raw(count_at_close - 1))
+        .archival;
     let close = *closing
         .close()
         .expect("the block that completes the epoch carries its close");
     assert_eq!(close.epoch(), served, "the close is the served epoch's");
-    let pass = &forge.chain[usize::try_from(at_pass.to_raw()).expect("small")].archival;
+    let pass = &forge.mined_at(at_pass).archival;
     let mut credited: Vec<u64> = pass
         .settlements()
         .iter()
@@ -200,8 +202,12 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
     });
 
     let network = forge.scenario().network_id();
-    let spender =
-        spender_owning_before(network, &forge.chain, join_height, &[backing_key, fee_key]);
+    let spender = spender_owning_before(
+        network,
+        forge.whole_chain(),
+        join_height,
+        &[backing_key, fee_key],
+    );
     let index = forge.claims;
     forge.claims += 1;
     let spend = forge.next_spend();

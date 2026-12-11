@@ -302,8 +302,13 @@ async fn file_draws(
     hash: BlockHash,
 ) -> bool {
     let scenario = &drive.scenario;
-    let Some(drawn) = bundle_for(scenario, &drive.chain, witness, signers, passes, h, hash).await
-    else {
+    let parent = crate::chain_drive::block_at(
+        &drive.chain,
+        h.checked_sub_count(BlockCount::ONE)
+            .expect("a drawing block has a parent"),
+    )
+    .hash;
+    let Some(drawn) = bundle_for(scenario, parent, witness, signers, passes, h, hash).await else {
         return false;
     };
     let (reference, body) = witness.assemble(&scenario.network_id(), &drawn);
@@ -328,7 +333,7 @@ pub struct DrawnBundle {
     pub records: Vec<BundleRecord>,
 }
 
-/// The bundle of block `h` (whose hash is `hash`, on `mined`): its draws
+/// The bundle of block `h` (whose hash is `hash`, its parent's `parent`): its draws
 /// learned from the connector, each one passed or withheld by `passes`, a
 /// passing draw's receipt signed by the holder among `signers`. `None` when
 /// the block drew nothing.
@@ -343,7 +348,7 @@ pub struct DrawnBundle {
 )]
 pub async fn bundle_for(
     scenario: &Scenario<FreeHash>,
-    mined: &[Mined],
+    parent: BlockHash,
     witness: &DriverWitness,
     signers: &[&Persona],
     passes: Passes<'_>,
@@ -366,12 +371,11 @@ pub async fn bundle_for(
     if targets.draws.is_empty() {
         return None;
     }
-    let parent = h
-        .checked_sub_count(BlockCount::ONE)
-        .expect("a drawing block has a parent");
     let anchor = Anchor {
-        height: parent,
-        hash: crate::chain_drive::block_at(mined, parent).hash,
+        height: h
+            .checked_sub_count(BlockCount::ONE)
+            .expect("a drawing block has a parent"),
+        hash: parent,
     };
     let filed = file_passes(
         h,

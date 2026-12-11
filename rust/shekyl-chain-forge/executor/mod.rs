@@ -28,10 +28,15 @@
 //! that produces the trace derives the switch through the fork choice,
 //! and the manifest records where it did (`CHAIN_FORGE.md` §7.1, §7.2).
 
+pub mod admission;
+mod ballast;
 mod built;
 mod checks;
 pub mod claim;
+mod joins;
+pub mod measured;
 pub mod produce;
+mod resume;
 pub mod seeds;
 
 pub use built::{Built, BuiltKind};
@@ -53,7 +58,10 @@ use shekyl_chain_ingest::admitted_draws::{
     assert_issued_pair, mine_serving, serve_to, DriverWitness,
 };
 use shekyl_chain_ingest::archival_driver::ENDPOINT;
-use shekyl_chain_ingest::chain_drive::{failure_window_epochs, spender_owning_before, Driven};
+use shekyl_chain_ingest::chain_drive::{
+    block_at, failure_window_epochs, spender_owning_before, Driven,
+};
+use shekyl_chain_ingest::forged_snapshot::PrefixBlock;
 use shekyl_chain_ingest::metrics::Metrics;
 use shekyl_chain_ingest::pipeline::PipelineConfig;
 use shekyl_chain_ingest::priced::{assert_priced, fee_at, SIZING_FEE};
@@ -72,10 +80,10 @@ use shekyl_chain_rules::{
     CappedEpoch, CenRow, ChainView as _, SettlementEpochBlocks, SettlementSchedule,
 };
 use shekyl_corpus::{CorpusFault, CorpusWriter, CORPUS_FORMAT_VERSION};
-use shekyl_harness_spender::{MinerWallet, Owner, Persona, PostedBond, Recipient, Spender};
+use shekyl_harness_spender::{Linked, MinerWallet, Owner, Persona, PostedBond, Recipient, Spender};
 use shekyl_network::Network;
 use shekyl_types::archival::SettlementOutcome;
-use shekyl_types::{BlockCount, BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 
 use checks::{harness_persona, HarnessFunding, LastReorg};
 use seeds::{PlanDraws, Seeds, Source};
@@ -102,6 +110,9 @@ pub struct Options {
     pub hashers: NonZeroUsize,
     /// How a `produce` step's producer runs.
     pub producer: ProducerOptions,
+    /// Who chooses what a max-bundle step's blocks admit: the controller,
+    /// or every held bundle, the negative control's swap.
+    pub admission: admission::Admission,
 }
 
 /// How a `produce` step's producer runs.
@@ -218,7 +229,21 @@ pub async fn forge(
 ) -> Result<Outcome, ForgeFault> {
     let hashers = options.hashers;
     let mut forge = Forge::open(plan, out, options).await?;
-    if let Some(difference) = forge.run(plan).await? {
+    let stopped = forge.run(plan).await?;
+    finish_or_stop(forge, stopped, plan, plan_ref, out, hashers).await
+}
+
+/// Write a forging that ran, or stop where it differed from the committed
+/// ledger. The one tail of [`forge`] and [`forge_resumed`].
+async fn finish_or_stop(
+    mut forge: Forge,
+    stopped: Option<Difference>,
+    plan: &Plan,
+    plan_ref: PlanRef,
+    out: &Path,
+    hashers: NonZeroUsize,
+) -> Result<Outcome, ForgeFault> {
+    if let Some(difference) = stopped {
         forge.scenario.take().expect("home").close().await;
         return Ok(Outcome::Differed {
             blocks: forge.ledger,
@@ -229,6 +254,31 @@ pub async fn forge(
         .finish(plan, plan_ref, out, hashers)
         .await
         .map(|forged| Outcome::Forged(Box::new(forged)))
+}
+
+/// [`forge`] resumed at its chain's event `event` ([`Forge::resume`]): the
+/// steps after it run on the event's snapshot, and the files written are
+/// the whole chain's, the prefix's records included.
+///
+/// # Errors
+///
+/// [`ForgeFault`].
+pub async fn forge_resumed(
+    plan: &Plan,
+    plan_ref: PlanRef,
+    out: &Path,
+    options: Options,
+    event: &str,
+) -> Result<Outcome, ForgeFault> {
+    let hashers = options.hashers;
+    let started = std::time::Instant::now();
+    let (mut forge, first) = Forge::resume(plan, out, options, event).await?;
+    let stopped = forge.run_from(plan, first).await?;
+    eprintln!(
+        "forge: the steps after `{event}` ran in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    finish_or_stop(forge, stopped, plan, plan_ref, out, hashers).await
 }
 
 /// A persona the plan joined.
@@ -311,7 +361,12 @@ fn close_events(
 pub struct Forge {
     /// Taken out while a driver helper owns it ([`mine_serving`]).
     scenario: Option<Scenario<FreeHash>>,
-    /// The chain from block 0, each block at its height's place.
+    /// The chain below [`Self::chain`]'s first block: a resumed forging's
+    /// prefix, read off its checkpoint's corpus ([`resume`]). Empty for a
+    /// forging from genesis.
+    prefix: Vec<PrefixBlock>,
+    /// The blocks this forging mined, each at its height less the
+    /// prefix's length: from block 0 for a forging from genesis.
     chain: Vec<Mined>,
     /// Blocks of `chain` already in the corpus.
     written: usize,
@@ -367,6 +422,38 @@ pub struct Forge {
     stopped: Option<Difference>,
     built: Vec<Built>,
     producer: ProducerOptions,
+    /// Chain M's ballast, once a fan-out step has started it.
+    ballast: Option<ballast::Ballast>,
+    /// Each measured block's control not yet written: the same block
+    /// without its section, offered right after the measured block's record
+    /// ([`Self::write_new`]).
+    controls: std::collections::VecDeque<(
+        BlockHeight,
+        shekyl_wire::block::Block,
+        Vec<shekyl_wire::Transaction>,
+    )>,
+    /// Who chooses what a measured epoch's block admits.
+    admission: admission::Admission,
+}
+
+/// What a forging from genesis and a resumed forging each bring. Everything
+/// else starts the same, in [`Forge::start`], so a new field is set once.
+struct Started {
+    scenario: Scenario<FreeHash>,
+    prefix: Vec<PrefixBlock>,
+    chain: Vec<Mined>,
+    corpus: CorpusWriter<BufWriter<File>>,
+    ledger: BlocksTxt,
+    records: u64,
+    transactions: u64,
+    events: Vec<EventRecord>,
+    seeds: Arc<Seeds>,
+    first_kept: u64,
+    reorg_cap: u64,
+    record_at: Vec<(u64, Branch)>,
+    closed: Vec<ClosedShard>,
+    rules: ChainRules,
+    schedule: SettlementSchedule,
 }
 
 impl Forge {
@@ -393,43 +480,86 @@ impl Forge {
         let spacing = std::num::NonZeroU64::new(plan.block_seconds)
             .ok_or_else(|| ForgeFault::Plan("block_seconds is at least 1".into()))?;
         scenario.space_blocks(spacing);
-        let first_kept = plan.first_kept_coinbase.unwrap_or(1);
-        let mut forge = Self {
-            scenario: Some(scenario),
-            chain: vec![genesis],
+        let Options {
+            swapped,
+            stop_at_difference,
+            producer,
+            admission,
+            ..
+        } = options;
+        let mut forge = Self::start(
+            Started {
+                scenario,
+                prefix: Vec::new(),
+                chain: vec![genesis],
+                corpus,
+                ledger: BlocksTxt::new(),
+                records: 0,
+                transactions: 0,
+                events: Vec::new(),
+                seeds: Arc::new(Seeds::new(seed, swapped)),
+                first_kept: plan.first_kept_coinbase.unwrap_or(1),
+                reorg_cap: plan.schedule.reorg_cap_blocks,
+                record_at: Vec::new(),
+                closed: Vec::new(),
+                rules,
+                schedule: capped.settlement(),
+            },
+            stop_at_difference,
+            producer,
+            admission,
+        );
+        forge.write_new()?;
+        Ok(forge)
+    }
+
+    /// A forging at `started`, before any step. The fields every forging
+    /// begins with live here, once.
+    fn start(
+        started: Started,
+        stop: Option<BlocksTxt>,
+        producer: ProducerOptions,
+        admission: admission::Admission,
+    ) -> Self {
+        let first_kept = started.first_kept;
+        Self {
+            scenario: Some(started.scenario),
+            prefix: started.prefix,
+            chain: started.chain,
             written: 0,
-            corpus,
-            ledger: BlocksTxt::new(),
+            corpus: started.corpus,
+            ledger: started.ledger,
             branch: Branch::Main,
             alternatives: 0,
             expected: Vec::new(),
-            records: 0,
-            transactions: 0,
-            events: Vec::new(),
-            seeds: Arc::new(Seeds::new(seed, options.swapped)),
+            records: started.records,
+            transactions: started.transactions,
+            events: started.events,
+            seeds: started.seeds,
             spends: 0,
             claims: 0,
             reserved: first_kept.min(FILL_FROM_COINBASE),
             above_fill: first_kept.max(FILL_FROM_COINBASE),
             last_served: None,
             first_kept,
-            reorg_cap: plan.schedule.reorg_cap_blocks,
-            record_at: Vec::new(),
+            reorg_cap: started.reorg_cap,
+            record_at: started.record_at,
             event_at: None,
             last_reorg: None,
             harness_funding: None,
             join_eve: None,
-            closed: Vec::new(),
+            closed: started.closed,
             personas: BTreeMap::new(),
-            rules,
-            schedule: capped.settlement(),
-            stop: options.stop_at_difference,
+            rules: started.rules,
+            schedule: started.schedule,
+            stop,
             stopped: None,
             built: Vec::new(),
-            producer: options.producer,
-        };
-        forge.write_new()?;
-        Ok(forge)
+            producer,
+            ballast: None,
+            controls: std::collections::VecDeque::new(),
+            admission,
+        }
     }
 
     /// Run every step of `plan`, indexing each named event. `Some` is the
@@ -443,7 +573,21 @@ impl Forge {
     ///
     /// [`ForgeFault`].
     pub async fn run(&mut self, plan: &Plan) -> Result<Option<Difference>, ForgeFault> {
-        for step in &plan.steps {
+        self.run_from(plan, 0).await
+    }
+
+    /// [`Self::run`] from step `first` on: a resumed forging's steps after
+    /// its checkpoint's ([`Self::resume`]).
+    ///
+    /// # Errors
+    ///
+    /// [`ForgeFault`].
+    pub async fn run_from(
+        &mut self,
+        plan: &Plan,
+        first: usize,
+    ) -> Result<Option<Difference>, ForgeFault> {
+        for step in &plan.steps[first..] {
             if self.stopped.is_none() {
                 let named = self.step(&step.action).await?;
                 self.events.extend(named);
@@ -452,8 +596,7 @@ impl Forge {
                 return Ok(Some(difference));
             }
             if let Some(name) = &step.event {
-                let tip = self.chain.last().expect("genesis at least").height;
-                let height = self.event_at.take().unwrap_or(tip);
+                let height = self.event_at.take().unwrap_or_else(|| self.tip_height());
                 let (written_at, branch) =
                     self.record_at[usize::try_from(height.to_raw()).expect("a height fits")];
                 // A block written as an offer is on the chain only from the
@@ -487,9 +630,11 @@ impl Forge {
             .expect("the scenario is home between steps")
     }
 
-    /// The chain from block 0, each block at its height's place.
+    /// The blocks this forging mined: from block 0, each at its height's
+    /// place, for a forging from genesis, the forging a test holds.
     #[must_use]
     pub fn chain(&self) -> &[Mined] {
+        assert!(self.prefix.is_empty(), "a forging from genesis");
         &self.chain
     }
 
@@ -548,13 +693,75 @@ impl Forge {
 
     /// The height the next block connects at.
     fn connecting(&self) -> BlockHeight {
-        BlockHeight::from_raw(u64::try_from(self.chain.len()).expect("a chain's length fits"))
+        BlockHeight::from_raw(
+            u64::try_from(self.prefix.len() + self.chain.len()).expect("a chain's length fits"),
+        )
+    }
+
+    /// The tip's height.
+    fn tip_height(&self) -> BlockHeight {
+        self.connecting()
+            .checked_sub_count(BlockCount::ONE)
+            .expect("genesis at least")
+    }
+
+    /// The tip block.
+    fn tip_block(&self) -> &shekyl_wire::block::Block {
+        self.chain.last().map_or_else(
+            || &self.prefix.last().expect("genesis at least").block,
+            |tip| &tip.template.block,
+        )
+    }
+
+    /// The block this forging mined at `height`. A resumed forging holds no
+    /// verdict below its checkpoint, so a read there panics.
+    fn mined_at(&self, height: BlockHeight) -> &Mined {
+        block_at(&self.chain, height)
+    }
+
+    /// The block this forging mined last: one is, past any checkpoint.
+    fn last_mined(&self) -> &Mined {
+        self.chain
+            .last()
+            .expect("a block mined since the checkpoint")
+    }
+
+    /// Block 0's identity.
+    fn genesis_hash(&self) -> BlockHash {
+        self.prefix
+            .first()
+            .map_or_else(|| self.chain[0].hash, |genesis| genesis.block.hash())
+    }
+
+    /// The chain from block 0, for a step that reads it whole: a resumed
+    /// forging runs none.
+    fn whole_chain(&self) -> &[Mined] {
+        assert!(
+            self.prefix.is_empty(),
+            "this step reads the chain from genesis; a resumed forging runs none"
+        );
+        &self.chain
     }
 
     /// A spender over the chain as it stands.
     fn spender(&mut self) -> Spender {
         let network = self.scenario().network_id();
-        Spender::on(network, &self.chain)
+        self.spender_on(network)
+    }
+
+    /// A spender under `network` over the chain as it stands: the prefix,
+    /// then the blocks mined.
+    fn spender_on(&self, network: shekyl_network::NetworkId) -> Spender {
+        let linked: Vec<Linked<'_>> = self
+            .prefix
+            .iter()
+            .map(|block| Linked::new(&block.block, &block.listed))
+            .collect();
+        let mut spender = Spender::on(network, &linked);
+        for block in &self.chain {
+            spender.push(block);
+        }
+        spender
     }
 
     /// The next spend's place in the plan.
@@ -622,7 +829,7 @@ impl Forge {
             }
             let record = self.records;
             self.records += 1;
-            self.record_at.truncate(self.written);
+            self.record_at.truncate(self.prefix.len() + self.written);
             self.record_at.push((record, self.branch));
             written_blocks.push(WrittenBlock {
                 height: mined.height,
@@ -641,16 +848,30 @@ impl Forge {
                 branch: self.branch,
                 id: *mined.hash.as_bytes(),
             };
-            self.ledger.push(line);
+            let line_height = mined.height;
             self.written += 1;
-            if let Some(committed) = &self.stop {
-                let at = self.ledger.lines().len();
-                if committed.lines().get(at - 1) != Some(&line) {
-                    self.stopped = Some(Difference {
-                        line: at,
-                        ours: Some(line),
-                        theirs: committed.lines().get(at - 1).copied(),
-                    });
+            if self.push_line(line) {
+                return Ok(written_blocks);
+            }
+            if self
+                .controls
+                .front()
+                .is_some_and(|(height, ..)| *height == line_height)
+            {
+                let (height, block, bodies) = self.controls.pop_front().expect("checked");
+                let listed: Vec<Vec<u8>> = bodies
+                    .iter()
+                    .map(shekyl_wire::Transaction::serialize)
+                    .collect();
+                self.corpus.offer(&block.serialize(), &listed, &[], &[])?;
+                self.records += 1;
+                self.transactions += u64::try_from(listed.len()).expect("a block's list fits");
+                self.alternatives += 1;
+                if self.push_line(Line {
+                    height: height.to_raw(),
+                    branch: Branch::Alt(self.alternatives),
+                    id: *block.hash().as_bytes(),
+                }) {
                     return Ok(written_blocks);
                 }
             }
@@ -658,8 +879,27 @@ impl Forge {
         Ok(written_blocks)
     }
 
+    /// Push `line` to the ledger. `true` when a committed ledger to stop at
+    /// differs there: the run ends at it.
+    fn push_line(&mut self, line: Line) -> bool {
+        self.ledger.push(line);
+        if let Some(committed) = &self.stop {
+            let at = self.ledger.lines().len();
+            if committed.lines().get(at - 1) != Some(&line) {
+                self.stopped = Some(Difference {
+                    line: at,
+                    ours: Some(line),
+                    theirs: committed.lines().get(at - 1).copied(),
+                });
+                return true;
+            }
+        }
+        false
+    }
+
     async fn step(&mut self, action: &Action) -> Result<Vec<EventRecord>, ForgeFault> {
         let mut closes = Vec::new();
+        let mut measured = Vec::new();
         match action {
             Action::Mine { blocks } => {
                 let mined = self.scenario().mine(*blocks).await;
@@ -710,6 +950,23 @@ impl Forge {
             Action::Release { persona } => self.release(*persona).await?,
             Action::Collect { persona } => self.collect(*persona).await?,
             Action::SpendDiscarded { shard } => self.spend_discarded(*shard).await?,
+            Action::FanOut { outputs } => closes = self.fan_out(*outputs).await?,
+            Action::Ballast { shards } => closes = self.ballast_to(*shards).await?,
+            Action::JoinAll { personas, shards } => {
+                closes = self.join_all(*personas, shards).await?;
+            }
+            Action::BallastToDrawnEpoch => closes = self.ballast_to_drawn_epoch().await?,
+            Action::MaxBundle {
+                sections,
+                budget,
+                measured: shape,
+            } => {
+                let (named, recorded) = self
+                    .max_bundle(*sections, *budget, shape, self.admission)
+                    .await?;
+                measured = named;
+                closes = recorded;
+            }
             Action::Produce {
                 persona,
                 start_spread_ms,
@@ -722,7 +979,11 @@ impl Forge {
             }
         }
         let written = self.write_new()?;
-        Ok(close_events(&closes, &written, self.stopped.is_some()))
+        let mut events = close_events(&closes, &written, self.stopped.is_some());
+        if self.stopped.is_none() {
+            events.extend(self.measured_events(measured));
+        }
+        Ok(events)
     }
 
     /// The miner spends `inputs` kept coinbases in one transaction, paying
@@ -880,7 +1141,7 @@ impl Forge {
     async fn fill_block(&mut self, to: FillTo) -> Result<(), ForgeFault> {
         let connecting = self.connecting();
         let params = shekyl_economics::economic_params();
-        let before = self.chain.last().expect("genesis at least");
+        let before = self.last_mined();
         if !before.template.transactions.is_empty() {
             return Err(ForgeFault::Plan(
                 "a filled block follows one that lists nothing: its weight is the coinbase's"
@@ -1173,7 +1434,7 @@ impl Forge {
         let (scenario, chain) = drive.into_parts();
         self.scenario = Some(scenario);
         self.chain = chain;
-        let tip = self.chain.last().expect("genesis at least").height;
+        let tip = self.tip_height();
         self.last_served = Some(self.schedule.epoch_at(tip));
     }
 
@@ -1222,7 +1483,7 @@ impl Forge {
             if self.connecting() < after_pass {
                 self.serve_until(Some((persona, held)), after_pass).await;
             }
-            let pass = &self.chain[usize::try_from(deadline).expect("small")].archival;
+            let pass = &self.mined_at(BlockHeight::from_raw(deadline)).archival;
             let outcome = pass
                 .settlements()
                 .iter()
@@ -1377,7 +1638,7 @@ impl Forge {
     ) {
         let connecting = self.connecting();
         let network = self.scenario().network_id();
-        let spender = spender_owning_before(network, &self.chain, paid_at, &[output_key]);
+        let spender = spender_owning_before(network, self.whole_chain(), paid_at, &[output_key]);
         let sized = spender.spend_owned(
             vec![spender.owned_input(owner, output_key, connecting)],
             connecting,
@@ -1447,7 +1708,7 @@ impl Forge {
             .close_height
             .checked_sub_count(BlockCount::ONE)
             .expect("a shard closes above genesis");
-        let block = &self.chain[usize::try_from(paid_at.to_raw()).expect("small")];
+        let block = self.mined_at(paid_at);
         let output_key = block
             .template
             .transactions
@@ -1478,7 +1739,7 @@ impl Forge {
     /// switch the plan expects, which [`Forge::finish`] holds the replay's
     /// derived switch to.
     async fn reorg(&mut self, depth: u64) -> Result<(), ForgeFault> {
-        let tip = self.chain.last().expect("genesis at least").height;
+        let tip = self.tip_height();
         let fork = tip
             .checked_sub_count(BlockCount::from_raw(depth))
             .ok_or_else(|| ForgeFault::Plan(format!("a reorg of {depth} below genesis")))?;
@@ -1539,8 +1800,11 @@ impl Forge {
             leaves_above_tip,
             restored: after == at_fork,
         });
-        self.chain
-            .truncate(usize::try_from(fork.to_raw() + 1).expect("a height fits"));
+        let kept = usize::try_from(fork.to_raw() + 1)
+            .expect("a height fits")
+            .checked_sub(self.prefix.len())
+            .ok_or_else(|| ForgeFault::Plan(format!("a reorg to {fork}, below the checkpoint")))?;
+        self.chain.truncate(kept);
         self.written = self.chain.len();
         self.alternatives += 1;
         self.branch = Branch::Alt(self.alternatives);
@@ -1570,9 +1834,9 @@ impl Forge {
         out: &Path,
         hashers: NonZeroUsize,
     ) -> Result<Forged, ForgeFault> {
+        let genesis_hash = hex::encode(self.genesis_hash().as_bytes());
+        let tip_height = self.tip_height().to_raw();
         self.corpus.finish()?;
-        let genesis_hash = hex::encode(self.chain[0].hash.as_bytes());
-        let tip_height = self.chain.last().expect("genesis at least").height.to_raw();
         self.scenario.take().expect("home").close().await;
 
         let corpus_path = out.join(CORPUS_FILE);

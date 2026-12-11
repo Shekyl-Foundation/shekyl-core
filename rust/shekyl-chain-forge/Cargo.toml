@@ -32,8 +32,10 @@ toml = { workspace = true }
 [dev-dependencies]
 # The scenario driver, public under the TEST_ONLY `forge` feature (seam T5):
 # the executor builds every block through it. This edge is `forge`'s one
-# enabler.
-shekyl-chain-ingest = { path = "../shekyl-chain-ingest", features = ["forge"] }
+# enabler. The TEST_ONLY `forged-snapshot` is the checkpoint a forging
+# resumes from (`CHAIN_FORGE.md` `CF-7`): the event's snapshot, built by a
+# replay from genesis, and the chain's prefix below it.
+shekyl-chain-ingest = { path = "../shekyl-chain-ingest", features = ["forge", "forged-snapshot"] }
 # The corpus the executor writes, through the format's one writer.
 shekyl-corpus = { path = "../shekyl-corpus" }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["seeded-rng"] }
@@ -64,6 +66,9 @@ shekyl-p-loopback = { path = "../shekyl-p-loopback" }
 # store's codec, so it can hold a field rather than a whole row.
 shekyl-chain-store = { path = "../shekyl-chain-store" }
 shekyl-economics = { path = "../shekyl-economics" }
+# Chain M's design load: the design-load spend's weight at the chain's
+# layers (`executor/max_bundle.rs`).
+shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 shekyl-fcmp = { path = "../shekyl-fcmp" }
 shekyl-harness-wallet = { path = "../shekyl-harness-wallet" }
 shekyl-store-codec = { path = "../shekyl-store-codec" }
