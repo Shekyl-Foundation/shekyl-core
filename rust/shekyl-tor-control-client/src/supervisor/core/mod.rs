@@ -979,9 +979,13 @@ pub struct Core {
     /// When a reachability check asked by the end of Tor's network
     /// statement goes out, while no probe can run yet. None when none is
     /// owed. Armed from [`Core::arm_owed_recovery`] once a probe can;
-    /// cleared when one is already in hand and can finish, or when Tor
-    /// leaves Running.
+    /// cleared when one is already in hand and can finish, when the
+    /// statement begins again, or when Tor leaves Running.
     recovery_check_at: Option<u64>,
+    /// Fetches whose check was dropped while Tor may still answer them.
+    /// The next check does not count those answers, and does not send to
+    /// the same directory until the answer arrives or the window ends.
+    retired_fetches: Vec<directories::RetiredFetch>,
     /// The anchor and hold to restore if the remedial send in
     /// [`clock::QueuedSend`] is withheld before it is published.
     queued_send: Option<clock::QueuedSend>,
@@ -1047,6 +1051,7 @@ impl Core {
             wake_floor_until: None,
             network_down: false,
             recovery_check_at: None,
+            retired_fetches: Vec::new(),
             queued_send: None,
             check_from: 0,
             probe_confirms: false,

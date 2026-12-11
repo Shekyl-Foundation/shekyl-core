@@ -98,6 +98,9 @@ impl Core {
         }
         self.network_down = down;
         if down {
+            // The owed check belonged to the end that this statement
+            // replaces. The next end waits its own floor.
+            self.recovery_check_at = None;
             if matches!(self.inbound, Inbound::Reachable { .. }) {
                 self.inbound = Inbound::Unreachable {
                     cause: InboundCause::NetworkDown,
@@ -144,8 +147,10 @@ impl Core {
                 self.place_floor_check(now, floor);
             }
             Probe::Judging { .. } | Probe::Refetching => {
-                // Evidence from before the statement ended. A later
-                // directory answer must not restore Reachable from it.
+                // Evidence from before the statement ended. A fetch already
+                // sent keeps its directory until that answer arrives, so the
+                // next check does not count it.
+                self.retire_open_fetches(now);
                 self.probe = Probe::Idle;
                 self.probe_confirms = false;
                 self.directories = None;
@@ -159,12 +164,13 @@ impl Core {
         }
     }
 
-    /// Ask for the recovery check at `now + floor`. A probe that can run is
-    /// scheduled. One that cannot is owed until it can.
+    /// Ask for the recovery check at `now + floor`, replacing any owed
+    /// moment. This end of the statement has its own floor: keeping an
+    /// earlier one would send the probe as soon as a probe can run, while
+    /// Tor is still rebuilding. A probe that can run is scheduled. One that
+    /// cannot is owed until it can.
     fn ask_recovery_check(&mut self, now: u64, floor: u64) {
-        if self.recovery_check_at.is_none() {
-            self.recovery_check_at = Some(now.saturating_add(floor));
-        }
+        self.recovery_check_at = Some(now.saturating_add(floor));
         self.arm_owed_recovery(now);
     }
 

@@ -320,6 +320,33 @@ fn a_check_that_cannot_run_is_owed_until_a_probe_can() {
     );
 }
 
+/// A second outage replaces the owed check. The clear after it waits its
+/// own floor, not the first clear's, which may already have passed. Sending
+/// the probe at that clear fails this.
+#[test]
+fn a_later_clear_waits_its_own_floor() {
+    let (mut core, _) = reached(0);
+    core.on(Input::ClockJumped, secs(100));
+    core.on(Input::ExternalBlocked, secs(101));
+    core.on(Input::ExternalCleared, secs(102));
+    let again = secs(130);
+    core.on(Input::ExternalBlocked, secs(110));
+    core.on(Input::ExternalCleared, again);
+    core.on(
+        Input::DirectorySample {
+            progress: Some(100),
+            socks: None,
+            read: None,
+        },
+        again,
+    );
+    assert_eq!(
+        core.probe.due(),
+        Some(again + floor()),
+        "the floor is this clear's, not the one the outage replaced"
+    );
+}
+
 /// While Tor says its network is down the descriptor lifetime can run out
 /// and no republish is sent, and the anchor stays. The clear makes that
 /// check due, not a fresh lifetime later. Republishing during the statement,
@@ -345,6 +372,65 @@ fn a_network_down_holds_the_overdue_republish() {
     assert!(
         next <= due,
         "the anchor stayed, so the check is not a lifetime later: {next} against {due}"
+    );
+}
+
+/// A fetch the dropped check already sent must not count for the check that
+/// replaces it, and that check must not ask the directory while the old
+/// fetch is still out. Counting the old answer, or asking again before it
+/// arrives, fails this.
+#[test]
+fn a_dropped_checks_answer_does_not_count_for_the_next() {
+    let (mut core, minted) = probe_with_a_fetch_still_out();
+    let sent = super::replied(&mut core, minted);
+    assert!(
+        sent.actions()
+            .iter()
+            .any(|action| matches!(action, Action::FetchFromDirectory { .. })),
+        "the fetch is sent before the block: {sent:?}"
+    );
+    let arrived = minted + secs(2);
+    core.on(arrival(minted, arrived), arrived);
+    assert!(
+        matches!(core.probe, Probe::Judging { .. }),
+        "the answer is still out: {:?}",
+        core.probe
+    );
+    core.on(Input::ExternalBlocked, arrived + secs(1));
+    let cleared = arrived + secs(2);
+    core.on(Input::ExternalCleared, cleared);
+    assert!(
+        !core.retired_fetches.is_empty(),
+        "the sent fetch is held for the check that replaces it"
+    );
+    let hsdir = directories::hsdir(1);
+    let (probe_at, step) = run_timed(&mut core, cleared + floor());
+    assert_eq!(probes(&step), 1, "the recovery probe");
+    assert!(
+        !step
+            .actions()
+            .iter()
+            .any(|action| matches!(action, Action::FetchFromDirectory { .. })),
+        "the next check does not ask while the old fetch is out: {step:?}"
+    );
+    core.on(
+        directories::answered(
+            1,
+            "cur",
+            DirectoryAnswer::Received {
+                revision_counter: Some(directories::OURS),
+            },
+        ),
+        probe_at,
+    );
+    assert!(
+        !matches!(core.status().inbound, Inbound::Reachable { .. }),
+        "the old answer is not the new check's: {:?}",
+        core.status().inbound
+    );
+    assert!(
+        core.retired_fetches.iter().all(|row| row.hsdir != hsdir),
+        "the answer ends the hold"
     );
 }
 

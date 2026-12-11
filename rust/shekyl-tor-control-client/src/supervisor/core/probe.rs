@@ -48,13 +48,13 @@
 use super::super::posture::{Cause, Inbound, InboundCause};
 use super::announce::Cadence;
 use super::directories::{
-    Counted, DirectoryAnswer, DirectoryCheck, DirectoryFetch, DirectoryHalf, DirectoryRow,
-    DirectoryVerdict, Exclusion, OpenUploads,
+    Counted, DirectoryCheck, DirectoryFetch, DirectoryHalf, DirectoryRow, DirectoryVerdict,
+    Exclusion, OpenUploads,
 };
 use super::onion_path::OnionPath;
 use super::resume::Marked;
 use super::{duration_ns, Action, Core, Duty, Phase, RoundTally};
-use crate::control::{DescriptorKey, RelayFingerprint, ServiceDescriptor, UploadEnd};
+use crate::control::{DescriptorKey, ServiceDescriptor, UploadEnd};
 
 /// The probe's place in its round.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -610,68 +610,18 @@ impl Core {
         if self.republish_cannot_help() {
             return super::produced(self.stand_down_probe());
         }
+        let held = self.fetches_held(now);
         let Some(DirectoryHalf::Open(check)) = &mut self.directories else {
             return Vec::new();
         };
         let fetches: Vec<Action> = check
-            .on_deadline(now)
+            .on_deadline(now, &held)
             .into_iter()
             .map(|hsdir| Action::FetchFromDirectory { hsdir })
             .collect();
         let mut items = super::produced(fetches);
         items.extend(self.judge(now));
         items
-    }
-
-    /// The fetch of `hsdir` was sent at `now`: its answer window starts.
-    pub(super) fn directory_fetch_sent(&mut self, now: u64, hsdir: RelayFingerprint) {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.dispatched(hsdir, now, duration_ns(self.policy.probe_within));
-        }
-    }
-
-    /// The fetch of `hsdir` was withheld at its turn in the queue.
-    pub(super) fn directory_fetch_withheld(&mut self, hsdir: RelayFingerprint) {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.withheld(hsdir);
-        }
-    }
-
-    /// Tor accepted one fetch. That fetch's answer window starts now.
-    pub(super) fn directory_fetch_accepted(
-        &mut self,
-        now: u64,
-        hsdir: RelayFingerprint,
-    ) -> Vec<Action> {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.accepted(hsdir, now, duration_ns(self.policy.probe_within));
-        }
-        Vec::new()
-    }
-
-    pub(super) fn directory_asked(
-        &mut self,
-        now: u64,
-        hsdir: RelayFingerprint,
-        descriptor_id: &str,
-    ) -> Vec<super::Produced> {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.requested(hsdir, descriptor_id);
-        }
-        self.judge(now)
-    }
-
-    pub(super) fn directory_answered(
-        &mut self,
-        now: u64,
-        hsdir: RelayFingerprint,
-        descriptor_id: Option<&str>,
-        answer: DirectoryAnswer,
-    ) -> Vec<super::Produced> {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.answered(hsdir, descriptor_id, answer);
-        }
-        self.judge(now)
     }
 
     /// Both halves are in: the probe arrived or missed, and every directory
@@ -686,7 +636,7 @@ impl Core {
     /// Outbound must still be usable. A link that dropped while the
     /// directories were out discards the check, the same way a probe in
     /// flight is dropped at its bound: no refetch, and no inbound verdict.
-    fn judge(&mut self, now: u64) -> Vec<super::Produced> {
+    pub(super) fn judge(&mut self, now: u64) -> Vec<super::Produced> {
         let Probe::Judging { arrived, attempt } = self.probe else {
             return Vec::new();
         };
@@ -987,6 +937,8 @@ impl Core {
         self.probe = Probe::Idle;
         self.probe_confirms = false;
         self.directories = None;
+        // The control connection is gone, and so are its fetches.
+        self.retired_fetches.clear();
         self.rounds.clear();
         self.lifetime_from = None;
         self.queued_send = None;

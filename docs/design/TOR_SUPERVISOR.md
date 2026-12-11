@@ -1173,8 +1173,12 @@ is evidence from before the statement ended: it is dropped, and the check is
 a new one, so a directory answer held across the clear does not restore
 `Reachable`. A check that cannot run yet — outbound is not usable, or the
 cause that replaced the statement still stands a probe down — is owed, and
-goes out once a probe can. Arming it while it cannot run would have the
-deadline drop it. `Reachable` returns with that check and not before. The
+goes out once a probe can, at this end's own floor. A statement that begins
+again drops that owed check. Arming it while it cannot run would have the
+deadline drop it. A fetch the dropped check already sent is still Tor's to
+answer: that answer does not count for the next check, and the next check
+does not ask that directory again until the answer arrives or its window
+ends. `Reachable` returns with that check and not before. The
 overdue republish waits out the statement the way it waits out another
 publisher: the anchor stays, so a lifetime that ran out during the statement
 is due when the statement ends, not a lifetime after it. A clear with no such
