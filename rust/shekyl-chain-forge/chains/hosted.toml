@@ -109,3 +109,34 @@ file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 4959
 sha256 = "224d2db4546dbf396796245a5276e1c112f056e138ba7a5220b56ade582b605c"
+
+# chain-m (CF-7; Chain M, the max-bundle chain): published by
+# shekyl-test-chains' publish workflow, run 48408475653, at shekyl-core
+# bb8967f8ff (pull request #1645). 1,129 ledger lines, tip 1,124, 15,280
+# transactions, four controls on branches of their own. Corpus 514,671,626
+# bytes, trace 2,152,229 bytes.
+[[chain]]
+name = "chain-m"
+plan = "rust/shekyl-chain-forge/plans/chain-m.toml"
+commit = "bb8967f8ff6f780586ce22c296b384a3d52d5700"
+created = "2026-12-09T21:15:25Z"
+reference = "ghcr.io/shekyl-foundation/test-chains/chain-m"
+digest = "sha256:39b1a27510c7e38f40d525ecfce2cb6d40f7676735e74c00bd68c87bd29ec846"
+
+[[chain.layer]]
+file = "corpus.e2"
+media_type = "application/vnd.shekyl.corpus.v5"
+size = 514671626
+sha256 = "8e59f327136e1f77bab4c8a6db779e942a7ba86385f073bec7051f33fcd897de"
+
+[[chain.layer]]
+file = "trace.e2"
+media_type = "application/vnd.shekyl.trace.v2"
+size = 2152229
+sha256 = "a19eca6315d368ee50d169143a3e4e0dc35918f1fc1a60635b2771aeea00f83c"
+
+[[chain.layer]]
+file = "manifest.json"
+media_type = "application/vnd.shekyl.manifest.v6+json"
+size = 8732
+sha256 = "7999c83286951d44a6708f75fc42b4df30d94167ae1333c714c305e380773d16"

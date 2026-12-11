@@ -2866,6 +2866,7 @@ dependencies = [
  "shekyl-p-loopback",
  "shekyl-store-codec",
  "shekyl-tx-builder",
+ "shekyl-tx-weight",
  "shekyl-types",
  "shekyl-wire",
  "tempfile",

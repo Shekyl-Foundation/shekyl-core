@@ -16,8 +16,9 @@
 //! comparison fails, and runs in seconds where the plan takes minutes.
 //!
 //! Each answer is the SHA-256 of the primitive's canonical bytes, pinned
-//! from an x86_64 build. The determinism workflow runs this test on both
-//! of its architectures.
+//! from an x86_64 build. The workspace tests run it on x86_64; whoever
+//! re-forges a chain runs it on aarch64 too (`CHAIN_FORGE.md` §9, the
+//! re-forge procedure).
 
 use curve25519_dalek::Scalar;
 use rand_chacha::rand_core::SeedableRng;

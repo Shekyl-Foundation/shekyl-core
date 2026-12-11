@@ -124,6 +124,9 @@ mod body_pairing_tests;
 /// connector's tip and the fetch path (`SO-D12` increment 4c).
 #[cfg(feature = "producer")]
 pub mod bundle_producer;
+/// CF-7: the change split names the output holding the spend's value.
+#[cfg(all(test, feature = "pipeline"))]
+mod change_split_tests;
 // The block path driven on one thread, for the instruction-count benches
 // and the fixture tests that hold their corpora to the tree.
 // With the feature it also needs `harness` (the unpinned regtest rules),
@@ -151,11 +154,10 @@ pub mod chain_drive;
 mod chain_facts;
 #[cfg(all(test, feature = "pipeline"))]
 mod chain_l;
-/// Chain L's snapshot at a named event, for a reader outside this crate:
-/// the emission-claim bench row and the wallet's body-fill walks
-/// (`CHAIN_FORGE.md` §8). Behind the TEST_ONLY `chain-l` feature.
-#[cfg(all(feature = "pipeline", any(test, feature = "chain-l")))]
-pub mod chain_l_snapshot;
+/// Chain L is regtest's alone: the identity test's locks over the hosted
+/// chain as its pin fetches it (`CHAIN_FORGE.md` §6, `CF-R33`).
+#[cfg(all(test, feature = "pipeline"))]
+mod chain_l_identity_tests;
 #[cfg(feature = "pipeline")]
 pub mod connector;
 pub mod corpus;
@@ -166,6 +168,12 @@ pub mod corpus;
 pub mod emission_assembly;
 #[cfg(feature = "fetch")]
 pub mod fetch;
+/// A hosted forged chain's snapshot at a named event, for a reader outside
+/// this crate: on Chain L the emission-claim bench row and the wallet's
+/// body-fill walks, on Chain M the `PB-D1` row (`CHAIN_FORGE.md` §8).
+/// Behind the TEST_ONLY `forged-snapshot` feature.
+#[cfg(all(feature = "pipeline", any(test, feature = "forged-snapshot")))]
+pub mod forged_snapshot;
 // The tip follower: the seed window, then the pool, then the miner's job.
 #[cfg(feature = "pipeline")]
 pub mod follower;
@@ -280,7 +288,7 @@ pub mod schedule;
 pub mod seed;
 #[cfg(feature = "pipeline")]
 pub mod sequencer;
-#[cfg(all(feature = "pipeline", any(test, feature = "chain-l")))]
+#[cfg(all(feature = "pipeline", any(test, feature = "forged-snapshot")))]
 pub(crate) mod snapshot;
 // The live arrival path: one door, the router, the connector.
 #[cfg(feature = "pipeline")]

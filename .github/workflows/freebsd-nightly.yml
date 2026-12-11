@@ -75,10 +75,14 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: the hosted test chain, fetched and checked on the runner
+      - name: the hosted test chains, fetched and checked on the runner
         # The pinned oras has no FreeBSD build in the pin; the VM reads the
-        # checked chain from the workspace copy instead.
-        run: python3 scripts/ci/fetch_test_chain.py shard-fill
+        # checked chains from the workspace copy instead. shard-fill for the
+        # store's tests, Chain L for the ingest's network-identity test, as
+        # on Linux (rust_scoped_tests.sh).
+        run: |
+          python3 scripts/ci/fetch_test_chain.py shard-fill
+          python3 scripts/ci/fetch_test_chain.py chain-l
 
       - name: FreeBSD VM
         # v1.6.0, pinned by commit (MIT; boots the image under KVM).

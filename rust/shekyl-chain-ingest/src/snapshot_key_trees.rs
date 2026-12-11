@@ -37,6 +37,7 @@ pub const SNAPSHOT_KEY_TREES: &[&str] = &[
     "rust/shekyl-chain-forge/Cargo.toml",
     "rust/shekyl-chain-forge/chains/.gitignore",
     "rust/shekyl-chain-forge/chains/chain-l/blocks.txt",
+    "rust/shekyl-chain-forge/chains/chain-m/blocks.txt",
     "rust/shekyl-chain-forge/chains/hosted.toml",
     "rust/shekyl-chain-forge/chains/shard-fill/blocks.txt",
     "rust/shekyl-chain-forge/chains/small/blocks.txt",
