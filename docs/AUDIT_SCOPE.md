@@ -180,18 +180,23 @@ For the protocol specification of these properties, see
 5. **The X25519 derivation's call sites, public and secret**
    - Public: `ed25519_pk_to_x25519_pk` (`rust/shekyl-crypto-pq/src/montgomery.rs`)
      is the one derivation of a recipient's X25519 key from its view key.
-     Every production caller: `shekyl-tx-builder` `src/outputs.rs:118`;
-     `shekyl-crypto-pq` `src/coinbase.rs:49`, `src/archival_p.rs:725`,
-     `src/account.rs:502` (`rederive_account`, the account's KEM keys from
-     the seed) and `:588` (`check_pqc_public_key_matches_view`, which the
-     address-derivation vectors call); `shekyl-engine-core`
-     `src/engine/drain_dispatch.rs:318` and `src/engine/proofs.rs:367`;
-     `shekyl-genesis-tool` `src/builder.rs:88`
-   - Secret: the view secret is the X25519 secret. `shekyl-engine-core`
-     `src/engine/view_material.rs:257` takes it from the account's keys (a
-     persona's, `src/engine/pscan/persona_scanner.rs:116`).
-     `x25519_shared_secret` (`shekyl-crypto-pq` `src/output.rs`) forms the DH
-     scalar through `ed25519_sk_as_montgomery_scalar`, the one place it is
+     Every production caller:
+     - `rust/shekyl-tx-builder/src/outputs.rs:118`
+     - `rust/shekyl-crypto-pq/src/coinbase.rs:49`
+     - `rust/shekyl-crypto-pq/src/archival_p.rs:725`
+     - `rust/shekyl-crypto-pq/src/account.rs:502` (`rederive_account`, the
+       account's KEM keys from the seed) and `:588`
+       (`check_pqc_public_key_matches_view`, which the address-derivation
+       vectors call)
+     - `rust/shekyl-engine-core/src/engine/drain_dispatch.rs:318`
+     - `rust/shekyl-engine-core/src/engine/proofs.rs:367`
+     - `rust/shekyl-genesis-tool/src/builder.rs:88`
+   - Secret: the view secret is the X25519 secret.
+     `rust/shekyl-engine-core/src/engine/view_material.rs:257` takes it from
+     the account's keys (a persona's,
+     `rust/shekyl-engine-core/src/engine/pscan/persona_scanner.rs:116`).
+     `x25519_shared_secret` (`rust/shekyl-crypto-pq/src/output.rs`) forms the
+     DH scalar through `ed25519_sk_as_montgomery_scalar`, the one place it is
      formed; the KEM's `decapsulate` calls it
    - Verify both sides: no call site clamps, or derives an X25519 key or
      scalar other than through these
