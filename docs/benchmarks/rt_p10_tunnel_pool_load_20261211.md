@@ -55,8 +55,9 @@ from its own connect.
 registration, which includes #1800 (the tunnel takes a place before it
 accepts). Both are built with `cargo build --release --locked` under the
 pinned toolchain (1.97.1), from a fresh clone of that commit, on the client
-host: the tunnel and the driver for that host, and the daemon and the
-driver for the floor device, cross-built for aarch64. The workspace sets no
+host: the tunnel, the driver and the daemon for that host (its daemon
+prepares the chain), and the daemon and the driver for the floor device,
+cross-built for aarch64. The workspace sets no
 target CPU, so the cross build is the code a native build makes, without
 hours of building on the device.
 - The daemon runs on the floor device, unpinned, as the login account:
@@ -70,27 +71,30 @@ hours of building on the device.
 - The tunnels and the driver run on the **client host**, a build VM on the
   Foundation LAN with 16 vCPUs, which no other lane claims during the run.
 
-**The chain.** Before the series, the daemon is started once armed:
-`--dev-rpc`, `--dev-difficulty 1` and the driver's throwaway regtest
-`mine-address`. The difficulty lever is needed because the first blocks
-of a chain are mined at the DAA's genesis difficulty, 400, which the
-floor device would take hours to mine 200 times. The driver's `generate`
-command then mines 200 blocks through the owner's leg
-(`dev_block_generate`), and the daemon is stopped. Every measured start
-is on that data directory with no `dev-*` option and no mining address,
-so the daemon under load runs no lever and no miner. Arm L reads those
-blocks.
+**The chain and the enrollment** are prepared on the client host, with
+that host's build of the same commit. The daemon is started there once
+armed: `--dev-rpc`, `--dev-difficulty 1` and the driver's throwaway
+regtest `mine-address`. The difficulty lever is needed because a chain's
+first blocks are mined at the DAA's genesis difficulty, 400. Even at
+difficulty one, 200 blocks took about 8 minutes on a build VM in the
+rehearsal, and mining is not what this probe measures. Through the
+owner's leg, the driver then:
+- mines 200 blocks (`generate`, `dev_block_generate`);
+- writes the node's bundle (`bundle`);
+- enrolls each tunnel's key, made on the client host with
+  `--rpc-key-create`, with the `view` ceiling, as a wallet's tunnel is
+  enrolled (`enroll`).
 
-**Enrollment.** On the client host, each tunnel's key is made with
-`--rpc-key-create`. On the floor device, the driver's `bundle` command
-writes the node's bundle, which is copied to the client host, and its
-`enroll` command enrolls each key with the `view` ceiling, as a wallet's
-tunnel is enrolled.
+The daemon is then stopped, and its data directory is copied whole to the
+floor device: the chain, the node's keys and the enrolled clients. Every
+measured start is on the floor device, on that data directory, with no
+`dev-*` option and no mining address, so the daemon under load runs no
+lever and no miner. Arm L reads those blocks.
 
 **The instrument.** `rust/shekyl-rpc-tunnel/examples/rt_p10_tunnel_load.rs`,
 a dev-only example with no production code beside it. Four commands
-prepare the daemon on the floor device through its owner's leg in the
-run's socket directory:
+prepare the daemon through its owner's leg in the run's socket
+directory:
 - `address` prints the throwaway mining address, from a fixed seed;
 - `generate` mines the blocks;
 - `bundle` writes the node's bundle, as `rpc bundle show` prints it;
