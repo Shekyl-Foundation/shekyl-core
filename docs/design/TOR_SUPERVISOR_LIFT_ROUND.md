@@ -207,8 +207,8 @@ daemon's managed Tor, or none under `off` or an operator's Tor), and zero or
 more wallet processes. Each of those serves at most one persona, and each
 persona holds one Tor instance:
 
-- `shekyl-tor-control-wallet/src/onion_service.rs:108–124`: one `Option` on
-  the supervisor's config, so a second persona is a second wallet process.
+- `shekyl-p-host`'s `Predecessor` (`TSR-W3`): one persona's Tor is admitted
+  in a process at a time, so a second persona is a second wallet process.
 - `shekyl-engine-core/src/engine/stake_engine/serving/tor_config.rs:40–50`:
   the residual of two staking wallets on one machine, and the recommendation of
   one per machine.
@@ -216,8 +216,9 @@ persona holds one Tor instance:
 Today the only production Tor launches are:
 
 - the daemon's, through `shekyl-tor-supervisor/src/ephemeral/spawn.rs:245` (`shekyl-tor-control-daemon` until the fold);
-- the persona host's, through `shekyl-p-host/src/host.rs:422–481`, which calls
-  `WalletTorControl::spawn` (`shekyl-tor-control-wallet/src/service.rs:487`).
+- the persona host's, through `PersonaServingHost::start`
+  (`shekyl-p-host/src/host.rs`), which starts one instance of the shared
+  driver (`shekyl-p-host/src/tor/mod.rs`; `TSR-W3`).
 
 So no process holds two instances. The crate's source gate (§5.1) keeps two
 instances in one process possible, so that this stays a choice of topology,
@@ -235,7 +236,8 @@ The persona's serving chain, re-read at the pin, runs in this order:
    `OnionIdentity` and never the seed);
 3. `spawn_serving_task` (`serving/task.rs:304`);
 4. `PersonaServingHost::start` (`shekyl-p-host/src/host.rs:422–481`);
-5. `WalletTorControl::spawn` (`service.rs:487`).
+5. `Instance::start`, for the persona's instance
+   (`shekyl-p-host/src/tor/mod.rs`).
 
 The virtual port is `SERVING_VIRTUAL_PORT` (`start.rs:247`).
 
@@ -321,8 +323,8 @@ Each body, daemon beside persona:
 
 | Method | Daemon (lift) | Persona (`TSR-W3`) | Persona rests on |
 | --- | --- | --- | --- |
-| `route_up` | `Network::publish_managed_running` (`network.rs:704–722`), as `mod.rs:1397–1410` does now | Records `socks`, and publishes `TorPosture::Ready { socks_addr, .. }` on the host's posture watch | Today's code: `TorPosture` (`shekyl-tor-control-wallet/src/service.rs:100–161`), which moves with the host (§8) |
-| `route_down` | `Network::publish_tor_down` (`network.rs:762–767`) | Publishes `Restarting`/`Degraded` on the same watch | Today's code: the same `TorPosture` |
+| `route_up` | `Network::publish_managed_running` (`network.rs:704–722`), as `mod.rs:1397–1410` does now | Records `socks`, and publishes `TorPosture::Ready` on the host's posture watch | `TorPosture` in `shekyl-p-host` (`src/tor/posture.rs`) |
+| `route_down` | `Network::publish_tor_down` (`network.rs:762–767`) | Publishes `Starting` on the same watch, or `Stopped` when the instance was stopped | The same `TorPosture` |
 | `probe_route` | `Network::managed_route` (`network.rs:746–753`) | `Proxy::authenticated_shared(socks, pair)` over the recorded `socks` (`shekyl-socks`, as `tor.rs:109–118` builds it) | Today's code |
 | `mint_probe` | `Network::mint_probe` (`network.rs:695–700`): the 1001 frame, with the nonce in `HandshakeNonceSet` (`shekyl-p2p-session/src/nonce.rs:136–146`) | Mints into the serving endpoint's probe table (§4) and returns the HTTP request bytes | **`TSR-W3`-new**: the table in `shekyl-p-serve` |
 | `inbound` | `Network::publish_tor_inbound` (`network.rs:755–760`) | Writes the onion row on the wallet's alarm board (§7). `onion` is its own derived id; it is never written anywhere | **`TSR-W3`-new**: the alarm variant and its producer (§7). The board is today's |

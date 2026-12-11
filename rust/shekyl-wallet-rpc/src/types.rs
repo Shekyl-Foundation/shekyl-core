@@ -803,22 +803,35 @@ pub enum ArmingView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TransportCauseView {
-    /// The pin refused the Tor binary, or none was found.
-    InstallDefect(()),
-    /// The control channel failed.
-    ControlChannelFailed(()),
-    /// Tor came up with no SOCKS listener to dial through.
-    SocksMissing(()),
-    /// Tor did not finish bootstrapping within its deadline.
-    LaunchFailed(()),
+    /// Tor cannot reach its network.
+    OutboundBlocked(()),
+    /// Tor cannot reach a directory.
+    DirectoryUnreachable(()),
+    /// This computer's clock disagrees with the Tor network's.
+    ClockSkew(()),
+    /// Tor has run out of file descriptors.
+    DescriptorLimit(()),
     /// The Tor process ended.
     Exited(()),
-    /// A fault inside the supervisor, not in Tor.
-    Internal(()),
-    /// Tor would not publish the persona's onion.
+    /// Tor did not answer on its control connection.
+    Unanswered(()),
+    /// Tor passed the pin and did not come up.
+    LaunchFailed(()),
+    /// The pin refused the Tor binary it found.
+    InstallDefect(()),
+    /// No Tor binary was found.
+    Missing(()),
+    /// This platform has no managed Tor.
+    Unavailable(()),
+    /// Tor's own directory cannot be used.
+    Unusable(()),
+    /// Tor would not publish the persona's onion again.
     OnionRefused(()),
-    /// Tor refused the persona's guard pins.
-    GuardsRefused(()),
+    /// The link did not come back after the clock jumped.
+    Stranded(()),
+    /// The persona's Tor manager ended by itself: a fault in the wallet,
+    /// not in Tor.
+    Internal(()),
 }
 
 /// What is wrong (`operator_alarm`): one key, the alarm, its value the

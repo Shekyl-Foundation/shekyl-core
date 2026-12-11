@@ -78,11 +78,13 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-proofs = { path = "../shekyl-proofs" }
 shekyl-encoding = { path = "../shekyl-encoding" }
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport" }
-# `WalletTorControl` (P's Tor instance) and `OnionIdentity` (expanded in the
-# wallet context, §7.2(iii) / SH-2b-1). The identity type is re-exported from
-# the wallet crate so this crate does not take the control-protocol client —
-# that crate is the launch path for Principal's Tor, which must not live here.
-shekyl-tor-control-wallet = { path = "../shekyl-tor-control-wallet" }
+# The timing engine the persona's Tor instance owns its waits on: the
+# serving task starts one for the host's life (`TOR_PERSONA_HOST_ROUND.md`
+# §3). The persona's Tor types (`OnionIdentity`, expanded in the wallet
+# context, §7.2(iii) / SH-2b-1; `PinSource`) come through `shekyl-p-host`,
+# so this crate does not take the control-protocol client — that crate is
+# the launch path for Principal's Tor, which must not live here.
+shekyl-timing-engine = { path = "../shekyl-timing-engine" }
 shekyl-fcmp = { path = "../shekyl-fcmp", optional = true }
 shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 shekyl-rpc-client = { path = "../shekyl-rpc-client", features = ["std"] }
@@ -132,8 +134,7 @@ shekyl-thread-priority = { path = "../shekyl-thread-priority" }
 # names no engine type — the dependency runs engine-core -> operator-alarm and
 # never the reverse, which is what lets an embedder render an alarm without
 # linking the orchestrator. No new third-party edge: its only deps are
-# `shekyl-tor-control-wallet` (already here, for `WalletTorControl`) and `tokio` (already a
-# direct dep).
+# `shekyl-p-host` (already here) and `tokio` (already a direct dep).
 shekyl-operator-alarm = { path = "../shekyl-operator-alarm" }
 # Phase 2a-3 synthetic FCMP++ tree root (§3.0.5): Selene multiexp + Helios
 # placeholder siblings in `engine::synthetic_tree`, consumed by assembly and
@@ -344,11 +345,11 @@ socket2 = "0.6"
 # (`shekyl_relay::embargo_fire_wait_secs`, `embargo_quiet_wait_secs`). The
 # harness does not spell the seconds. Dev edge only: the wallet does not link the relay.
 shekyl-relay = { path = "../shekyl-relay" }
-# The lib test image both serves `WalletTorControl` and spawns
+# The lib test image both serves a persona's Tor and spawns
 # (`engine::regtest_e2e`). Those spawns share an address space with a managed
 # tor, so they take the spawn lock (`TOR_SUPERVISOR.md` §4.7). This direct
 # dev edge is how the test names `spawn_lock`: the process's one lock, the
-# copy `shekyl-tor-control-client` (under `shekyl-tor-control-wallet`) takes.
+# copy `shekyl-tor-control-client` (under `shekyl-p-host`) takes.
 shekyl-spawn = { path = "../shekyl-spawn" }
 # Serving-lifecycle tests mint an ephemeral onion (`task_lifecycle.rs`,
 # compiled only under `cfg(test)`). Production takes the keypair from the

@@ -265,29 +265,48 @@ fn alarm_sentence(alarm: AlarmView) -> String {
 fn transport_cause(cause: Nullable<TransportCauseView>) -> &'static str {
     match cause.into_option() {
         None => "",
-        Some(TransportCauseView::InstallDefect(())) => {
-            ": the Tor program was refused or not found; reinstall the Tor that \
-            came with this release"
+        Some(TransportCauseView::OutboundBlocked(())) => {
+            ": Tor cannot reach its network; check this computer's network \
+            connection and whether Tor is blocked on it"
         }
-        Some(TransportCauseView::ControlChannelFailed(())) => {
-            ": the wallet lost its control connection to Tor"
+        Some(TransportCauseView::DirectoryUnreachable(())) => {
+            ": Tor cannot fetch its view of the network; check this \
+            computer's network connection"
         }
-        Some(TransportCauseView::SocksMissing(())) => {
-            ": Tor started without a port to connect through"
+        Some(TransportCauseView::ClockSkew(())) => {
+            ": this computer's clock disagrees with the Tor network's; set \
+            the clock"
         }
-        Some(TransportCauseView::LaunchFailed(())) => {
-            ": Tor did not finish starting in time; check this computer's \
-            network connection"
+        Some(TransportCauseView::DescriptorLimit(())) => {
+            ": Tor ran out of open files; raise this account's open-file limit"
         }
         Some(TransportCauseView::Exited(())) => ": the Tor process ended",
-        Some(TransportCauseView::Internal(())) => {
-            ": a fault in the wallet, not in Tor; please report it"
+        Some(TransportCauseView::Unanswered(())) => ": Tor stopped answering the wallet",
+        Some(TransportCauseView::LaunchFailed(())) => ": Tor did not start",
+        Some(TransportCauseView::InstallDefect(())) => {
+            ": the Tor program found is not the one that came with this \
+            release; reinstall it"
+        }
+        Some(TransportCauseView::Missing(())) => {
+            ": no Tor program was found; reinstall the Tor that came with \
+            this release"
+        }
+        Some(TransportCauseView::Unavailable(())) => {
+            ": this release has no Tor for this kind of computer"
+        }
+        Some(TransportCauseView::Unusable(())) => {
+            ": the folder Tor keeps its files in cannot be used; check its \
+            permissions and the free space"
         }
         Some(TransportCauseView::OnionRefused(())) => {
             ": Tor would not publish your staking address"
         }
-        Some(TransportCauseView::GuardsRefused(())) => {
-            ": Tor refused the wallet's guard settings; please report it"
+        Some(TransportCauseView::Stranded(())) => {
+            ": Tor did not reconnect after this computer's clock changed"
+        }
+        Some(TransportCauseView::Internal(())) => {
+            ": a fault in the wallet, not in Tor; reopen the wallet, and \
+            please report it"
         }
     }
 }

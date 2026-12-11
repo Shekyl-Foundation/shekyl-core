@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use shekyl_p_host::TransportFault;
+
 use super::*;
 
 fn redrawn() -> OperatorAlarm {
@@ -312,7 +314,7 @@ fn a_check_that_stops_reads_check_stopped() {
     {
         let _guard = alarms.check_guard(CheckOwner::Tor);
         alarms.arm(AlarmCondition::TransportLiveness);
-        alarms.raise(degraded(DegradedCause::Exited));
+        alarms.raise(degraded(DegradedCause::Named(TransportFault::Exited)));
         alarms.disarm(
             AlarmCondition::VanguardIntegrity,
             DisarmedReason::TransportNotReady,
@@ -329,7 +331,7 @@ fn a_check_that_stops_reads_check_stopped() {
             .condition(AlarmCondition::TransportLiveness)
             .live()
             .map(RaisedAlarm::alarm),
-        Some(degraded(DegradedCause::Exited)),
+        Some(degraded(DegradedCause::Named(TransportFault::Exited))),
         "a check that stopped observed nothing being fixed",
     );
     assert_eq!(
@@ -375,16 +377,16 @@ fn host_down_covers_the_serving_rows_only() {
 #[test]
 fn re_reporting_a_live_condition_keeps_one_incident() {
     let alarms = OperatorAlarms::new();
-    alarms.raise(degraded(DegradedCause::Exited));
+    alarms.raise(degraded(DegradedCause::Named(TransportFault::Exited)));
     let first = live_for(&alarms, AlarmCondition::TransportLiveness).expect("live");
 
     // Same fault, re-reported with a fresher cause: one incident, updated.
-    alarms.raise(degraded(DegradedCause::BootstrapTimeout));
+    alarms.raise(degraded(DegradedCause::Named(TransportFault::LaunchFailed)));
     let again = live_for(&alarms, AlarmCondition::TransportLiveness).expect("live");
     assert_eq!(again.incident(), first.incident());
     assert_eq!(
         again.alarm(),
-        degraded(DegradedCause::BootstrapTimeout),
+        degraded(DegradedCause::Named(TransportFault::LaunchFailed)),
         "the payload must follow the newest failure",
     );
 }
@@ -404,7 +406,7 @@ fn a_different_fault_on_the_same_condition_opens_a_new_incident() {
 #[test]
 fn an_episode_leaves_the_board_when_its_condition_clears() {
     let alarms = OperatorAlarms::new();
-    alarms.raise(degraded(DegradedCause::Exited));
+    alarms.raise(degraded(DegradedCause::Named(TransportFault::Exited)));
     alarms.clear(AlarmCondition::TransportLiveness);
     assert!(live_for(&alarms, AlarmCondition::TransportLiveness).is_none());
     assert!(
@@ -558,13 +560,17 @@ fn a_recurrence_after_an_unrelated_fault_still_reclaims() {
 #[test]
 fn a_late_subscriber_sees_the_open_incident_immediately() {
     let alarms = OperatorAlarms::new();
-    alarms.raise(degraded(DegradedCause::BinaryRejected));
+    alarms.raise(degraded(DegradedCause::Named(
+        TransportFault::InstallDefect,
+    )));
     let rx = alarms.subscribe();
     assert_eq!(
         rx.borrow()
             .condition(AlarmCondition::TransportLiveness)
             .live()
             .map(RaisedAlarm::alarm),
-        Some(degraded(DegradedCause::BinaryRejected)),
+        Some(degraded(DegradedCause::Named(
+            TransportFault::InstallDefect
+        ))),
     );
 }

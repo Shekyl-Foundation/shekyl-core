@@ -2996,12 +2996,14 @@ components:
       description: >
         One key, the alarm, its value the payload object or null. Counts,
         heights, epochs and amounts are integers; age is a duration in
-        seconds. transport-degraded {cause}: the persona's Tor keeps
-        failing and retries at its slowest pace; cause is one key (value
-        null) or null when the failure predates the reading: install-defect,
-        control-channel-failed, socks-missing, launch-failed, exited,
-        internal, onion-refused, guards-refused (the keys daemon_status's
-        Tor causes already name are reused). vanguard-state-redrawn (null):
+        seconds. transport-degraded {cause}: the persona's Tor is held or
+        runs with a fault named; cause is one key (value null), or null for
+        a cause this build does not know: outbound-blocked,
+        directory-unreachable, clock-skew, descriptor-limit, exited,
+        unanswered, launch-failed, install-defect, missing, unavailable,
+        unusable, onion-refused, stranded (daemon_status's Tor cause keys,
+        with no payload), and internal (the persona's Tor manager ended by
+        itself). vanguard-state-redrawn (null):
         the saved guard set was unusable and a fresh one was drawn.
         vanguard-state-unpersisted (null): the guard set could not be saved.
         vanguard-view-incomplete {decoded, announced}: part of Tor's view

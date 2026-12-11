@@ -51,7 +51,7 @@ pub(crate) const CACHE_DIR_NAME: &str = "tor-directory-cache";
 
 /// The durable `DataDirectory`. Not a sweep target: it does not start with
 /// [`DIR_PREFIX`].
-pub(crate) const DURABLE_DIR_NAME: &str = "tor-data";
+pub const DURABLE_DIR_NAME: &str = "tor-data";
 
 /// The `DataDirectory` an instance's launches take (`TOR_SUPERVISOR_LIFT_ROUND.md`
 /// §6), a value at start.

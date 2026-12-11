@@ -6,12 +6,11 @@
 //! The wallet's **operator alarm channel** (OA-1) — the surface a human reads
 //! when a guarantee the wallet cannot restore by itself has been lost.
 //!
-//! Producers already publish alarm-shaped state and nothing consumes it.
-//! `ARCHIVAL_BOND_2D2_SP_T0_TOR.md` §3c calls
-//! [`TorPosture::Degraded`](shekyl_tor_control_wallet::service::TorPosture::Degraded) "the
-//! operator-alarm hook (rule 82)" and specifies how an alarm layer must render
-//! it — and no alarm layer exists. This module is that layer, and
-//! [`tor_posture`] is its first producer.
+//! Producers publish alarm-shaped state: the persona's transport posture
+//! ([`TorPosture::Degraded`](shekyl_p_host::TorPosture::Degraded)) is the
+//! operator-alarm hook (rule 82) for its Tor. This module is the layer that
+//! renders such state for an operator, and [`tor_posture`] is its first
+//! producer.
 //!
 //! # Why this is not a `DiagnosticSink`
 //!
@@ -56,8 +55,8 @@
 //!
 //! A [`tokio::sync::watch`] keeps only the latest value, so a raise and a clear inside one
 //! tick collapse to nothing. For an [`AlarmLifetime::Episode`] that is correct
-//! and deliberate — coalescing a flap *is* the §3c "render
-//! `Degraded ∪ Ready{recovering}` as one continuous incident" rule. For a
+//! and deliberate — coalescing a flap *is* the "a degraded transport and
+//! the restarts inside it are one continuous incident" rule. For a
 //! condition whose observable clears while the damage stands, losing the edge
 //! would lose the only report of it. [`AlarmLifetime::LatchedRederived`] closes
 //! that: when the producer reports the condition gone, the alarm moves to
@@ -84,16 +83,13 @@
 //! re-raise every tick, it is simpler" edit reintroduces the leak this
 //! paragraph forbids.
 //!
-//! # What the tor control [`EventSink`](shekyl_tor_control_wallet::service::EventSink) is not
+//! # What Tor's control events are not
 //!
-//! It is **not** this channel's input. The daemon's supervisor subscribes and
-//! takes those events into its own inbox. The wallet does not: its production
-//! value for `WalletTorControlConfig::events` is
-//! [`EventSink::unsubscribed`](shekyl_tor_control_wallet::service::EventSink::unsubscribed),
-//! and SP-T0 §3b's retraction of the wallet subscription stands. (`ControlReply`
-//! is also a raw, deliberately forensic surface — "parse it, never log it" —
-//! not an alarm vocabulary.) The alarm input is the posture watch, which is
-//! where the supervisor's liveness policy actually publishes.
+//! They are **not** this channel's input. The persona's Tor instance takes
+//! them into its own inbox and decides from them; raw control replies are a
+//! forensic surface ("parse it, never log it"), not an alarm vocabulary.
+//! The alarm input is the posture watch, which is where the instance's
+//! verdict on its own transport is published.
 
 #![forbid(unsafe_code)]
 
@@ -453,16 +449,15 @@ pub enum Arming {
 /// the set of ways a check can be off is a design fact, not a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisarmedReason {
-    /// There is no live tor incarnation to report on. Vanguard state is
-    /// observable only on
-    /// [`TorPosture::Ready`](shekyl_tor_control_wallet::service::TorPosture::Ready) — the
-    /// `warning` field exists on that variant and nowhere else — so while tor
-    /// is starting, bootstrapping, retrying or degraded, the wallet genuinely
-    /// does not know whether the guard topology is intact.
+    /// No route is up to report on. Vanguard state is observable only on
+    /// [`TorPosture::Ready`](shekyl_p_host::TorPosture::Ready) — the
+    /// `warning` field exists on that variant and nowhere else — so while Tor
+    /// is starting or degraded, the wallet genuinely does not know whether
+    /// the guard topology is intact.
     TransportNotReady,
-    /// The tor supervisor is gone: its posture channel closed, which §3c
-    /// defines as the clean-shutdown signal. Nothing is being watched, and
-    /// nothing will be until a supervisor is spawned again.
+    /// The persona's Tor instance is gone: it was stopped, or its posture
+    /// channel closed. Nothing is being watched, and nothing will be until
+    /// a host is started again.
     TransportStopped,
     /// The wallet is still catching up to the chain, so the serve-set staleness
     /// tripwire is not armed.
@@ -486,7 +481,7 @@ pub enum DisarmedReason {
     DiskUnreadable,
     /// No serving host is running — the launch standoff has not elapsed,
     /// start failed, or the host has been torn down. Distinct from
-    /// [`Self::TransportStopped`]: that one is the tor supervisor's
+    /// [`Self::TransportStopped`]: that one is the Tor instance's
     /// channel closing; this one is the serving lifecycle itself.
     NotServing,
     /// The cadence-driver leg observing this condition panicked and was
@@ -563,15 +558,14 @@ pub enum AlarmLifetime {
 /// timeout are not the same instruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperatorAlarm {
-    /// §3c: the restart limit tripped (or a trust failure occurred) and the
-    /// supervisor is retrying at the backoff cap. **Not terminal** — there is
-    /// no give-up state — so this is "a human should look", not "the transport
-    /// is finished".
+    /// The persona's Tor instance holds Tor, or runs it with a fault named.
+    /// **Not terminal** while the instance runs — it keeps working on the
+    /// fault — so this is "a human should look", not "the transport is
+    /// finished". The one terminal cause is [`DegradedCause::Ended`].
     TransportDegraded {
-        /// The most recent failure, or `None` when the episode was already open
-        /// before this translator attached to the posture channel and the
-        /// failure that opened it was published before anyone was listening.
-        /// Reporting the incident without a cause beats reporting nothing.
+        /// What the instance names, or `None` for a cause this build does
+        /// not know. Reporting the incident without a cause beats reporting
+        /// nothing.
         cause: Option<DegradedCause>,
     },
     /// Persisted vanguard state was unusable, so the set was **drawn fresh**.
@@ -868,39 +862,24 @@ impl OperatorAlarm {
     }
 }
 
-/// Why the tor supervisor entered its degraded episode.
-///
-/// One tag per [`ServiceFailure`](shekyl_tor_control_wallet::service::ServiceFailure) variant,
-/// deliberately not collapsed — see [`OperatorAlarm`].
+/// Why the persona's transport is degraded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DegradedCause {
-    /// The SP-T0c binary gate refused the tor binary, or discovery found none.
-    /// Retries continue at the slow trust cadence and will keep failing until
-    /// the operator reinstalls the pinned bundle — the one cause where waiting
-    /// is definitely not the fix.
-    BinaryRejected,
-    /// The control channel failed.
-    ControlChannelFailed,
-    /// Tor bootstrapped but reported no TCP SOCKS listener — a usable-looking
-    /// tor with nothing to dial.
-    NoSocksListener,
-    /// Tor did not reach bootstrap 100% within the deadline.
-    BootstrapTimeout,
-    /// The incarnation (actor or child process) died.
-    Exited,
-    /// A supervisor-internal fault — not a tor failure.
-    Internal,
-    /// The persona's onion service could not be published, so the full serving
-    /// posture was never reached on that incarnation.
-    OnionPublishFailed,
-    /// Pinning or rotating the vanguard set failed, which is refused rather
-    /// than published as a weaker serving posture.
-    VanguardsFailed,
+    /// The fault the Tor instance names: the kinds of the node's own Tor
+    /// status, one tag each and deliberately not collapsed — see
+    /// [`OperatorAlarm`].
+    Named(shekyl_p_host::TransportFault),
+    /// The instance ended by itself. Not a fault of Tor's, and the one
+    /// cause that waiting does not mend: nothing in this process starts
+    /// the instance again.
+    Ended,
 }
 
 mod board;
 
 pub use board::{AlarmBoard, CheckGuard, ConditionState, IncidentId, OperatorAlarms, RaisedAlarm};
+/// The fault a degraded transport names ([`DegradedCause::Named`]).
+pub use shekyl_p_host::TransportFault;
 
 // Test suite extracted so NEW_FILE_CAP / the 1k review bar measure the
 // vocabulary and board, not their tests. Same pattern as the engine

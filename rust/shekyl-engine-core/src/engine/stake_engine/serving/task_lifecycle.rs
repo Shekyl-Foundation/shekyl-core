@@ -9,8 +9,8 @@ use super::*;
 use shekyl_curve_tree::{BlockHeight, LeafStore};
 use shekyl_onion_key::OnionKeypair;
 use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason};
+use shekyl_p_host::OnionIdentity;
 use shekyl_p_host::{PinReport as HostPinReport, StoreFacts, StoreIdentity};
-use shekyl_tor_control_wallet::service::OnionIdentity;
 
 use crate::engine::refresh::RefreshSlot;
 
@@ -160,24 +160,26 @@ impl ServeSetPinner for WedgingPinner {
     }
 }
 
-/// A tor config whose binary cannot pass the hash gate. `start` returns as
-/// soon as the supervisor is spawned (it does not await readiness), so this
-/// drives a *successful* host start without a real tor.
-fn churning_tor(dir: &tempfile::TempDir) -> WalletTorControlConfig {
+/// A Tor place whose binary cannot pass the pin. `start` returns as soon
+/// as the instance is started (it does not await readiness), and the
+/// instance refuses the binary before every launch, so this drives a
+/// *successful* host start with no Tor at all.
+fn churning_tor(dir: &tempfile::TempDir) -> TorPlace {
     let bogus = dir.path().join("not-tor");
     std::fs::write(&bogus, b"not a tor binary").expect("write");
-    WalletTorControlConfig {
-        binary: shekyl_tor_control_wallet::service::TorBinarySource::At(bogus),
-        data_dir: dir.path().join("data"),
-        events: shekyl_tor_control_wallet::service::EventSink::unsubscribed(),
-        policy: shekyl_tor_control_wallet::service::SupervisorPolicy::default(),
-        disable_network: true,
-        posture: shekyl_tor_control_wallet::service::ServingPosture::Client,
-    }
+    let tor_file =
+        crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(bogus))
+            .expect("a file");
+    crate::engine::stake_engine::serving::tor_config::tor_service_config(
+        &dir.path().join("wallet"),
+        &tor_file,
+    )
+    .expect("a private directory")
 }
 
 fn serving_identity() -> PersonaServing {
     PersonaServing {
+        slot: shekyl_types::PSlot::from_raw(0),
         identity: OnionIdentity::from_keypair(OnionKeypair::ephemeral().expect("OS CSPRNG")),
         virtual_port: SERVING_VIRTUAL_PORT,
         max_streams: SERVING_MAX_STREAMS,
@@ -223,6 +225,7 @@ fn site(store_fs_path: PathBuf) -> ServingSite {
     ServingSite {
         store_fs_path,
         synced_height: Arc::new(|| shekyl_types::BlockHeight::ZERO),
+        admission: crate::engine::stake_engine::serving::admission::Admission::for_test(),
     }
 }
 

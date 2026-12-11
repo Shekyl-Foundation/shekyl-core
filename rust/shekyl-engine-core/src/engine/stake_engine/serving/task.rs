@@ -13,15 +13,17 @@ use shekyl_operator_alarm::serve_set::{apply as report, ServeSetObservation};
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_p_host::{
     HostError, PersonaServing, PersonaServingHost, PinError, PinnedServeSet, PriorityFailures,
-    ServeCounters, ServeObligation, ServeSetPinner, StalenessBound,
+    ServeCounters, ServeObligation, ServeSetPinner, StalenessBound, StartFailed,
 };
-use shekyl_tor_control_wallet::service::WalletTorControlConfig;
+use shekyl_timing_engine::{EngineService, MonotonicClock};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::admission::{Admission, NotAdmitted};
 use super::disk::{spawn_disk_probe, DISK_HEADROOM_WARN_BYTES};
 use super::health::spawn_health_probe;
+use super::tor_config::TorPlace;
 
 use crate::engine::refresh_slot::SlotGuard;
 use crate::engine::stake_timing::{
@@ -278,7 +280,7 @@ impl Drop for ServingHandle {
 /// and released on exit, so a second `start_serving_if_staker` cannot publish
 /// a second onion against the same identity and Tor data directory.
 pub(crate) fn spawn_serving_task<P>(
-    tor: WalletTorControlConfig,
+    tor: TorPlace,
     serving: PersonaServing,
     pinner: P,
     alarms: Arc<OperatorAlarms>,
@@ -311,6 +313,7 @@ where
             store_fs_path: site.store_fs_path,
             priority_failures: priority_failures.clone(),
             synced_height: site.synced_height,
+            admission: site.admission,
         },
         cancel_token.clone(),
         slot_guard,
@@ -333,6 +336,8 @@ pub(crate) struct ServingSite {
     pub(crate) store_fs_path: PathBuf,
     /// The wallet's synced height, for `caught_up` (`WSS-Q18`).
     pub(crate) synced_height: SyncedHeight,
+    /// The holder of what admits the host's start: the process's.
+    pub(crate) admission: &'static Admission,
 }
 
 /// Everything the task publishes *to*, bundled.
@@ -369,10 +374,12 @@ struct ServingSetup {
     priority_failures: PriorityFailures,
     /// The wallet's synced height, for `caught_up`.
     synced_height: SyncedHeight,
+    /// The holder of what admits the host's start.
+    admission: &'static Admission,
 }
 
 async fn run_serving_task<P>(
-    tor: WalletTorControlConfig,
+    tor: TorPlace,
     serving: PersonaServing,
     pinner: P,
     reporters: ServingReporters,
@@ -391,6 +398,7 @@ async fn run_serving_task<P>(
         store_fs_path,
         priority_failures,
         synced_height,
+        admission,
     } = setup;
     // The serve-set row is this task's. Disk, health and tor each have
     // their own guard, held by the task that reports them. From the moment
@@ -415,7 +423,9 @@ async fn run_serving_task<P>(
     // gives up on is one this task cannot retry (its inputs are consumed).
     // Defuse: that report is the reason, and the guard must not relabel it
     // check-stopped.
-    let Some(host) = start_host(tor, serving, pinner, &alarms, &priority_failures).await else {
+    let Some((host, engine)) =
+        start_host(tor, serving, pinner, &alarms, &priority_failures, admission).await
+    else {
         guard.defuse();
         return;
     };
@@ -532,8 +542,13 @@ async fn run_serving_task<P>(
     }
 
     // Ordered teardown: tor first, then the listener (§9.7 item 4).
-    // Reached whether the post-start read finished or cancel won it.
-    host.shutdown().await;
+    // Reached whether the post-start read finished or cancel won it. What
+    // the shutdown returns admits the next host in this process, or shows
+    // that none can start (`TOR_PERSONA_HOST_ROUND.md` §1.2).
+    let tor_gone = admission.settle(host.shutdown().await);
+    // The instance's waits were owned on this engine; its run has returned
+    // or was lost, and either way nothing waits on it now.
+    drop(engine);
     // Awaited, not aborted. Cancel has fired, so a clean translator settles
     // not-serving and defuses its guard. Abort would drop that guard as
     // check-stopped and skip the reason. A panicked translator has already
@@ -558,6 +573,12 @@ async fn run_serving_task<P>(
     // closed wallet is not a healthy serve-set, and a live pruned-bytes report
     // stays live because nothing observed it fixed.
     alarms.report_host_down();
+    if tor_gone.is_err() {
+        // Said after the rows are disarmed, so it is what the board reads:
+        // nothing proves this host's Tor has gone, and no host can start in
+        // this process again.
+        alarms.report_tor_unproven();
+    }
     guard.defuse();
     // The posture, by contrast, IS cleared: it is a statement about what is
     // being served, and after teardown nothing is. Leaving the last value
@@ -689,30 +710,59 @@ fn priority_refusal_line(cause: &str) -> String {
 /// Start the host, reporting whichever condition prevented it.
 ///
 /// **One attempt per start call, deliberately.** `PersonaServingHost::start`
-/// consumes its inputs by value — the `WalletTorControlConfig` carries an `EventSink`
-/// and the wallet-private data-dir path — so a retry *here* would have to
-/// rebuild them, and this task is not the thing that knows how: a loop in this
-/// function could only silently rebuild a *different* config from the one the
+/// consumes its inputs by value, so a retry *here* would have to rebuild
+/// them, and this task is not the thing that knows how: a loop in this
+/// function could only silently rebuild a *different* place from the one the
 /// wallet was opened with. A failed start therefore ends this task with the
 /// reason on the board. Retry **across** calls belongs to the cadence driver's
 /// serving-liveness leg (`ENGINE_CADENCE_DRIVER.md` §3 leg 2), which observes
 /// the dead task and makes a fresh `start_serving_if_staker` attempt per chain
-/// advance — the one site that does know how to rebuild the inputs. The
-/// wallet-reopen remedy this ruling once named is retired by that leg; the
-/// one-attempt-per-call shape it ruled stays.
+/// advance — the one site that does know how to rebuild the inputs.
+///
+/// The start is admitted by the process ([`Admission`]): one persona's Tor
+/// runs in a process at a time. A failed start hands what admitted it back.
+/// The timing engine the instance's waits are owned on is started here and
+/// returned with the host, which it outlives.
 async fn start_host<P>(
-    tor: WalletTorControlConfig,
+    tor: TorPlace,
     serving: PersonaServing,
     pinner: P,
     alarms: &OperatorAlarms,
     priority_failures: &PriorityFailures,
-) -> Option<PersonaServingHost<P>>
+    admission: &Admission,
+) -> Option<(PersonaServingHost<P>, EngineService<MonotonicClock>)>
 where
     P: ServeSetPinner + Send + Sync + 'static,
 {
-    match PersonaServingHost::start(tor, serving, pinner, priority_failures).await {
-        Ok(host) => Some(host),
-        Err(HostError::Pin(PinError::MembersAlreadyPruned { shard_ids })) => {
+    let predecessor = match admission.claim() {
+        Ok(predecessor) => predecessor,
+        Err(NotAdmitted::Held) => {
+            // Another wallet in this process is serving. The rows stay
+            // not-serving, which is what this wallet is.
+            tracing::warn!(
+                "the staking service did not start: another wallet open in this program \
+                 is already serving"
+            );
+            return None;
+        }
+        Err(NotAdmitted::Lost) => {
+            alarms.report_tor_unproven();
+            return None;
+        }
+    };
+    let engine = EngineService::start(MonotonicClock::new());
+    let tor = tor.into_tor(engine.handle());
+    let started =
+        PersonaServingHost::start(tor, serving, pinner, priority_failures, predecessor).await;
+    let error = match started {
+        Ok(host) => return Some((host, engine)),
+        Err(StartFailed { error, predecessor }) => {
+            admission.hand_back(predecessor);
+            error
+        }
+    };
+    match error {
+        HostError::Pin(PinError::MembersAlreadyPruned { shard_ids }) => {
             // Terminal by the store's own contract: chain replay, not retry.
             // Latched, so it outlives the task that reported it.
             report(
@@ -723,9 +773,12 @@ where
             );
             None
         }
-        Err(_) => {
+        HostError::Pin(_)
+        | HostError::Bind { .. }
+        | HostError::NonLoopbackTarget
+        | HostError::Tor(_) => {
             // A dead curve-tree actor, an unreachable daemon, a refused
-            // loopback bind. Nothing serves until the operator acts, and the
+            // loopback bind, a Tor instance that ended at its start. Nothing serves until the operator acts, and the
             // board is where they find out.
             report(
                 alarms,

@@ -180,19 +180,15 @@ around.
 
 ### 1.2 `OnionDropped` (`TSR-Q25`, RULED 2026-12-10)
 
-**`TSR-F29`: no `DEL_ONION` is sent at a stop, today or after W3.** The
-brief's "its `DEL_ONION` answered", the old host's comment
-(`shekyl-p-host/src/host.rs:654–657`) and
-`shekyl-tor-control-wallet/src/onion_service.rs:203–205` all say the
-actor removes the onion at stop. It does not, for a Tor it launched: "An
-owned Tor ends with that connection, so it is sent nothing"
-(`shekyl-tor-control-client/src/control/actor.rs:1087–1098`), and the
-wallet always launches its Tor (`shekyl-tor-control-wallet/src/service.rs:605`).
-The shared driver sends `DEL_ONION` only as the first half of a republish.
-In both, the onion stops answering when Tor exits. This round does not add
-a `DEL_ONION` to make the wording true: an exited Tor is the stronger
-fact, and Tor's specification gives a service no way to withdraw a
-descriptor from the directories either way (§6.3).
+**`TSR-F29`: no `DEL_ONION` is sent at a stop.** An owned Tor ends with
+its control connection, so it is sent nothing
+(`shekyl-tor-control-client/src/control/actor.rs:1087–1098`), and a
+persona's Tor is always launched by its instance. The shared driver sends
+`DEL_ONION` only as the first half of a republish. The onion stops
+answering when Tor exits. This round does not add a `DEL_ONION` at the
+stop: an exited Tor is the stronger fact, and Tor's specification gives a
+service no way to withdraw a descriptor from the directories either way
+(§6.3).
 
 **The shape.**
 

@@ -15,8 +15,7 @@ use shekyl_operator_alarm::serve_health::{self, ServeHealthObservation};
 use shekyl_operator_alarm::serve_set::{self, ServeSetObservation};
 use shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator;
 use shekyl_operator_alarm::OperatorAlarms;
-use shekyl_p_host::ServeCounters;
-use shekyl_tor_control_wallet::service::{ServiceFailure, TorPosture};
+use shekyl_p_host::{ServeCounters, TorPosture, TransportFault};
 
 use super::operator_alarm_result;
 
@@ -136,7 +135,7 @@ async fn every_producers_condition_reaches_the_reply() {
 
     // The persona's tor, through its translator.
     let (posture, rx) = tokio::sync::watch::channel(TorPosture::Degraded {
-        last: ServiceFailure::NoSocksListener,
+        cause: Some(TransportFault::OutboundBlocked),
     });
     let translator = spawn_tor_posture_translator(rx, Arc::clone(&alarms), std::future::pending());
 
@@ -164,7 +163,7 @@ async fn every_producers_condition_reaches_the_reply() {
     }
     assert_eq!(
         row(&reply, "transport-liveness")["fault"]["alarm"],
-        json!({"transport-degraded": {"cause": {"socks-missing": null}}}),
+        json!({"transport-degraded": {"cause": {"outbound-blocked": null}}}),
     );
     assert_eq!(
         row(&reply, "chain-progress")["fault"]["alarm"],

@@ -247,6 +247,25 @@ pub const WAKE_FLOOR: Duration = HELD_PROBE_LONGEST;
 /// (`src/feature/hs/hs_descriptor.h:30`): 3 hours.
 pub const DESCRIPTOR_LIFETIME: Duration = Duration::from_secs(3 * 60 * 60);
 
+/// How old a `Reachable` verdict's evidence can be in a healthy instance
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8, `TSR-F25`;
+/// `TOR_PERSONA_HOST_ROUND.md` §4). A host that reads a verdict older than
+/// this reads one its instance has stopped checking.
+///
+/// A healthy instance begins an upload round within
+/// [`DESCRIPTOR_LIFETIME`], or the core republishes to force one. After a
+/// sleep that check waits [`WAKE_FLOOR`] for Tor's own round first. The
+/// round ages [`ROUND_WAIT`], the probe is delayed up to
+/// [`PROBE_AFTER_MAX`], and the verdict takes up to two probe bounds
+/// ([`PROBE_WITHIN`]): the first attempt, and the one after the refetch.
+/// The age is the evidence's on the wake's clock: awake time, with the
+/// machine's sleep since counted ([`crate::supervisor::evidence_age`]).
+pub const VERDICT_FRESH: Duration = DESCRIPTOR_LIFETIME
+    .saturating_add(WAKE_FLOOR)
+    .saturating_add(ROUND_WAIT)
+    .saturating_add(PROBE_AFTER_MAX)
+    .saturating_add(PROBE_WITHIN)
+    .saturating_add(PROBE_WITHIN);
 /// The data directory a launch takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchDirectory {

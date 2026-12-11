@@ -37,7 +37,7 @@
 use serde_json::Value;
 use shekyl_engine_core::{
     AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, IncidentId, OperatorAlarm,
-    RaisedAlarm,
+    RaisedAlarm, TransportFault,
 };
 use shekyl_rpc_types::Nullable;
 
@@ -147,15 +147,25 @@ fn arming_view(arming: Arming) -> ArmingView {
 }
 
 fn cause_view(cause: DegradedCause) -> TransportCauseView {
+    use TransportCauseView as View;
+    use TransportFault as Fault;
     match cause {
-        DegradedCause::BinaryRejected => TransportCauseView::InstallDefect(()),
-        DegradedCause::ControlChannelFailed => TransportCauseView::ControlChannelFailed(()),
-        DegradedCause::NoSocksListener => TransportCauseView::SocksMissing(()),
-        DegradedCause::BootstrapTimeout => TransportCauseView::LaunchFailed(()),
-        DegradedCause::Exited => TransportCauseView::Exited(()),
-        DegradedCause::Internal => TransportCauseView::Internal(()),
-        DegradedCause::OnionPublishFailed => TransportCauseView::OnionRefused(()),
-        DegradedCause::VanguardsFailed => TransportCauseView::GuardsRefused(()),
+        DegradedCause::Named(fault) => match fault {
+            Fault::OutboundBlocked => View::OutboundBlocked(()),
+            Fault::DirectoryUnreachable => View::DirectoryUnreachable(()),
+            Fault::ClockSkew => View::ClockSkew(()),
+            Fault::DescriptorLimit => View::DescriptorLimit(()),
+            Fault::Exited => View::Exited(()),
+            Fault::Unanswered => View::Unanswered(()),
+            Fault::LaunchFailed => View::LaunchFailed(()),
+            Fault::InstallDefect => View::InstallDefect(()),
+            Fault::Missing => View::Missing(()),
+            Fault::Unavailable => View::Unavailable(()),
+            Fault::Unusable => View::Unusable(()),
+            Fault::OnionRefused => View::OnionRefused(()),
+            Fault::Stranded => View::Stranded(()),
+        },
+        DegradedCause::Ended => View::Internal(()),
     }
 }
 
