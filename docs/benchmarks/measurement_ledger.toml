@@ -1136,6 +1136,7 @@ stale_through = [
   { through = "b783a10ddba59467bb674906ab0ffa9cbc1ab59f", note = "TSR-W1, a persistent onion's guards (Rick, 2026-11-27): link.rs's InboundCause gains GuardsRefused and GuardsUnfilled, values the Tor supervisor publishes on the link's inbound facet while an onion is withheld for its guards. Enum variants only; no dial, handshake or gap I/O changes. Not re-measured; the rows stay stale." },
   { through = "43423d596cf8833dd7ed96aad22d8a1abf87c36f", note = "The pool refill (the pool has no file, Rick 2026-11-28): cause.rs gains a close kind (RefillUnasked, 24, the session-refusal class) the relay closes a session with when a pool refill answer arrives unasked, from another session, twice or late; the session layer gains a dispatch arm for the new 2018 notification, a message between established peers. No dial, handshake or gap I/O changes. Not re-measured; the rows stay stale." },
   { through = "7271b3636fd65c2c3ef28252ef1ff2e06d2e5a3e", note = "shekyl-p2p-transport takes the workspace's lints. The Noise responder drops its ephemeral X25519 secret right after the Diffie-Hellman that is its last use, so the same zeroize runs a few statements earlier; no I/O or computation is added. The other changes are in noise.rs's unit tests and the c5_iai bench, which the spans do not run. Dial, handshake and gap waits are unchanged. Not re-measured." },
+  { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", note = "In these paths the item-2 change (Rick, 2026-12-11) adds one variant, NetworkDown, to the link's inbound cause enum in link.rs, with its comment: a value the node layer carries when the managed Tor says its network is down. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
 ]
 
 [[constant]]
@@ -1295,6 +1296,7 @@ cleared = [
   { through = "43423d596cf8833dd7ed96aad22d8a1abf87c36f", reason = "The pool refill (the pool has no file, Rick 2026-11-28): cause.rs gains a close kind (RefillUnasked, 24, the session-refusal class) the relay closes a session with when a pool refill answer arrives unasked, from another session, twice or late; the session layer gains a dispatch arm for the new 2018 notification, a message between established peers. No dial, handshake or gap I/O changes." },
   { through = "8e262272db1bbb96da702715368d557d6be3d068", reason = "TSR-W2 folds shekyl-tor-control-daemon into shekyl-tor-supervisor: in these paths only publish.rs's two use lines change, naming the new crate for the same DaemonTorControl, DaemonTorPublishError and OnionPow. The moved files are the same code. The Tor dial, the gap, the shutdown wait and their I/O are unchanged, so the 2026-10-14 capture still prices this tree." },
   { through = "3bbfcac83ede387374eeb9f57112ef5fe66f5667", reason = "A listener test only: the closed-SOCKS-port test waits up to ten seconds for its cause, because Windows refuses a loopback connect to a closed port only after about two seconds. No code path changes; the Tor dial, the gap, the shutdown wait and their I/O are unchanged, so the 2026-10-14 capture still prices this tree." },
+  { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", reason = "In these paths the item-2 change (Rick, 2026-12-11) adds one variant, NetworkDown, to the link's inbound cause enum in link.rs, with its comment: a value the node layer carries when the managed Tor says its network is down. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
 ]
 
 [[constant]]
@@ -2446,6 +2448,7 @@ spec = [
 cleared = [
   { through = "4cf51449666fc9286c4bc174ca502f08d01d5863", reason = "4cf5144966 (Rick's review fix on #1791): the probe's sleep total is read beside the take and the status age uses the total the core has folded. It changes where the supervisor reads the machine's sleep, not when Tor begins an upload round after a wake, which is the reading; the run was a freeze, in which that total does not move." },
   { through = "f0b3d887bd90a6a77b662b435bf13c66059cd8d6", reason = "f0b3d887bd sets WAKE_FLOOR to 152 s from this capture: the constant's own change, with no other code in the path set." },
+  { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", reason = "The onion's facet follows Tor's statement about its network (Rick, 2026-12-11): a new inbound cause while Tor says its network is down, and a check at probe_after_min when the statement ends. WAKE_FLOOR is read only by the overdue check after a wake, which this does not touch: no upload round is added or moved, and the measured span, from a wake to Tor's first upload, is Tor's." },
 ]
 
 [[constant]]
