@@ -276,7 +276,7 @@ Verify monero-oxide vendor freshness against both upstreams. Two heads to check:
 
 For each of the crates the wallet stack consumes (`shekyl-primitives`, `shekyl-generators`, `shekyl-io`, `shekyl-fcmp-plus-plus`, `shekyl-bulletproofs`, `shekyl-rpc`, `shekyl-rpc/simple-request`, `helioselene`, `ec-divisors`, `generalized-bulletproofs`, `circuit-abstraction`, `ec-gadgets`, `fcmps`), record:
 
-- Vendored commit (current `rust/shekyl-oxide/...`).
+- Vendored commit (`rust/shekyl-oxide/...` at `e256985138`, this plan's commit; since deleted: the crates are first-party).
 - `Shekyl-Foundation/monero-oxide` HEAD commit on the same path.
 - `kayabaNerve/monero-oxide` HEAD commit on the same path.
 - Any divergence: which patches are Shekyl-only, which are upstream-only and pending merge into our fork, which are conflicts.
