@@ -534,8 +534,9 @@ hosts, which the operator chooses.
 - **One test does not stay on it** (Rick, 2026-12-11):
   `the_serving_endpoint_outlives_tor_incarnations`. Its subject is the
   endpoint outliving its Tor, so it moves into the live two-process test
-  of §9: the real Tor is killed, the endpoint stays up, and the onion
-  returns. It does not run against a Tor that never starts.
+  of §9 (`stake_engine/serving/task_live_tor.rs`): the real Tor is
+  killed, the endpoint stays up, and the onion returns. It does not run
+  against a Tor that never starts.
 
 - `OnionIdentity`, `ServiceId` and `OnionPow` are
   `shekyl-tor-control-client`'s already; their re-export goes.
@@ -591,10 +592,13 @@ are the daemon's, already tested there.
   other's root and onion untouched; both onions asserted published
   (rule 47). In the same test, the persona's serving endpoint outlives
   its Tor: the real Tor is killed, the endpoint keeps its port, and the
-  onion comes back on the next incarnation (§7). Recorded outside CI where CI cannot carry it, and linked from
-  the PR body.
+  onion comes back on the next incarnation (§7). The test is
+  `a_persona_and_a_daemon_each_keep_their_own_tor` in
+  `stake_engine/serving/task_live_tor.rs`, recorded outside CI where CI
+  cannot carry it, and linked from the PR body.
 - **The FOLLOWUPS falsifier, on the floor device:** a persona whose own
-  answer agrees with one of our other nodes dialing its onion.
+  answer agrees with one of our other nodes dialing its onion
+  (`a_persona_prints_its_reachability_for_an_outside_dialer`, same file).
 - **The witnesses**, each with a red edit: `OnionConfirmed` cannot be
   minted while the verdict is `Publishing`, `Unreachable`, `Reachable`
   with `Unmatched`, stale, or on a route that has fallen; `OnionDropped`
