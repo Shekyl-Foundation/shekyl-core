@@ -730,24 +730,102 @@ fn decode_chunked(body: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
     }
 }
 
-/// A target's latched refusal: a failed peer check or a service at this
-/// computer, as the wallet's [`RpcError`]. Every clone of a [`LocalRpc`]
+/// A target's latch: the refusal standing, a failed peer check or a service
+/// at this computer, as the dial met it. Every clone of a [`LocalRpc`]
 /// shares one, and so does its [`LatchKeeper`].
-type Latch = Arc<std::sync::Mutex<Option<RpcError>>>;
+///
+/// **The last dial begun decides.** Dials end in no set order, and one that
+/// ends late took the older look at the target. So each dial takes a ticket
+/// as it begins, and its verdict lands only if no dial begun after it has
+/// landed one: a call's refusal that ends after a passing re-check begun
+/// later is not latched, and a re-check's pass that ends after a refusal
+/// latched by a call begun later clears nothing. [`Self::land`] is the one
+/// writer, so no dial writes the latch without its ticket.
+#[derive(Clone, Debug, Default)]
+struct Latch(Arc<std::sync::Mutex<Held>>);
 
-/// Read a latch. A poisoned lock still holds the last refusal written.
-fn latched(latch: &Latch) -> Option<RpcError> {
-    latch
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+/// What a [`Latch`] holds.
+#[derive(Debug, Default)]
+struct Held {
+    /// The refusal standing.
+    refusal: Option<LocalFault>,
+    /// The last ticket given: the last dial begun.
+    given: u64,
+    /// The ticket of the dial whose verdict stands.
+    landed: u64,
 }
 
-/// Write a latch.
-fn latch(latch: &Latch, refusal: Option<RpcError>) {
-    *latch
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = refusal;
+impl Latch {
+    /// The latch's contents. A poisoned lock still holds the last verdict
+    /// landed.
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The refusal standing, if one does.
+    fn refusal(&self) -> Option<LocalFault> {
+        self.held().refusal.clone()
+    }
+
+    /// Begin a dial that meets the latch: the refusal standing, and no
+    /// dial; otherwise this dial's ticket.
+    fn begin_met(&self) -> Result<u64, LocalFault> {
+        let mut held = self.held();
+        match &held.refusal {
+            Some(refusal) => Err(refusal.clone()),
+            None => Ok(held.next()),
+        }
+    }
+
+    /// Begin the keeper's re-check, the one dial that does not meet the
+    /// latch: its ticket.
+    fn begin(&self) -> u64 {
+        self.held().next()
+    }
+
+    /// Land the verdict of the dial `ticket` began: a refusal to latch, or
+    /// (`None`) the keeper's pass, which clears it. It lands only if no dial
+    /// begun after it has landed one.
+    ///
+    /// Returns the refusal standing once it is landed or passed over.
+    fn land(&self, ticket: u64, verdict: Option<LocalFault>) -> Option<LocalFault> {
+        let mut held = self.held();
+        if ticket > held.landed {
+            held.refusal = verdict;
+            held.landed = ticket;
+        }
+        held.refusal.clone()
+    }
+}
+
+impl Held {
+    /// The next ticket. One is given per dial, and a dial is a connection:
+    /// at one a microsecond, 2^64 of them would take some 580,000 years, so
+    /// the count never reaches its saturation, which would stop later
+    /// verdicts landing rather than reorder them.
+    fn next(&mut self) -> u64 {
+        self.given = self.given.saturating_add(1);
+        self.given
+    }
+}
+
+/// Whether `fault` is a target's refusal, which a latch holds: a failed
+/// peer check, or a service at this computer ([`RpcError::fault`]'s
+/// target refusals).
+fn is_refusal(fault: &LocalFault) -> bool {
+    rpc_error(fault.clone()).fault().is_target_refusal()
+}
+
+/// One dial of `target`, with its peer check, nothing sent, bounded by
+/// `within`.
+async fn dial_once(target: &Arc<LocalTarget>, within: Duration) -> Result<(), LocalFault> {
+    let target = Arc::clone(target);
+    let deadline = Instant::now() + within;
+    tokio::task::spawn_blocking(move || target.dial_by(Some(deadline)).map(drop))
+        .await
+        .unwrap_or_else(|e| Err(LocalFault::Unreachable(format!("the dial's task: {e}"))))
 }
 
 /// "This computer" behind the async [`Rpc`] trait: the wallet engine's
@@ -757,11 +835,12 @@ fn latch(latch: &Latch, refusal: Option<RpcError>) {
 /// within that bound.
 ///
 /// **One latch per target.** A failed peer check or a service at this
-/// computer is latched: every later call on this client and its clones
-/// returns it without a dial. Nothing on a `LocalRpc` clears it. Only the
-/// [`LatchKeeper`] that [`Self::kept`] returns does, through a passing
-/// re-check (Rick, 2026-12-08). A client made with [`Self::new`] or
-/// [`Self::within`] has no keeper: its latch stands for its life.
+/// computer is latched: every later call on this client and its clones,
+/// and every [`Self::dial`], returns it without a dial. Nothing on a
+/// `LocalRpc` clears it. Only the [`LatchKeeper`] that [`Self::kept`]
+/// returns does, through a passing re-check (Rick, 2026-12-08). A client
+/// made with [`Self::new`] or [`Self::within`] has no keeper: its latch
+/// stands for its life.
 #[derive(Clone, Debug)]
 pub struct LocalRpc {
     target: Arc<LocalTarget>,
@@ -785,7 +864,8 @@ impl LatchKeeper {
     /// It is the only dial of a kept target that does not meet the latch.
     ///
     /// - The check passes: the latch is cleared, and every clone dials
-    ///   again.
+    ///   again. A refusal latched meanwhile by a call begun after this
+    ///   re-check stands, and is returned.
     /// - The target refuses (a failed peer check, a service): the fresh
     ///   refusal is latched in place of the old one.
     /// - Any other fault (no node there, not answering) is no passing
@@ -794,23 +874,22 @@ impl LatchKeeper {
     /// # Errors
     ///
     /// The dial's [`LocalFault`], so a caller can tell "no node here" from
-    /// "something answers that is not ours".
+    /// "something answers that is not ours"; or the refusal standing after
+    /// a pass that a later call's refusal overtook.
     pub async fn recheck(&self) -> Result<(), LocalFault> {
-        let target = Arc::clone(&self.target);
-        let deadline = Instant::now() + self.within;
-        let dialled = tokio::task::spawn_blocking(move || target.dial_by(Some(deadline)).map(drop))
-            .await
-            .unwrap_or_else(|e| Err(LocalFault::Unreachable(format!("the re-check's task: {e}"))));
-        match &dialled {
-            Ok(()) => latch(&self.refused, None),
+        let ticket = self.refused.begin();
+        match dial_once(&self.target, self.within).await {
+            Ok(()) => match self.refused.land(ticket, None) {
+                None => Ok(()),
+                Some(standing) => Err(standing),
+            },
             Err(fault) => {
-                let refusal = rpc_error(fault.clone());
-                if refusal.fault().is_target_refusal() {
-                    latch(&self.refused, Some(refusal));
+                if is_refusal(&fault) {
+                    self.refused.land(ticket, Some(fault.clone()));
                 }
+                Err(fault)
             }
         }
-        dialled
     }
 }
 
@@ -840,7 +919,7 @@ impl LocalRpc {
         let keeper = LatchKeeper {
             target: Arc::clone(&rpc.target),
             within,
-            refused: Arc::clone(&rpc.refused),
+            refused: rpc.refused.clone(),
         };
         (rpc, keeper)
     }
@@ -849,7 +928,28 @@ impl LocalRpc {
     /// says while every call is refused.
     #[must_use]
     pub fn refused(&self) -> Option<RpcError> {
-        latched(&self.refused)
+        self.refused.refusal().map(rpc_error)
+    }
+
+    /// One dial of the target, with its peer check, and nothing sent: a
+    /// program's own look at whether its node answers, which never clears
+    /// the latch. It meets the latch as a call does: while a refusal
+    /// stands, it is that refusal, and nothing is dialled. A refusal it
+    /// meets is latched; a pass clears nothing, which only the keeper's
+    /// re-check does ([`LatchKeeper::recheck`]).
+    ///
+    /// # Errors
+    ///
+    /// The latched refusal, or the dial's [`LocalFault`].
+    pub async fn dial(&self) -> Result<(), LocalFault> {
+        let ticket = self.refused.begin_met()?;
+        let dialled = dial_once(&self.target, self.within).await;
+        if let Err(fault) = &dialled {
+            if is_refusal(fault) {
+                self.refused.land(ticket, Some(fault.clone()));
+            }
+        }
+        dialled
     }
 
     /// This client with each later call bounded by `within`: the same
@@ -861,7 +961,7 @@ impl LocalRpc {
         Self {
             target: Arc::clone(&self.target),
             within,
-            refused: Arc::clone(&self.refused),
+            refused: self.refused.clone(),
         }
     }
 
@@ -878,22 +978,21 @@ impl Rpc for LocalRpc {
     fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         let target = Arc::clone(&self.target);
         let within = self.within;
-        let refused = Arc::clone(&self.refused);
+        let refused = self.refused.clone();
         async move {
-            if let Some(error) = latched(&refused) {
-                return Err(error);
-            }
+            let ticket = refused.begin_met().map_err(rpc_error)?;
             let result = tokio::task::spawn_blocking(move || target.post(&body, within))
                 .await
-                .map_err(|e| RpcError::InternalError(format!("the local call's task: {e}")))?
-                .map(|reply| reply.to_vec())
-                .map_err(rpc_error);
-            if let Err(error) = &result {
-                if error.fault().is_target_refusal() {
-                    latch(&refused, Some(error.clone()));
+                .map_err(|e| RpcError::InternalError(format!("the local call's task: {e}")))?;
+            match result {
+                Ok(reply) => Ok(reply.to_vec()),
+                Err(fault) => {
+                    if is_refusal(&fault) {
+                        refused.land(ticket, Some(fault.clone()));
+                    }
+                    Err(rpc_error(fault))
                 }
             }
-            result
         }
     }
 }
@@ -1409,6 +1508,67 @@ mod tests {
         assert!(fault.is_security_failure(), "{fault:?}");
     }
 
+    /// **The last dial begun decides the latch**, whatever order the dials
+    /// end in. Each interleaving the latch must hold:
+    /// - a call's refusal that ends after a re-check begun later has passed
+    ///   is not latched;
+    /// - a re-check's pass that ends after a call begun later has latched
+    ///   its refusal clears nothing, and says the refusal standing;
+    /// - of two re-checks, the later begun decides, whichever ends last;
+    /// - while a refusal stands, a dial that meets the latch is given no
+    ///   ticket: it is that refusal.
+    ///
+    /// Red edit: in `Latch::land`, land every verdict (drop the
+    /// `ticket > held.landed` test).
+    #[test]
+    fn the_last_dial_begun_decides_the_latch() {
+        let refusal = || LocalFault::PeerCheck("not this account's".to_owned());
+        let refused =
+            |standing: Option<LocalFault>| matches!(standing, Some(LocalFault::PeerCheck(_)));
+
+        let latch = Latch::default();
+        let call = latch.begin_met().expect("nothing latched");
+        let recheck = latch.begin();
+        assert!(latch.land(recheck, None).is_none());
+        assert!(
+            latch.land(call, Some(refusal())).is_none(),
+            "a call's stale refusal is not latched"
+        );
+        assert!(latch.refusal().is_none());
+
+        let latch = Latch::default();
+        let recheck = latch.begin();
+        let call = latch.begin_met().expect("nothing latched");
+        assert!(refused(latch.land(call, Some(refusal()))));
+        assert!(
+            refused(latch.land(recheck, None)),
+            "a pass overtaken by a later call's refusal clears nothing"
+        );
+        assert!(refused(latch.refusal()));
+        assert!(
+            matches!(latch.begin_met(), Err(LocalFault::PeerCheck(_))),
+            "a latched refusal is given no ticket"
+        );
+
+        let latch = Latch::default();
+        let first = latch.begin();
+        let second = latch.begin();
+        assert!(refused(latch.land(second, Some(refusal()))));
+        assert!(
+            refused(latch.land(first, None)),
+            "the earlier re-check's pass does not undo the later's refusal"
+        );
+
+        let latch = Latch::default();
+        let first = latch.begin();
+        let second = latch.begin();
+        assert!(latch.land(second, None).is_none());
+        assert!(
+            latch.land(first, Some(refusal())).is_none(),
+            "the earlier re-check's refusal does not undo the later's pass"
+        );
+    }
+
     /// **One latch, cleared only by its keeper's passing re-check** (Rick,
     /// 2026-12-08). A file that is not a socket at the rendezvous fails the
     /// peer check, and the client latches it.
@@ -1417,14 +1577,16 @@ mod tests {
     ///   fresh fault.
     /// - A re-check that meets no node keeps it: that is no passing check.
     /// - While it stands, this account's socket listening there sees no
-    ///   call.
+    ///   call, and no program dial ([`LocalRpc::dial`]).
     /// - A re-check there passes and clears it for every clone, and each
-    ///   one's next call dials.
+    ///   one's next call and dial dials.
     ///
     /// Red edits, one assertion each:
     /// - clear the latch on any re-check outcome (the failing re-check);
     /// - treat a fault that is no refusal as a pass (the no-node
     ///   re-check);
+    /// - in `LocalRpc::dial`, dial without meeting the latch (the latched
+    ///   dial);
     /// - leave the latch on a pass (the last calls);
     /// - give `kept`'s keeper a latch of its own (the last calls).
     #[cfg(unix)]
@@ -1502,10 +1664,15 @@ mod tests {
         });
         let latched = rt.block_on(engine.post(b"{}".to_vec())).unwrap_err();
         assert!(matches!(latched, RpcError::PeerCheck(_)), "{latched:?}");
+        let dialled = rt.block_on(engine.dial());
+        assert!(
+            matches!(dialled, Err(LocalFault::PeerCheck(_))),
+            "{dialled:?}"
+        );
         assert_eq!(
             connections.load(Ordering::SeqCst),
             0,
-            "a latched call never dials"
+            "a latched call or dial never dials"
         );
 
         rt.block_on(keeper.recheck())
@@ -1522,10 +1689,11 @@ mod tests {
                 .expect("the call dials"),
             b"{}"
         );
+        rt.block_on(engine.dial()).expect("the dial passes");
         assert_eq!(
             connections.load(Ordering::SeqCst),
-            3,
-            "the re-check, then one dial per call"
+            4,
+            "the re-check, then one connection per call and dial"
         );
     }
 

@@ -250,16 +250,21 @@ failed check is a downgrade oracle).
 
 **One latch per target (Rick, 2026-12-08).** "Never retried" is a latch on
 the target: a failed peer check, or a service found at this computer, is
-kept as the client's `RpcError`, and every later call on that target by any
-holder of the client returns it without a dial
+kept by the client, and every later call on that target by any holder of
+the client returns it without a dial
 (`shekyl-rpc-transport` `local::LocalRpc`). A program that reads the target
 from more than one place, such as the GUI's node manager and the engine it
-opens, shares one client, so a refusal met by either stops the other. Only
-the program's node manager clears it (`local::LatchKeeper`), and only
-through a passing peer check on a fresh dial to the same target: after it
-has started its node again, or on the person's "Connect again". Never the
-engine, never a timer, never a state change alone. A client with no keeper
-(the wallet RPC, the CLI) keeps its latch for its life.
+opens, shares one client, so a refusal met by either stops the other. The
+program's own looks at whether its node answers (`LocalRpc::dial`) meet
+the latch as a call does and never clear it. Only the program's node
+manager clears it (`local::LatchKeeper`), and only through a passing peer
+check on a fresh dial to the same target: after it has started its node
+again, or on the person's "Connect again". Never the engine, never a timer,
+never a state change alone. Dials end in no set order, so the latch holds
+the verdict of the last dial begun: a refusal from a call begun before a
+passing re-check is not latched when it ends after it, and a pass clears
+no refusal a call begun after it has latched. A client with no keeper (the
+wallet RPC, the CLI) keeps its latch for its life.
 
 **A wallet that starts its own daemon (GS-C3, ruled 2026-11-12).** The
 GUI's child holds an **owning connection** for its life
