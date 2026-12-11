@@ -1024,3 +1024,102 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
         "the persona's Tor outlived its host's shutdown"
     );
 }
+
+/// The onion row in one word, for the timeline below.
+fn onion_row_word(alarms: &OperatorAlarms) -> String {
+    let row = alarms.board().condition(AlarmCondition::OnionReachability);
+    match (
+        row.arming(),
+        row.live().map(shekyl_operator_alarm::RaisedAlarm::alarm),
+    ) {
+        (_, Some(shekyl_operator_alarm::OperatorAlarm::OnionUnreachable { cause, .. })) => {
+            format!("alarm:{cause:?}")
+        }
+        (Arming::Armed, None) => "confirmed".to_owned(),
+        (Arming::Disarmed(reason), _) => format!("unchecked-row:{reason:?}"),
+        (Arming::Armed, Some(other)) => format!("other:{other:?}"),
+    }
+}
+
+/// **The persona says what it finds of its own onion, for an outside
+/// dialer to be compared with** (the `FOLLOWUPS.md` falsifier for
+/// `TSR-W3`: a persona whose own reachability answer agrees with another
+/// of our nodes dialing its onion).
+///
+/// The persona's half of that run. It serves a fresh onion through a real
+/// Tor for `SHEKYL_PERSONA_TIMELINE_SECS`, prints the onion's host and
+/// port once, and prints the onion row each time it changes, stamped in
+/// seconds of the wall clock so another machine's dial log lines up with
+/// it. Killing its Tor, or cutting its link, is the operator's to do from
+/// outside. The comparison is made by hand and recorded with the run; this
+/// test asserts only that the persona's onion was confirmed at least once,
+/// so a run that never published is not read as agreement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "the TSR-W3 falsifier's persona half, run by hand on the floor device: requires a pinned Tor via SHEKYL_TEST_TOR_BINARY, SHEKYL_PERSONA_TIMELINE_SECS and the network"]
+async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
+    let seconds: u64 = std::env::var("SHEKYL_PERSONA_TIMELINE_SECS")
+        .expect("SHEKYL_PERSONA_TIMELINE_SECS: how long to serve")
+        .parse()
+        .expect("a number of seconds");
+    let tor_binary = crate::engine::regtest_e2e::RegtestDaemon::live_tor_binary();
+    let stamp = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs()
+    };
+
+    let dir = tempfile::tempdir().expect("tmp");
+    let tor_file =
+        crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(tor_binary))
+            .expect("the pinned Tor is a file");
+    let tor = crate::engine::stake_engine::serving::tor_config::tor_service_config(
+        &dir.path().join("wallet"),
+        &tor_file,
+    )
+    .expect("a private directory");
+    let serving = serving_identity();
+    // The address is printed because the dialer needs it. It is this run's
+    // own: a key minted above for the test and never used again.
+    println!(
+        "persona {} onion {} port {}",
+        stamp(),
+        serving.identity.service_id().hostname(),
+        serving.virtual_port
+    );
+    println!(
+        "persona {} root {}",
+        stamp(),
+        dir.path().join("wallet.tor").display()
+    );
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let handle = spawn_serving_task(
+        tor,
+        serving,
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site(store_path()),
+        claim(),
+    );
+    let ends = tokio::time::Instant::now() + Duration::from_secs(seconds);
+    let mut said = String::new();
+    let mut confirmed_once = false;
+    while tokio::time::Instant::now() < ends {
+        let word = onion_row_word(&alarms);
+        if word != said {
+            println!("persona {} row {word}", stamp());
+            confirmed_once |= word == "confirmed";
+            said = word;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    println!("persona {} stopping", stamp());
+    handle.shutdown().await;
+    println!("persona {} stopped", stamp());
+    assert!(
+        confirmed_once,
+        "the persona's onion was never confirmed in {seconds} s: nothing to compare"
+    );
+}
