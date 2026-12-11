@@ -23,7 +23,12 @@
 //! ([`FixedClock`]): every target is satisfied and no RandomX cache exists.
 //! One block's proof-of-work is its own row
 //! (`shekyl-pow-randomx` `benches/verify_header_iai.rs`), so a block row
-//! here is the block without its hash.
+//! here is the block without its hash. A forged snapshot's chain was
+//! replayed under production RandomX, and its store records each block's
+//! real hash: a block measured on one is handed its own hash, worked out
+//! before the timed calls ([`production_longhash`],
+//! [`BlockPath::form_hashed`]), so the row still leaves the hash out and
+//! the store matches the trace's digest.
 //!
 //! # The fixture
 //!
@@ -106,6 +111,67 @@ impl Substrate for FixedClock {
 
     fn longhash(&self, _: &[u8], _: &BlockHash) -> Result<PowHash, Self::Fault> {
         Ok(PowHash::from_bytes([0; 32]))
+    }
+}
+
+/// One block's proof-of-work hash under its seed, by the production
+/// hasher ([`production_longhash`]): what [`BlockPath::form_hashed`]
+/// hands `form` in place of computing it.
+pub struct Hashed {
+    pow_blob: Vec<u8>,
+    seed: BlockHash,
+    hash: PowHash,
+}
+
+/// `candidate`'s proof-of-work hash under `claimed`'s seed, by `pow`, the
+/// RandomX every Shekyl validator runs. Called before the timed calls, so
+/// the hash, and the cache it is computed under, are not the row's.
+///
+/// # Panics
+///
+/// The hasher faults or is stopped.
+#[must_use]
+pub fn production_longhash(
+    pow: &crate::pow::ProductionPow,
+    candidate: &Candidate,
+    claimed: &Claimed,
+) -> Hashed {
+    use crate::pow::Pow as _;
+    let pow_blob = candidate.block.pow_blob();
+    let seed = claimed.seed;
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let hash = pow
+        .run(shekyl_hash_budget::Class::Chain, seed, &never, |job| {
+            job.longhash(&pow_blob, &seed)
+        })
+        .expect("nothing stops the bench's hasher")
+        .unwrap_or_else(|fault| panic!("the hash at {}: {fault:?}", claimed.height));
+    Hashed {
+        pow_blob,
+        seed,
+        hash,
+    }
+}
+
+/// The driver's clock, and the one block's hash it was handed.
+struct Known<'a> {
+    clock: &'a FixedClock,
+    hashed: &'a Hashed,
+}
+
+impl Substrate for Known<'_> {
+    type Fault = std::convert::Infallible;
+
+    fn local_clock(&self) -> Result<Timestamp, Self::Fault> {
+        self.clock.local_clock()
+    }
+
+    fn longhash(&self, pow_blob: &[u8], seed: &BlockHash) -> Result<PowHash, Self::Fault> {
+        assert!(
+            pow_blob == self.hashed.pow_blob.as_slice() && *seed == self.hashed.seed,
+            "form asked for the hash of a block or a seed it was not handed"
+        );
+        Ok(self.hashed.hash)
     }
 }
 
@@ -301,6 +367,30 @@ impl BlockPath {
     /// The block is refused: a stale fixture.
     pub fn form(&self, candidate: Candidate, claimed: &Claimed) -> StructurallyValid {
         formed_under(&self.rules, &self.clock, candidate, claimed)
+    }
+
+    /// [`Self::form`] with `candidate`'s own proof-of-work hash, worked out
+    /// before the call by [`production_longhash`]: on a chain replayed
+    /// under production RandomX (a forged snapshot) the store records the
+    /// block's real hash (`block_pow`), so the tables match the trace's,
+    /// and the call still costs no RandomX, as the row leaves it out
+    /// (module docs).
+    ///
+    /// # Panics
+    ///
+    /// The block is refused, or `form` asks for a hash other than
+    /// `hashed`'s: another block, or another seed.
+    pub fn form_hashed(
+        &self,
+        candidate: Candidate,
+        claimed: &Claimed,
+        hashed: &Hashed,
+    ) -> StructurallyValid {
+        let known = Known {
+            clock: &self.clock,
+            hashed,
+        };
+        formed_under(&self.rules, &known, candidate, claimed)
     }
 
     /// The view-bound stage and the write: `validate_with_memo` over the
@@ -637,9 +727,9 @@ fn claims_over(
 }
 
 /// `shekyl_chain_rules::form` under `claimed`, refusing a refusal.
-fn formed_under(
+fn formed_under<S: Substrate<Fault = std::convert::Infallible>>(
     rules: &ChainRules,
-    clock: &FixedClock,
+    clock: &S,
     candidate: Candidate,
     claimed: &Claimed,
 ) -> StructurallyValid {
