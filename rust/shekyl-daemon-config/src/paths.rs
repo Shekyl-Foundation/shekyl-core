@@ -180,20 +180,18 @@ pub fn config_file_default(
     }
 }
 
-/// The default data directory: the root and the network's subdirectory.
+/// The default data directory: the network's name under the root, for
+/// every network and in both run modes (Rick, 2026-12-11).
 #[must_use]
 pub fn data_dir_default(root: &Path, network: Network) -> PathBuf {
-    match network.subdirectory() {
-        Some(sub) => root.join(sub),
-        None => root.to_path_buf(),
-    }
+    root.join(network.name())
 }
 
-/// The default log file: `logs/shekyld-<network>.log` under the root.
+/// The default log file: `shekyld-<network>.log` in the default data
+/// directory.
 #[must_use]
 pub fn log_file_default(root: &Path, network: Network) -> PathBuf {
-    root.join("logs")
-        .join(format!("shekyld-{}.log", network.name()))
+    data_dir_default(root, network).join(format!("shekyld-{}.log", network.name()))
 }
 
 #[cfg(test)]
@@ -326,22 +324,24 @@ mod tests {
         );
     }
 
+    /// Every network's data directory is its name under the root, mainnet
+    /// included, and its log file sits inside it. Red edit: return the
+    /// root itself for mainnet, and the first row fails.
     #[test]
     fn defaults_follow_the_network() {
         let r = Path::new("/r");
-        assert_eq!(data_dir_default(r, Network::Mainnet), PathBuf::from("/r"));
-        assert_eq!(
-            data_dir_default(r, Network::Testnet),
-            PathBuf::from("/r/testnet")
-        );
-        assert_eq!(
-            data_dir_default(r, Network::Regtest),
-            PathBuf::from("/r/regtest")
-        );
-        assert_eq!(
-            log_file_default(r, Network::Stagenet),
-            PathBuf::from("/r/logs/shekyld-stagenet.log")
-        );
+        for (network, dir) in [
+            (Network::Mainnet, "/r/mainnet"),
+            (Network::Testnet, "/r/testnet"),
+            (Network::Stagenet, "/r/stagenet"),
+            (Network::Regtest, "/r/regtest"),
+        ] {
+            assert_eq!(data_dir_default(r, network), PathBuf::from(dir));
+            assert_eq!(
+                log_file_default(r, network),
+                PathBuf::from(format!("{dir}/shekyld-{}.log", network.name()))
+            );
+        }
         #[cfg(not(windows))]
         assert_eq!(
             config_file_default(&Platform::default(), RunMode::User, Network::Testnet).unwrap(),

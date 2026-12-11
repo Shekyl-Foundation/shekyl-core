@@ -117,11 +117,12 @@ pub fn packaged_toml(table: &Table, network: Network) -> String {
          #\n\
          # Before every start the unit checks this file as the daemon's\n\
          # account, with the command line it starts with (its ExecStartPre):\n\
-         #   shekyld --service --network {n} --data-dir /var/lib/shekyl/{n} \\\n\
+         #   shekyld --service --network {n} \\\n\
          #     --log-file /var/log/shekyl/{n}/shekyld.log --config-verify\n\
-         # The unit sets data-dir and log-file on that command line, and a\n\
-         # flag on the command line wins over the same key here. The file is\n\
-         # read at start; a runtime option changes while the daemon runs with\n\
+         # The unit sets log-file on that command line, and a flag on the\n\
+         # command line wins over the same key here. The data directory is\n\
+         # the daemon's default, /var/lib/shekyl/{n}. The file is read at\n\
+         # start; a runtime option changes while the daemon runs with\n\
          # `shekyl-cli option set`.\n\
          #\n\
          # The package placed this file root:shekyl 0640 and never overwrites\n\

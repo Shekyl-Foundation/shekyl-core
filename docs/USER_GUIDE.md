@@ -102,9 +102,12 @@ talks to the daemon -- it cannot function without one.
 ```
 
 On first run, `shekyld` creates a data directory and begins downloading the
-blockchain from peers. The default locations are:
+blockchain from peers. The data directory is the network's name under the
+daemon's root, for every network: `mainnet`, `testnet`, `stagenet` or
+`regtest`. The log file, `shekyld-<network>.log`, is inside it. The roots
+are:
 
-- **Linux:** `~/.shekyl/`
+- **Linux:** `~/.shekyl/` (so mainnet's data is in `~/.shekyl/mainnet/`)
 - **macOS:** `~/.shekyl/`
 - **Windows:** `%LOCALAPPDATA%\Shekyl\` (the per-account root; a service install uses `%ProgramData%\shekyl\`)
 
@@ -183,11 +186,11 @@ a local group.
 # instance = "<name>"
 
 # The data directory. An explicit path is used as given.
-# Default: the daemon's root and the network's subdirectory.
+# Default: the daemon's root, <network>.
 # data-dir = "/path"
 
 # The log file.
-# Default: the daemon's root, logs/shekyld-<network>.log.
+# Default: the daemon's root, <network>/shekyld-<network>.log.
 # log-file = "/path"
 
 # The log level: error, warn, info, debug or trace.
@@ -337,8 +340,8 @@ whether `option_set` changes it while the daemon runs.
 | `owning-connection` | integer ≥ 3 | — | command line | no | The descriptor (a socket handle on Windows) of one end of a connected stream socket pair the starting process created for this daemon. The daemon writes a ready line on it once its owner's socket is served, and stops when the other end closes. For a wallet that starts its own daemon; not with service. |
 | `instance` | name (an instance name) | — | both | no | This node's name, for a second node of the same network on this machine: 1 to 16 lower-case letters, digits or hyphens. Unset is the default instance. A named instance needs its own data-dir. |
 | `config-file` | absolute path, or `none` | /etc/shekyl/shekyld-\<network>.toml on Linux, FreeBSD and macOS; the daemon's root and shekyld-\<network>.toml on Windows | command line | no | The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused; `none` reads no file, for a program that starts its own daemon on the command line alone. |
-| `data-dir` | absolute path | the daemon's root and the network's subdirectory | both | no | The data directory. An explicit path is used as given. |
-| `log-file` | absolute path | the daemon's root, logs/shekyld-\<network>.log | both | no | The log file. |
+| `data-dir` | absolute path | the daemon's root, \<network> | both | no | The data directory. An explicit path is used as given. |
+| `log-file` | absolute path | the daemon's root, \<network>/shekyld-\<network>.log | both | no | The log file. |
 | `log-level` | `error` / `warn` / `info` / `debug` / `trace` | `warn` | both | yes | The log level: error, warn, info, debug or trace. |
 | `log-category` | map to `error` / `warn` / `info` / `debug` / `trace` | `none` | both | yes | A log level for one subsystem, as subsystem=level; `none` is no overrides. |
 | `log-size-max` | bytes, such as `512MiB` (at least 1) | `1GiB` | both | no | The disk the log may use, live file and archives together. |
@@ -1337,7 +1340,7 @@ environment:
   Both are runtime options, so a change takes effect without a restart.
 
 `shekyld` writes standard error and its log file (`log-file`, by default
-`logs/shekyld-<network>.log` under the daemon's root). `log-size-max`
+`shekyld-<network>.log` in the network's data directory). `log-size-max`
 bounds the disk the live file and its archives use together. The file and
 every archive are created with POSIX mode `0600`.
 
