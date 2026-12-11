@@ -333,6 +333,8 @@ mod tests {
             state(&alarms).arming(),
             Arming::Disarmed(DisarmedReason::NotServing)
         );
-        assert_eq!(live(&alarms), None);
+        // Teardown disarms and does not clear: a stopped host is not a
+        // reachable one.
+        assert!(live(&alarms).is_some());
     }
 }

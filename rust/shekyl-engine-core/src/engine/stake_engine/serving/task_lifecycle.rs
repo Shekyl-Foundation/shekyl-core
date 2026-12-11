@@ -673,9 +673,12 @@ async fn a_second_host_starts_on_the_first_ones_shutdown() {
         );
         assert!(host_is_up(&alarms).await, "the {round} host did not start");
         handle.shutdown().await;
-        assert_eq!(
+        // The row keeps what this Tor place raised while it ran (its
+        // binary never passes the pin); what it must not say is that a
+        // Tor's exit went unproven.
+        assert_ne!(
             transport_alarm(&alarms),
-            None,
+            Some(TOR_UNPROVEN),
             "the {round} host's shutdown left its Tor unproven"
         );
     }
@@ -784,8 +787,13 @@ async fn a_start_after_an_abandoned_hold_raises_the_transport_alarm() {
 /// it is told as a failed refresh of the serve set, which sends the
 /// operator to their node, or if the failed start costs the process its
 /// admission.
+///
+/// On the pinned Tor: the instance checks its binary before it claims its
+/// directory, so a binary that fails the pin never reaches the refusal
+/// under test. No Tor is launched and the network is not used.
 #[cfg(unix)]
 #[tokio::test]
+#[ignore = "live: requires a pinned Tor via SHEKYL_TEST_TOR_BINARY; the instance claims its directory only after the binary passes the pin"]
 async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -793,7 +801,15 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
     let admission = Admission::for_test();
     // The wallet refuses a loose directory when it names the place. This
     // one is loosened after that, which is the instance's own check.
-    let tor = churning_tor(&dir);
+    let tor_file = crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(
+        crate::engine::regtest_e2e::RegtestDaemon::live_tor_binary(),
+    ))
+    .expect("the pinned Tor is a file");
+    let tor = crate::engine::stake_engine::serving::tor_config::tor_service_config(
+        &dir.path().join("wallet"),
+        &tor_file,
+    )
+    .expect("a private directory");
     let root = dir.path().join("wallet.tor");
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777))
         .expect("loosen the directory");
