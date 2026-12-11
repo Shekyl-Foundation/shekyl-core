@@ -35,7 +35,10 @@ pub(crate) type Now = Arc<dyn Fn() -> (u64, Asleep) + Send + Sync>;
 /// The process clock, as production reads it.
 pub(crate) fn process_clock() -> Now {
     let clock = MonotonicClock::new();
-    Arc::new(move || (clock.now().get(), clock.asleep()))
+    Arc::new(move || {
+        let (tick, asleep) = clock.now_then_asleep();
+        (tick.get(), asleep)
+    })
 }
 
 #[derive(Debug, Default)]

@@ -463,13 +463,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                 return;
             }
             NonceTake::Probe { minted_at } => {
-                // The tick and the sleep total are one moment. The supervisor
-                // ages the evidence by every sleep after this reading, so a
-                // later read of the total would leave a sleep that fell
-                // between the two reads out of the age.
-                let clock = self.deadlines.owner().clock();
-                let arrived_at = clock.now();
-                let asleep = clock.asleep();
+                // The sleep total, then the tick. A sleep between the two
+                // reads is not in the total, so the age counted later
+                // includes it. The tick first would leave that sleep out.
+                let (arrived_at, asleep) = self.deadlines.owner().clock().asleep_then_now();
                 if let Some(probes) = &self.shared.owners.probes {
                     probes.probe_arrived(ProbeArrival {
                         minted_at,

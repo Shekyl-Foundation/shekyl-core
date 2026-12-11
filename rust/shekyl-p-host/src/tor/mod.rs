@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use shekyl_draw_rng::RelayRng;
 use shekyl_p_serve::{probe_request, ProbeHold, ProbeNonce, ProbeSink, ProbeTable};
 use shekyl_socks::Proxy;
-use shekyl_timing_engine::{Handle, MonotonicClock, Tick};
+use shekyl_timing_engine::{Clock, Handle, MonotonicClock, Tick};
 use shekyl_tor_control_client::control::{ServiceId, SocksTimeout};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{Inbound, Policy};
@@ -237,15 +237,17 @@ impl InstanceHost for PersonaHost {
 /// the sleep total read here, on the connection task, at the take.
 struct ArrivalsToInstance {
     instance: InstancePoster,
-    now: Now,
 }
 
 impl ProbeSink for ArrivalsToInstance {
     fn arrived(&self, minted_at: u64) {
-        let (arrived_at, asleep) = (self.now)();
+        // The arrival's own order, not the age-read's. The total is read
+        // first, so a sleep between the two reads is counted later. The
+        // process clock is the engine's: one origin for the process.
+        let (arrived_at, asleep) = MonotonicClock::new().asleep_then_now();
         self.instance.probe_arrived(ProbeArrival {
             minted_at: Tick::new(minted_at),
-            arrived_at: Tick::new(arrived_at),
+            arrived_at,
             asleep,
         });
     }
@@ -277,7 +279,6 @@ impl PreparedTor {
             Arc::clone(&self.table),
             Arc::new(ArrivalsToInstance {
                 instance: self.inbox.poster(),
-                now: Arc::clone(&self.now),
             }),
         )
     }
