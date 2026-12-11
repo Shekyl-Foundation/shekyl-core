@@ -706,18 +706,20 @@ mod tests {
 
         // The node holds each connection unanswered, and once `closing` is
         // set closes every new one at once. Each connection it takes is
-        // reported on `dialled`.
-        let node = std::net::TcpListener::bind("127.0.0.1:0").expect("the node's port");
+        // reported on `dialled`. It runs on the test's runtime, so it and
+        // its port end with the test.
+        let node = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the node's port");
         let at = node.local_addr().expect("its address");
         let held = Arc::new(std::sync::Mutex::new(Vec::new()));
         let closing = Arc::new(AtomicBool::new(false));
         let (dialled_tx, mut dialled) = tokio::sync::mpsc::unbounded_channel();
-        {
+        let standing = {
             let held = Arc::clone(&held);
             let closing = Arc::clone(&closing);
-            std::thread::spawn(move || {
-                for stream in node.incoming() {
-                    let Ok(stream) = stream else { break };
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = node.accept().await {
                     if !closing.load(Ordering::SeqCst) {
                         held.lock().expect("the held list").push(stream);
                     }
@@ -725,8 +727,8 @@ mod tests {
                         break;
                     }
                 }
-            });
-        }
+            })
+        };
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -802,6 +804,7 @@ mod tests {
             "the fifth took the place one finished request freed"
         );
         serving.abort();
+        standing.abort();
         held.lock().expect("the held list").clear();
     }
 
