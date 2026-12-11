@@ -42,7 +42,7 @@ const MAX_BODY: usize = 65_535;
 
 /// `len` bytes that are not all one value.
 fn body(len: usize) -> Vec<u8> {
-    (0..len).map(|i| (i % 251) as u8).collect()
+    (0..=250u8).cycle().take(len).collect()
 }
 
 // Every function carries a named case: the capture's envelope keys a

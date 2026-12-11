@@ -81,7 +81,7 @@ hex = "0.4"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 clap = { version = "4", features = ["derive"] }
 
-# Rule 45. This crate does not inherit the workspace's lints, so it carries the
+# Rule 145. This crate does not inherit the workspace's lints, so it carries the
 # workspace's `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
 [lints.rust]
 unsafe_code = "deny"

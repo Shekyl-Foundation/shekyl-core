@@ -24,9 +24,16 @@ published from) is watched through its crates.io package instead: a `[[release]]
 package and the last version reviewed, and the watch lists every later version the crates.io
 index carries, yanked ones excepted.
 
+A pinned dependency is watched the same way: a `[[dependency]]` names a crates.io package the
+workspace builds against at an exact pin (the post-quantum signature and KEM crates), the last
+version read, and the document that records the reading. A release is read before the pin moves
+to it: the locked version may not be newer than `reviewed`, so moving the pin without reading the
+release is refused here, in this tree, with no network.
+
 The watch fails naming what is unread. A red run is closed by porting each listed commit or
 release into its crate, or recording it as rejected in that crate's README with a one-line
-reason, then advancing `reviewed` to what was read.
+reason, then advancing `reviewed` to what was read. A dependency's release is read against the
+pin and recorded in its record; moving the pin is its own change.
 
 The watch fetches upstream's history without file contents (a blobless fetch) into a temporary
 repository, which it deletes, and reads the crates.io index's entry for a package (its version
@@ -34,7 +41,8 @@ list, no package contents). It never fetches anything into a build or the workin
 
 `--stamps` reads this tree, not upstream: every crate with a source file whose header carries an
 upstream's provenance stamp must be mapped to that upstream (a path, or a release), so ported code
-cannot sit outside the watch. It runs with the grep gates.
+cannot sit outside the watch; and every pinned dependency must be in `rust/Cargo.lock` at a
+version no newer than the one read. It runs with the grep gates.
 
 Exit status is the verdict (rule 46): 0 nothing unread, 1 unread commits or releases, an unmapped
 stamped crate or a refusal, 2 a usage or fetch error. `--selftest` runs the rules on a local
@@ -57,6 +65,7 @@ import urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WATCH_FILE = os.path.join("rust", "UPSTREAM_WATCH.toml")
+LOCK_FILE = os.path.join("rust", "Cargo.lock")
 SHA = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
 INDEX = "https://index.crates.io"
@@ -118,9 +127,20 @@ class Release:
 
 
 @dataclasses.dataclass(frozen=True)
+class Dependency:
+    """A crates.io package the workspace builds against at a pin: its releases are read before the
+    pin moves to one."""
+
+    package: str
+    reviewed: str  # the last version read; the locked version is never newer
+    record: str  # the document, from the repository's root, that records each reading
+
+
+@dataclasses.dataclass(frozen=True)
 class Config:
     upstreams: tuple[Watch, ...]
     releases: tuple[Release, ...] = ()
+    dependencies: tuple[Dependency, ...] = ()
 
 
 class Refusal(Exception):
@@ -152,9 +172,21 @@ def load(path: str, root: str) -> Config:
             raise Refusal(f"{path}: {release.package} maps to no crate")
         check_crates(path, root, release.package, release.crates)
         releases.append(release)
-    if len({r.package for r in releases}) != len(releases):
+    dependencies = []
+    for d in doc.get("dependency", []):
+        try:
+            dependency = Dependency(d["package"], d["reviewed"], d["record"])
+        except KeyError as missing:
+            raise Refusal(f"{path}: a [[dependency]] has no {missing}") from None
+        if not VERSION.fullmatch(dependency.reviewed):
+            raise Refusal(f"{path}: {dependency.package}'s reviewed is not a version: {dependency.reviewed!r}")
+        if not os.path.isfile(os.path.join(root, dependency.record)):
+            raise Refusal(f"{path}: {dependency.package}'s record {dependency.record} is not a file here")
+        dependencies.append(dependency)
+    packages = [r.package for r in releases] + [d.package for d in dependencies]
+    if len(set(packages)) != len(packages):
         raise Refusal(f"{path}: a package is watched twice")
-    return Config(upstreams, tuple(releases))
+    return Config(upstreams, tuple(releases), tuple(dependencies))
 
 
 def check_crates(path: str, root: str, what: str, crates: tuple[str, ...]) -> None:
@@ -353,13 +385,55 @@ def run_release(release: Release, index: str) -> int:
     return 1
 
 
+def run_dependency(dependency: Dependency, index: str) -> int:
+    newer = unread_releases(Release("", dependency.package, dependency.reviewed, ()), index)
+    if not newer:
+        print(f"upstream watch: {dependency.package}: {dependency.reviewed} is its latest release; nothing unread")
+        return 0
+    print(f"upstream watch: {dependency.package}: {len(newer)} release(s) after {dependency.reviewed} are unread: "
+          f"{', '.join(newer)}  (a pinned dependency)")
+    print(f"Read each against the pin and record the reading in {dependency.record}. Moving the pin is its")
+    print("own change, and re-runs the checks docs/design/CRYPTO_AUDIT.md's standing checks name for it;")
+    print(f"then set {dependency.package}'s `reviewed` in {WATCH_FILE} to {newer[-1]}.")
+    return 1
+
+
 def run(config: Config, index: str = INDEX) -> int:
     verdict = 0
     for watch in config.upstreams:
         verdict |= run_upstream(watch)
     for release in config.releases:
         verdict |= run_release(release, index)
+    for dependency in config.dependencies:
+        verdict |= run_dependency(dependency, index)
     return verdict
+
+
+def locked_versions(lock: str) -> dict[str, list[str]]:
+    """Every package in a Cargo.lock, with each version it is locked at."""
+    with open(lock, "rb") as fh:
+        doc = tomllib.load(fh)
+    out: dict[str, list[str]] = {}
+    for package in doc.get("package", []):
+        out.setdefault(package["name"], []).append(package["version"])
+    return out
+
+
+def pins_ahead(config: Config, lock: str) -> list[str]:
+    """Each pinned dependency the lock does not hold (rule 47: the subject is gone or renamed), or
+    holds at a version newer than the one read: the pin moved without its release being read."""
+    locked = locked_versions(lock)
+    problems = []
+    for d in config.dependencies:
+        versions = locked.get(d.package)
+        if not versions:
+            problems.append(f"{d.package} is watched as a pinned dependency and {LOCK_FILE} does not hold it")
+            continue
+        ahead = [v for v in versions if version_key(v) > version_key(d.reviewed)]
+        if ahead:
+            problems.append(f"{d.package} is locked at {', '.join(ahead)}, after {d.reviewed}, the last release "
+                            f"read: read it and record it in {d.record}, then advance `reviewed`")
+    return problems
 
 
 def stamped(path: str, stamp: str) -> bool:
@@ -405,6 +479,16 @@ def unmapped_stamps(
 def stamps(config: Config, root: str) -> int:
     files = [f for f in git("ls-files", "-z", "--", "*.rs", cwd=root).split("\0") if f]
     verdict = 0
+    if not config.dependencies:
+        print(f"upstream watch: REFUSED: {WATCH_FILE} watches no pinned dependency", file=sys.stderr)
+        verdict = 1
+    problems = pins_ahead(config, os.path.join(root, LOCK_FILE))
+    for problem in problems:
+        print(f"upstream watch: {problem}")
+    if problems:
+        verdict = 1
+    elif config.dependencies:
+        print(f"upstream watch: all {len(config.dependencies)} pinned dependencies are locked at a version read")
     for watch in config.upstreams:
         missing, count = unmapped_stamps(config, watch, root, files)
         if count == 0:
@@ -435,7 +519,10 @@ def selftest() -> int:
     versions listed in order, yanked ones not, a reviewed version or package the index lacks refused. The watch file: a crate that is not
     here, an abbreviated commit, a skipped path naming a crate and a release of an unknown upstream
     refused. Stamps, per upstream: an unmapped stamped crate found, a crate mapped by a release
-    passing, another upstream's mapping not counting, a tree with no stamp at all seen as such."""
+    passing, another upstream's mapping not counting, a tree with no stamp at all seen as such.
+    Pinned dependencies: one loads with its record, a missing record, a bad version and a package
+    watched twice refused; a later release listed and the latest reading nothing; the lock at or
+    behind the version read passing, ahead of it or without the package refused."""
     failures = 0
 
     def check(name: str, ok: bool) -> None:
@@ -600,6 +687,38 @@ def selftest() -> int:
                 check(name, False)
             except Refusal:
                 check(name, True)
+        # Pinned dependencies: the watch file, the index, the lock.
+        open(os.path.join(here, "RECORD.md"), "w").close()
+        dep = '[[dependency]]\npackage = "pinned"\nreviewed = "0.5.0"\nrecord = "RECORD.md"\n'
+        base_file = head + f'reviewed = "{base}"\n' + a_path
+        with open(bad, "w") as fh:
+            fh.write(base_file + dep)
+        config = load(bad, here)
+        check("a pinned dependency loads with its record",
+              config.dependencies == (Dependency("pinned", "0.5.0", "RECORD.md"),))
+        refused("a pinned dependency whose record is not here is refused", base_file + dep.replace("RECORD.md", "GONE.md"))
+        refused("a pinned dependency's reviewed that is not a version is refused", base_file + dep.replace("0.5.0", "0.5"))
+        refused("a package watched as a release and as a dependency is refused",
+                base_file + dep + '[[release]]\nupstream = "up"\npackage = "pinned"\nreviewed = "1.0.0"\ncrates = ["rust/b"]\n')
+        publish("pinned", ("0.4.0", False), ("0.5.0", False), ("0.5.1", True), ("0.6.0", False))
+        pinned = Dependency("pinned", "0.5.0", "RECORD.md")
+        check("a pinned dependency's later release fails the run", run_dependency(pinned, index) == 1)
+        check("a pinned dependency at its latest release reads nothing",
+              run_dependency(dataclasses.replace(pinned, reviewed="0.6.0"), index) == 0)
+        lock = os.path.join(tmp, "Cargo.lock")
+
+        def locked(*entries: tuple[str, str]) -> list[str]:
+            with open(lock, "w") as fh:
+                fh.write("version = 4\n")
+                for name, version in entries:
+                    fh.write(f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n')
+            return pins_ahead(Config((), (), (pinned,)), lock)
+
+        check("a pin at the version read passes", locked(("pinned", "0.5.0"), ("other", "9.0.0")) == [])
+        check("a pin behind the version read passes", locked(("pinned", "0.4.0")) == [])
+        check("a pin ahead of the version read is refused", len(locked(("pinned", "0.4.0"), ("pinned", "0.6.0"))) == 1)
+        check("a pinned dependency the lock does not hold is refused", len(locked(("other", "0.5.0"))) == 1)
+
         check("an index path follows the sparse layout",
               [index_path(n) for n in ("a", "ab", "abc", "Serde")] == ["1/a", "2/ab", "3/a/abc", "se/rd/serde"])
 

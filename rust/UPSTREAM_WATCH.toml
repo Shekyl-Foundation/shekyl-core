@@ -1,4 +1,5 @@
 # The upstream watch (scripts/ci/upstream_watch.py; docs/SHEKYL_OXIDE_VENDORING.md).
+# Its last section, `[[dependency]]`, watches the pinned post-quantum crates' releases.
 #
 # Crates here came from two upstreams: monero-oxide (its FCMP++ crypto, and code
 # forked out of its application layer) and serai (its FROST, DKG, Schnorr,
@@ -159,10 +160,10 @@ name = "serai"
 repository = "https://github.com/serai-dex/serai"
 branch = "next"
 stamp = "from serai's"
-# Read to this commit on 2026-12-05: the audit folder, and every commit on `next`
+# Read to this commit on 2026-12-11: the audit folder, and every commit on `next`
 # from each crate's source commit (its README, "Provenance") to here, ported or
 # recorded in the crate's README, "Upstream commits read".
-reviewed = "f483295da99c35267372d2d8b1c965b4e2dc81c1"
+reviewed = "bcb6d2003ea486b0ea1e7b516d4f808e71996c98"
 
 # Cypher Stack's March 2023 audit of `/crypto`, and any crypto audit serai adds.
 [[upstream.path]]
@@ -237,3 +238,54 @@ upstream = "serai"
 package = "dalek-ff-group"
 reviewed = "0.5.0"
 crates = ["rust/shekyl-ed25519"]
+
+# Pinned dependencies: the post-quantum crates the workspace builds against at an exact pin
+# (`rust/Cargo.toml`). Their code is not ours and nothing is ported from it; their releases are
+# watched so that each is read before the pin moves to it. A new release fails the weekly run
+# until it is read and recorded in `record`, and `reviewed` advances. The lock may not hold a
+# version newer than `reviewed` (`--stamps`, with the grep gates). Moving a pin is its own change
+# and re-runs that crate's registered timing and the branch gate
+# (`docs/design/CRYPTO_AUDIT.md`, the standing checks).
+[[dependency]]
+package = "fips203"
+reviewed = "0.5.0"
+record = "docs/CRYPTOGRAPHIC_INVENTORY.md"
+
+# The workspace builds fips204 from the Shekyl fork (`[patch.crates-io]`, a rebase of upstream's
+# 0.5.0); upstream's crates.io releases are what the fork is rebased on, so they are watched.
+[[dependency]]
+package = "fips204"
+reviewed = "0.5.0"
+record = "docs/CRYPTOGRAPHIC_INVENTORY.md"
+
+[[dependency]]
+package = "fips205"
+reviewed = "0.5.0"
+record = "docs/CRYPTOGRAPHIC_INVENTORY.md"
+
+# fn-dsa and its four sub-crates move together. The FIPS 206 release is the move
+# `docs/FOLLOWUPS.md` holds (`FN_DSA_HYBRID.md` §4).
+[[dependency]]
+package = "fn-dsa"
+reviewed = "0.4.0"
+record = "docs/design/FN_DSA_HYBRID.md"
+
+[[dependency]]
+package = "fn-dsa-comm"
+reviewed = "0.4.0"
+record = "docs/design/FN_DSA_HYBRID.md"
+
+[[dependency]]
+package = "fn-dsa-kgen"
+reviewed = "0.4.0"
+record = "docs/design/FN_DSA_HYBRID.md"
+
+[[dependency]]
+package = "fn-dsa-sign"
+reviewed = "0.4.0"
+record = "docs/design/FN_DSA_HYBRID.md"
+
+[[dependency]]
+package = "fn-dsa-vrfy"
+reviewed = "0.4.0"
+record = "docs/design/FN_DSA_HYBRID.md"

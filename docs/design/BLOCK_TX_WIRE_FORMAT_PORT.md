@@ -13,7 +13,8 @@ context as the instruction set. Read the "Bootstrap" section first.
 ## 1. Objective
 
 Make the Rust block/transaction (de)serializer in
-`rust/shekyl-oxide/shekyl-oxide/src/{block.rs,transaction.rs}` parse — and
+`rust/shekyl-oxide/shekyl-oxide/src/{block.rs,transaction.rs}` (at `2dcf042f02`,
+this brief's commit; the genesis serializer is now `rust/shekyl-wire`) parse — and
 byte-faithfully **round-trip** — **live Shekyl PQC blocks** as produced by the
 C++ daemon. Today `Block::read` fails with `UnexpectedEof` on a real block. Because
 this is the block/tx **consensus wire format**, the work is a *genesis-format-
@@ -128,9 +129,11 @@ result.
 
 `rust/shekyl-oxide/shekyl-oxide/src/transaction.rs` (`Transaction::read/write`
 @505/~487, `ProofBase::read` @~415, `Proofs::read`, `TransactionPrefix` @348,
-`Output` @214) and `block.rs` (`Block::read/write` @223/159, `BlockHeader` @21).
+`Output` @214) and `block.rs` (`Block::read/write` @223/159, `BlockHeader` @21),
+all at `2dcf042f02`. Both files have since left the tree; the serializer that owns
+the wire is `rust/shekyl-wire` (`src/block.rs`, `src/transaction.rs`).
 
-This is **vendored `shekyl-oxide`** — *ours* per rule 110 (the RPC sibling already
+At `2dcf042f02` this was **vendored `shekyl-oxide`** — *ours* per rule 110 (the RPC sibling already
 carries two tracked local patches; see [`SHEKYL_OXIDE_VENDORING.md`](../SHEKYL_OXIDE_VENDORING.md)).
 Record new local patches there and plan to upstream to
 `Shekyl-Foundation/monero-oxide@fcmp++` (divergence dissolves on the next
