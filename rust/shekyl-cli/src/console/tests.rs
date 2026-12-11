@@ -2033,14 +2033,14 @@ fn the_tor_vectors_read_through_the_client() {
     let known = tor_vectors("known");
     // The known directory, the same count `the_vector_set_is_there` pins
     // (`onion-guards-refused` and `onion-guards-unfilled` are two of them).
-    assert_eq!(known.len(), 29);
+    assert_eq!(known.len(), 31);
     for (name, value) in known {
         let status = read(value).unwrap_or_else(|error| panic!("{name}: {error}"));
         let tor = status.tor_status().expect("Status is shown");
         assert!(!tor.has_unknown(), "{name}: {tor:?}");
     }
     let unknown = tor_vectors("unknown");
-    assert_eq!(unknown.len(), 14);
+    assert_eq!(unknown.len(), 15);
     for (name, value) in unknown {
         let status =
             read(value).unwrap_or_else(|error| panic!("{name}: the reply is lost: {error}"));
