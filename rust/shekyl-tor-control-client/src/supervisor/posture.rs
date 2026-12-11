@@ -7,6 +7,8 @@
 //! supervisor's snapshot puts this read in the wire's shape, and that
 //! crate's renderer is the one place it becomes words (`TSR-Q13`).
 
+use shekyl_timing_engine::Asleep;
+
 /// The phase the posture line shows (§4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
@@ -81,8 +83,13 @@ pub enum Inbound {
     },
     /// The last probe arrived, at `evidence_at`.
     Reachable {
-        /// When the probe's nonce came back.
+        /// When the probe's nonce came back, in the core's clock.
         evidence_at: u64,
+        /// The machine's sleep total at that moment. The core's clock
+        /// leaves a sleep out, and the evidence is as old as the world has
+        /// made it: its age adds the sleep since
+        /// ([`crate::supervisor::view::evidence_age`]).
+        asleep: Asleep,
     },
     /// Not reachable since `since`, for `cause`. The onion is being
     /// published again.

@@ -141,6 +141,7 @@ impl World {
                             input: Input::ProbeArrived {
                                 minted_at: now,
                                 arrived_at: now + travel,
+                                asleep: shekyl_timing_engine::Asleep::NONE,
                             },
                         },
                     );

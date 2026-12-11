@@ -733,7 +733,7 @@ mod tests {
             .expect("a runtime");
         let tor = || {
             let (core, _) = Core::start(Policy::provisional(), 0);
-            Box::new(core.view(0))
+            Box::new(core.view(0, shekyl_timing_engine::Asleep::NONE))
         };
         for (said, line) in [
             (Said::Posture(tor()), Line::Posture),

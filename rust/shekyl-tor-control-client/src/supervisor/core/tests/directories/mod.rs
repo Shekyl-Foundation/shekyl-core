@@ -271,6 +271,7 @@ fn found_at_every_directory_and_the_probe_arrives_is_reachable() {
     );
     let reachable = Inbound::Reachable {
         evidence_at: secs(18),
+        asleep: shekyl_timing_engine::Asleep::NONE,
     };
     assert_eq!(core.status().inbound, reachable);
     assert_eq!(publishes_inbound(&last), [reachable]);
@@ -376,6 +377,7 @@ fn one_directory_withholding_is_still_reachable() {
     let bound = core.on_deadline(secs(75));
     let reachable = Inbound::Reachable {
         evidence_at: secs(18),
+        asleep: shekyl_timing_engine::Asleep::NONE,
     };
     assert_eq!(core.status().inbound, reachable);
     assert_eq!(publishes_inbound(&bound), [reachable]);
@@ -824,7 +826,8 @@ fn a_stale_directory_copy_is_a_miss() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: secs(18)
+            evidence_at: secs(18),
+            asleep: shekyl_timing_engine::Asleep::NONE
         }
     );
 }
@@ -875,7 +878,8 @@ fn a_copy_of_a_descriptor_ours_does_not_name_counts_by_being_there() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: secs(18)
+            evidence_at: secs(18),
+            asleep: shekyl_timing_engine::Asleep::NONE
         }
     );
 }

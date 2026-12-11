@@ -679,7 +679,8 @@ pub struct Onion {
     /// Its state.
     pub state: OnionState,
     /// How long the state has stood, in seconds of awake time; for
-    /// `reachable`, since the last probe came back.
+    /// `reachable`, since the last probe came back, with the machine's
+    /// sleep since counted: that evidence aged through it.
     pub age: u64,
     /// Why it is unreachable; `None` unless `unreachable`.
     pub cause: Option<OnionCause>,

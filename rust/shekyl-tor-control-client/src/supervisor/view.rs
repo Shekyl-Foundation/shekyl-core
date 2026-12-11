@@ -14,10 +14,15 @@
 //! The clock readings here (when the state began, when the onion's state
 //! began, when the last probe came back) become ages at `now`, the moment
 //! the managed Tor is asked, on the clock its own windows run on: awake time
-//! (IG-Q93, IG-Q96). Nothing it returns is a clock reading. The bootstrap's
+//! (IG-Q93, IG-Q96). One age is not this node's own wait: a `Reachable`
+//! onion's is the age of its evidence, and the evidence aged through every
+//! sleep since, so that age adds the machine's sleep since the probe came
+//! back ([`evidence_age`]; Rick, 2026-12-05). Nothing it returns is a
+//! clock reading. The bootstrap's
 //! figures are a reading taken at the last sample and cross as they were
 //! taken.
 
+use shekyl_timing_engine::Asleep;
 use shekyl_tor_status as wire;
 
 use super::posture::{
@@ -33,10 +38,20 @@ pub fn age(since: u64, now: u64) -> u64 {
     now.saturating_sub(since) / NANOS_PER_SECOND
 }
 
-/// `status`, read at `now`, in the wire's shape: the `tor` part of the
-/// node's status.
+/// Whole seconds since evidence taken at `evidence_at`, with the machine's
+/// sleep total `taken` then: the awake time to `now`, and the sleep to
+/// `asleep`, the total at the read.
 #[must_use]
-pub fn managed(status: &Status, now: u64) -> wire::ManagedTor {
+pub fn evidence_age(evidence_at: u64, taken: Asleep, now: u64, asleep: Asleep) -> u64 {
+    now.saturating_sub(evidence_at)
+        .saturating_add(asleep.since(taken))
+        / NANOS_PER_SECOND
+}
+
+/// `status`, read at `now` with the machine's sleep total `asleep`, in the
+/// wire's shape: the `tor` part of the node's status.
+#[must_use]
+pub fn managed(status: &Status, now: u64, asleep: Asleep) -> wire::ManagedTor {
     // The bootstrap is spoken of while the state is bootstrapping and while
     // a reading stands; the percent is on the wire exactly then, because
     // the renderer reads it then.
@@ -58,7 +73,7 @@ pub fn managed(status: &Status, now: u64) -> wire::ManagedTor {
         // host holds. The daemon's node layer fills them when it composes
         // the node's status (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8).
         fix: Vec::new(),
-        onion: onion(status.inbound, now),
+        onion: onion(status.inbound, now, asleep),
         bootstrap: status.bootstrap.map(|line| wire::Bootstrap {
             pace: match status.pace {
                 Some(BootstrapPace::Advancing) => wire::Pace::Advancing,
@@ -109,7 +124,7 @@ pub fn wire_cause(cause: &Cause) -> Option<wire::TorCause> {
     })
 }
 
-fn onion(inbound: Inbound, now: u64) -> Option<wire::Onion> {
+fn onion(inbound: Inbound, now: u64, asleep: Asleep) -> Option<wire::Onion> {
     Some(match inbound {
         Inbound::NotOffered => return None,
         Inbound::Publishing { since } => wire::Onion {
@@ -117,9 +132,12 @@ fn onion(inbound: Inbound, now: u64) -> Option<wire::Onion> {
             age: age(since, now),
             cause: None,
         },
-        Inbound::Reachable { evidence_at } => wire::Onion {
+        Inbound::Reachable {
+            evidence_at,
+            asleep: taken,
+        } => wire::Onion {
             state: wire::OnionState::Reachable,
-            age: age(evidence_at, now),
+            age: evidence_age(evidence_at, taken, now, asleep),
             cause: None,
         },
         Inbound::Unreachable { cause, since } => wire::Onion {
@@ -144,8 +162,11 @@ impl super::core::Core {
     /// The managed Tor's part of the status at `now`, in the wire's shape:
     /// what this instance answers a status ask with. Its ages are taken
     /// now, by this instance; the node layer's part carries its own.
+    /// `asleep` is the process clock's sleep total read with `now`, not the
+    /// one last folded: an ask between a wake and the next fold already
+    /// shows the sleep.
     #[must_use]
-    pub fn view(&self, now: u64) -> wire::ManagedTor {
-        managed(&self.status(), now)
+    pub fn view(&self, now: u64, asleep: Asleep) -> wire::ManagedTor {
+        managed(&self.status(), now, asleep)
     }
 }

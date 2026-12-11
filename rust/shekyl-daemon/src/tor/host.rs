@@ -181,7 +181,7 @@ fn link_inbound(inbound: Inbound) -> shekyl_p2p::InboundFacet {
     match inbound {
         Inbound::NotOffered => InboundFacet::NotOffered,
         Inbound::Publishing { .. } => InboundFacet::Publishing,
-        Inbound::Reachable { evidence_at } => InboundFacet::Reachable {
+        Inbound::Reachable { evidence_at, .. } => InboundFacet::Reachable {
             evidence_at: Tick::new(evidence_at),
         },
         Inbound::Unreachable { cause, since } => InboundFacet::Unreachable {
@@ -237,7 +237,9 @@ mod tests {
                 matches!(&reported, NodeWoken::Arrived(NodeArrival::Report(report)) if *report == running),
                 "{reported:?}"
             );
-            let tor = Core::start(Policy::provisional(), 0).0.view(0);
+            let tor = Core::start(Policy::provisional(), 0)
+                .0
+                .view(0, shekyl_timing_engine::Asleep::NONE);
             for (said, line) in [
                 (Said::Posture(Box::new(tor.clone())), Line::Posture),
                 (Said::Progress(Box::new(tor.clone())), Line::Progress),

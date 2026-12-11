@@ -14,6 +14,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use shekyl_timing_engine::Asleep;
+
 use super::posture::{
     BootstrapLine, Carriage, Cause, Inbound, ProgressWindow, ReportedSkew, Shown, Space, Status,
 };
@@ -118,6 +120,12 @@ pub struct Policy {
     /// core's clock, restarted at a wake. The driver never waits on it; the
     /// request runs off the loop (Rick, 2026-11-10).
     pub reply_bound: Duration,
+    /// How long after a wake the overdue check leaves Tor to start its own
+    /// upload round (§4.5, "Overdue"; Rick, 2026-12-05). Tor's upload
+    /// schedule is on the wall clock, so a descriptor that came due in the
+    /// sleep is usually uploaded soon after the wake; the check is the
+    /// backstop for when it is not.
+    pub wake_floor: Duration,
     /// Whether this Tor's second-layer guards are pinned before its onion is
     /// published (`TSR-W1`): [`VanguardsMode::Managed`] for an onion that
     /// keeps its guards, [`VanguardsMode::Off`] for one whose Tor keeps its
@@ -169,6 +177,7 @@ impl Policy {
             // second; 30 s keeps a wedge a fault within about a minute with
             // `alive_every`.
             reply_bound: REPLY_BOUND,
+            wake_floor: WAKE_FLOOR,
             // A per-boot onion; an onion that keeps its guards sets Managed.
             vanguards: VanguardsMode::Off,
         }
@@ -226,6 +235,13 @@ pub const EARLY_CONSENSUS_SKEW: Duration = Duration::from_secs(60);
 /// slop is far inside it.
 pub const CLOCK_BEHIND_AFTER: Duration =
     Duration::from_secs(CONSENSUS_DIST_DELAY.as_secs() + EARLY_CONSENSUS_SKEW.as_secs());
+
+/// How long after a wake the overdue check waits for Tor's own upload
+/// round. UNMEASURED: the floor device's figure is owed (`TSR-M17`,
+/// `TOR_SUPERVISOR.md` §10; the ledger's `tor_wake_floor_ns`). Until it is
+/// recorded this is one held probe check: a republish before then would
+/// cost a second round where Tor was about to start its own.
+pub const WAKE_FLOOR: Duration = HELD_PROBE_LONGEST;
 
 /// Tor's `HS_DESC_DEFAULT_LIFETIME` at the pinned tor 0.4.9.14
 /// (`src/feature/hs/hs_descriptor.h:30`): 3 hours.
@@ -507,13 +523,28 @@ pub enum Input {
     },
     /// Tor resumed and closed its circuits.
     ClockJumped,
-    /// The driver was waiting on a timer and found it more than
-    /// `control::RESUMED_AFTER` late ([`crate::control::resume_lateness`]).
-    /// The machine slept. Folded before the reply that wait produced, so
-    /// the reply is judged on windows that start at the wake.
+    /// The machine slept, or the process stalled: across the driver's
+    /// wait the sleep total moved more than `control::RESUMED_AFTER`, or
+    /// the wait returned that much late
+    /// ([`crate::control::resume_lateness`]). Folded before the reply that
+    /// wait produced, so the reply is judged on windows that start at the
+    /// wake.
     Resumed {
         /// How far past its deadline the waited timer fired.
         late_by: Duration,
+    },
+    /// The machine's sleep total moved: the process clock's
+    /// [`shekyl_timing_engine::Clock::asleep`], read by the driver at the
+    /// top of a pass and folded before everything else in it, whenever it
+    /// differs from the last one folded. `now` does not count a sleep, so
+    /// this is how the core ages what another machine's clock is ageing:
+    /// the evidence of a `Reachable`, and the descriptor's lifetime at the
+    /// directories. It restarts no window and says nothing; a sleep long
+    /// enough to be a wake is [`Self::Resumed`], which the driver folds
+    /// after it.
+    Slept {
+        /// The total since the clock's origin.
+        total: Asleep,
     },
     /// Tor logged a relay's certificate as expired or not yet valid (§4.2).
     /// The line names no relay.
@@ -647,6 +678,10 @@ pub enum Input {
         /// Process time when the handshake took the nonce, on this core's
         /// clock. Evidence only when it is before the probe's bound.
         arrived_at: u64,
+        /// The machine's sleep total read at that take. The fold can come
+        /// after a sleep the take was before, so the core does not date the
+        /// take from its own total.
+        asleep: Asleep,
     },
     /// The consensus does not recommend this Tor.
     DangerousVersion,
@@ -943,7 +978,12 @@ pub struct Core {
     /// first of those and after the probe is dropped. Standing down because
     /// a republish cannot help does not move it, and a hand-over the driver
     /// then withholds puts back the anchor it moved.
-    lifetime_from: Option<u64>,
+    lifetime_from: Option<resume::Marked>,
+    /// The machine's sleep total at the last [`Input::Slept`].
+    asleep: Asleep,
+    /// The overdue check does not fire before this: a wake plus
+    /// `Policy::wake_floor`.
+    wake_floor_until: Option<u64>,
     /// The anchor and hold to restore if the remedial send in
     /// [`clock::QueuedSend`] is withheld before it is published.
     queued_send: Option<clock::QueuedSend>,
@@ -1005,6 +1045,8 @@ impl Core {
             rounds: Vec::new(),
             stuck_rounds: 0,
             lifetime_from: None,
+            asleep: Asleep::NONE,
+            wake_floor_until: None,
             queued_send: None,
             check_from: 0,
             probe_confirms: false,
@@ -1097,7 +1139,15 @@ impl Core {
             Input::ProbeArrived {
                 minted_at,
                 arrived_at,
-            } => self.probe_arrived(now, minted_at, arrived_at),
+                asleep,
+            } => self.probe_arrived(
+                now,
+                minted_at,
+                resume::Marked {
+                    at: arrived_at,
+                    asleep,
+                },
+            ),
             Input::OnionRejected => produced(self.onion_refused(now)),
             Input::EndpointReady => produced(self.endpoint_ready()),
             Input::ExternalBlocked => produced(self.blocked(now)),
@@ -1105,6 +1155,10 @@ impl Core {
             Input::ClockSkew { skew } => produced(self.clock_skew(now, skew)),
             Input::ClockJumped => produced(self.clock_jumped(now)),
             Input::Resumed { late_by } => self.resumed(now, late_by),
+            Input::Slept { total } => {
+                self.slept(total);
+                Vec::new()
+            }
             Input::CertificateOutOfDate => produced(self.line_logged(now)),
             Input::HandshakeClosed { relay } => produced(self.handshake_closed(relay, now)),
             Input::TooManyFiles { open } => produced(self.too_many_files(now, open)),

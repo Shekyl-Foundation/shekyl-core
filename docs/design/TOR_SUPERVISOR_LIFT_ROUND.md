@@ -1275,3 +1275,12 @@ one that L2 answered:
      `on_round_deadline`). The lifetime has its own anchor, and the drop
      goes by order of first sight, not by time. The PR records its
      reading of each reset.
+   - **Built.** The process clock reads the machine's sleep total beside
+     its awake tick (`Clock::asleep`, `P2P_TIMING_ENGINE.md` §8); the
+     driver folds it (`Input::Slept`) and a move past 10 s is a wake. The
+     core keeps the evidence and the lifetime's anchor with the sleep
+     total at each (`core/resume.rs`, `Marked`); a probe's take brings
+     the total read at the take, since its fold can follow a sleep the
+     take was before (`Input::ProbeArrived`). `probe_resumed`
+     carries the table of what each moment stands for. The floor's
+     measurement is `TSR-M17`, owed (`TOR_SUPERVISOR.md` §10).

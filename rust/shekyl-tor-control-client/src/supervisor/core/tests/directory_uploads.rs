@@ -105,7 +105,8 @@ fn an_unconfirmed_upload_counts_missing_unless_its_copy_matches() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: secs(18)
+            evidence_at: secs(18),
+            asleep: shekyl_timing_engine::Asleep::NONE
         },
         "confirmed uploads saying nothing are not counted: four of five"
     );
@@ -124,7 +125,8 @@ fn an_unconfirmed_upload_counts_missing_unless_its_copy_matches() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: secs(18)
+            evidence_at: secs(18),
+            asleep: shekyl_timing_engine::Asleep::NONE
         },
         "an unconfirmed upload holding our copy is found: five of eight"
     );
@@ -147,7 +149,8 @@ fn our_failure_to_ask_is_not_counted_whatever_the_upload() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: secs(18)
+            evidence_at: secs(18),
+            asleep: shekyl_timing_engine::Asleep::NONE
         }
     );
     assert!(settled(&step)[4..]

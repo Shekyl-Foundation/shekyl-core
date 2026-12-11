@@ -23,7 +23,11 @@ consumer writes a sentence of its own (`TSR-Q13`; Rick, 2026-11-08).
   (`stuck_upload_rounds`, IG-F28). A fact the renderer speaks from has a field.
 - **Time on the wire is an age or a reading's figure.** Every duration
   crosses as whole seconds of awake time, and no reading of any clock
-  crosses (IG-Q93, IG-Q96). The ages, `tor.age`, `tor.onion.age` and
+  crosses (IG-Q93, IG-Q96). One age also counts the machine's sleep:
+  `tor.onion.age` while the onion is `reachable` is the age of the probe
+  that proved it, and that evidence aged through every sleep since (Rick,
+  2026-12-05). A reader that weighs how fresh a `reachable` is reads the
+  figure as it stands. The ages, `tor.age`, `tor.onion.age` and
   `tor_quiet`'s `unreached.age`, are taken at the ask. The bootstrap's
   `unchanged` and `window` are not ages: with `download` they are one
   reading, taken at the last sample, and cross as they were taken (Rick,

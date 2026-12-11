@@ -77,8 +77,10 @@ fn a_wake_with_a_cell_waiting_folds_the_resume_first() {
     use shekyl_tor_control_client::control::RESUMED_AFTER;
     let due = secs(30);
     let woke = due + duration_ns_of(RESUMED_AFTER) + secs(1);
-    let lead = slept(Some(due), 0, woke).map(|late_by| Input::Resumed { late_by });
-    let batch = led(lead, vec![Input::EndpointReady]);
+    let batch = led(
+        lead(slept(Some(due), 0, woke), Asleep::NONE, Asleep::NONE),
+        vec![Input::EndpointReady],
+    );
     assert!(
         matches!(
             batch.as_slice(),
@@ -87,8 +89,63 @@ fn a_wake_with_a_cell_waiting_folds_the_resume_first() {
         "the resume is folded first: {batch:?}"
     );
     let on_time = due + duration_ns_of(RESUMED_AFTER);
-    let lead = slept(Some(due), 0, on_time).map(|late_by| Input::Resumed { late_by });
-    assert_eq!(lead, None, "a wake on time is not a sleep");
+    let batch = lead(slept(Some(due), 0, on_time), Asleep::NONE, Asleep::NONE);
+    assert_eq!(batch, [], "a wake on time is not a sleep");
+}
+
+/// The process clock leaves a sleep out, so a wait is not late by one.
+/// The machine's sleep total is what shows it: the core hears every move
+/// of the total, first, and a move past `RESUMED_AFTER` is a wake, said
+/// once with the longer of the sleep and the wait's lateness. A driver
+/// that reads only the wait's lateness sees no suspend on Linux or macOS,
+/// and fails this.
+#[test]
+fn a_sleep_the_clock_left_out_is_a_wake() {
+    use shekyl_timing_engine::{ManualClock, Tick};
+    use shekyl_tor_control_client::control::RESUMED_AFTER;
+    let clock = ManualClock::new(Tick::new(0));
+    let before = clock.asleep();
+    // The wait returned on time by the process clock.
+    let on_time = slept(Some(secs(30)), 0, secs(30));
+    assert_eq!(on_time, None);
+
+    clock.sleep(secs(2));
+    let short = clock.asleep();
+    assert_eq!(
+        lead(on_time, before, short),
+        [Input::Slept { total: short }],
+        "a short sleep is counted and is no wake"
+    );
+
+    // Past the bound: a move of exactly the bound is no wake, as a wait
+    // late by exactly it is none.
+    clock.sleep(duration_ns_of(RESUMED_AFTER) + secs(1));
+    let long = clock.asleep();
+    let slept_for = Duration::from_nanos(long.since(short));
+    assert_eq!(
+        lead(on_time, short, long),
+        [
+            Input::Slept { total: long },
+            Input::Resumed { late_by: slept_for }
+        ],
+        "the total first, then the wake"
+    );
+
+    // A late wait and a sleep in the same pass are one wake.
+    let late = slept(
+        Some(secs(30)),
+        0,
+        secs(30) + duration_ns_of(RESUMED_AFTER) + secs(5),
+    );
+    let both = lead(late, short, long);
+    assert!(
+        matches!(
+            both.as_slice(),
+            [Input::Slept { .. }, Input::Resumed { late_by }] if Some(*late_by) == late.max(Some(slept_for))
+        ),
+        "{both:?}"
+    );
+    assert_eq!(lead(None, long, long), [], "nothing moved");
 }
 
 /// A deadline already past when the wait began has no time left; a
