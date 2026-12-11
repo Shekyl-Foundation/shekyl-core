@@ -1176,9 +1176,10 @@ statement standing is not that edge and schedules nothing: Tor says
 handles Tor. The only signal is Tor's report, and its timing is Tor's own
 tuning for an uncertain network; this node adds no timer and no probe to see
 an outage sooner. On the floor device, with its link taken down under a
-running Tor, Tor's log first said it had seen no network activity 991 s
-later (2026-12-11, one run). Until Tor says so the facet stays `Reachable`
-on the last probe's evidence, and its age says how old that is.
+running Tor, Tor spoke 61 s later in one run and 991 s later in another
+(2026-12-11): how soon depends on what Tor was doing when the link went.
+Until Tor says so the facet stays `Reachable` on the last probe's evidence,
+and its age says how old that is.
 
 A republish has two triggers only: the overdue upload and the two-miss
 rule.
