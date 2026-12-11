@@ -301,9 +301,7 @@ impl Session {
         // A close before any answer is `Closed`. A `bound.sessions` answer
         // means this session was not admitted. Any other answer, including
         // a method refusal, means the node admitted the session.
-        let response = self
-            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body)
-            .await?;
+        let response = self.post(body).await?;
         admission(&response)?;
         self.confirmed = true;
         Ok(())
@@ -368,17 +366,13 @@ impl Session {
         Ok(hyper::Response::from_parts(parts, body))
     }
 
-    /// POST `body` to `route` and return the response's body.
-    ///
-    /// `route` is relative, with no leading slash, and is sent as `/{route}`:
-    /// the join every transport makes ([`shekyl_rpc_client::Rpc::post`]), so
-    /// a path passed as a route is `//json_rpc` on this leg as on the others.
+    /// POST `body` to the JSON-RPC path and return the response's body.
     ///
     /// # Errors
     ///
     /// [`ChannelFault::Closed`] when the session ends under the request.
-    pub async fn post(&mut self, route: &str, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
-        let request = hyper::Request::post(format!("/{route}"))
+    pub async fn post(&mut self, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
+        let request = hyper::Request::post(shekyl_rpc_types::endpoint::JSON_RPC_PATH)
             .header(hyper::header::CONTENT_TYPE, "application/json")
             .header(hyper::header::HOST, "localhost")
             .body(Bytes::from(body))

@@ -346,11 +346,7 @@ impl StubDaemon {
 }
 
 impl Rpc for StubDaemon {
-    fn post(
-        &self,
-        _route: &str,
-        _body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+    fn post(&self, _body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         async move {
             panic!(
                 "StubDaemon::post is unreachable: the driver calls only get_health / \

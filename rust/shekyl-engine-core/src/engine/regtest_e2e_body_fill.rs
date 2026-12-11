@@ -800,17 +800,15 @@ struct AlterTotal {
 impl shekyl_rpc_client::Rpc for AlterTotal {
     fn post(
         &self,
-        route: &str,
         body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, shekyl_rpc_client::RpcError>>
     {
         let inner = self.inner.clone();
-        let route = route.to_owned();
         let at = self.at;
         async move {
             let asked: serde_json::Value =
                 serde_json::from_slice(&body).expect("a JSON-RPC request");
-            let reply = inner.post(&route, body).await?;
+            let reply = inner.post(body).await?;
             if asked["method"] != "block_show" {
                 return Ok(reply);
             }

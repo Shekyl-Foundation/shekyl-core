@@ -249,9 +249,7 @@ fn call_over_the_channel(
         &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}),
     )
     .unwrap();
-    let reply = channel
-        .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body)
-        .expect("a reply");
+    let reply = channel.post(body).expect("a reply");
     serde_json::from_slice(&reply).expect("JSON")
 }
 

@@ -492,16 +492,6 @@ pub use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 
 use shekyl_rpc_types::kinds::{Bytes, Count, Height};
 
-/// The route a call is posted on:
-/// [`JSON_RPC_PATH`](shekyl_rpc_types::endpoint::JSON_RPC_PATH) relative to the
-/// transport's base URL. A transport appends a route as `{url}/{route}`
-/// ([`Rpc::post`]), so the path's own leading slash would put `//json_rpc`
-/// on the wire, which no router matches.
-#[must_use]
-pub const fn json_rpc_route() -> &'static str {
-    shekyl_rpc_types::endpoint::JSON_RPC_ROUTE
-}
-
 /// An RPC connection to a Shekyl daemon.
 ///
 /// Abstract over the transport, so a caller chooses its HTTP library, a
@@ -511,17 +501,11 @@ pub const fn json_rpc_route() -> &'static str {
 /// Every call is JSON-RPC 2.0 on `/json_rpc` (`RPC_WIRE.md` RW-Q2). A method
 /// is named by its type ([`RpcMethod`]); no method name is a string here.
 pub trait Rpc: Sync + Clone {
-    /// POST `body` to `route` and return the response body.
-    ///
-    /// `route` is relative to the transport's base URL, with no leading
-    /// slash ([`json_rpc_route`]); the transport appends it as
-    /// `{url}/{route}`. The implementor is left to handle anything such as
-    /// authentication.
-    fn post(
-        &self,
-        route: &str,
-        body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>>;
+    /// POST `body` to the daemon's one JSON-RPC path,
+    /// [`JSON_RPC_PATH`](shekyl_rpc_types::endpoint::JSON_RPC_PATH), and
+    /// return the response body. The implementor is left to handle anything
+    /// such as authentication.
+    fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>>;
 
     /// Call method `M`, and read a refusal as an answer.
     ///
@@ -550,7 +534,7 @@ pub trait Rpc: Sync + Clone {
                 "params": params,
             }))
             .map_err(|e| RpcError::InternalError(format!("{} params: {e}", M::NAME)))?;
-            let reply = self.post(json_rpc_route(), body).await?;
+            let reply = self.post(body).await?;
             let unreadable = |why: String| {
                 RpcError::InvalidNode(format!(
                     "{} reply is not this build's ({why}): {}",
