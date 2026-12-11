@@ -24,7 +24,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Target: pre-genesis (due: before the next release cut; the step is part of the release gate)
 
 - **Most of core's clippy allows carry no reason in a form rule 45 names.** Rule 45 has each lint allow carry its reason in a `// CLIPPY:` comment or the attribute's `reason = "…"` field. The review of the rule 44/45 wording counted 308 clippy allows in core: 14 carry a reason in one of those forms and 221 carry none, 43 of them on truncating casts. The fix is `clippy::allow_attributes_without_reason` in the workspace's lints, with a real reason written at each site (Rick, 2026-12-11).
-  - Owner: the structural lane, after its structure and ownership report — [`45-rust-lint-checks`](../.cursor/rules/45-rust-lint-checks.mdc) (Suppressing warnings)
+  - Owner: the structural lane, after its structure and ownership report — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §21 (the workspace's toolchain and lint enforcement; the rule is `45-rust-lint-checks`, Suppressing warnings)
   - Target: pre-genesis
 - **RandomX's 1,024 canonical hashes are re-checked only beside the C reference.** `shekyl-randomx-differential`'s `canonical_pins_full.rs` walks the committed pins, and that crate needs the C library, so the workspace test lane excludes it. A replay test over the same 1,024 pinned pairs in `shekyl-pow-randomx`, needing no C reference, would run on every target the release builds (Rick, 2026-12-05).
   - Owner: the hashing lane — [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) §3 (the spec and its vectors are the source of truth)
