@@ -56,13 +56,17 @@ impl Served {
 
     /// A listener whose handshakes end at `handshake_deadline`.
     async fn start_within(service: bool, handshake_deadline: Duration) -> Self {
-        Self::start_with(service, handshake_deadline, axum::Router::new()).await
+        Self::start_with(service, handshake_deadline, |router| router).await
     }
 
-    /// A listener that also serves `extra`, a test's own routes beside the
-    /// channel's.
-    async fn start_with(service: bool, handshake_deadline: Duration, extra: axum::Router) -> Self {
-        Self::start_on(service, handshake_deadline, extra, |listener, _| listener).await
+    /// A listener that serves the channel's router as `layer` returns it: a
+    /// test's own layer around the daemon's one path.
+    async fn start_with(
+        service: bool,
+        handshake_deadline: Duration,
+        layer: impl FnOnce(axum::Router) -> axum::Router,
+    ) -> Self {
+        Self::start_on(service, handshake_deadline, layer, |listener, _| listener).await
     }
 
     /// As [`Self::start_with`], the channel's listener wrapped by `wrap`,
@@ -70,7 +74,7 @@ impl Served {
     async fn start_on<L>(
         service: bool,
         handshake_deadline: Duration,
-        extra: axum::Router,
+        layer: impl FnOnce(axum::Router) -> axum::Router,
         wrap: impl FnOnce(crate::bind::ChannelListener, &Arc<Channel>) -> L,
     ) -> Self
     where
@@ -96,7 +100,7 @@ impl Served {
         })
         .expect("the channel opens");
         let state = app_state(Arc::clone(&channel));
-        let router = crate::server::channel_router(state, &[]).merge(extra);
+        let router = layer(crate::server::channel_router(state, &[]));
         let bound = crate::bind::bind_channel_listener("127.0.0.1:0".parse().unwrap())
             .await
             .expect("bind");
@@ -246,11 +250,7 @@ impl Session {
             "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
         }))
         .unwrap();
-        let reply = self
-            .inner
-            .post(shekyl_rpc_types::endpoint::JSON_RPC_ROUTE, body)
-            .await
-            .ok()?;
+        let reply = self.inner.post(body).await.ok()?;
         serde_json::from_slice(&reply).ok()
     }
 }

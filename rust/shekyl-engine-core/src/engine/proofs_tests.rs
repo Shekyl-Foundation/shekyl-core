@@ -409,7 +409,7 @@ mod check_workflows {
     }
 
     impl Rpc for MockRpc {
-        async fn post(&self, _route: &str, body: Vec<u8>) -> Result<Vec<u8>, RpcError> {
+        async fn post(&self, body: Vec<u8>) -> Result<Vec<u8>, RpcError> {
             use crate::engine::test_support::{
                 method_name, requested_method, requested_params, result_envelope,
             };

@@ -377,7 +377,6 @@ mod tests {
     impl Rpc for CannedRpc {
         fn post(
             &self,
-            _route: &str,
             _body: Vec<u8>,
         ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
             let answer = match &*self.0 {
