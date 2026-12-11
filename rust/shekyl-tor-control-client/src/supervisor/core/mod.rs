@@ -529,23 +529,11 @@ pub enum Input {
     /// the wait returned that much late
     /// ([`crate::control::resume_lateness`]). Folded before the reply that
     /// wait produced, so the reply is judged on windows that start at the
-    /// wake.
+    /// wake. The total itself is not an input. The driver stores it with
+    /// [`Core::hear_asleep`] before this fold, so the ages below count it.
     Resumed {
         /// How far past its deadline the waited timer fired.
         late_by: Duration,
-    },
-    /// The machine's sleep total moved: the process clock's
-    /// [`shekyl_timing_engine::Clock::asleep`], read by the driver at the
-    /// top of a pass and folded before everything else in it, whenever it
-    /// differs from the last one folded. `now` does not count a sleep, so
-    /// this is how the core ages what another machine's clock is ageing:
-    /// the evidence of a `Reachable`, and the descriptor's lifetime at the
-    /// directories. It restarts no window and says nothing; a sleep long
-    /// enough to be a wake is [`Self::Resumed`], which the driver folds
-    /// after it.
-    Slept {
-        /// The total since the clock's origin.
-        total: Asleep,
     },
     /// Tor logged a relay's certificate as expired or not yet valid (§4.2).
     /// The line names no relay.
@@ -980,7 +968,7 @@ pub struct Core {
     /// a republish cannot help does not move it, and a hand-over the driver
     /// then withholds puts back the anchor it moved.
     lifetime_from: Option<resume::Marked>,
-    /// The machine's sleep total at the last [`Input::Slept`].
+    /// The machine's sleep total last stored by [`Core::hear_asleep`].
     asleep: Asleep,
     /// The overdue check does not fire before this: a wake plus
     /// `Policy::wake_floor`.
@@ -988,6 +976,12 @@ pub struct Core {
     /// Tor said it cannot reach its network while it runs, as of the last
     /// fold ([`Core::network_edge`]).
     network_down: bool,
+    /// When a reachability check asked by the end of Tor's network
+    /// statement goes out, while no probe can run yet. None when none is
+    /// owed. Armed from [`Core::arm_owed_recovery`] once a probe can;
+    /// cleared when one is already in hand and can finish, or when Tor
+    /// leaves Running.
+    recovery_check_at: Option<u64>,
     /// The anchor and hold to restore if the remedial send in
     /// [`clock::QueuedSend`] is withheld before it is published.
     queued_send: Option<clock::QueuedSend>,
@@ -1052,6 +1046,7 @@ impl Core {
             asleep: Asleep::NONE,
             wake_floor_until: None,
             network_down: false,
+            recovery_check_at: None,
             queued_send: None,
             check_from: 0,
             probe_confirms: false,
@@ -1160,10 +1155,6 @@ impl Core {
             Input::ClockSkew { skew } => produced(self.clock_skew(now, skew)),
             Input::ClockJumped => produced(self.clock_jumped(now)),
             Input::Resumed { late_by } => self.resumed(now, late_by),
-            Input::Slept { total } => {
-                self.slept(total);
-                Vec::new()
-            }
             Input::CertificateOutOfDate => produced(self.line_logged(now)),
             Input::HandshakeClosed { relay } => produced(self.handshake_closed(relay, now)),
             Input::TooManyFiles { open } => produced(self.too_many_files(now, open)),
@@ -1729,6 +1720,11 @@ impl Core {
     }
 
     fn say(&mut self, now: u64, cadence: Cadence) -> Vec<Action> {
+        // The line's key includes the inbound facet. Tor's statement about
+        // its network is applied first, so the line carries the facet that
+        // statement just wrote and a later close of the fold does not say
+        // it again.
+        self.network_edge(now);
         if self.announcements.say(
             now,
             cadence,
@@ -1918,12 +1914,14 @@ impl Core {
     }
 
     fn step(&mut self, now: u64, mut items: Vec<Produced>) -> Step {
-        // The one place every fold passes: a cause that another cause
-        // overwrote, or a phase that left Running, ends Tor's statement
-        // about its network as surely as Tor clearing it does.
+        // A fold that built no line still ends Tor's statement here: a
+        // cause another cause overwrote, or a phase that left Running.
+        // A line built in the handler already applied the edge, so this
+        // call says only when that handler did not.
         if self.network_edge(now) {
             items.extend(produced(self.say(now, Cadence::Due)));
         }
+        self.arm_owed_recovery(now);
         let mut items = self.route_requests(now, items);
         self.settle_shown(now);
         let inbound = self.inbound;

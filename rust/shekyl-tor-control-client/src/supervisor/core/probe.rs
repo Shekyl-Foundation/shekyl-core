@@ -279,7 +279,7 @@ impl Core {
     }
 
     /// [`Self::trigger`], after `delay`.
-    fn trigger_after(&mut self, now: u64, delay: u64, confirms: bool) -> Vec<Action> {
+    pub(super) fn trigger_after(&mut self, now: u64, delay: u64, confirms: bool) -> Vec<Action> {
         if matches!(self.phase, Phase::Running { .. })
             && self.probe == Probe::Idle
             && !self.republish_cannot_help()
@@ -317,20 +317,26 @@ impl Core {
     /// the anchor is counted and moves the moment earlier (Rick,
     /// 2026-12-05). After a wake it is not before the wake plus
     /// `Policy::wake_floor`: Tor's own upload schedule is on the wall
-    /// clock, and its round usually begins first and moves the anchor. Another publisher holds the check off the same way a
-    /// clock or a refused round does, and leaves the anchor where it is, so
-    /// a check that came due while the send was held is due when one can
-    /// go. The probe keeps running under another publisher: only a clock or
-    /// a refused round stands it down. A round that ends with no upload
-    /// leaves the old anchor, so the check can be due at once: nothing
-    /// shows a fresh descriptor.
+    /// clock, and its round usually begins first and moves the anchor.
+    /// Another publisher holds the check off the same way a clock or a
+    /// refused round does, and Tor's own statement that its network is
+    /// down holds it the same way: nothing is republished while no upload
+    /// can succeed, and the anchor stays where it is, so a check that came
+    /// due while the send was held is due when one can go. The probe keeps
+    /// running under another publisher: only a clock or a refused round
+    /// stands it down. A round that ends with no upload leaves the old
+    /// anchor, so the check can be due at once: nothing shows a fresh
+    /// descriptor.
     pub(super) fn overdue_due(&self) -> Option<u64> {
-        if !self.rounds.is_empty() || self.republish_held_off() {
+        if !self.rounds.is_empty() || self.republish_held_off() || self.tor_says_unreachable() {
             return None;
         }
         let anchor = self.lifetime_from?;
         let due = self.aged(anchor, duration_ns(self.policy.descriptor_lifetime));
-        Some(due.max(self.wake_floor_until.unwrap_or(0)))
+        Some(match self.wake_floor_until {
+            Some(floor) => due.max(floor),
+            None => due,
+        })
     }
 
     /// The descriptor's lifetime ran out with no round begun (§4.5,
@@ -339,9 +345,10 @@ impl Core {
     /// held seed, which forces a fresh upload; that round's probe judges the
     /// facet. Inbound is not marked down: nothing shows peers cannot reach
     /// the onion yet. Not while the send is held — the clock is named, the
-    /// latest round was refused, or another publisher is — and the backoff
-    /// may hold it ([`Core::republish`]). Another publisher leaves the
-    /// anchor where it is; the probe and the directory check keep running.
+    /// latest round was refused, another publisher is, or Tor says its
+    /// network is down — and the backoff may hold it ([`Core::republish`]).
+    /// Another publisher leaves the anchor where it is, and its probe keeps
+    /// running. Tor's network statement leaves the anchor where it is too.
     /// The next lifetime counts from now, so a republish that brings no
     /// round does not ask again at every tick. A republish still waiting
     /// for its round a whole lifetime later never got one: that is its
@@ -353,7 +360,7 @@ impl Core {
             self.lifetime_from = Some(self.mark(now));
             return Vec::new();
         }
-        if self.republish_held_off() {
+        if self.republish_held_off() || self.tor_says_unreachable() {
             return Vec::new();
         }
         self.republish_failed(now);
@@ -410,21 +417,13 @@ impl Core {
     /// `CLOCK_JUMPED` asks for finds this one in hand.
     pub(super) fn probe_resumed(&mut self, now: u64) {
         let floor = duration_ns(self.policy.probe_after_min);
-        match &mut self.probe {
-            Probe::InFlight { bound_at, .. } => {
-                *bound_at = now.saturating_add(duration_ns(self.policy.probe_within));
-            }
-            Probe::Scheduled { at, .. } => {
-                *at = now.saturating_add(floor);
-                // Its check's fetches, not drawn yet, wait their delays from
-                // the wake, as a drawn check's do.
-                self.check_from = self.check_from.max(now);
-            }
-            Probe::Idle => {
-                // Not the republish's round: its arrival confirms none.
-                self.trigger_after(now, floor, false);
-            }
-            Probe::Refetching | Probe::Judging { .. } => {}
+        let within = duration_ns(self.policy.probe_within);
+        if let Probe::InFlight { bound_at, .. } = &mut self.probe {
+            *bound_at = now.saturating_add(within);
+        } else {
+            // A scheduled probe moves to the floor. With none in hand one
+            // is scheduled there. A refetch and a judgment are left.
+            self.place_floor_check(now, floor);
         }
         if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
             check.resumed(now, floor, duration_ns(self.policy.probe_within));
@@ -434,26 +433,6 @@ impl Core {
             if let Some((first_at, _)) = &mut track.first {
                 *first_at = now;
             }
-        }
-    }
-
-    /// Tor says it reaches its network again
-    /// ([`Core::network_edge`]): the check a wake gets, at the delay's
-    /// floor. A scheduled probe moves there and none is stacked on it; with
-    /// none in hand one is scheduled under a round's gates. A probe in
-    /// flight, a refetch and a judgment are left to end as they will.
-    pub(super) fn check_after_network_returned(&mut self, now: u64) {
-        let floor = duration_ns(self.policy.probe_after_min);
-        match &mut self.probe {
-            Probe::Scheduled { at, .. } => {
-                *at = now.saturating_add(floor);
-                self.check_from = self.check_from.max(now);
-            }
-            Probe::Idle => {
-                // Not a republish's round: its arrival confirms none.
-                self.trigger_after(now, floor, false);
-            }
-            Probe::InFlight { .. } | Probe::Refetching | Probe::Judging { .. } => {}
         }
     }
 
@@ -924,7 +903,7 @@ impl Core {
     /// round was refused, the facet already says what a probe could not
     /// change, and a probe that reached the old copy would overwrite it
     /// with Reachable (§4.2, §4.5). The next accepted round's probe judges.
-    fn probe_may_run(&self) -> bool {
+    pub(super) fn probe_may_run(&self) -> bool {
         self.outbound_usable() && self.onion_done() && !self.republish_cannot_help()
     }
 

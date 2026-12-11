@@ -1283,7 +1283,8 @@ one that L2 answered:
      reading of each reset.
    - **Built.** The process clock reads the machine's sleep total beside
      its awake tick (`Clock::asleep`, `P2P_TIMING_ENGINE.md` §8); the
-     driver folds it (`Input::Slept`) and a move past 10 s is a wake. The
+     driver stores it (`Core::hear_asleep`) before the pass answers, and a
+     move past 10 s is a wake. The
      core keeps the evidence and the lifetime's anchor with the sleep
      total at each (`core/resume.rs`, `Marked`); a probe's take brings
      the total read at the take, since its fold can follow a sleep the

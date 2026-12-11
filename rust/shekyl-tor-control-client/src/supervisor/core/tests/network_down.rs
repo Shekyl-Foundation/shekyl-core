@@ -17,8 +17,9 @@
 
 use super::super::super::posture::{Inbound, InboundCause};
 use super::super::probe::Probe;
-use super::super::{duration_ns, Core, Input};
-use super::overdue::reached;
+use super::super::{duration_ns, Action, Core, DirectoryAnswer, Input};
+use super::directories;
+use super::overdue::{lifetime, reached};
 use super::policy;
 use super::probe::{
     arrival, probes, published, publishes_inbound, republishes, run_timed, secs, uploaded,
@@ -240,4 +241,167 @@ fn another_cause_ends_the_statement_as_a_clear_does() {
         publishes_inbound(&step),
         [Inbound::Publishing { since: at }]
     );
+}
+
+/// A directory fetch still out when the block begins holds the probe's
+/// take. The clear drops that judgment: the take is from before Tor said
+/// the network was back, and a directory answer that arrives after the
+/// clear does not restore `Reachable`. Keeping the judgment fails this.
+#[test]
+fn a_judgment_held_across_the_clear_is_not_evidence() {
+    let (mut core, minted) = probe_with_a_fetch_still_out();
+    let arrived = minted + secs(2);
+    core.on(Input::ExternalBlocked, minted + secs(1));
+    core.on(arrival(minted, arrived), arrived);
+    assert!(
+        matches!(core.probe, Probe::Judging { .. }),
+        "the fetch is still out, so the take is held: {:?}",
+        core.probe
+    );
+    let cleared = arrived + secs(1);
+    core.on(Input::ExternalCleared, cleared);
+    assert!(
+        !matches!(core.probe, Probe::Judging { .. }),
+        "the clear drops the judgment: {:?}",
+        core.probe
+    );
+    assert!(
+        !matches!(core.status().inbound, Inbound::Reachable { .. }),
+        "{:?}",
+        core.status().inbound
+    );
+    core.on(
+        directories::answered(
+            1,
+            "cur",
+            DirectoryAnswer::Received {
+                revision_counter: Some(directories::OURS),
+            },
+        ),
+        cleared,
+    );
+    assert!(
+        !matches!(core.status().inbound, Inbound::Reachable { .. }),
+        "a late answer is not the check: {:?}",
+        core.status().inbound
+    );
+}
+
+/// Tor's clock jump leaves the link resumed, so a probe cannot run. The
+/// clear while it is still resumed owes the check instead of arming one the
+/// deadline would drop. The sample that opens the link sends it, at the
+/// floor the clear named. Sending the probe at the clear, or not at the
+/// sample, fails this.
+#[test]
+fn a_check_that_cannot_run_is_owed_until_a_probe_can() {
+    let (mut core, _) = reached(0);
+    let jumped = secs(100);
+    core.on(Input::ClockJumped, jumped);
+    core.on(Input::ExternalBlocked, jumped + secs(1));
+    let cleared = jumped + secs(2);
+    core.on(Input::ExternalCleared, cleared);
+    assert_eq!(
+        core.probe,
+        Probe::Idle,
+        "a probe that cannot run is not armed to be dropped"
+    );
+    core.on(
+        Input::DirectorySample {
+            progress: Some(100),
+            socks: None,
+            read: None,
+        },
+        cleared,
+    );
+    assert_eq!(
+        core.probe.due(),
+        Some(cleared + floor()),
+        "the sample opens the link and the owed check goes out"
+    );
+}
+
+/// While Tor says its network is down the descriptor lifetime can run out
+/// and no republish is sent, and the anchor stays. The clear makes that
+/// check due, not a fresh lifetime later. Republishing during the statement,
+/// or moving the anchor, fails this.
+#[test]
+fn a_network_down_holds_the_overdue_republish() {
+    let (mut core, uploaded_at) = reached(0);
+    core.on(Input::ExternalBlocked, secs(600));
+    let due = uploaded_at + lifetime();
+    // One step at the lifetime. The samples in between are due earlier and
+    // run in this step; the overdue check is not among them while Tor's
+    // statement stands.
+    let step = core.on_deadline(due);
+    assert_eq!(
+        republishes(&step),
+        0,
+        "no republish while the network is down"
+    );
+    core.on(Input::ExternalCleared, due);
+    let next = core
+        .deadline()
+        .expect("the held check is due when the statement ends");
+    assert!(
+        next <= due,
+        "the anchor stayed, so the check is not a lifetime later: {next} against {due}"
+    );
+}
+
+/// A probe in flight with one directory fetch not yet answered, so an
+/// arrival is held as a judgment instead of decided.
+fn probe_with_a_fetch_still_out() -> (Core, u64) {
+    let mut core = published();
+    core.on(
+        Input::UploadRoundStarted {
+            descriptor: super::D0,
+        },
+        0,
+    );
+    core.on(
+        Input::FirstUploaded {
+            descriptor: super::D0,
+            draw: 0,
+        },
+        0,
+    );
+    core.on(uploaded(0), secs(5));
+    for _ in 0..40 {
+        let Some(due) = core.deadline() else {
+            break;
+        };
+        let mut actions = core.on_deadline(due).into_actions();
+        if actions
+            .iter()
+            .any(|action| matches!(action, Action::Sample))
+        {
+            core.on(
+                Input::DirectorySample {
+                    progress: Some(100),
+                    socks: None,
+                    read: None,
+                },
+                due,
+            );
+        }
+        actions.extend(super::replied(&mut core, due).into_actions());
+        if actions.contains(&Action::CheckDirectories) {
+            actions.extend(
+                core.on(
+                    Input::DirectoriesDrawn {
+                        fetches: directories::sent(1..=1, "cur", 0),
+                        ours: Some(directories::ours()),
+                        open_uploads: core.open_uploads(due),
+                    },
+                    due,
+                )
+                .into_actions(),
+            );
+        }
+        if actions.iter().any(|action| matches!(action, Action::Probe)) {
+            core.on(Input::ProbeDialed { minted_at: due }, due);
+            return (core, due);
+        }
+    }
+    panic!("the probe did not go out");
 }

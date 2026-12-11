@@ -20,9 +20,11 @@
 //! was armed with: the loop's wait, whatever woke it. The core does not
 //! infer one from a deadline that merely looks late. The wait itself lives
 //! in [`mod@inbox`]: one queue of what happened, in order, and one doorbell
-//! for the cells that hold state. Each pass stores the sleep total before
-//! it answers ([`wake::hear_sleep`]), then folds that total, every cell
-//! that changed, and the one arrival that woke it.
+//! for the cells that hold state. Each pass stores the sleep total
+//! ([`Core::hear_asleep`]) before it answers, then folds the wake, every
+//! cell that changed, and the one arrival that woke it. The total is the
+//! pass's clock, not an input: folding it would close and step, and
+//! storing it again with the fold would run that twice.
 //!
 //! A host starts an instance in two steps (§3.2). [`inbox::inbox`] makes
 //! the instance's inbox and the ends the host posts through, before anything
@@ -249,9 +251,10 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         let (mut core, step) = Core::start(policy, started);
         // The process may have slept before this instance began. The core
         // hears the total before anything it keeps is dated, so no moment
-        // of its own counts that sleep.
+        // of its own counts that sleep. Stored, not folded: the start's
+        // step is the pin check, and a fold here would replace it.
         let asleep = clock.asleep();
-        drop(core.on(Input::Slept { total: asleep }, started));
+        core.hear_asleep(asleep);
         let mut drive = Drive {
             core,
             step,
@@ -335,7 +338,8 @@ struct Drive<H: InstanceHost, B: Beside> {
     step: Step,
     /// The process clock: the network's, which the dialer's stamps are on.
     clock: MonotonicClock,
-    /// The machine's sleep total the core last heard ([`Input::Slept`]).
+    /// The machine's sleep total last stored on the core
+    /// ([`Core::hear_asleep`]).
     asleep: Asleep,
     /// What the Tor this instance launches holds for the boot.
     managed: ManagedBoot,
@@ -461,7 +465,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             let total = self.clock.asleep();
             let lead = lead(slept(armed, entered, woke), self.asleep, total);
             self.asleep = self.asleep.max(total);
-            self.pass(woken, lead, woke, wanted);
+            self.pass(woken, lead, woke, total, wanted);
         };
         // The stop. A launch still waiting for Tor stops waiting, and the
         // work that holds a Tor or a directory ends before the supervisor
@@ -676,13 +680,20 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
     }
 
     /// Fold one pass. The sleep total is stored before anything this pass
-    /// answers, so a status ask reads the total the fold then carries
-    /// first. What woke the loop is judged on windows that start at the
-    /// wake; then every cell that changed; then the arrival. A deadline is
-    /// folded only when it names the generation the loop gave the deadline
-    /// it waited with.
-    fn pass(&mut self, woken: Woken, lead: Vec<Input>, woke: u64, wanted: Option<Wanted>) {
-        wake::hear_sleep(&mut self.core, &lead, woke);
+    /// answers, so a status ask reads the total the fold then carries.
+    /// What woke the loop is judged on windows that start at the wake; then
+    /// every cell that changed; then the arrival. A deadline is folded only
+    /// when it names the generation the loop gave the deadline it waited
+    /// with.
+    fn pass(
+        &mut self,
+        woken: Woken,
+        lead: Vec<Input>,
+        woke: u64,
+        total: Asleep,
+        wanted: Option<Wanted>,
+    ) {
+        self.core.hear_asleep(total);
         let changed = self.changed_inputs();
         let mut inputs = led(lead, changed);
         let arrival = match woken {

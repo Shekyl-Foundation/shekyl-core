@@ -44,8 +44,8 @@
 //! ([`Marked`]). [`Asleep::elapsed`](shekyl_timing_engine::Asleep::elapsed)
 //! is how old that moment is, and [`Asleep::due`](shekyl_timing_engine::Asleep::due)
 //! is when a span from it comes due on this clock. The total arrives with
-//! [`Input::Slept`](crate::supervisor::Input::Slept), which the driver
-//! applies before the pass answers and folds first whenever it moved. A
+//! [`Core::hear_asleep`], which the driver calls before the pass answers,
+//! whenever the total moved. A
 //! probe's take is dated where it is taken, off the core: it comes in with
 //! the total read at the take
 //! ([`Input::ProbeArrived`](crate::supervisor::Input::ProbeArrived)), since
@@ -104,8 +104,14 @@ impl Core {
         self.asleep.due(mark.at, mark.asleep, span)
     }
 
-    /// The machine's sleep total moved to `total`.
-    pub(super) fn slept(&mut self, total: Asleep) {
+    /// The machine's sleep total, read by the driver beside `now`.
+    ///
+    /// Stored and nothing else. The total is the pass's other clock, not an
+    /// input: folding it would close the fold and step, and the driver would
+    /// have to throw that step away to answer a status ask with the total
+    /// the rest of the pass then folds. A total that is not past the one
+    /// already stored is the same reading.
+    pub fn hear_asleep(&mut self, total: Asleep) {
         if total <= self.asleep {
             return;
         }

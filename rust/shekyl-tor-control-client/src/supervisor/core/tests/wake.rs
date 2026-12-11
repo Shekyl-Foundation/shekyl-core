@@ -10,8 +10,8 @@
 //! behind a `Reachable`, which is as old as the world made it; the
 //! descriptor's lifetime, which the directories count; and the next check,
 //! which the verdict from before the sleep is waiting on. The machine's
-//! sleep total comes in with [`Input::Slept`], and a wake with
-//! [`Input::Resumed`] after it, as the driver folds them.
+//! sleep total is stored with [`Core::hear_asleep`], and a wake is
+//! [`Input::Resumed`], as the driver does.
 
 use std::time::Duration;
 
@@ -30,10 +30,10 @@ fn slept(seconds: u64) -> Asleep {
     clock.asleep()
 }
 
-/// The wake as the driver folds it at `at`: the sleep total, then the
-/// resume. Returns the resume's step.
+/// The wake as the driver folds it at `at`: the sleep total stored, then
+/// the resume. Returns the resume's step.
 fn wake(core: &mut Core, total: Asleep, at: u64) -> Step {
-    core.on(Input::Slept { total }, at);
+    core.hear_asleep(total);
     core.on(
         Input::Resumed {
             late_by: Duration::from_secs(60),
@@ -95,9 +95,9 @@ fn a_reachable_is_as_old_as_the_sleep_made_it() {
         40,
         "the core has not heard the sleep"
     );
-    core.on(Input::Slept { total }, now);
+    core.hear_asleep(total);
     assert_eq!(onion_age(&core, now), 40 + three_hours);
-    core.on(Input::Slept { total }, now);
+    core.hear_asleep(total);
     assert_eq!(onion_age(&core, now), 40 + three_hours);
     assert_eq!(
         core.status().inbound,
@@ -135,9 +135,9 @@ fn a_take_from_before_the_sleep_is_dated_before_it() {
     // The clock stood still in the sleep: the wake's fold is a second of
     // awake time after the take.
     let woke = at + secs(1);
-    core.on(Input::Slept { total }, woke);
+    core.hear_asleep(total);
     let more = slept(hour + 1);
-    core.on(Input::Slept { total: more }, woke);
+    core.hear_asleep(more);
     core.on(taken(minted, at, Asleep::NONE), woke);
     assert_eq!(
         core.status().inbound,
@@ -151,7 +151,7 @@ fn a_take_from_before_the_sleep_is_dated_before_it() {
     let (mut core, minted) = in_flight(0);
     let total = slept(hour);
     let woke = minted + secs(1);
-    core.on(Input::Slept { total }, woke);
+    core.hear_asleep(total);
     let at = woke + secs(4);
     core.on(taken(minted, at, total), at);
     assert_eq!(
