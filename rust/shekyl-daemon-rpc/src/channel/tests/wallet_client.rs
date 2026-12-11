@@ -42,6 +42,7 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
         Some(service_dir.path()),
     );
     let service = shekyl_rpc_rendezvous::ServiceRecord {
+        console_dir: dir.path().to_path_buf(),
         channel: Some(shekyl_rpc_rendezvous::ServiceChannel {
             address: served.addr,
             bundle: served.channel.bundle_show().bundle.0,

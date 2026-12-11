@@ -275,14 +275,18 @@ pub fn start(
         None => None,
     };
     // A service publishes its machine-wide rendezvous record once its
-    // listeners are bound, whatever it listens on: the channel's address
-    // and bundle when the channel is on, the view listener when that is on
-    // (`RPC_CHANNEL.md` §7.1; Rick, 2026-11-17).
-    let service_rendezvous = match channel
-        .as_ref()
-        .and_then(|channel| Some((channel, channel.service_rendezvous.as_ref()?)))
-    {
-        Some((channel, at)) => {
+    // listeners are bound, whatever it listens on: its console leg's
+    // directory always, the channel's address and bundle when the channel is
+    // on, the view listener when that is on (`RPC_CHANNEL.md` §7.1; Rick,
+    // 2026-11-17).
+    let service_rendezvous = match channel.as_ref().and_then(|channel| {
+        Some((
+            channel,
+            channel.service_rendezvous.as_ref()?,
+            channel.console_dir.as_deref()?,
+        ))
+    }) {
+        Some((channel, at, console_dir)) => {
             let bound: Vec<SocketAddr> = channel_listen
                 .iter()
                 .map(crate::bind::BoundChannelListener::local_addr)
@@ -292,6 +296,7 @@ pub fn start(
             Some(
                 crate::channel::rendezvous::ServiceRendezvous::publish(
                     at,
+                    console_dir,
                     (!bound.is_empty()).then_some((bound.as_slice(), bundle.as_slice())),
                     &views,
                 )

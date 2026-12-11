@@ -275,6 +275,7 @@ fn a_listening_service_publishes_its_rendezvous_and_a_client_reaches_it() {
     let record = service.wait_for_record();
     let bytes = std::fs::read(&record).expect("readable");
     let ServiceRecord {
+        console_dir,
         channel: Some(ServiceChannel {
             address: addr,
             bundle,
@@ -294,11 +295,15 @@ fn a_listening_service_publishes_its_rendezvous_and_a_client_reaches_it() {
         mlkem.try_into().expect("the encapsulation key"),
     )
     .expect("a bundle");
-    let console_file = dir
-        .path()
-        .join("shekyl")
-        .join("regtest")
-        .join("rpc-console.key");
+    // The record names the data directory the console's leg and key are
+    // in, so a client reaches them wherever `data-dir` put them.
+    assert_eq!(
+        console_dir,
+        dir.path().join("shekyl").join("regtest"),
+        "{}",
+        service.evidence()
+    );
+    let console_file = console_dir.join("rpc-console.key");
     let reply = call_over_the_channel(Leg::ip(addr, None), &daemon, &console_file, "version");
     assert!(
         reply["result"].is_object(),
@@ -356,6 +361,7 @@ fn a_service_off_the_channel_publishes_its_view_listener() {
     assert_eq!(
         ServiceRecord::parse(&bytes),
         Some(ServiceRecord {
+            console_dir: dir.path().join("shekyl").join("regtest"),
             channel: None,
             view: Some(view.parse().unwrap()),
         }),

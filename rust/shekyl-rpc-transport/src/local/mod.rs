@@ -1086,6 +1086,7 @@ mod tests {
         std::fs::write(
             &record,
             ServiceRecord {
+                console_dir: service.path().to_path_buf(),
                 channel: Some(shekyl_rpc_rendezvous::ServiceChannel {
                     address: channel.local_addr().unwrap(),
                     bundle: vec![1, 2, 3],
@@ -1123,6 +1124,7 @@ mod tests {
         std::fs::write(
             &record,
             ServiceRecord {
+                console_dir: service.path().to_path_buf(),
                 channel: None,
                 view: None,
             }

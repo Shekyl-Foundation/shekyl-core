@@ -27,6 +27,7 @@
 //! dials a service reads.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
 
 use shekyl_rpc_rendezvous::{ServiceChannel, ServiceRecord, ServiceRecordAt};
 
@@ -67,7 +68,9 @@ impl From<FileRefused> for PublishFault {
 }
 
 impl ServiceRendezvous {
-    /// Publish the record at `path`. `channel` is the bound channel
+    /// Publish the record at `path`. `console_dir` is the service's data
+    /// directory, where its console leg and key are: the record names it so
+    /// the CLI finds them wherever `data-dir` put them. `channel` is the bound channel
     /// listeners and the daemon's bundle, when the channel is on: the record
     /// names the address a local client dials ([`local_address`]). `view` is
     /// the bound view listeners: the record names the first. A previous
@@ -80,10 +83,12 @@ impl ServiceRendezvous {
     /// the key is missing or exposed, or the value could not be written.
     pub fn publish(
         at: &ServiceRecordAt,
+        console_dir: &Path,
         channel: Option<(&[SocketAddr], &[u8])>,
         view: &[SocketAddr],
     ) -> Result<Self, PublishFault> {
         let record = ServiceRecord {
+            console_dir: console_dir.to_path_buf(),
             channel: channel.and_then(|(bound, bundle)| {
                 local_address(bound).map(|address| ServiceChannel {
                     address,
@@ -166,6 +171,15 @@ pub fn local_address(bound: &[SocketAddr]) -> Option<SocketAddr> {
 mod tests {
     use super::*;
 
+    /// The console directory the test records name, and its line.
+    fn console() -> &'static Path {
+        Path::new("/srv/sk")
+    }
+    #[cfg(unix)]
+    const CONSOLE_LINE: &str = "console 2f7372762f736b";
+    #[cfg(windows)]
+    const CONSOLE_LINE: &str = "console 2f007300720076002f0073006b00";
+
     /// A wildcard is named by its family's loopback address; a loopback
     /// listener by itself; with neither, the first listener.
     #[test]
@@ -197,11 +211,12 @@ mod tests {
         let at = ServiceRecordAt::File(path.clone());
         let bound = ["0.0.0.0:28100".parse().unwrap()];
         let view = ["127.0.0.1:11030".parse().unwrap()];
-        let published = ServiceRendezvous::publish(&at, Some((&bound, &[0xab; 4])), &view).unwrap();
+        let published =
+            ServiceRendezvous::publish(&at, console(), Some((&bound, &[0xab; 4])), &view).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             text,
-            "shekyl-service-rendezvous 2\nchannel 127.0.0.1:28100\nbundle abababab\nview 127.0.0.1:11030\n"
+            format!("shekyl-service-rendezvous 3\n{CONSOLE_LINE}\nchannel 127.0.0.1:28100\nbundle abababab\nview 127.0.0.1:11030\n")
         );
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o644);
@@ -209,7 +224,8 @@ mod tests {
         drop(published);
         assert!(!path.exists(), "a clean stop removes the record");
 
-        let published = ServiceRendezvous::publish(&at, Some((&bound, &[1])), &[]).unwrap();
+        let published =
+            ServiceRendezvous::publish(&at, console(), Some((&bound, &[1])), &[]).unwrap();
         std::fs::write(&path, b"someone else's").unwrap();
         drop(published);
         assert!(path.exists(), "a record this daemon no longer owns is left");
@@ -225,10 +241,11 @@ mod tests {
         let path = dir.path().join("shekyl-record");
         std::fs::write(&path, b"shekyl-service-rendezvous 2\nview 127.0.0.1:1\n").unwrap();
         let published =
-            ServiceRendezvous::publish(&ServiceRecordAt::File(path.clone()), None, &[]).unwrap();
+            ServiceRendezvous::publish(&ServiceRecordAt::File(path.clone()), console(), None, &[])
+                .unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "shekyl-service-rendezvous 2\n"
+            format!("shekyl-service-rendezvous 3\n{CONSOLE_LINE}\n")
         );
         drop(published);
         assert!(!path.exists());
@@ -250,10 +267,13 @@ mod tests {
 
         let good = ScratchKey::new("daemon-good", &ScratchKey::installer_sddl(""));
         let at = ServiceRecordAt::registry(good.subkey(), &network_id, &instance);
-        let published = ServiceRendezvous::publish(&at, None, &view).unwrap();
+        let published = ServiceRendezvous::publish(&at, console(), None, &view).unwrap();
         assert_eq!(
             at.read().unwrap().as_deref(),
-            Some(&b"shekyl-service-rendezvous 2\nview 127.0.0.1:11030\n"[..])
+            Some(
+                format!("shekyl-service-rendezvous 3\n{CONSOLE_LINE}\nview 127.0.0.1:11030\n")
+                    .as_bytes()
+            )
         );
         drop(published);
         assert_eq!(at.read().unwrap(), None, "a clean stop removes the value");
@@ -263,7 +283,8 @@ mod tests {
             &ScratchKey::installer_sddl("(A;CI;KW;;;BU)"),
         );
         let at = ServiceRecordAt::registry(exposed.subkey(), &network_id, &instance);
-        let Err(PublishFault::Key { key, found }) = ServiceRendezvous::publish(&at, None, &view)
+        let Err(PublishFault::Key { key, found }) =
+            ServiceRendezvous::publish(&at, console(), None, &view)
         else {
             panic!("an exposed key took the record");
         };
@@ -273,7 +294,8 @@ mod tests {
 
         let missing = r"SOFTWARE\Shekyl\Test-daemon-missing-never-created";
         let at = ServiceRecordAt::registry(missing, &network_id, &instance);
-        let Err(PublishFault::Key { key, found }) = ServiceRendezvous::publish(&at, None, &view)
+        let Err(PublishFault::Key { key, found }) =
+            ServiceRendezvous::publish(&at, console(), None, &view)
         else {
             panic!("a missing key took the record");
         };

@@ -2029,8 +2029,11 @@ a demonstrated operator recovery need returns it as a ruled capability.
   reserved slots, beyond `rpc-connections-max`, as the owner's leg draws on
   the owner's (§6.3), so a compromised enrolled host that fills the shared
   pool cannot lock the administrator out of revoking it. The CLI finds the
-  leg at its fixed name in the data directory. The service record's TCP
-  address is not the console's way in; it serves every other local client.
+  leg, and the console key beside it, at their fixed names in the data
+  directory the service's record names (record format 3): the one the
+  running service took, default or given by `data-dir`, so the CLI derives
+  no path of its own. The service record's TCP address is not the
+  console's way in; it serves every other local client.
 - **A service's data home (Rick, 2026-11-14, amending IG-Q36 and §7.1).**
   A fixed root per platform: `/var/lib/shekyl` on Linux (the package's
   `tmpfiles.d` entry, the account's at mode 0700; the unit passes no
@@ -2049,7 +2052,8 @@ a demonstrated operator recovery need returns it as a ruled capability.
   `rpc-listen` is `none` unless the operator gives it: no channel port is
   ruled. A service always publishes its machine-wide rendezvous (§7.1;
   Rick, 2026-11-17, amending 2026-11-14's "only when it listens on the
-  channel"): when it listens on the channel the record names the address
+  channel"): it always names its data directory, where its console leg
+  and key are; when it listens on the channel the record names the address
   loopback reaches (a wildcard by its family's loopback address) and its
   public bundle, and when its view listener is on it names that listener.
   A start replaces a record a previous run left at its path, so a crash's
