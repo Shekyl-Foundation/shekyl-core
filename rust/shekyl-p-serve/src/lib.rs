@@ -118,6 +118,7 @@
 #![forbid(unsafe_code)]
 
 pub mod countersign;
+pub mod probe;
 pub mod provider;
 pub mod serve;
 pub mod serve_counters;
@@ -128,6 +129,7 @@ pub use countersign::{
     anchor_within_gate, sign_receipt_transcript, PassKey, PassSigner, SignRefused,
     RECEIPT_ENVELOPE_LEN,
 };
+pub use probe::{probe_request, ProbeHold, ProbeNonce, ProbeSink, ProbeTable, Probes, PROBE_SLOTS};
 pub use provider::{HeldShardSource, ProviderError, ShardBody, ShardProvider, StoreShardProvider};
 #[cfg(any(test, feature = "bench-internals"))]
 pub use serve::{prehead_in_memory, read_and_fold_in_memory, serve_one_in_memory, InMemoryServe};
