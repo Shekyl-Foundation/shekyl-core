@@ -399,20 +399,8 @@ impl Core {
     }
 
     /// The machine slept (§5, "Resumed from suspend"; Rick, 2026-12-05).
-    /// Each moment the probe keeps is one of two kinds, and the wake treats
-    /// it by its kind:
-    ///
-    /// | Moment | What it stands for | At a wake |
-    /// | --- | --- | --- |
-    /// | `Probe::InFlight::bound_at` | this node's own wait for its dial | the whole bound from the wake |
-    /// | `Probe::Scheduled::at` | this node's own wait before it checks | the wake plus the delay's floor, earlier or later than it stood |
-    /// | `check_from` | where the check's fetches count their delays from | the wake, when it was earlier |
-    /// | an open check's fetch times and answer windows | this node's own waits | from the wake ([`DirectoryCheck::resumed`]) |
-    /// | `RoundTrack::started_at` | this node's wait for Tor's round to end, or to count as stuck | the wake |
-    /// | `RoundTrack::first`'s moment | this node's wait for the round before its probe | the wake |
-    /// | `lifetime_from` | the descriptor's lifetime at the directories, which their clocks run | left where it is; the sleep is counted ([`Self::overdue_due`]) |
-    ///
-    /// The next check is at the wake plus the delay's floor: long enough
+    /// Each moment moves by the kind named in [`super::resume`]. The next
+    /// check is at the wake plus the delay's floor: long enough
     /// that it does not dial while Tor rebuilds the circuits it closed (7 s
     /// in the VM suspend, §7), and no later, because the verdict standing
     /// is from before the sleep. A scheduled probe moves there, and with

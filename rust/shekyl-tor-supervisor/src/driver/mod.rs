@@ -15,13 +15,14 @@
 //! installs and dials. Questions to Tor stay on the owning control
 //! connection (`TSR-Q9`).
 //!
-//! A sleep is a wait this driver was in that returned more than
-//! `control::RESUMED_AFTER` past the deadline it was armed with: the loop's
-//! wait, whatever woke it, or a control ask. The core does not infer one
-//! from a deadline that merely looks late. The wait itself lives in
-//! [`mod@inbox`]: one queue of what happened, in order, and one doorbell for
-//! the cells that hold state. Each pass folds the sleep the wait observed,
-//! then every cell that changed, then the one arrival that woke it.
+//! A sleep is the machine's sleep total moving, or a wait this driver was
+//! in that returned more than `control::RESUMED_AFTER` past the deadline it
+//! was armed with: the loop's wait, whatever woke it. The core does not
+//! infer one from a deadline that merely looks late. The wait itself lives
+//! in [`mod@inbox`]: one queue of what happened, in order, and one doorbell
+//! for the cells that hold state. Each pass stores the sleep total before
+//! it answers ([`wake::hear_sleep`]), then folds that total, every cell
+//! that changed, and the one arrival that woke it.
 //!
 //! A host starts an instance in two steps (§3.2). [`inbox::inbox`] makes
 //! the instance's inbox and the ends the host posts through, before anything
@@ -32,14 +33,13 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use shekyl_draw_rng::RelayRng;
 use shekyl_timing_engine::{Asleep, Clock, MonotonicClock, OwnerClass};
 use shekyl_tor_control_client::binary::TorBinaryError;
 use shekyl_tor_control_client::control::{
-    parse_event, resume_lateness, BootstrapState, ControlReply, EventSink, Resume, ServiceId,
-    SocksTimeout, TorEvent, UploadRounds, RESUMED_AFTER,
+    parse_event, BootstrapState, ControlReply, EventSink, ServiceId, SocksTimeout, TorEvent,
+    UploadRounds,
 };
 use shekyl_tor_control_client::directory_cache::GuardState;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
@@ -61,6 +61,9 @@ use crate::{
 
 mod guards;
 pub(crate) mod inbox;
+mod wake;
+
+pub use wake::{lead, slept};
 #[cfg(all(test, unix))]
 mod loop_tests;
 mod probe;
@@ -672,11 +675,14 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         })
     }
 
-    /// Fold one pass: the sleep the wait observed first, so what woke the
-    /// loop is judged on windows that start at the wake; then every cell
-    /// that changed; then the arrival. A deadline is folded only when it
-    /// names the generation the loop gave the deadline it waited with.
+    /// Fold one pass. The sleep total is stored before anything this pass
+    /// answers, so a status ask reads the total the fold then carries
+    /// first. What woke the loop is judged on windows that start at the
+    /// wake; then every cell that changed; then the arrival. A deadline is
+    /// folded only when it names the generation the loop gave the deadline
+    /// it waited with.
     fn pass(&mut self, woken: Woken, lead: Vec<Input>, woke: u64, wanted: Option<Wanted>) {
+        wake::hear_sleep(&mut self.core, &lead, woke);
         let changed = self.changed_inputs();
         let mut inputs = led(lead, changed);
         let arrival = match woken {
@@ -724,7 +730,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                 // Answered from the one place that holds this Tor's state, at
                 // once: nothing on this loop waits on Tor. Every age is taken
                 // now.
-                drop(reply.send(self.core.view(self.now(), self.clock.asleep())));
+                drop(reply.send(self.core.view(self.now())));
             }
             Arrival::Stop => inputs.push(Input::Shutdown),
         }
@@ -859,9 +865,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// reads now. The host renders it beside its own part, through the one
     /// renderer every client speaks it with.
     fn speak(&self, line: fn(Box<ManagedTor>) -> Said) {
-        self.say(line(Box::new(
-            self.core.view(self.now(), self.clock.asleep()),
-        )));
+        self.say(line(Box::new(self.core.view(self.now()))));
     }
 
     /// Say `said` through the host's renderer (§3.5).
@@ -916,45 +920,6 @@ async fn incarnation(
 /// wake.
 fn led(lead: Vec<Input>, changed: Vec<Input>) -> Vec<Input> {
     lead.into_iter().chain(changed).collect()
-}
-
-/// What a wait that returned says about a sleep, in the order the core
-/// folds it. The machine's sleep total moved from `before` to `total`: the
-/// core hears the total ([`Input::Slept`]), however little it moved, so the
-/// ages it keeps for others count it. Then the wake, once
-/// ([`Input::Resumed`]), when the wait returned late (`late`, by
-/// [`slept`]) or the machine slept more than `RESUMED_AFTER` in it. The
-/// process clock leaves a sleep out, so a wait is not late by one: on
-/// Linux and macOS, and across S3 on Windows, the sleep total is the only
-/// thing that shows it. The wake is said with the longer of the two.
-#[must_use]
-pub fn lead(late: Option<Duration>, before: Asleep, total: Asleep) -> Vec<Input> {
-    let mut lead = Vec::new();
-    let slept_for = Duration::from_nanos(total.since(before));
-    if total > before {
-        lead.push(Input::Slept { total });
-    }
-    let woke = (slept_for > RESUMED_AFTER).then_some(slept_for);
-    if let Some(late_by) = late.max(woke) {
-        lead.push(Input::Resumed { late_by });
-    }
-    lead
-}
-
-/// How late a wait armed with `armed` at `entered` returned at `woke`, when
-/// that is a sleep ([`resume_lateness`]). A deadline already past when the
-/// wait began has no time left: a return more than `RESUMED_AFTER` later
-/// is still a sleep. With no deadline armed nothing can be late. A host
-/// that watches for a wake on its own loop reads it by this rule.
-#[must_use]
-pub fn slept(armed: Option<u64>, entered: u64, woke: u64) -> Option<Duration> {
-    let due = armed?;
-    let until_due = Duration::from_nanos(due.saturating_sub(entered));
-    let waited = Duration::from_nanos(woke.saturating_sub(entered));
-    match resume_lateness(until_due, waited) {
-        Resume::Slept { late_by } => Some(late_by),
-        Resume::Awake => None,
-    }
 }
 
 /// A death the phase treats as the process ending. A stop is not one:

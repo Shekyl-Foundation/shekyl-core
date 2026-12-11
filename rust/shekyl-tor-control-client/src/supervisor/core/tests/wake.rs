@@ -42,11 +42,8 @@ fn wake(core: &mut Core, total: Asleep, at: u64) -> Step {
     )
 }
 
-fn onion_age(core: &Core, now: u64, asleep: Asleep) -> u64 {
-    core.view(now, asleep)
-        .onion
-        .expect("an onion is offered")
-        .age
+fn onion_age(core: &Core, now: u64) -> u64 {
+    core.view(now).onion.expect("an onion is offered").age
 }
 
 /// A published core whose round's probe is in flight, minted at the
@@ -78,11 +75,11 @@ fn in_flight(round_at: u64) -> (Core, u64) {
     (core, probe_at)
 }
 
-/// The age of a `Reachable` counts the sleep since its probe came back,
-/// read at the ask: an ask between the wake and the fold that reports the
-/// sleep already shows it, and the fold does not count it twice. An age
-/// on the core's clock alone reads a verdict from before a three-hour
-/// sleep as seconds old, and fails this.
+/// The age of a `Reachable` is the sleep the core has folded since its
+/// probe came back. Before that fold the verdict reads as fresh; after
+/// it, a three-hour sleep counts once, and folding the same total again
+/// does not count it twice. An age on the awake clock alone reads that
+/// verdict as seconds old, and fails this.
 #[test]
 fn a_reachable_is_as_old_as_the_sleep_made_it() {
     let (mut core, _) = reached(secs(100));
@@ -90,16 +87,18 @@ fn a_reachable_is_as_old_as_the_sleep_made_it() {
         panic!("{:?}", core.status().inbound);
     };
     let now = evidence_at + secs(40);
-    assert_eq!(onion_age(&core, now, Asleep::NONE), 40);
+    assert_eq!(onion_age(&core, now), 40);
     let three_hours = 3 * 60 * 60;
     let total = slept(three_hours);
     assert_eq!(
-        onion_age(&core, now, total),
-        40 + three_hours,
-        "asked before the core heard of the sleep"
+        onion_age(&core, now),
+        40,
+        "the core has not heard the sleep"
     );
     core.on(Input::Slept { total }, now);
-    assert_eq!(onion_age(&core, now, total), 40 + three_hours);
+    assert_eq!(onion_age(&core, now), 40 + three_hours);
+    core.on(Input::Slept { total }, now);
+    assert_eq!(onion_age(&core, now), 40 + three_hours);
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
@@ -147,7 +146,7 @@ fn a_take_from_before_the_sleep_is_dated_before_it() {
             asleep: Asleep::NONE
         }
     );
-    assert_eq!(onion_age(&core, woke, more), 2 + hour);
+    assert_eq!(onion_age(&core, woke), 2 + hour);
 
     let (mut core, minted) = in_flight(0);
     let total = slept(hour);
@@ -162,7 +161,7 @@ fn a_take_from_before_the_sleep_is_dated_before_it() {
             asleep: total
         }
     );
-    assert_eq!(onion_age(&core, at + secs(2), total), 2);
+    assert_eq!(onion_age(&core, at + secs(2)), 2);
 }
 
 /// A wake moves a scheduled probe to the wake plus the delay's floor, when

@@ -88,7 +88,7 @@ pub enum Inbound {
         /// The machine's sleep total at that moment. The core's clock
         /// leaves a sleep out, and the evidence is as old as the world has
         /// made it: its age adds the sleep since
-        /// ([`crate::supervisor::view::evidence_age`]).
+        /// ([`shekyl_timing_engine::Asleep::elapsed`]).
         asleep: Asleep,
     },
     /// Not reachable since `since`, for `cause`. The onion is being

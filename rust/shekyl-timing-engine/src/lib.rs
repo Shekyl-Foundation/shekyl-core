@@ -15,11 +15,16 @@
 //! is the one tests move by hand.
 //!
 //! A tick counts awake time. [`Asleep`] is the other half: how long the
-//! machine has slept since the origin. A span that must count a sleep (the
-//! age of a fact someone else's clock is ageing) adds the sleep between its
-//! two ends to the ticks between them.
+//! machine has slept since the origin. [`Asleep::elapsed`] is a span that
+//! counts that sleep, and [`Asleep::due`] is the awake-clock instant when
+//! the span has passed.
 
 #![deny(unsafe_code)]
+
+mod asleep;
+mod through;
+
+pub use asleep::Asleep;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -62,32 +67,6 @@ impl Stamp {
     /// The instant, as the clock's tick.
     pub const fn tick(self) -> Tick {
         self.0
-    }
-}
-
-/// How long the machine has been asleep since the clock's origin, in
-/// nanoseconds: what a [`Tick`] leaves out.
-///
-/// It only grows. A reading says nothing by itself; two of them give the
-/// sleep between the moments they were read ([`Self::since`]). Minted by
-/// [`Clock::asleep`]; [`Self::NONE`] is the reading of a machine that has
-/// not slept, for a caller with no clock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Asleep(u64);
-
-impl Asleep {
-    /// No sleep since the origin.
-    pub const NONE: Self = Self(0);
-
-    /// The total, in nanoseconds.
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-
-    /// Nanoseconds slept between `earlier` and this reading. Zero when
-    /// `earlier` is the later one.
-    pub const fn since(self, earlier: Self) -> u64 {
-        self.0.saturating_sub(earlier.0)
     }
 }
 
@@ -163,7 +142,7 @@ impl Clock for ManualClock {
     }
 
     fn asleep(&self) -> Asleep {
-        Asleep(self.asleep.load(Ordering::Acquire))
+        Asleep::from_total(self.asleep.load(Ordering::Acquire))
     }
 
     fn wait_for(&self, deadline: Tick) -> Option<Duration> {
@@ -231,67 +210,6 @@ impl MonotonicClock {
     pub fn new() -> Self {
         Self {
             origin: PROCESS_ORIGIN.get_or_init(Origin::now),
-        }
-    }
-}
-
-/// The source that counts a sleep, one per platform. Each is the clock the
-/// platform documents, or was measured, to keep counting while the machine
-/// is suspended:
-///
-/// - **Linux:** `CLOCK_BOOTTIME`, "identical to `CLOCK_MONOTONIC`, except
-///   that it also includes any time that the system is suspended"
-///   (`clock_gettime(2)`).
-/// - **macOS:** `CLOCK_MONOTONIC`, which "will continue to increment while
-///   the system is asleep" (`clock_gettime(3)`); `Instant` there is
-///   `CLOCK_UPTIME_RAW`, which does not.
-/// - **Windows:** `Instant`, which counts through S3 sleep, hibernation and
-///   Modern Standby (`TOR_SUPERVISOR.md` §10, `TSR-M8`, measured).
-/// - **Elsewhere on Unix:** `CLOCK_MONOTONIC`. On FreeBSD it "increments in
-///   SI seconds, even while the system is suspended" (`clock_gettime(2)`),
-///   and `Instant` reads the same clock there, so the tick already counts
-///   the sleep and [`Asleep`] stays at nothing.
-mod through {
-    /// A reading of the sleep-counting source.
-    #[cfg(unix)]
-    #[derive(Debug)]
-    pub(super) struct Reading(rustix::time::Timespec);
-
-    #[cfg(unix)]
-    impl Reading {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        const CLOCK: rustix::time::ClockId = rustix::time::ClockId::Boottime;
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        const CLOCK: rustix::time::ClockId = rustix::time::ClockId::Monotonic;
-
-        pub(super) fn now() -> Self {
-            Self(rustix::time::clock_gettime(Self::CLOCK))
-        }
-
-        /// Nanoseconds since this reading, the machine's sleep included.
-        pub(super) fn elapsed_nanos(&self) -> u64 {
-            let now = rustix::time::clock_gettime(Self::CLOCK);
-            let whole = i128::from(now.tv_sec) - i128::from(self.0.tv_sec);
-            let part = i128::from(now.tv_nsec) - i128::from(self.0.tv_nsec);
-            let nanos = whole.saturating_mul(1_000_000_000).saturating_add(part);
-            u64::try_from(nanos.max(0)).unwrap_or(u64::MAX)
-        }
-    }
-
-    /// A reading of the sleep-counting source.
-    #[cfg(not(unix))]
-    #[derive(Debug)]
-    pub(super) struct Reading(std::time::Instant);
-
-    #[cfg(not(unix))]
-    impl Reading {
-        pub(super) fn now() -> Self {
-            Self(std::time::Instant::now())
-        }
-
-        /// Nanoseconds since this reading, the machine's sleep included.
-        pub(super) fn elapsed_nanos(&self) -> u64 {
-            u64::try_from(self.0.elapsed().as_nanos()).unwrap_or(u64::MAX)
         }
     }
 }
@@ -388,7 +306,7 @@ impl Clock for MonotonicClock {
         let through = self.origin.through.elapsed_nanos();
         let awake = self.origin.awake.elapsed_nanos();
         let total = through.saturating_sub(awake);
-        Asleep(ASLEEP.fetch_max(total, Ordering::AcqRel).max(total))
+        Asleep::from_total(ASLEEP.fetch_max(total, Ordering::AcqRel).max(total))
     }
 
     fn wait_for(&self, deadline: Tick) -> Option<Duration> {

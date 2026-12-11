@@ -140,11 +140,7 @@ fn said_as(core: &Core, node: NodeSide) -> String {
 /// The status in words, asked at `now`, beside `node`.
 fn said_at(core: &Core, now: u64, node: NodeSide) -> String {
     shekyl_tor_status::render(
-        &composed(
-            core.view(now, shekyl_timing_engine::Asleep::NONE),
-            node.clearnet_on,
-            node,
-        ),
+        &composed(core.view(now), node.clearnet_on, node),
         Some("/data"),
     )
 }

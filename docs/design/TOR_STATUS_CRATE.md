@@ -122,7 +122,9 @@ the moment it is asked: `snapshot(&Status, Connectors, now) -> TorStatus`,
 and `Core::view(now)` for the core's own. It holds the clock readings
 (`since`, the onion's `since` while publishing and while unreachable,
 `evidence_at` while reachable, and the quiet span's start) and subtracts
-them from `now`, on the awake clock the supervisor already runs on.
+them from `now`, on the awake clock the supervisor already runs on. A
+`reachable` onion's age also adds the sleep the core has folded since the
+probe came back (`Asleep::elapsed`).
 `Inbound::Publishing` carries the time publishing began so that the onion's
 age has a start in every state, and `TorQuiet::Unanswered` carries when the
 held span began, not its length at the supervisor's last look.
