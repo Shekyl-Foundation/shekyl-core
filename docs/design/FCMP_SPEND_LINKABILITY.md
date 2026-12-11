@@ -264,7 +264,8 @@ assumption. **At `42333d34f` the vendored crates stated no soundness
 assumption at all** (zero hits for "soundness"/"discrete log" in
 `rust/shekyl-oxide/crypto/generalized-bulletproofs/src/lib.rs` and
 `crypto/fcmps/src/lib.rs` there; the Cypher Stack review referenced at
-`docs/MONERO_OXIDE_VENDOR_STATUS.md:232–238` was the external statement) —
+`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md` §"Highlight: cypherstack
+`generalized-bulletproofs-fix` response" was the external statement) —
 a documentation gap recorded in §12, since a consensus-critical crate that
 does not name its assumption cannot be held to it. `PL-D3` (`20738bf714`)
 closed it (row A5-12): the crates, now `rust/shekyl-gbp` and

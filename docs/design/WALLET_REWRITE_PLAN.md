@@ -285,7 +285,7 @@ Output goes into `docs/MONERO_OXIDE_VENDOR_STATUS.md` (new). If `kayabaNerve` ha
 
 Do **not** un-pin in this plan. The actual un-pin / fork-and-attribute / drop-unused-crates work belongs to the separate oxide-un-pin plan; this Phase 0 task only establishes the baseline that plan will work from.
 
-**PR 0.4 outcome (landed 2026-04-25):** see [`docs/MONERO_OXIDE_VENDOR_STATUS.md`](../MONERO_OXIDE_VENDOR_STATUS.md). Three findings feed PR 0.6, the half-day review gate, and the future un-pin plan:
+**PR 0.4 outcome (landed 2026-04-25):** see [`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](../completed/MONERO_OXIDE_VENDOR_STATUS.md). Three findings feed PR 0.6, the half-day review gate, and the future un-pin plan:
 
 1. **Vendored ↔ fork delta is trivial** (5 commits, none crypto-substantive except `182b648`'s base58 decoder hardening). A vendor-bump from `87acb57` → `3933664` is mechanical and unblocked. This audit does not perform it; **PR 0.6 below does** (this is "Operation A").
 2. **Fork ↔ upstream delta is significant** (40 commits since the 2025-11-22 merge base). Highest-priority correctness items: cypherstack `generalized-bulletproofs-fix` audit response (`cba7117`), Veridise-driven `HelioseleneField::invert` cluster (`00bafcf`, `af44fb4`, `f58f2a9`, `e5d533c`), missing `ConditionallySelectable` bound (`0d6f5e8`), WCG library invariant fix (`1ac294e`). The `00bafcf` field-inversion bug is **active in the vendored code**. Picking these up is **"Operation B"** — a separate un-pin plan, scheduled V3.1.x, **not** scoped to Phase 0 of this rewrite. Rationale: Operation B is a 40-commit cherry-pick across an upstream restructure (`monero-oxide/rpc` → `monero-oxide/interface`+`/daemon`, generators split, fcmp++ moved into `ringct/`), which forces architectural decisions about whether the Shekyl fork tracks upstream's layout — exactly what the un-pin plan exists to make. Folding that into Phase 0 breaks the "single coherent thing per phase" principle and adds a separate review burden the rewrite doesn't need. The `00bafcf` correctness bug exists today on `dev`; Phase 0 closing without picking it up leaves the world exactly as it currently is on this dimension.
@@ -322,13 +322,13 @@ PR shape (single commit, mechanical):
 
 **Cost ceiling.** This is a half-day PR. If the verification suite goes red, `cargo test` regressions surface, or the base58 review opens a deeper question, **don't push through** — bail out, file the finding, and let Phase 1 begin against the existing vendored tree. The bump is a Phase 0 nicety, not a Phase 1 prerequisite.
 
-After PR 0.6 lands, append a dated section to [`docs/MONERO_OXIDE_VENDOR_STATUS.md`](../MONERO_OXIDE_VENDOR_STATUS.md) per its append-only lifecycle policy: new vendored commit, what changed, what verifications passed.
+After PR 0.6 lands, append a dated section to [`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](../completed/MONERO_OXIDE_VENDOR_STATUS.md) per its append-only lifecycle policy: new vendored commit, what changed, what verifications passed.
 
 ### Half-day review gate (between Phase 0 and Phase 1)
 
 After PRs 0.1–0.6 land, take a half-day to walk this checklist. The gate's purpose is to **lock the cross-cutting decisions and the API-affecting external state** before any Phase 1 method signature commits to a shape that's expensive to change later.
 
-1. **Read PR 0.4 vendor-status findings** ([`docs/MONERO_OXIDE_VENDOR_STATUS.md`](../MONERO_OXIDE_VENDOR_STATUS.md)). Original gate scope.
+1. **Read PR 0.4 vendor-status findings** ([`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](../completed/MONERO_OXIDE_VENDOR_STATUS.md)). Original gate scope.
 2. **Read PR 0.3 daemon-side findings** ([`docs/SHEKYLD_PREREQUISITES.md`](../SHEKYLD_PREREQUISITES.md)). Confirm regtest mode is sufficient for Phase 6, `get_fee_estimate(s)` shape is what Phase 2a binds to, and the `fee_policy_version` absence is the daemon-side V3.1 follow-up the wallet plans for via `Option<u32>`.
 3. **Read FOLLOWUPS V3.1+ section** ([`docs/FOLLOWUPS.md`](../FOLLOWUPS.md) → "V3.1+ — Legacy C++ → Rust rewrite scope"). Confirm every item that touches the wallet rewrite is **either absorbed** (`wallet2.cpp`, `WalletPrefs` round-trip, daemon-side tracing init), **cross-linked** (`fee_policy_version`, `tx_pool` LMDB wrapper, `monero-oxide` un-pin), **or explicitly closed by Phase 5** (`shekyl-cli` key image binary format, `wallet_tools.cpp` mixin/decoy). Items independent of the rewrite (Chore #4 platform-gate audit, `rand 0.9` migration, libunwind diagnostics, etc.) are noted but not absorbed.
 4. **Confirm cross-cutting locks** (the section above) before any Phase 1 method signature lands. Each binding decision either still stands or gets a dated supersession entry in [`docs/V3_WALLET_DECISION_LOG.md`](../V3_WALLET_DECISION_LOG.md). No silent reinterpretation.
