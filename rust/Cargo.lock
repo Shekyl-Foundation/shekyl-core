@@ -3636,6 +3636,7 @@ dependencies = [
  "shekyl-standoff",
  "shekyl-thread-priority",
  "shekyl-timing-engine",
+ "shekyl-tor-control-client",
  "shekyl-tx-builder",
  "shekyl-tx-weight",
  "shekyl-types",

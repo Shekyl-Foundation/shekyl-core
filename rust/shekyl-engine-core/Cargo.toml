@@ -351,6 +351,9 @@ shekyl-relay = { path = "../shekyl-relay" }
 # dev edge is how the test names `spawn_lock`: the process's one lock, the
 # copy `shekyl-tor-control-client` (under `shekyl-p-host`) takes.
 shekyl-spawn = { path = "../shekyl-spawn" }
+# The live persona run kills a real Tor from outside, named by its data
+# directory (`outside_kill`, compiled only under this test-only feature).
+shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = ["unpinned-tor-for-tests"] }
 # Serving-lifecycle tests mint an ephemeral onion (`task_lifecycle.rs`,
 # compiled only under `cfg(test)`). Production takes the keypair from the
 # persona bundle and does not name this crate.

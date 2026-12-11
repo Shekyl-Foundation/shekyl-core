@@ -853,3 +853,174 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
     );
     next.shutdown().await;
 }
+
+/// How long the persona's onion may take to read confirmed on real Tor: a
+/// bootstrap, a publish, the probe's wait and its bound, and the directory
+/// check. The daemon's own onion has the same budget in the regtest
+/// harness.
+const PERSONA_CONFIRM_LIMIT: Duration = Duration::from_secs(900);
+
+/// How long each side is watched after the other's Tor is killed, to see
+/// that it did not move.
+const UNDISTURBED_FOR: Duration = Duration::from_secs(60);
+
+/// Whether the onion row is armed with nothing live: the persona's own
+/// probe came back through its onion and the directories hold its
+/// descriptor.
+fn onion_is_confirmed(alarms: &OperatorAlarms) -> bool {
+    let row = alarms.board().condition(AlarmCondition::OnionReachability);
+    row.arming() == Arming::Armed && row.live().is_none()
+}
+
+async fn await_onion_row(alarms: &OperatorAlarms, confirmed: bool, limit: Duration, what: &str) {
+    let deadline = tokio::time::Instant::now() + limit;
+    while onion_is_confirmed(alarms) != confirmed {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{what}: after {limit:?} the board reads {:?}",
+            alarms.board()
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// **A persona and a daemon on one machine each keep their own Tor, and
+/// the persona's serving endpoint outlives its Tor.** Two processes on
+/// real Tor, as production runs them: a `shekyld` with a managed Tor and
+/// its onion, and this process's serving task with a persona's.
+///
+/// 1. Both onions are published and confirmed by their own instance's
+///    probe (rule 47: the subjects exist before anything is killed).
+/// 2. The persona's Tor is killed from outside. Its row leaves the clean
+///    state, the same serving task brings a new Tor up, and the row reads
+///    confirmed again. That second confirmation is a probe arriving at the
+///    serving endpoint through the new Tor: the endpoint kept its port
+///    across the incarnation, because the instance was told the port once.
+///    The daemon's onion reads reachable throughout, and its Tor was not
+///    the one killed.
+/// 3. The daemon's Tor is killed. The persona's row stays confirmed and
+///    its Tor is still there; the daemon's onion comes back.
+///
+/// Fails if a kill named by one root reaches the other's Tor, if either
+/// side's verdict moves when the other's Tor dies, or if the persona's
+/// endpoint goes with its Tor (the onion would publish and its probe
+/// never arrive).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "live: requires SHEKYLD_BIN and a pinned Tor via SHEKYL_TEST_TOR_BINARY; two Tors, four bootstraps, network"]
+async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
+    use crate::engine::regtest_e2e::RegtestDaemon;
+    use shekyl_tor_control_client::outside_kill::kill_tor_named_by;
+
+    let tor_binary = RegtestDaemon::live_tor_binary();
+    let daemon = RegtestDaemon::start_with_reachable_onion(tor_binary.clone()).await;
+    let daemon_root = daemon.tor_root();
+
+    let dir = tempfile::tempdir().expect("tmp");
+    let wallet = dir.path().join("wallet");
+    let persona_root = dir.path().join("wallet.tor");
+    let tor_file =
+        crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(tor_binary))
+            .expect("the pinned Tor is a file");
+    let tor =
+        crate::engine::stake_engine::serving::tor_config::tor_service_config(&wallet, &tor_file)
+            .expect("a private directory");
+    assert!(
+        !persona_root.starts_with(&daemon_root) && !daemon_root.starts_with(&persona_root),
+        "the two roots must not name each other: {persona_root:?}, {daemon_root:?}"
+    );
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let handle = spawn_serving_task(
+        tor,
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site(store_path()),
+        claim(),
+    );
+    assert!(
+        host_is_up(&alarms).await,
+        "the persona's host did not start"
+    );
+
+    // 1. Both published and confirmed.
+    await_onion_row(
+        &alarms,
+        true,
+        PERSONA_CONFIRM_LIMIT,
+        "the persona's onion was never confirmed",
+    )
+    .await;
+    assert_eq!(daemon.onion_state().await.as_deref(), Some("reachable"));
+
+    // 2. The persona's Tor dies. The endpoint stays and the onion returns.
+    assert!(
+        kill_tor_named_by(&persona_root),
+        "the persona's Tor is found and killed"
+    );
+    await_onion_row(
+        &alarms,
+        false,
+        Duration::from_secs(120),
+        "the persona's row did not notice its Tor dying",
+    )
+    .await;
+    assert_eq!(
+        daemon.onion_state().await.as_deref(),
+        Some("reachable"),
+        "the daemon's onion moved when the persona's Tor died"
+    );
+    await_onion_row(
+        &alarms,
+        true,
+        PERSONA_CONFIRM_LIMIT,
+        "the persona's onion did not come back on its next Tor",
+    )
+    .await;
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ServeSetIntegrity)
+            .arming(),
+        Arming::Armed,
+        "the serving host itself went away with its Tor"
+    );
+    assert_eq!(
+        daemon.onion_state().await.as_deref(),
+        Some("reachable"),
+        "the daemon's onion moved while the persona's Tor came back"
+    );
+
+    // 3. The daemon's Tor dies. The persona does not move.
+    assert!(
+        kill_tor_named_by(&daemon_root),
+        "the daemon's Tor is found and killed: it was not the one killed in step 2"
+    );
+    let watched = tokio::time::Instant::now() + UNDISTURBED_FOR;
+    while tokio::time::Instant::now() < watched {
+        assert!(
+            onion_is_confirmed(&alarms),
+            "the persona's onion moved when the daemon's Tor died: {:?}",
+            alarms.board()
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    daemon.await_own_onion_reachable().await;
+    assert!(
+        onion_is_confirmed(&alarms),
+        "the persona's onion moved while the daemon's Tor came back"
+    );
+
+    handle.shutdown().await;
+    assert_eq!(
+        transport_alarm(&alarms),
+        None,
+        "the persona's shutdown left its Tor unproven"
+    );
+    assert!(
+        !kill_tor_named_by(&persona_root),
+        "the persona's Tor outlived its host's shutdown"
+    );
+}
