@@ -1058,6 +1058,21 @@ fn onion_row_word(alarms: &OperatorAlarms) -> String {
     }
 }
 
+/// The transport row in one word, for the timeline below: the cause the
+/// persona's Tor instance gave for an impaired or waiting Tor is in the
+/// alarm it raises.
+fn transport_row_word(alarms: &OperatorAlarms) -> String {
+    let row = alarms.board().condition(AlarmCondition::TransportLiveness);
+    match (
+        row.arming(),
+        row.live().map(shekyl_operator_alarm::RaisedAlarm::alarm),
+    ) {
+        (_, Some(alarm)) => format!("alarm:{alarm:?}"),
+        (Arming::Armed, None) => "ready".to_owned(),
+        (Arming::Disarmed(reason), None) => format!("unchecked-row:{reason:?}"),
+    }
+}
+
 /// **The persona says what it finds of its own onion, for an outside
 /// dialer to be compared with** (the `FOLLOWUPS.md` falsifier for
 /// `TSR-W3`: a persona whose own reachability answer agrees with another
@@ -1065,9 +1080,11 @@ fn onion_row_word(alarms: &OperatorAlarms) -> String {
 ///
 /// The persona's half of that run. It serves a fresh onion through a real
 /// Tor for `SHEKYL_PERSONA_TIMELINE_SECS`, prints the onion's host and
-/// port once, and prints the onion row each time it changes, stamped in
-/// seconds of the wall clock so another machine's dial log lines up with
-/// it. Killing its Tor, or cutting its link, is the operator's to do from
+/// port once, and prints the onion row and the transport row each time
+/// one changes, stamped in seconds of the wall clock so another machine's
+/// dial log lines up with it. The transport row carries the cause the
+/// instance gives when Tor says its network is blocked, and the wallet's
+/// own log lines go to the same output (`RUST_LOG` sets their level). Killing its Tor, or cutting its link, is the operator's to do from
 /// outside. The comparison is made by hand and recorded with the run; this
 /// test asserts only that the persona's onion was confirmed at least once,
 /// so a run that never published is not read as agreement.
@@ -1086,6 +1103,16 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
             .as_secs()
     };
 
+    drop(
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "info".into()),
+            )
+            .with_test_writer()
+            .with_ansi(false)
+            .try_init(),
+    );
     let dir = tempfile::tempdir().expect("tmp");
     let tor_file =
         crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(tor_binary))
@@ -1122,6 +1149,7 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
     );
     let ends = tokio::time::Instant::now() + Duration::from_secs(seconds);
     let mut said = String::new();
+    let mut said_transport = String::new();
     let mut confirmed_once = false;
     while tokio::time::Instant::now() < ends {
         let word = onion_row_word(&alarms);
@@ -1129,6 +1157,11 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
             println!("persona {} row {word}", stamp());
             confirmed_once |= word == "confirmed";
             said = word;
+        }
+        let word = transport_row_word(&alarms);
+        if word != said_transport {
+            println!("persona {} transport {word}", stamp());
+            said_transport = word;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
