@@ -93,7 +93,6 @@ shekyl-ec-divisors/src/poly/mod.rs:251	498faff2faf6	validity exit whose outcome 
 shekyl-ec-divisors/src/poly/mod.rs:30	08a420993864	derived Clone/Zeroize/Drop over the struct's vectors: loops over their lengths (public) [carried by identical text from divisors/src/poly/mod.rs:23 in allowlist-divisors-1577-137b1a024c.tsv]
 shekyl-ec-divisors/src/poly/mod.rs:33	0835210ee161	derived Clone/Zeroize/Drop over the struct's vectors: loops over their lengths (public) [carried by identical text from divisors/src/poly/mod.rs:26 in allowlist-divisors-1577-137b1a024c.tsv]
 shekyl-ec-divisors/src/poly/mod.rs:37	56ccc510224d	derived Clone/Zeroize/Drop over the struct's vectors: loops over their lengths (public) [carried by identical text from divisors/src/poly/mod.rs:30 in allowlist-divisors-1577-137b1a024c.tsv]
-shekyl-ec-divisors/src/poly/mod.rs:39	19a675954477	MSVC only: Poly's derived ZeroizeOnDrop, filed under the derive: the loops over y_coefficients, yx_coefficients (each row) and x_coefficients zeroizing each element, and the capacity tests before each dealloc; element counts, never a coefficient's value. windows-msvc, 2026-12-05
 shekyl-ec-divisors/src/barycentric.rs:106	49c2b779ed8b	assert in the evaluation domain's construction (a candidate point is nonzero): public constants; never taken. #1577 412f461d7b, 2026-11-29.
 shekyl-ec-divisors/src/barycentric.rs:159	52a651324ac1	bounds check on domain.points()[i], i a public index; never taken.
 shekyl-ec-divisors/src/barycentric.rs:191	119fe0b5b92f	interpolate's assert_eq! on evals.len() against the domain size: public lengths; never taken.
@@ -126,7 +125,6 @@ shekyl-ec-divisors/src/barycentric.rs:49	188b44f115d8	coeffs.push: capacity test
 shekyl-ec-divisors/src/barycentric.rs:51	f961c699f3ae	loop over coeffs[1..]: public length.
 shekyl-ec-divisors/src/barycentric.rs:63	9eb8324a6933	coeffs.is_empty(): a public length.
 shekyl-ec-divisors/src/barycentric.rs:67	f09fd3b8dd59	loop over the coefficients: public length.
-shekyl-ec-divisors/src/barycentric.rs:74	d10b36aa74a5	end of div_x_c's coefficient loop (a closing brace; the loop's exit over a public length).
 shekyl-ec-divisors/src/barycentric.rs:97	615e2aaf635d	off_curve: Vec::with_capacity(size), size public.
 shekyl-ec-divisors/src/barycentric.rs:99	7d641f3b409d	off_curve's search loop: runs until `size` public points are found; variable time in the public curve only.
 shekyl-ec-divisors/src/barycentric.rs:101	ebde7f705cab	off_curve: whether x^3 + ax + b has a square root, for public candidate integers 0, 1, 2, ...: public.
@@ -139,8 +137,8 @@ shekyl-ec-divisors/src/barycentric.rs:114	541919353cf8	the derived Clone of Univ
 shekyl-ec-divisors/src/lib.rs:432	d8098e95bb4e	new_divisor's pairing loop: a tbz on bit 0 of divs.len(), which is line 429's parity test (divs.len() % 2) == 1, scheduled among line 427's empty vec![] initialisation, so the line table files it here. The count is fixed by the public point count. Public. aarch64-apple-darwin and aarch64-unknown-linux-gnu, 2026-11-30.
 
 # The 1.97.1 read of 2026-12-05 (#1628; CRYPTO_AUDIT.md §5): the lines rustc 1.97.1 moved or newly
-# branches on, read in the release twins of every target. The 1.94.0 entries above stay: the GUI
-# still builds at 1.94.0.
+# branches on, read in the release twins of every target. The re-read of 2026-12-08 (CRYPTO_AUDIT.md §5), with the
+# GUI at 1.97.1, removed the rows no release binary branches on, the GUI's MSVC exe included.
 shekyl-ec-divisors/src/barycentric.rs:145	67364ccdcf42	the barycentric weights' inner loop over the domain's points: the slice iterator's end test and `filter`'s `*j != i`, an index against an index, so the count is the public domain size and no field value is read (its back-edge attributed to this line at rustc 1.97.1 where inlining differs, as in #1631's build)
 shekyl-ec-divisors/src/barycentric.rs:148	ad649ac511db	the `collect::<Box<[_]>>()` of the barycentric weights: its allocation's zero-size test and the loop over the points, whose count is the public domain size (moved from :146 at rustc 1.97.1)
 shekyl-ec-divisors/src/lib.rs:434	ece1300b935f	new_divisor's pairing loop: the parity test (divs.len() % 2) == 1, on a count the public point count sets. Public. The new fields change new_divisor's inlining, and x86_64 then files the test at this line (the aarch64 builds file it at :432, above).

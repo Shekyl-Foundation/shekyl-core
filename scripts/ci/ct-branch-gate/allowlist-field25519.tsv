@@ -71,4 +71,3 @@ shekyl-ed25519/src/field.rs:398	be09da580c23	`pow`: `(i + 1) % 4 == 0`, `i != 3`
 shekyl-ed25519/src/field.rs:406	f9ae6b4ff319	`pow`: the constant 16-entry table walk and the end of the loop over the exponent's bits (constant counts, bounds checks at constant indices)
 shekyl-ed25519/src/field.rs:416	d10b36aa74a5	`pow`: the constant 16-entry table walk and the end of the loop over the exponent's bits (constant counts, bounds checks at constant indices)
 shekyl-ed25519/src/field.rs:466	9f89030166a7	`Sum`: the iterator's end (the slice length is public)
-shekyl-ed25519/src/lib.rs:304	d699dc0d04b1	`EdwardsPoint::from_bytes`: whether the encoding decompresses (curve25519-dalek's `decompress` returns an `Option`), the validity of a point encoding, which is public; serai's line, written out of its one-use macro
