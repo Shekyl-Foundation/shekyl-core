@@ -1,0 +1,1 @@
+- **The RPC tunnel no longer closes a local connection beyond its four sessions; the connection waits** (`RPC_CHANNEL.md` §8, Rick 2026-12-11). The tunnel takes a session's place before it accepts a connection, so a fifth consumer waits in the kernel's accept queue until a request ends, and is then served. Before, the tunnel accepted it and closed it at once.
