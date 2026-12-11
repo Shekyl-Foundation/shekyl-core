@@ -159,10 +159,10 @@ name = "serai"
 repository = "https://github.com/serai-dex/serai"
 branch = "next"
 stamp = "from serai's"
-# Read to this commit on 2026-12-05: the audit folder, and every commit on `next`
+# Read to this commit on 2026-12-11: the audit folder, and every commit on `next`
 # from each crate's source commit (its README, "Provenance") to here, ported or
 # recorded in the crate's README, "Upstream commits read".
-reviewed = "f483295da99c35267372d2d8b1c965b4e2dc81c1"
+reviewed = "bcb6d2003ea486b0ea1e7b516d4f808e71996c98"
 
 # Cypher Stack's March 2023 audit of `/crypto`, and any crypto audit serai adds.
 [[upstream.path]]

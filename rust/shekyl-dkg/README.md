@@ -23,7 +23,7 @@ Before being smashed, this crate was [audited by Cypher Stack in March 2023](
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-dkg` as the workspace crate `shekyl-dkg`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg` to this crate. Every commit on serai's `next` from `104c0d4492` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg` to this crate. Every commit on serai's `next` from `104c0d4492` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -107,7 +107,7 @@ In serai, from the audited commit to `104c0d4492`, newest first (46 commits touc
 ### Upstream commits read
 
 The upstream watch maps serai's `crypto/dkg` (bar `dealer`, `recovery`, `evrf` and `musig`) to this
-crate from `104c0d4492`. These are the commits on serai's `next` up to `f483295da9` that touch it,
+crate from `104c0d4492`. These are the commits on serai's `next` up to `bcb6d2003e` that touch it,
 each ported here or recorded with its reason. The watch reads `next`'s first-parent line, so the
 commits a merge brought onto it are read too, each listed just before its merge.
 
