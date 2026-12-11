@@ -283,11 +283,25 @@ def text(events):
     return "\n".join(lines)
 
 
-def _sh(cmd):
+def _sh(cmd, cwd=None):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                              check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
+
+
+def rustc_of(data):
+    """The compiler a Rust binary names in its `.comment`, as `rustc -V` writes it."""
+    import re
+    found = re.search(rb"rustc version ([0-9][0-9A-Za-z.+-]* \([0-9a-f]+ [0-9-]+\))", data)
+    return f"rustc {found.group(1).decode()}" if found else None
+
+
+def binary_rustc(path):
+    """A bench built elsewhere is named by the compiler that built it, not this host's."""
+    with open(path, "rb") as fh:
+        return rustc_of(fh.read())
 
 
 def _read(path):
@@ -502,7 +516,8 @@ def header(args, stamp):
         "git_rev": args.rev or _sh(["git", "-C", ROOT, "rev-parse", "HEAD"]),
         "bench_bin": ({"path": args.bench_bin, "sha256": file_sha256(args.bench_bin)}
                       if args.bench_bin else None),
-        "rustc": _sh(["rustc", "-V"]),
+        "rustc": (binary_rustc(args.bench_bin) if args.bench_bin
+                  else _sh(["rustc", "-V"], cwd=RUST)),
         "rustflags": os.environ.get("RUSTFLAGS"),
         "chain": CHAIN,
         "pin": pin(),
@@ -771,6 +786,10 @@ def _selftest():
     check("a probe that recorded nothing is refused", probe_refusal([]),
           "the probe recorded no sample")
     check("one probe sample is a control channel", probe_refusal([(1.0, 2.0)]), None)
+    check("a binary names its compiler",
+          rustc_of(b"\x00GCC: (Debian 14.2.0)\x00rustc version 1.97.1 (8bab26f4f 2026-07-14)\x00"),
+          "rustc 1.97.1 (8bab26f4f 2026-07-14)")
+    check("a binary without the note names none", rustc_of(b"\x00GCC: 14\x00"), None)
     if fails:
         print("pb_d1_floor selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1
