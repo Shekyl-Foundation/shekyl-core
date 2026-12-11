@@ -88,6 +88,7 @@
 
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -209,10 +210,26 @@ struct Timed {
 /// region (the copy, the store's digest after the connect) is not in it
 /// (Rick, 2026-12-11). Pages the allocator kept from that work are in the
 /// starting figure, which is recorded beside the peak.
+///
+/// The reset also lowers what the parent's `wait4` reads as the process's
+/// peak, so the mark is folded into [`PROCESS_PEAK_KB`] before each reset
+/// and the pass ends with that row: the whole process's peak, the untimed
+/// work included.
 #[derive(Clone, Copy)]
 struct Resident {
     start_kb: u64,
     peak_kb: u64,
+}
+
+/// The whole process's resident high-water mark, in kB, across every
+/// [`Resident::begin`]'s reset.
+static PROCESS_PEAK_KB: AtomicU64 = AtomicU64::new(0);
+
+/// The whole process's peak so far, the current mark included.
+fn process_peak_kb() -> u64 {
+    PROCESS_PEAK_KB
+        .fetch_max(status_kb("VmHWM"), Ordering::Relaxed)
+        .max(status_kb("VmHWM"))
 }
 
 impl Resident {
@@ -223,6 +240,7 @@ impl Resident {
     /// If the kernel does not take the reset (Linux before 4.0, or no
     /// `/proc`): a peak that was not reset would carry the untimed work.
     fn begin() -> u64 {
+        process_peak_kb();
         std::fs::write("/proc/self/clear_refs", "5")
             .expect("the kernel resets the resident high-water mark (Linux 4.0+)");
         status_kb("VmRSS")
@@ -535,4 +553,5 @@ fn main() {
         }
     }
     owner.stop();
+    println!("{{\"process_peak_rss_kB\":{}}}", process_peak_kb());
 }

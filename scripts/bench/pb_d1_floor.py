@@ -355,9 +355,10 @@ def run_pass(pass_name, work, run, log, bench_bin):
         print(f"pb_d1_floor: the {pass_name} pass, run {run}, exited {code} (peak "
               f"{peak} kB under the {MEMORY_CAP} cap); see {log}", file=sys.stderr)
         return None
-    rows = rows_of(stdout)
-    if not rows:
-        print(f"pb_d1_floor: the {pass_name} pass, run {run}, measured no block",
+    rows, bench_peak = pass_rows(rows_of(stdout))
+    if not rows or bench_peak is None:
+        print(f"pb_d1_floor: the {pass_name} pass, run {run}, measured no block, or "
+              "ended without its process peak",
               file=sys.stderr)
         return None
     samples = fsync_probe.read(probe_out)
@@ -367,7 +368,7 @@ def run_pass(pass_name, work, run, log, bench_bin):
     return {"rows": [probed(row, samples) for row in rows],
             "probe": fsync_probe.summary(fsync_probe.window(samples, started, ended)),
             "seconds": round(ended - started, 3),
-            "process_peak_rss_kB": peak,
+            "process_peak_rss_kB": max(peak, bench_peak),
             "timed_peak_rss_kB": max(row["rss_peak_kB"] for row in rows)}
 
 
@@ -440,6 +441,16 @@ def floor_device_refusal(model):
         return (f"this is a floor device ({model}): snapshots are built on a build host "
                 "or the forge runner and copied here with their seals")
     return None
+
+
+def pass_rows(rows):
+    """A pass's timed rows, and the whole process's peak its last row
+    reports (None when it reported none). The bench resets its high-water
+    mark at each timed region, which lowers what wait4 reads, so it reports
+    the whole run's peak itself."""
+    timed = [row for row in rows if "pass" in row]
+    peaks = [row["process_peak_rss_kB"] for row in rows if "process_peak_rss_kB" in row]
+    return timed, (peaks[-1] if peaks else None)
 
 
 def probe_exit_refusal(early, final):
@@ -679,6 +690,10 @@ def _selftest():
     check("the most held as a region began", one["timed_start_rss_kB"], 950_000)
     check("the timed peak is in the summary", "peak resident set 1200000 kB" in text(
         {"max-bundle-1": one}), True)
+    check("a pass's rows and its process peak",
+          pass_rows([{"pass": "whole", "a": 1}, {"process_peak_rss_kB": 7}]),
+          ([{"pass": "whole", "a": 1}], 7))
+    check("a pass without its process peak", pass_rows([{"pass": "whole"}])[1], None)
     check("an even count's median", stats([1.0, 2.0, 4.0, 5.0])["median"], 3.0)
     slow = dict(run, whole=[dict(r, block_s=r["block_s"] + 20.0) if r["block"] == "control"
                             else r for r in run["whole"]])
