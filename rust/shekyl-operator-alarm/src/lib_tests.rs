@@ -151,6 +151,20 @@ fn lifetime_classification_is_pinned_per_variant() {
         AlarmLifetime::Episode,
         "same window; a tick in which every accept succeeded ends it",
     );
+    assert_eq!(
+        OperatorAlarm::ServeCapacityFull { refused: 1 }.lifetime(),
+        AlarmLifetime::Episode,
+        "same window; a tick in which nothing was turned away ends it",
+    );
+    assert_eq!(
+        OperatorAlarm::OnionUnreachable {
+            cause: shekyl_tor_status::OnionFault::ProbeMissed,
+            age: 1,
+        }
+        .lifetime(),
+        AlarmLifetime::Episode,
+        "a probe that comes back with the directories holding the descriptor ends it",
+    );
 }
 
 /// Serve health is its own row, not a serve-set reading: a persona can
@@ -164,6 +178,7 @@ fn serve_health_alarms_report_on_their_own_condition() {
         },
         OperatorAlarm::ServeLookupsFailing { failures: 1 },
         OperatorAlarm::ServeListenerFailing { accept_errors: 1 },
+        OperatorAlarm::ServeCapacityFull { refused: 1 },
     ] {
         assert_eq!(alarm.condition(), AlarmCondition::ServeHealth);
         assert_ne!(alarm.condition(), AlarmCondition::ServeSetIntegrity);
@@ -290,9 +305,9 @@ fn a_clean_exit_does_not_read_check_stopped() {
     assert!(row.live().is_some(), "a reported fault stays reported");
 }
 
-/// The onion's reachability has a row, unreported, before anything checks
-/// it (`TSR-W3` adds the check). Red edit: delete the variant or its place
-/// in `ALL`.
+/// The onion's reachability has a row, unreported, before a host starts
+/// and its producer with it. Red edit: delete the variant or its place in
+/// `ALL`.
 #[test]
 fn the_onion_row_exists_unreported() {
     assert_eq!(
@@ -363,12 +378,12 @@ fn host_down_covers_the_serving_rows_only() {
             | AlarmCondition::ServingDiskHeadroom
             | AlarmCondition::ServeHealth
             | AlarmCondition::TransportLiveness
+            | AlarmCondition::OnionReachability
             | AlarmCondition::VanguardIntegrity => Arming::Disarmed(DisarmedReason::NotServing),
             AlarmCondition::ChainProgress
             | AlarmCondition::EpochClaim
             | AlarmCondition::ClaimForfeiture
-            | AlarmCondition::PendingFundsIntegrity
-            | AlarmCondition::OnionReachability => Arming::Armed,
+            | AlarmCondition::PendingFundsIntegrity => Arming::Armed,
         };
         assert_eq!(arming, expect, "{condition:?}");
     }

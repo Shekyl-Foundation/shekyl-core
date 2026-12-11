@@ -95,6 +95,7 @@
 
 pub mod cadence;
 pub mod disk;
+pub mod onion;
 pub mod serve_health;
 pub mod serve_set;
 pub mod tor_posture;
@@ -126,9 +127,9 @@ pub enum AlarmCondition {
     /// a Tor that is up and staying up can still hold an onion nobody can
     /// reach — its descriptor gone from the directories, its uploads
     /// refused, another process publishing the same key — and a persona
-    /// nobody can reach loses its passes and then its bond. Disarmed until
-    /// a producer reports it (`TSR-W3`), so the row reads "not checked"
-    /// rather than reading healthy before the check exists.
+    /// nobody can reach loses its passes and then its bond. Written by
+    /// [`onion`], from the verdict the persona's Tor instance gives its
+    /// host.
     OnionReachability,
     /// Whether the persona's vanguard set — the guard topology behind every
     /// circuit it builds — is intact and will survive a restart.
@@ -222,6 +223,8 @@ pub enum RowWatch {
     Health,
     /// The persona's tor translator. Transport liveness and the guard set.
     Tor,
+    /// The onion producer: whether the checks of the stake can reach it.
+    Onion,
 }
 
 /// Which cadence leg parks a cadence row when that leg panics.
@@ -252,6 +255,8 @@ pub enum CheckOwner {
     Health,
     /// The persona's tor translator.
     Tor,
+    /// The onion producer.
+    Onion,
 }
 
 impl AlarmCondition {
@@ -300,10 +305,9 @@ impl AlarmCondition {
         }
     }
 
-    /// The check that watches this row, or `None` when no producer exists yet.
-    ///
-    /// [`Self::OnionReachability`] is `None` until TSR-W3. A new condition
-    /// does not compile until it names its watch here.
+    /// The check that watches this row, or `None` when no producer exists.
+    /// Every row has one today. A new condition does not compile until it
+    /// names its watch here.
     #[must_use]
     pub const fn watch(self) -> Option<RowWatch> {
         match self {
@@ -314,7 +318,7 @@ impl AlarmCondition {
             Self::ServingDiskHeadroom => Some(RowWatch::Disk),
             Self::ServeHealth => Some(RowWatch::Health),
             Self::TransportLiveness | Self::VanguardIntegrity => Some(RowWatch::Tor),
-            Self::OnionReachability => None,
+            Self::OnionReachability => Some(RowWatch::Onion),
         }
     }
 
@@ -327,6 +331,7 @@ impl AlarmCondition {
             Some(RowWatch::Disk) => Some(CheckOwner::Disk),
             Some(RowWatch::Health) => Some(CheckOwner::Health),
             Some(RowWatch::Tor) => Some(CheckOwner::Tor),
+            Some(RowWatch::Onion) => Some(CheckOwner::Onion),
             None => None,
         }
     }
@@ -340,7 +345,13 @@ impl AlarmCondition {
     #[must_use]
     pub const fn covered_when_host_down(self) -> bool {
         match self.watch() {
-            Some(RowWatch::ServeSet | RowWatch::Disk | RowWatch::Health | RowWatch::Tor) => true,
+            Some(
+                RowWatch::ServeSet
+                | RowWatch::Disk
+                | RowWatch::Health
+                | RowWatch::Tor
+                | RowWatch::Onion,
+            ) => true,
             Some(RowWatch::Cadence(_)) | None => false,
         }
     }
@@ -496,7 +507,7 @@ pub enum DisarmedReason {
     ///
     /// The value that replaces a missing row (rule 43). A non-staker's
     /// serving rows stay here for the whole session, and so does
-    /// [`AlarmCondition::OnionReachability`] until its producer exists.
+    /// every serving row until a host starts.
     Unreported,
     /// The check watching this condition ended without disarming it — a
     /// panic, or a task aborted mid-flight — so the row was disarmed for it by
@@ -504,6 +515,14 @@ pub enum DisarmedReason {
     /// driver reports itself for a leg it caught; this one is the backstop for
     /// a check nothing caught. The remedy is a wallet reopen.
     CheckStopped,
+    /// The onion's first check has not come back: it is not offered yet, it
+    /// is published and no probe has returned, or a probe returned and no
+    /// directory could be counted beside it. Not a finding either way, and
+    /// never the clean state. It lasts at most the bound a healthy instance
+    /// checks within; past it the row raises
+    /// [`OnionFault::Unchecked`](shekyl_tor_status::OnionFault::Unchecked)
+    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8).
+    FirstCheckPending,
 }
 
 /// How a raised alarm's **observable** behaves once the condition is raised.
@@ -769,6 +788,28 @@ pub enum OperatorAlarm {
         /// Accept-loop errors this tick.
         accept_errors: u64,
     },
+    /// The serving endpoint turned connections away at its in-flight cap
+    /// this tick. A check of the stake that arrives then is turned away
+    /// with the rest, and the onion row shows it only as a missed probe
+    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 9), so the cap has its own
+    /// cause here. Ranked last: each of the other three names a fault with
+    /// a remedy, and a persona at its cap is still serving.
+    ServeCapacityFull {
+        /// Connections turned away this tick.
+        refused: u64,
+    },
+    /// The checks of the stake cannot reach this persona's onion, or the
+    /// instance has stopped checking whether they can
+    /// ([`OnionFault::Unchecked`](shekyl_tor_status::OnionFault::Unchecked),
+    /// which is not a finding that they cannot). Carries no address and no
+    /// time but the age.
+    OnionUnreachable {
+        /// Why, in the vocabulary the node's status uses.
+        cause: shekyl_tor_status::OnionFault,
+        /// How long this has stood, in seconds, when the producer last
+        /// read it.
+        age: u64,
+    },
 }
 
 impl OperatorAlarm {
@@ -832,7 +873,11 @@ impl OperatorAlarm {
             // them from the counters alone.
             | Self::ServeSigningRefused { .. }
             | Self::ServeLookupsFailing { .. }
-            | Self::ServeListenerFailing { .. } => AlarmLifetime::Episode,
+            | Self::ServeListenerFailing { .. }
+            | Self::ServeCapacityFull { .. }
+            // Ends when a probe comes back through the onion with the
+            // directories holding its descriptor, or on a disarm reason.
+            | Self::OnionUnreachable { .. } => AlarmLifetime::Episode,
         }
     }
 
@@ -857,7 +902,9 @@ impl OperatorAlarm {
             Self::ReservationSpentElsewhere { .. } => AlarmCondition::PendingFundsIntegrity,
             Self::ServeSigningRefused { .. }
             | Self::ServeLookupsFailing { .. }
-            | Self::ServeListenerFailing { .. } => AlarmCondition::ServeHealth,
+            | Self::ServeListenerFailing { .. }
+            | Self::ServeCapacityFull { .. } => AlarmCondition::ServeHealth,
+            Self::OnionUnreachable { .. } => AlarmCondition::OnionReachability,
         }
     }
 }

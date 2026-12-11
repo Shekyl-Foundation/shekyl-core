@@ -174,7 +174,7 @@ fn the_verdict_is_kept_on_its_route() {
         "the old route's verdict"
     );
     rig.host.route_down(second, RouteDown::Exited);
-    assert_eq!(rig.reading(), OnionReading::Pending);
+    assert_eq!(rig.reading(), OnionReading::NoRoute);
 }
 
 /// **The instance's status moves the posture, and is not a line.** A state

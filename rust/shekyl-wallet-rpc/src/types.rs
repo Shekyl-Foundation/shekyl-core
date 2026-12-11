@@ -784,6 +784,9 @@ pub enum DisarmedReasonView {
     Unreported,
     /// The check stopped without saying so; a reopen restarts it.
     CheckStopped,
+    /// The staking address's first check has not come back yet. Not a
+    /// finding either way.
+    FirstCheckPending,
 }
 
 /// Whether a condition is being checked (`operator_alarm`): one key, its
@@ -836,7 +839,7 @@ pub enum TransportCauseView {
 
 /// What is wrong (`operator_alarm`): one key, the alarm, its value the
 /// payload object or `null`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AlarmView {
     /// The persona's Tor keeps failing and is retrying at its slowest pace.
@@ -946,10 +949,25 @@ pub enum AlarmView {
         /// Accept errors in the last window.
         count: u64,
     },
+    /// The host turned connections away because it was serving as many as
+    /// it allows.
+    ServeCapacityFull {
+        /// Connections turned away in the last window.
+        count: u64,
+    },
+    /// The checks of the stake cannot reach this wallet's staking address,
+    /// or (cause `unchecked`) the wallet has stopped being able to tell.
+    OnionUnreachable {
+        /// Why, in the words `daemon_status` uses for a node's onion, with
+        /// `unchecked` beside them.
+        cause: shekyl_tor_status::OnionCause,
+        /// How long it has stood, in seconds.
+        age: u64,
+    },
 }
 
 /// A fault and the incident it belongs to (`operator_alarm`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmIncidentView {
     /// The incident: a counter this open session mints, from 1. It names
     /// one continuous fault, and is what `operator_alarm_acknowledge`
@@ -960,7 +978,7 @@ pub struct AlarmIncidentView {
 }
 
 /// One condition's row (`operator_alarm`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmRowView {
     /// Which condition.
     pub condition: AlarmConditionView,
@@ -973,7 +991,7 @@ pub struct AlarmRowView {
 
 /// A fault whose condition has cleared but whose damage stands, waiting for
 /// the operator's acknowledgment (`operator_alarm`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmOutstandingView {
     /// The incident to acknowledge.
     pub incident: u64,

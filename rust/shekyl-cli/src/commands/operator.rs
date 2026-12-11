@@ -78,13 +78,21 @@ fn operator_alarm_lines(board: &OperatorAlarmResult) -> Vec<String> {
     let mut faults = Vec::new();
     let mut clean = Vec::new();
     let mut unchecked = Vec::new();
+    // The onion row's words point at the serving row when the cap is what
+    // is turning the checks away.
+    let serving_full = board.conditions.iter().any(|row| {
+        matches!(
+            row.fault.0.as_ref().map(|fault| &fault.alarm),
+            Some(AlarmView::ServeCapacityFull { .. })
+        )
+    });
     for row in &board.conditions {
         let name = condition_name(row.condition);
-        let fault = row.fault.into_option();
+        let fault = row.fault.0.as_ref();
         if let Some(fault) = fault {
             faults.push(format!(
                 "  {name}: {} [incident {}]",
-                alarm_sentence(fault.alarm),
+                alarm_sentence(&fault.alarm, serving_full),
                 fault.incident
             ));
         }
@@ -118,7 +126,7 @@ fn operator_alarm_lines(board: &OperatorAlarmResult) -> Vec<String> {
             lines.push(format!(
                 "  {}: {} Run `operator alarm acknowledge {}`.",
                 condition_name(fault.condition),
-                alarm_sentence(fault.alarm),
+                alarm_sentence(&fault.alarm, serving_full),
                 fault.incident,
             ));
         }
@@ -163,15 +171,18 @@ fn disarmed_reason(reason: DisarmedReasonView) -> &'static str {
         DisarmedReasonView::CheckStopped => {
             "because its check stopped unexpectedly; reopen the wallet, and report it if it recurs"
         }
+        DisarmedReasonView::FirstCheckPending => {
+            "because the first check of the staking address has not come back yet"
+        }
     }
 }
 
 /// One fault: what is wrong, then what to do.
-fn alarm_sentence(alarm: AlarmView) -> String {
-    match alarm {
-        AlarmView::TransportDegraded { cause } => format!(
+fn alarm_sentence(alarm: &AlarmView, serving_full: bool) -> String {
+    match *alarm {
+        AlarmView::TransportDegraded { ref cause } => format!(
             "the staking Tor connection keeps failing and is retrying slowly{}.",
-            transport_cause(cause)
+            transport_cause(*cause)
         ),
         AlarmView::VanguardStateRedrawn(()) => "the saved Tor guard set could not be used, so a \
             new one was drawn, which weakens your privacy each time it happens. Remove the \
@@ -259,6 +270,22 @@ fn alarm_sentence(alarm: AlarmView) -> String {
             "the staking service failed to accept {count} connections. If it keeps happening, \
              reopen the wallet."
         ),
+        AlarmView::ServeCapacityFull { count } => format!(
+            "the staking service turned {count} connections away because it was answering as \
+             many as it allows. A check of your stake that arrives then is turned away too. \
+             Nothing to do if this passes; report it if it stays."
+        ),
+        // The words are the status crate's: the CLI writes no Tor sentence
+        // for an onion of its own.
+        AlarmView::OnionUnreachable { ref cause, age } => {
+            shekyl_tor_status::persona_onion_sentence(cause, age, serving_full).unwrap_or_else(
+                || {
+                    "the checks of your stake may not reach this wallet, for a reason this \
+                     version of the wallet does not know. Update the wallet."
+                        .to_owned()
+                },
+            )
+        }
     }
 }
 

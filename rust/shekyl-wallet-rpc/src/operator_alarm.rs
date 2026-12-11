@@ -142,6 +142,7 @@ fn arming_view(arming: Arming) -> ArmingView {
             DisarmedReason::DriverLegParked => DisarmedReasonView::DriverLegParked,
             DisarmedReason::Unreported => DisarmedReasonView::Unreported,
             DisarmedReason::CheckStopped => DisarmedReasonView::CheckStopped,
+            DisarmedReason::FirstCheckPending => DisarmedReasonView::FirstCheckPending,
         }),
     }
 }
@@ -245,6 +246,13 @@ fn alarm_view(alarm: OperatorAlarm) -> AlarmView {
         }
         OperatorAlarm::ServeListenerFailing { accept_errors } => AlarmView::ServeListenerFailing {
             count: accept_errors,
+        },
+        OperatorAlarm::ServeCapacityFull { refused } => {
+            AlarmView::ServeCapacityFull { count: refused }
+        }
+        OperatorAlarm::OnionUnreachable { cause, age } => AlarmView::OnionUnreachable {
+            cause: cause.into(),
+            age,
         },
     }
 }

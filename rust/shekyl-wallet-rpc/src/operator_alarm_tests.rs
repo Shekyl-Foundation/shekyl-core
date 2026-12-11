@@ -133,6 +133,13 @@ async fn every_producers_condition_reaches_the_reply() {
         }),
     );
 
+    // The onion's row, through its producer's mapping: evidence past the
+    // bound.
+    shekyl_operator_alarm::onion::apply(
+        &alarms,
+        shekyl_p_host::OnionReading::Unchecked { age: 12_000 },
+    );
+
     // The persona's tor, through its translator.
     let (posture, rx) = tokio::sync::watch::channel(TorPosture::Degraded {
         cause: Some(TransportFault::OutboundBlocked),
@@ -145,6 +152,7 @@ async fn every_producers_condition_reaches_the_reply() {
     .await;
     for (condition, alarm) in [
         ("transport-liveness", "transport-degraded"),
+        ("onion-reachability", "onion-unreachable"),
         ("serve-set-integrity", "serve-set-refresh-failing"),
         ("serve-disk-headroom", "serve-disk-low"),
         ("serve-health", "serve-signing-refused"),
@@ -175,10 +183,18 @@ async fn every_producers_condition_reaches_the_reply() {
         row(&reply, "vanguard-integrity")["arming"],
         json!({"disarmed": "transport-unready"}),
     );
-    // The onion's row exists and is not checked by anything in this build.
+    // The onion's cause is the object `daemon_status` carries for a node's
+    // onion, and `unchecked` is not a finding that it cannot be reached.
     assert_eq!(
-        row(&reply, "onion-reachability")["arming"],
-        json!({"disarmed": "unreported"}),
+        row(&reply, "onion-reachability")["fault"]["alarm"],
+        json!({"onion-unreachable": {"cause": {"unchecked": null}, "age": 12_000}}),
+    );
+    // Before its first check comes back the row is not checked, with the
+    // reason of its own.
+    shekyl_operator_alarm::onion::apply(&alarms, shekyl_p_host::OnionReading::Pending);
+    assert_eq!(
+        row(&wire(&alarms), "onion-reachability")["arming"],
+        json!({"disarmed": "first-check-pending"}),
     );
 
     drop(posture);
@@ -201,6 +217,8 @@ fn the_reply_names_no_onion_and_no_clock() {
             stalled_for_secs: 2,
         },
     );
+    // The onion's own alarm is the one most at risk of naming the onion.
+    shekyl_operator_alarm::onion::apply(&alarms, shekyl_p_host::OnionReading::Unchecked { age: 3 });
     let reply = wire(&alarms);
     let text = reply.to_string();
     for banned in [

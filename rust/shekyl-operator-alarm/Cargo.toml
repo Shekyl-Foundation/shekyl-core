@@ -20,14 +20,19 @@ shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
 # is what keeps `OperatorAlarms`'s raise/clear methods crate-private
 # instead of handing every crate the ability to raise an alarm.
 shekyl-p-host = { path = "../shekyl-p-host" }
+# `OnionFault`, the cause an onion alarm carries: the vocabulary the node's
+# status uses for the same verdict. Types only.
+shekyl-tor-status = { path = "../shekyl-tor-status" }
 # `watch` for the board itself and for the posture channel it reads; `rt` for
-# the translator task.
-tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
+# the translator task; `time` for the onion producer's steady read.
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
 
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = [
     "macros",
     "rt-multi-thread",
+    # The onion producer's tick, driven on a paused clock.
+    "test-util",
 ] }
 
 [lints]

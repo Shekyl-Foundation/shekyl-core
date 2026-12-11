@@ -448,6 +448,16 @@ async fn run_serving_task<P>(
         Arc::clone(&alarms),
         cancel.clone().cancelled_owned(),
     );
+    // The onion's own row: what this host's Tor instance last found about
+    // its onion, read again whenever it moves, when the machine has slept,
+    // and at the cadence the other serving probes keep, which is what
+    // catches a verdict the instance has stopped renewing.
+    let onion = shekyl_operator_alarm::onion::spawn_onion_producer(
+        host.onion_readings(),
+        Arc::clone(&alarms),
+        config.refresh_cadence,
+        cancel.clone().cancelled_owned(),
+    );
 
     let bound = config.staleness_bound;
 
@@ -555,6 +565,9 @@ async fn run_serving_task<P>(
     // said check-stopped; the join error is that panic, and teardown still
     // finishes.
     let _translator = posture.await;
+    // The onion producer the same way: cancelled, so it writes not-serving
+    // and defuses its guard.
+    let _onion = onion.await;
     // Drain the probes that were spawned, and the priority warning, before
     // disarming. A late measured reading must not overwrite `NotServing`
     // after the host is gone, and a warning already woken must be said

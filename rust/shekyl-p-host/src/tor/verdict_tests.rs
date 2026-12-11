@@ -63,7 +63,7 @@ fn bound() -> u64 {
 #[test]
 fn each_verdict_reads_as_its_state_and_one_confirms() {
     let rig = rig();
-    assert_eq!(rig.readings.read(), OnionReading::Pending, "no route");
+    assert_eq!(rig.readings.read(), OnionReading::NoRoute);
     assert!(rig.confirmations.confirmed().is_none());
 
     let mark = rig.verdicts.route_up();
@@ -93,12 +93,18 @@ fn each_verdict_reads_as_its_state_and_one_confirms() {
         mark,
         Inbound::Unreachable {
             cause: InboundCause::ProbeTimedOut,
-            since: 0,
+            since: rig.clock.now().get(),
         },
     );
+    rig.clock
+        .set(Tick::new(rig.clock.now().get() + 7 * NANOS_PER_SECOND));
     assert_eq!(
         rig.readings.read(),
-        OnionReading::Unreachable(InboundCause::ProbeTimedOut)
+        OnionReading::Unreachable {
+            cause: InboundCause::ProbeTimedOut,
+            age: 7
+        },
+        "the verdict's own age, in awake seconds"
     );
     assert!(rig.confirmations.confirmed().is_none());
 }
@@ -119,7 +125,10 @@ fn the_age_is_read_at_the_call() {
     assert!(rig.confirmations.confirmed().is_some());
 
     rig.at_seconds(bound());
-    assert_eq!(rig.readings.read(), OnionReading::Unchecked);
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unchecked { age: bound() }
+    );
     assert!(rig.confirmations.confirmed().is_none());
 }
 
@@ -138,7 +147,10 @@ fn a_sleep_ages_the_evidence() {
     assert_eq!(rig.readings.read(), OnionReading::Confirmed);
 
     rig.clock.sleep(NANOS_PER_SECOND);
-    assert_eq!(rig.readings.read(), OnionReading::Unchecked);
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unchecked { age: bound() }
+    );
     assert!(rig.confirmations.confirmed().is_none());
 }
 
@@ -154,7 +166,10 @@ fn a_publish_with_no_verdict_goes_unchecked() {
     rig.at_seconds(bound() - 1);
     assert_eq!(rig.readings.read(), OnionReading::Pending);
     rig.at_seconds(bound());
-    assert_eq!(rig.readings.read(), OnionReading::Unchecked);
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unchecked { age: bound() }
+    );
 }
 
 /// **A verdict belongs to the route it was given on.** A verdict or a fall
@@ -189,7 +204,11 @@ fn a_verdict_belongs_to_its_route() {
     assert_eq!(rig.readings.read(), OnionReading::Confirmed);
 
     assert!(rig.verdicts.route_down(second));
-    assert_eq!(rig.readings.read(), OnionReading::Pending);
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::NoRoute,
+        "a fallen route is not a pending check"
+    );
     assert!(rig.confirmations.confirmed().is_none());
 
     let third = rig.verdicts.route_up();

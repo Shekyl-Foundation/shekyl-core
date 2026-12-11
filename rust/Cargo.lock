@@ -4156,6 +4156,7 @@ version = "3.1.0"
 dependencies = [
  "shekyl-p-host",
  "shekyl-tor-control-client",
+ "shekyl-tor-status",
  "tokio",
 ]
 
@@ -5122,6 +5123,7 @@ dependencies = [
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-scanner",
+ "shekyl-tor-status",
  "shekyl-types",
  "shekyl-units",
  "shekyl-version",

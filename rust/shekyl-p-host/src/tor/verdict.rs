@@ -54,9 +54,11 @@ struct Standing {
 /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnionReading {
-    /// No verdict stands: no route is up, no onion is offered on it yet, or
-    /// it is published and its first check has not come back. The first
-    /// check is pending.
+    /// No route is up, so there is no onion to give a verdict on.
+    NoRoute,
+    /// No verdict stands on the route that is up: no onion is offered on it
+    /// yet, or it is published and its first check has not come back. The
+    /// first check is pending.
     Pending,
     /// The probe came back, the directories held the descriptor, and that
     /// evidence is younger than the bound.
@@ -68,9 +70,18 @@ pub enum OnionReading {
     /// The last evidence, or a publish with no verdict after it, is older
     /// than the bound: the instance has stopped checking. Nothing here says
     /// the onion cannot be reached.
-    Unchecked,
-    /// The instance found the onion unreachable, for this cause.
-    Unreachable(InboundCause),
+    Unchecked {
+        /// The age of that evidence or publish, in seconds, as the bound
+        /// measured it.
+        age: u64,
+    },
+    /// The instance found the onion unreachable.
+    Unreachable {
+        /// Why.
+        cause: InboundCause,
+        /// How long the verdict has stood, in seconds of awake time.
+        age: u64,
+    },
 }
 
 /// The last verdict, shared by the host and its readers.
@@ -174,7 +185,10 @@ impl Verdicts {
     pub(crate) fn read(&self) -> OnionReading {
         let verdict = {
             let standing = self.lock();
-            standing.route.and(standing.verdict)
+            if standing.route.is_none() {
+                return OnionReading::NoRoute;
+            }
+            standing.verdict
         };
         let (now, asleep) = (self.now)();
         let bound = VERDICT_FRESH.as_secs();
@@ -184,10 +198,11 @@ impl Verdicts {
                 // A publish is dated in awake time. One that has stood past
                 // the bound with no verdict is an instance that is not
                 // checking.
-                if now.saturating_sub(since) / NANOS_PER_SECOND < bound {
+                let age = now.saturating_sub(since) / NANOS_PER_SECOND;
+                if age < bound {
                     OnionReading::Pending
                 } else {
-                    OnionReading::Unchecked
+                    OnionReading::Unchecked { age }
                 }
             }
             Some(Inbound::Reachable {
@@ -195,8 +210,9 @@ impl Verdicts {
                 asleep: taken,
                 directories,
             }) => {
-                if evidence_age(evidence_at, taken, now, asleep) >= bound {
-                    OnionReading::Unchecked
+                let age = evidence_age(evidence_at, taken, now, asleep);
+                if age >= bound {
+                    OnionReading::Unchecked { age }
                 } else {
                     match directories {
                         Directories::Held => OnionReading::Confirmed,
@@ -204,7 +220,10 @@ impl Verdicts {
                     }
                 }
             }
-            Some(Inbound::Unreachable { cause, .. }) => OnionReading::Unreachable(cause),
+            Some(Inbound::Unreachable { cause, since }) => OnionReading::Unreachable {
+                cause,
+                age: now.saturating_sub(since) / NANOS_PER_SECOND,
+            },
         }
     }
 }
@@ -303,8 +322,9 @@ impl Confirmations {
             }),
             OnionReading::Pending
             | OnionReading::ProbeAlone
-            | OnionReading::Unchecked
-            | OnionReading::Unreachable(_) => None,
+            | OnionReading::NoRoute
+            | OnionReading::Unchecked { .. }
+            | OnionReading::Unreachable { .. } => None,
         }
     }
 }

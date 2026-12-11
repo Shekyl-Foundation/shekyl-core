@@ -111,6 +111,7 @@ fn onion_cause_arm(cause: &OnionCause) -> u8 {
         OnionCause::PublishedElsewhere => 5,
         OnionCause::GuardsRefused => 6,
         OnionCause::GuardsUnfilled => 7,
+        OnionCause::Unchecked => 8,
         OnionCause::Unknown { .. } => 4,
     }
 }
@@ -124,6 +125,7 @@ fn onion_causes() -> Vec<OnionCause> {
         OnionCause::PublishedElsewhere,
         OnionCause::GuardsRefused,
         OnionCause::GuardsUnfilled,
+        OnionCause::Unchecked,
         OnionCause::Unknown {
             tag: unknown("blinded"),
         },
@@ -875,4 +877,43 @@ fn every_combination_has_one_fate_and_the_line_says_it() {
         OwnTxFate::Unknown
     );
     assert_eq!(fate(hiding, managed_tor, None), OwnTxFate::Unknown);
+}
+
+/// **The persona's words speak of the stake, and `unchecked` is not said as
+/// unreachable.** Every known cause has a sentence, none names a node, a
+/// peer or an address, and each differs from the rest. `unchecked` says
+/// the wallet may still be reachable. A missed probe under a full serving
+/// cap points at the serving row and not at Tor's publishing. A cause this
+/// build does not know has no sentence. Fails if the node's words reach a
+/// staker, if a stale check is told as a failed one, or if an operator
+/// under load is sent to look at Tor.
+#[test]
+fn the_personas_onion_words_are_the_stakes() {
+    let mut said = Vec::new();
+    for cause in onion_causes() {
+        let sentence = persona_onion_sentence(&cause, 12_000, false);
+        if matches!(cause, OnionCause::Unknown { .. }) {
+            assert_eq!(sentence, None);
+            continue;
+        }
+        let sentence = sentence.expect("a known cause has words");
+        for banned in ["node", "peer", ".onion", "descriptor"] {
+            assert!(!sentence.contains(banned), "{cause:?}: {sentence}");
+        }
+        assert!(sentence.contains("stake"), "{cause:?}: {sentence}");
+        assert!(!said.contains(&sentence), "{cause:?} repeats another cause");
+        said.push(sentence);
+    }
+
+    let unchecked = persona_onion_sentence(&OnionCause::Unchecked, 12_000, false).expect("words");
+    assert!(
+        unchecked.contains("It may still be reachable"),
+        "{unchecked}"
+    );
+    assert!(unchecked.contains("3 h 20 min"), "{unchecked}");
+    assert!(!unchecked.contains("cannot reach"), "{unchecked}");
+
+    let full = persona_onion_sentence(&OnionCause::ProbeMissed, 30, true).expect("words");
+    assert!(full.contains("Answering challenges"), "{full}");
+    assert!(!full.contains("published again"), "{full}");
 }
