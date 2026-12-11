@@ -2542,6 +2542,25 @@ maintainer's Windows 11 laptop (23H2, 22631), not an estate host, through
 - The check refuses a directory made with the default descriptor, and
   stops refusing it when the check is removed (the red edit, run).
 
+### 9.2 The timing constants
+
+Each bound on a session, a connection or a call has one owner, and every
+other crate takes it from there. A constant the floor device's work time
+sets is measured there ([`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc));
+each other row says why the device does not enter it.
+
+| Constant | Value | Owner | What settles it |
+|---|---|---|---|
+| `MESSAGE1_DEADLINE` | 4 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to message 1 (1,803.4 ms), rounded up. It is also the plaintext listeners' header read, the tunnel's request-body read, and the stall of a record already started on a channel session: the record stream does not depend on the handshake (RT-O19), so each caller hands it this bound |
+| `HANDSHAKE_DEADLINE` | 11 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to the first record (5,231.9 ms), rounded up |
+| `WRITE_STALL` | 4 s | `shekyl-rpc-stream` | No device measurement: it runs only while the transport takes no bytes, and a byte taken starts it again, so it times the peer and the path, never the node's work |
+| `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work. What it holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
+| `EXTRA_SESSION_IDLE` | 30 s | `shekyl-rpc-transport` (`channel`) | An Assumption; RT-P10 measures the pool under load (§8) |
+| `KEEPALIVE_IDLE`, `KEEPALIVE_INTERVAL`, `KEEPALIVE_PROBES`, and `DEAD_PATH` from them | 60 s, 10 s, 3; 90 s | `shekyl-rpc-transport` (`channel`) | No device measurement: the kernel answers a probe whatever the node is doing, and a peer that answers keeps its session however long its own answer takes. The lengths decide only how soon a dead path's place is given back. The plaintext HTTP client takes `KEEPALIVE_IDLE` as its keepalive idle |
+| `POOLED_CONNECTION_IDLE` | 60 s | `shekyl-rpc-transport` (HTTP client) | No device measurement: an idle pooled connection does no work, and a node's plaintext listeners close each connection once they have answered, so against a node the pool holds none |
+| `CALL_WITHIN` | 30 s | `shekyl-rpc-transport` (`local`) | Bounded calls are settled: their longest work on the floor device is one hash, 1.46 s wall at the 99th percentile (RT-W10, [`rt_w10_request_cost_20261102.md`](../benchmarks/rt_w10_request_cost_20261102.md)), and their handshake ends inside `HANDSHAKE_DEADLINE`. The owner's and the console's calls are not bounded, and none is timed on the floor device: a floor run of the slowest of them settles this row |
+| `DEAD_CONNECTION_BOUND` | 60 s | a test (`shekyl-rpc-transport`, `channel::session`) | No measurement: the test asserts that a request ends with its connection, and this ceiling only decides how long a failing run waits |
+
 ## 10. Open items
 
 Every item is ruled. What message 4 carries is RT-O30 (§6.2), ruled
