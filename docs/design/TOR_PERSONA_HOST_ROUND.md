@@ -425,8 +425,8 @@ schedule (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §5.3 and §9.2 to §9.4;
 - **A challenger retries.** A draw plans up to `CHALLENGE_READS` (3) reads
   at heights at least `READ_SPACING` (30 blocks) apart, and the next read
   runs only when the one before ended stall-class, which an unreachable
-  persona is. One read is two dials and is bounded by
-  `READ_CEILING_BLOCKS` (19).
+  persona is. Against a silent persona one read is two dials; the read
+  is bounded by `READ_CEILING_BLOCKS` (19).
 - **The protocol sets no bound tighter than W₂.** Only the read count is
   consensus; the spacing and the margin are the producer's own and
   provisional. Under that schedule an outage on its own loses a draw only
