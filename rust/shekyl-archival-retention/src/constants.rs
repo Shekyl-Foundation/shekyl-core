@@ -42,6 +42,17 @@
 /// `SLASH_GRACE_EPOCHS · SETTLEMENT_EPOCH_BLOCKS ≥ CHALLENGE_RESPONSE_BLOCKS`.
 pub const SLASH_GRACE_EPOCHS: u64 = 1;
 
+// The grace is at least the response window on every schedule, forged
+// ones included, not only the shipped one `ArchivalParams::validate`
+// checks. A schedule's W₂ is `⌊SEB / W2_EPOCH_DIVISOR⌋`
+// (`SettlementSchedule::challenge_response_blocks`), so
+// `SLASH_GRACE_EPOCHS · SEB ≥ W₂` holds for every `SEB` exactly when
+// `SLASH_GRACE_EPOCHS · W2_EPOCH_DIVISOR ≥ 1`.
+const _: () = assert!(
+    SLASH_GRACE_EPOCHS.saturating_mul(W2_EPOCH_DIVISOR) >= 1,
+    "the slash grace is at least the response window on every schedule"
+);
+
 /// W₂ — blocks after a challenge's issuing block to accept its serve-credit
 /// response. **Pinned at one twentieth of a settlement epoch
 /// ([`W2_EPOCH_DIVISOR`]) — 500 blocks, ≈16.7 h.** This constant is that
@@ -155,6 +166,14 @@ pub const CHALLENGE_RESPONSE_BLOCKS: u64 =
 /// Named rather than inline so a re-pin is a visible edit to a documented
 /// quantity instead of a digit change inside an expression.
 pub const W2_EPOCH_DIVISOR: u64 = 20;
+
+/// The drawable pairs of the economics simulation's mature network
+/// (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §12): the `D` the count rule's evidence
+/// runs at, and the one `PB-D1`'s shape 8 is pass/fail at
+/// (`DAEMON_REDB_STORE.md` §1.3a.7), 292 records a bundle and 584 a section.
+/// A chain that measures that block on a shorter epoch takes the `D` whose
+/// section budget at its epoch equals this `D`'s at the shipped one.
+pub const MATURE_NETWORK_PAIRS: u32 = 324_000;
 
 /// Lower and upper edge of the band the W₂ ruling defends.
 ///

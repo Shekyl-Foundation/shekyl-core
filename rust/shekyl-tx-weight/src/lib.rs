@@ -66,6 +66,19 @@ pub use shekyl_wire::transaction::weight::{
 use shekyl_wire::transaction::MAX_FCMP_INPUTS as MAX_INPUTS;
 pub use shekyl_wire::transaction::{MAX_OUTPUTS, MIN_NON_COINBASE_OUTPUTS};
 
+/// The design load, in spends a block, each of the design-load shape
+/// ([`DESIGN_LOAD_SPEND_INPUTS`]-in/[`DESIGN_LOAD_SPEND_OUTPUTS`]-out):
+/// `DAEMON_REDB_STORE.md` §1.3a.6, ruling 1. The daemon's budgets, the
+/// economics simulation's zone and the chain forge's design-load limit
+/// all read it here, so a re-derivation moves them together.
+pub const DESIGN_LOAD_SPENDS: u64 = 30;
+
+/// The design-load spend's inputs ([`DESIGN_LOAD_SPENDS`]).
+pub const DESIGN_LOAD_SPEND_INPUTS: usize = 2;
+
+/// The design-load spend's outputs ([`DESIGN_LOAD_SPENDS`]).
+pub const DESIGN_LOAD_SPEND_OUTPUTS: usize = 2;
+
 // ── Bounded input/output counts ─────────────────────────────────────────────
 
 macro_rules! bounded_count {

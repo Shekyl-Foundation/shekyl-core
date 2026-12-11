@@ -271,6 +271,13 @@ impl ArchivalParams {
     /// shipped build asserts at compile time, so a sweep is held to what
     /// production is.
     ///
+    /// It checks the shipped schedule only. A forged or levered schedule
+    /// never reaches it: every schedule's couplings are checked by the
+    /// rule-set builder, `shekyl_chain_rules::CappedEpoch::new` (the reorg
+    /// cap inside the epoch and the seed epoch, the response window inside
+    /// the anchor depth), and the grace against the response window by the
+    /// compile-time assertion beside [`SLASH_GRACE_EPOCHS`].
+    ///
     /// The W₂ band confines the epoch length: at the divisor of 20 and the
     /// band `[200, 500]`, an epoch is 4 000 to 10 000 blocks. A sweep past
     /// that is a re-run of the W₂ ruling, not a parameter change.

@@ -3,43 +3,172 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Chain L's snapshot at a named event (`CHAIN_FORGE.md` §8, `CF-4b`): the
-//! one place that names the cache key, the pinned digest and the rules an
-//! event's snapshot is built, found and opened under.
+//! A hosted forged chain's snapshot at a named event (`CHAIN_FORGE.md` §8,
+//! `CF-4b`): the one place that names the cache key, the pinned digest and
+//! the rules an event's snapshot is built, found and opened under.
 //!
-//! Three readers share it: this crate's resumed scenarios (`chain_l`), the
-//! emission-claim bench row, which must not replay, and the wallet's body-fill
+//! Its readers: on Chain L, this crate's resumed scenarios (`chain_l`), the
+//! emission-claim bench row, which must not replay, the wallet's body-fill
 //! walks, which open the snapshot as a daemon's chain store before the daemon
-//! starts. [`snapshot::ensure`](crate::snapshot::ensure) stays the only builder
+//! starts, and the identity test (`chain_l_identity_tests`), which reads the
+//! chain whole ([`whole`]) with no snapshot; on Chain M, the `PB-D1` row (`benches/pb_d1.rs`), which times the
+//! measured blocks connecting from it. [`snapshot::ensure`](crate::snapshot::ensure) stays the only builder
 //! and [`snapshot::open_copy`](crate::snapshot::open_copy) the only way in.
 //! Both stay crate-private. A reader asks this module for a main-branch
-//! event, a shard's close height, or a copy, and [`ChainLEvent::open`] holds
+//! event, a shard's close height, or a copy, and [`ForgedEvent::open`] holds
 //! that copy to the seal and the pinned tables digest.
 //!
 //! The forge document stays here. A caller does not see the manifest, the
 //! fetched files, or the cache key, so a workspace build that links a second
 //! chain-forge copy never puts those types on this crate's public surface.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use shekyl_archival_retention::BundleBody;
 use shekyl_chain_forge::hosted::{self, Fetched};
 use shekyl_chain_forge::{close_shard, EventRecord, Manifest, MAIN_BRANCH};
+use shekyl_chain_rules::Candidate;
+use shekyl_types::archival::BundleReferences;
 use shekyl_types::{BlockHeight, ShardId};
+use shekyl_wire::block::Block;
+use shekyl_wire::Transaction;
 
+use crate::corpus::CorpusSource;
 use crate::schedule::ChainRules;
 use crate::snapshot::{
     cache_root, ensure, forged_rules, open_copy, sealed, ChainFiles, SnapshotKey,
 };
-use crate::source::SequenceNo;
+use crate::source::{IngestEvent, SequenceNo, Source};
 use crate::trace::Digest;
 
-/// The hosted chain's name.
-pub const CHAIN: &str = "chain-l";
+/// Chain L, the lifecycle chain (`CHAIN_FORGE.md` `CF-4b`), as it is hosted.
+pub const CHAIN_L: &str = "chain-l";
+/// Chain M, the max-bundle chain (`CHAIN_FORGE.md` `CF-7`), as it is hosted.
+pub const CHAIN_M: &str = "chain-m";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A block of a forged chain below a snapshot, as its corpus carries it.
+pub struct PrefixBlock {
+    /// The block.
+    pub block: Block,
+    /// Its listed bodies.
+    pub listed: Vec<Transaction>,
+    /// The bundle references it carried, `None` when it admitted none.
+    pub bundle_references: Option<BundleReferences>,
+    /// The body each reference names, in section order.
+    pub bundle_bodies: Vec<BundleBody>,
+}
+
+impl PrefixBlock {
+    fn of(candidate: Candidate) -> Self {
+        Self {
+            block: candidate.block,
+            listed: candidate.transactions,
+            bundle_references: candidate.bundle_references,
+            bundle_bodies: candidate.bundle_bodies,
+        }
+    }
+}
+
+/// The main chain the corpus at `corpus` holds once record `last` is
+/// applied, from block 0: an offer joins it when its branch outgrows the
+/// main chain, as the fork choice switches.
+///
+/// # Panics
+///
+/// The corpus does not open or read, or an offer's parent is not on the
+/// chain.
+fn main_chain_through(corpus: &Path, last: SequenceNo) -> Vec<PrefixBlock> {
+    main_chain_read(corpus, Some(last)).0
+}
+
+/// [`main_chain_through`] record `last`, or through the corpus's last
+/// record when `last` is `None`, with the count of records read.
+fn main_chain_read(corpus: &Path, last: Option<SequenceNo>) -> (Vec<PrefixBlock>, u64) {
+    let mut source = CorpusSource::open(BufReader::new(
+        File::open(corpus).expect("the fetched corpus opens"),
+    ))
+    .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"));
+    let mut main: Vec<PrefixBlock> = Vec::new();
+    let mut branch: Vec<PrefixBlock> = Vec::new();
+    let mut fork = 0usize;
+    let mut records = 0u64;
+    while let Some(next) = source
+        .next()
+        .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"))
+    {
+        match next.event {
+            IngestEvent::Extend(candidate) => {
+                main.push(PrefixBlock::of(*candidate));
+            }
+            IngestEvent::Rewind { to } => {
+                main.truncate(usize::try_from(to.to_raw()).expect("a height fits") + 1);
+            }
+            IngestEvent::Offer(candidate) => {
+                let candidate = *candidate;
+                let parent = candidate.block.header.previous;
+                if branch.last().is_none_or(|tip| tip.block.hash() != parent) {
+                    fork = main
+                        .iter()
+                        .position(|held| held.block.hash() == parent)
+                        .expect("an offer's parent is on the chain");
+                    branch.clear();
+                }
+                branch.push(PrefixBlock::of(candidate));
+                if fork + 1 + branch.len() > main.len() {
+                    main.truncate(fork + 1);
+                    main.append(&mut branch);
+                }
+            }
+        }
+        records += 1;
+        if last.is_some_and(|last| next.seq >= last) {
+            break;
+        }
+    }
+    (main, records)
+}
+
+/// A hosted forged chain read through its corpus's last record: what a test
+/// of the chain's bodies reads, as the pin fetched them, with no snapshot.
+pub struct WholeChain {
+    /// The main chain after the last record, from block 0.
+    pub main: Vec<PrefixBlock>,
+    /// The corpus records read: every record the corpus holds.
+    pub records: u64,
+    /// The manifest's fixed difficulty. `None` is live LWMA.
+    pub fixed_difficulty: Option<u64>,
+    /// The rules the chain was forged under, from the manifest's schedule.
+    pub rules: ChainRules,
+}
+
+/// The hosted chain `chain`, read whole.
+///
+/// # Panics
+///
+/// If the chain is not fetched or does not match its pin, or its corpus
+/// does not read.
+#[must_use]
+pub fn whole(chain: &str) -> WholeChain {
+    let fetched = hosted::open(chain).unwrap_or_else(|fault| panic!("{fault}"));
+    let manifest = fetched.manifest().unwrap_or_else(|fault| panic!("{fault}"));
+    let (main, records) = main_chain_read(&fetched.corpus(), None);
+    WholeChain {
+        main,
+        records,
+        fixed_difficulty: manifest.schedule.fixed_difficulty,
+        rules: forged_rules(
+            manifest.schedule.settlement_epoch_blocks,
+            manifest.schedule.reorg_cap_blocks,
+        ),
+    }
 }
 
 /// One main-branch event: the corpus record that completed it, and the
@@ -62,13 +191,13 @@ pub struct ClosedAt {
 }
 
 /// A sealed snapshot in the cache. The directory stays private: the only
-/// copy is [`ChainLEvent::open`].
+/// copy is [`ForgedEvent::open`].
 #[derive(Clone, Debug)]
 pub struct CachedSnapshot {
     dir: PathBuf,
 }
 
-/// What [`ChainLEvent::ensure`] made ready: the sealed snapshot, whether
+/// What [`ForgedEvent::ensure`] made ready: the sealed snapshot, whether
 /// this call replayed it, and how long the cache's lock was waited.
 #[derive(Clone, Debug)]
 pub struct EnsuredSnapshot {
@@ -114,8 +243,9 @@ impl EnsuredSnapshot {
     }
 }
 
-/// One named event on Chain L, and what its snapshot is held to.
-pub struct ChainLEvent {
+/// One named event on a hosted chain, and what its snapshot is held to.
+pub struct ForgedEvent {
+    chain: String,
     name: String,
     fetched: Fetched,
     manifest: Manifest,
@@ -131,30 +261,30 @@ pub struct ChainLEvent {
 /// # Panics
 ///
 /// The manifest has no main-branch event of that name, or it has two.
-fn main_row<'a>(manifest: &'a Manifest, name: &str) -> &'a EventRecord {
+fn main_row<'a>(chain: &str, manifest: &'a Manifest, name: &str) -> &'a EventRecord {
     let mut rows = manifest
         .events
         .iter()
         .filter(|named| named.name == name && named.branch == MAIN_BRANCH);
     let row = rows
         .next()
-        .unwrap_or_else(|| panic!("Chain L's manifest has no main-branch event `{name}`"));
+        .unwrap_or_else(|| panic!("{chain}'s manifest has no main-branch event `{name}`"));
     assert!(
         rows.next().is_none(),
-        "Chain L's manifest names `{name}` twice on {MAIN_BRANCH}"
+        "{chain}'s manifest names `{name}` twice on {MAIN_BRANCH}"
     );
     row
 }
 
-fn main_event(manifest: &Manifest, name: &str) -> MainEvent {
-    let row = main_row(manifest, name);
+fn main_event(chain: &str, manifest: &Manifest, name: &str) -> MainEvent {
+    let row = main_row(chain, manifest, name);
     MainEvent {
         record: SequenceNo::from_raw(row.record),
         height: BlockHeight::from_raw(row.height),
     }
 }
 
-/// Chain L's event `name`, on the main branch.
+/// The hosted chain `chain`'s event `name`, on the main branch.
 ///
 /// # Panics
 ///
@@ -162,10 +292,10 @@ fn main_event(manifest: &Manifest, name: &str) -> MainEvent {
 /// has no main-branch event of that name, or if the trace records no digest
 /// for it.
 #[must_use]
-pub fn event(name: &str) -> ChainLEvent {
-    let fetched = hosted::open(CHAIN).unwrap_or_else(|fault| panic!("{fault}"));
+pub fn event(chain: &str, name: &str) -> ForgedEvent {
+    let fetched = hosted::open(chain).unwrap_or_else(|fault| panic!("{fault}"));
     let manifest = fetched.manifest().unwrap_or_else(|fault| panic!("{fault}"));
-    let MainEvent { record, height } = main_event(&manifest, name);
+    let MainEvent { record, height } = main_event(chain, &manifest, name);
     let rules = forged_rules(
         manifest.schedule.settlement_epoch_blocks,
         manifest.schedule.reorg_cap_blocks,
@@ -183,7 +313,8 @@ pub fn event(name: &str) -> ChainLEvent {
         .expected_digest()
         .unwrap_or_else(|fault| panic!("the `{name}` snapshot: {fault}"))
     };
-    ChainLEvent {
+    ForgedEvent {
+        chain: chain.to_owned(),
         name: name.to_owned(),
         fetched,
         manifest,
@@ -195,7 +326,7 @@ pub fn event(name: &str) -> ChainLEvent {
     }
 }
 
-impl ChainLEvent {
+impl ForgedEvent {
     /// The event's name in the manifest.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -224,6 +355,13 @@ impl ChainLEvent {
     #[must_use]
     pub fn corpus(&self) -> PathBuf {
         self.fetched.corpus()
+    }
+
+    /// The main chain through the event, from block 0, read off the
+    /// fetched corpus: what a reader resuming at the snapshot scans.
+    #[must_use]
+    pub fn prefix(&self) -> Vec<PrefixBlock> {
+        main_chain_through(&self.fetched.corpus(), self.record)
     }
 
     /// The plan's fixed difficulty. `None` is live LWMA. The harness daemon
@@ -265,7 +403,52 @@ impl ChainLEvent {
     /// The manifest has no main-branch event of that name, or it has two.
     #[must_use]
     pub fn main(&self, name: &str) -> MainEvent {
-        main_event(&self.manifest, name)
+        main_event(&self.chain, &self.manifest, name)
+    }
+
+    /// The main-branch event `name` on this chain, when the manifest names
+    /// it once: for a reader that walks a run of numbered events to its end.
+    ///
+    /// # Panics
+    ///
+    /// The manifest names it twice.
+    #[must_use]
+    pub fn find_main(&self, name: &str) -> Option<MainEvent> {
+        let mut rows = self
+            .manifest
+            .events
+            .iter()
+            .filter(|named| named.name == name && named.branch == MAIN_BRANCH);
+        let row = rows.next()?;
+        assert!(
+            rows.next().is_none(),
+            "{}'s manifest names `{name}` twice on {MAIN_BRANCH}",
+            self.chain
+        );
+        Some(MainEvent {
+            record: SequenceNo::from_raw(row.record),
+            height: BlockHeight::from_raw(row.height),
+        })
+    }
+
+    /// The tables digest the pinned trace carries at the main-branch event
+    /// `name`: what a store that connected the chain through it holds.
+    ///
+    /// # Panics
+    ///
+    /// The manifest has no main-branch event of that name, or the trace
+    /// records no digest for it.
+    #[must_use]
+    pub fn digest_at(&self, name: &str) -> Digest {
+        let trace = self.fetched.trace();
+        ChainFiles {
+            corpus: &self.fetched.corpus(),
+            trace: &trace,
+            record: self.main(name).record,
+            rules: self.rules,
+        }
+        .expected_digest()
+        .unwrap_or_else(|fault| panic!("the `{name}` digest on {}: {fault}", self.chain))
     }
 
     /// The shards closed by the event, in the manifest's order, each id

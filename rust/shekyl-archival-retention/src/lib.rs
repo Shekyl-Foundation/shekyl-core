@@ -141,7 +141,7 @@ pub use constants::{
     effective_settlement_epoch_blocks, parse_reorg_cap_override, parse_settlement_epoch_override,
     settlement_epoch_override_floor, settlement_epoch_override_ignored,
     settlement_epoch_override_present, SettlementEpochOverrideError, CHALLENGE_RESPONSE_BLOCKS,
-    SETTLEMENT_EPOCH_BLOCKS, SLASH_GRACE_EPOCHS,
+    MATURE_NETWORK_PAIRS, SETTLEMENT_EPOCH_BLOCKS, SLASH_GRACE_EPOCHS,
 };
 pub use debit_auth::{
     cold_authority_pin, debit_auth_pin, requires_cold_authority, ColdAuthorityError, DebitAuthError,

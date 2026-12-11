@@ -359,10 +359,10 @@ shekyl-onion-key = { path = "../shekyl-onion-key" }
 # can hold it and this crate's handler to identical bytes for one shape. A
 # TEST_ONLY feature (check_test_only_features.py) — this dev edge is its
 # one enabler; never from [dependencies].
-# `chain-l` (CHAIN_FORGE.md §8): Chain L's snapshot at a named event, which
-# the body-fill walks open as the daemon's chain store before it starts
-# (`regtest_e2e_chain_l.rs`). TEST_ONLY too, and this edge its one enabler.
-shekyl-chain-ingest = { path = "../shekyl-chain-ingest", default-features = false, features = ["harness", "chain-l"] }
+# `forged-snapshot` (CHAIN_FORGE.md §8): a hosted chain's snapshot at a
+# named event; the body-fill walks open Chain L's as the daemon's chain
+# store before it starts (`regtest_e2e_chain_l.rs`). TEST_ONLY too.
+shekyl-chain-ingest = { path = "../shekyl-chain-ingest", default-features = false, features = ["harness", "forged-snapshot"] }
 # The network marker a regtest data directory holding a written chain store
 # needs before the daemon opens it, in the daemon config's own rendering
 # (`regtest_e2e.rs`, `with_chain_store`).

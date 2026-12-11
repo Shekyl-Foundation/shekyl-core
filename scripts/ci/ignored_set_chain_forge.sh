@@ -4,14 +4,23 @@
 # All rights reserved.
 # BSD-3-Clause
 #
-# The chain forge's `#[ignore]`d set (CHAIN_FORGE.md §9), run by
-# chain-forge.yml one subject per step. Each is minutes of proofs over a
-# forged chain, so release, and not in the per-PR workspace tests.
+# The chain forge's `#[ignore]`d set (CHAIN_FORGE.md §9). Each is minutes
+# of proofs over a forged chain, so release, and not in the per-PR
+# workspace tests. Each checks the forge, and the re-forge procedure runs
+# them: whoever re-forges runs them by hand, before forging (CF-R33: CI does
+# not test the forge). The producer audit is among
+# them: it checks that the forge's producer path is production's, which
+# matters only at a forging.
 #
 #   --check            judge the set and stop (the per-PR Rust job; the
 #                      debug build that job compiled).
 #   --run <subject>    judge the set in release, then run that one subject
-#                      (chain-forge.yml's steps).
+#                      (one re-forge check: the procedure's aarch64 half,
+#                      the small plan's two-process forging).
+#   --reforge          judge the set in release, then run every re-forge
+#                      check in turn, stopping at the first that fails
+#                      (CHAIN_FORGE.md §9's re-forge procedure, its x86_64
+#                      half).
 #
 # A subject is `<test target>::<test name>`. The set lives here, in the tree
 # under test, for the reason ignored_set_chain_store.sh gives: the copy of
@@ -29,24 +38,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../rust"
 
-# Run by chain-forge.yml, each by its own step.
-subjects=(
+# The forge's own checks: the re-forge procedure, before publishing.
+reforge=(
   'determinism::the_small_plan_forges_the_same_bytes_in_two_processes'
   'determinism::each_source_drawn_from_the_os_moves_the_chain'
   'determinism::the_producer_plan_forges_the_same_bytes_in_two_processes'
-  'determinism::the_shard_fill_plan_forges_its_pinned_chain'
-  'determinism::the_chain_l_plan_forges_its_pinned_chain'
-  'forged_chain::the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt'
-  'forged_chain::chain_l_is_regtests_alone'
   'producer_audit::a_live_producer_run_settles_as_the_planned_one'
+  'forged_chain::the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt'
 )
+subjects=("${reforge[@]}")
 # Ignored so the set's parents can spawn them; never run on their own.
 spawned=(
   'determinism::child_forge'
 )
 
 usage() {
-  echo "usage: $0 --check | --run <target::test>" >&2
+  echo "usage: $0 --check | --run <target::test> | --reforge" >&2
   exit 2
 }
 
@@ -54,6 +61,10 @@ run=''
 profile=()
 case "$#:${1:-}" in
   1:--check) ;;
+  1:--reforge)
+    run=--reforge
+    profile=(--release)
+    ;;
   2:--run)
     run=$2
     profile=(--release)
@@ -95,7 +106,7 @@ done
 while IFS= read -r name; do
   [ -n "$name" ] || continue
   if ! in_list "$name" "${subjects[@]}" "${spawned[@]}"; then
-    echo "::error::${name} is an ignored test this lane does not list: add it to scripts/ci/ignored_set_chain_forge.sh and a chain-forge.yml step, or stop ignoring it"
+    echo "::error::${name} is an ignored test this lane does not list: add it to scripts/ci/ignored_set_chain_forge.sh (a re-forge check), or stop ignoring it"
     wrong=1
   fi
 done <<< "$listed"
@@ -107,6 +118,20 @@ echo "shekyl-chain-forge ignored set: ${#subjects[@]} subject(s) and ${#spawned[
 if [ -z "$run" ]; then
   exit 0
 fi
+run_one() {
+  local target=${1%%::*}
+  local name=${1#*::}
+  cargo test --locked --release -p shekyl-chain-forge --test "$target" -- \
+    --ignored --exact --nocapture --test-threads=1 "$name"
+}
+if [ "$run" = --reforge ]; then
+  for subject in "${reforge[@]}"; do
+    echo "re-forge check: ${subject}"
+    run_one "$subject"
+  done
+  echo "re-forge checks: all ${#reforge[@]} passed"
+  exit 0
+fi
 if in_list "$run" "${spawned[@]}"; then
   echo "::error::${run} is spawned by its parent test; run the parent" >&2
   exit 1
@@ -115,7 +140,4 @@ if ! in_list "$run" "${subjects[@]}"; then
   echo "::error::${run} is not a subject of this lane" >&2
   exit 1
 fi
-target=${run%%::*}
-name=${run#*::}
-cargo test --locked --release -p shekyl-chain-forge --test "$target" -- \
-  --ignored --exact --nocapture --test-threads=1 "$name"
+run_one "$run"
