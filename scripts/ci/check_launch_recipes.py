@@ -328,10 +328,10 @@ def command_line_rows(
 
 
 def no_data_dir(rel: str, where: str, values: dict[str, str]) -> list[str]:
-    """A launcher passes no `--data-dir`: a node's data directory is its
-    default, the network's name under the daemon's root (Rick, 2026-12-11)."""
+    """A launcher passes no `--data-dir`: a service refuses it, its data
+    directory being the network's name under its root (Rick, 2026-12-11)."""
     if "data-dir" in values:
-        return [f"{rel}: {where} passes --data-dir; a node's data directory is the daemon's default, <root>/<network>"]
+        return [f"{rel}: {where} passes --data-dir, which a service refuses; its data directory is <root>/<network>"]
     return []
 
 

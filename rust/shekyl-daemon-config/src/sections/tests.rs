@@ -40,7 +40,7 @@ fn home_root() -> PathBuf {
 fn platform() -> Platform {
     Platform {
         home: Some(PathBuf::from(abs("/srv/op"))),
-        service_parent: None,
+        service_parent: Some(PathBuf::from(abs("/var/lib"))),
         session_dir: None,
         service_rendezvous: None,
     }
@@ -872,6 +872,31 @@ fn a_named_instance_needs_its_own_data_directory() {
     );
 }
 
+/// A service's data directory is its fixed root's, one per network, so
+/// `data-dir` is refused with `service`, from either surface; so is a named
+/// instance, a second node that needs a data directory of its own (Rick,
+/// 2026-12-11). Red edit: drop the run-mode rule after `taken_path` in
+/// `build`, and the given directory builds.
+#[cfg(not(windows))]
+#[test]
+fn a_service_takes_no_data_directory_and_no_instance() {
+    let conflict = |option: &str| vec![(Code::ValueConflict, option.to_owned())];
+    assert_eq!(
+        codes(build_from(&["--service", "--data-dir", "/srv/chain"], "")),
+        conflict("data-dir")
+    );
+    assert_eq!(
+        codes(build_from(&["--service"], "data-dir = \"/srv/chain\"\n")),
+        conflict("data-dir")
+    );
+    assert_eq!(
+        codes(build_from(&["--service", "--instance", "bench"], "")),
+        conflict("instance")
+    );
+    let c = build_from(&["--service", "--network", "testnet"], "").unwrap();
+    assert_eq!(c.data_dir, PathBuf::from("/var/lib/shekyl/testnet"));
+}
+
 /// The instance name's rule is the channel crate's, and `default` names
 /// the default instance (`RPC_CHANNEL.md` §7.1).
 #[test]
@@ -891,12 +916,7 @@ fn an_instance_name_outside_the_rule_is_refused_at_parse() {
 #[cfg(not(windows))]
 #[test]
 fn a_service_is_given_no_socket_directory() {
-    let paths = [
-        "--data-dir",
-        "/var/lib/shekyl",
-        "--log-file",
-        "/var/log/shekyl/shekyld.log",
-    ];
+    let paths = ["--log-file", "/var/log/shekyl/shekyld.log"];
     let mut with_dir = vec!["--service", "--rpc-socket-dir", "/run/shekyl"];
     with_dir.extend(paths);
     assert_eq!(
@@ -935,8 +955,6 @@ fn a_service_listens_on_the_loopback_channel_by_default() {
         "--service",
         "--network",
         "testnet",
-        "--data-dir",
-        "/var/lib/shekyl",
         "--log-file",
         "/var/log/shekyl/shekyld.log",
     ];
@@ -971,8 +989,6 @@ fn the_console_key_reset_is_a_services() {
         &[
             "--service",
             "--rpc-console-key-reset",
-            "--data-dir",
-            "/var/lib/shekyl",
             "--log-file",
             "/var/log/shekyl/shekyld.log",
         ],
@@ -1026,8 +1042,6 @@ fn the_owning_connection_is_the_command_lines_and_not_a_services() {
                 "--service",
                 "--owning-connection",
                 "5",
-                "--data-dir",
-                "/var/lib/shekyl",
                 "--log-file",
                 "/var/log/shekyl/shekyld.log",
             ],
@@ -1046,7 +1060,7 @@ fn the_owning_connection_is_the_command_lines_and_not_a_services() {
 #[test]
 fn a_windows_start_refuses_service_until_rt_w14() {
     let d = codes(build_from(
-        &["--service", "--data-dir", &abs("/srv/chain")],
+        &["--service"],
         &format!("log-file = '{}'\n", abs("/var/log/s.log")),
     ));
     assert!(
