@@ -92,3 +92,4 @@ docs/completed/RANDOMX_V2_PHASE2H_PLAN.md:../../rust/shekyl-pow-randomx/src/cach
 docs/CHANGELOG.md:../rust/shekyl-engine-prefs/src/  # a released entry names shekyl-engine-prefs, deleted 2026-11-21 (V3_WALLET_DECISION_LOG.md); the changelog keeps its history
 docs/CHANGELOG.md:../rust/shekyl-oxide/crypto/generalized-bulletproofs/src/inner_product.rs  # a historical entry; the crate moved to rust/shekyl-gbp in the first-party round (2026-12-04)
 docs/CHANGELOG.md:../rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT  # a historical entry; the pin was deleted when nothing was vendored any more (2026-12-04)
+docs/CHANGELOG.md:MONERO_OXIDE_VENDOR_STATUS.md  # a historical entry; the audit moved to docs/completed/ on 2026-12-11 (the first-party close-out)

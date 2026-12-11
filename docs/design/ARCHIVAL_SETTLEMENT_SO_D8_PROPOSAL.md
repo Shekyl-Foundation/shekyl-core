@@ -465,7 +465,7 @@ successor. The reconciliation this proposal owes under `PL` §12 ruling 11:
   becomes `CM.x`, `CM = k·G_k + r·G_r` (two NUMS generators), with `k = H_ℓ(hybrid_pk)` a cSHAKE256
   read under `shekyl/pqc-leaf-key-v1` reduced into the Ed25519 scalar field
   and `r` an HKDF blind from the same `combined_ss`. The circuit opens `CM`
-  to the verifier-derived `K = k·G_k` (`shekyl-oxide/crypto/fcmps`
+  to the verifier-derived `K = k·G_k` (`shekyl-fcmp-membership`
   `first_layer`); the `0x07` entry becomes 64 B, `CM ‖ record`, `record =
   cSHAKE256("shekyl/pqc-leaf-record-v1", pk ‖ r_h)` (`PL-D3a`, the
   post-quantum binding that survives into V4). New consensus content rule at

@@ -1550,7 +1550,10 @@ expects (see "Typed handoff" below). It gains a dependency on the top
 `shekyl-oxide` crate; this is **cycle-free** (`shekyl-oxide`'s `Cargo.toml`
 depends only on its own sub-crates, never on `shekyl-tx-builder`).
 
-**Ownership note (`shekyl-oxide` is first-party).** `shekyl-oxide` is an
+**Ownership note (`shekyl-oxide` is first-party), as of `f4dcb30ade`.** `shekyl-oxide`
+has since dissolved: the builder's `wire` module produces `shekyl-wire`'s transaction,
+and the FCMP++ crates are workspace members (`rust/shekyl-tx-builder/Cargo.toml`). At
+that commit, `shekyl-oxide` was an
 **in-tree path dependency** under `rust/shekyl-oxide/`, authored "Shekyl
 Foundation" (+ upstream `monero-oxide` attribution), repo
 `github.com/Shekyl-Foundation/shekyl-oxide`. Its lower layers track audited

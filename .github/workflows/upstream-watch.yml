@@ -6,12 +6,15 @@ name: upstream watch
 # transcript crates); upstream changes are read and ported by review, not copied.
 # rust/UPSTREAM_WATCH.toml lists the upstreams: each one's repository and branch,
 # the last commit reviewed, and which upstream path each crate came from, plus the
-# crates.io packages watched by release where no upstream commit is established.
+# crates.io packages watched by release where no upstream commit is established,
+# and the pinned post-quantum dependencies (fips203/204/205, fn-dsa and its four
+# sub-crates), whose releases are read before a pin moves.
 # Weekly, this resolves each upstream's tip and lists every commit since the
 # reviewed one that touches a mapped path, with its crates, and every unread
 # release, and fails naming them. A red run is closed by porting each listed
 # commit or release or recording it as rejected in its crate's README, then
-# advancing `reviewed` (docs/SHEKYL_OXIDE_VENDORING.md).
+# advancing `reviewed` (docs/SHEKYL_OXIDE_VENDORING.md); a pinned dependency's
+# release is read and recorded in its `record`.
 #
 # It fetches upstream history without file contents into a temporary repository,
 # and reads the crates.io index's version list; nothing upstream reaches a build.
@@ -29,7 +32,7 @@ jobs:
   watch:
     name: Upstream commits since the reviewed one
     runs-on: ubuntu-latest
-    timeout-minutes: 10  # two ls-remotes, two blobless fetches and two index reads; the floor
+    timeout-minutes: 10  # two ls-remotes, two blobless fetches and ten index reads; the floor
     steps:
       - uses: actions/checkout@v5
       - name: list unread upstream commits

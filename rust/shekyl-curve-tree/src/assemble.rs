@@ -26,7 +26,7 @@
 //!
 //! ## Path layout (pinned to the FCMP++ prover at source)
 //!
-//! Matches `shekyl-oxide/crypto/fcmps/src/prover/mod.rs`'s `Path`
+//! Matches `shekyl-fcmp-membership/src/prover/mod.rs`'s `Path`
 //! (`C::C1 = Selene`, `C::C2 = Helios`, `C::OC = Ed25519`):
 //!
 //! - The leaf chunk hashes to a **C1 (Selene)** point; its x-coordinates feed

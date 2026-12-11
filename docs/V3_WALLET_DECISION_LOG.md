@@ -1385,7 +1385,7 @@ plan/phase:
   wallet rewrite.**
 
 **Rationale.** The audit report
-([`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md))
+([`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md))
 identifies these as different operations and explicitly recommends
 treating them differently. Conflating them is the trap.
 
@@ -1445,7 +1445,7 @@ Phases 1–3 (expected) or must precede Phase 1 (only if a public type
 signature changes in a way the wallet would compose against).
 
 **Cross-link.** PR 0.4 audit
-[`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md);
+[`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md);
 PR 0.6 vendor-bump in the rewrite plan
 [`.cursor/plans/shekyl_v3_wallet_rust_rewrite_3ecef1fb.plan.md`](../.cursor/plans/shekyl_v3_wallet_rust_rewrite_3ecef1fb.plan.md);
 un-pin follow-up
@@ -1466,7 +1466,7 @@ turned out to be strictly metadata-only at the shekyl-core level. Phase 1
 
 **Review-gate findings (per the five-item checklist in the rewrite plan).**
 
-1. **PR 0.4 vendor-status (`docs/MONERO_OXIDE_VENDOR_STATUS.md`).**
+1. **PR 0.4 vendor-status (`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`).**
    Confirmed the Operation A / Operation B split is the correct
    decomposition. Operation A (5 commits, only `182b648` carries content
    delta) is cheap; Operation B (40 commits including the cypherstack
@@ -1557,7 +1557,7 @@ and can be turned around in minutes once the audit confirms which paths
 actually changed.
 
 **Cross-link.**
-[`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md)
+[`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md)
 §"PR 0.6 vendor-bump execution (2026-04-25)";
 [`docs/CHANGELOG.md`](CHANGELOG.md) `[Unreleased]`/Changed entry for
 PR 0.6;
