@@ -95,11 +95,11 @@ fn a_wake_with_a_cell_waiting_folds_the_resume_first() {
 }
 
 /// The process clock leaves a sleep out, so a wait is not late by one.
-/// The machine's sleep total is what shows it: the core hears every move
-/// of the total, first, and a move past `RESUMED_AFTER` is a wake, said
-/// once with the longer of the sleep and the wait's lateness. A driver
-/// that reads only the wait's lateness sees no suspend on Linux or macOS,
-/// and fails this.
+/// The machine's sleep total is what shows it. The total is stored on the
+/// core, not folded, and a move past `RESUMED_AFTER` is a wake, said once
+/// with the longer of the sleep and the wait's lateness. A short move is
+/// no wake. A driver that reads only the wait's lateness sees no suspend
+/// on Linux or macOS, and fails this.
 #[test]
 fn a_sleep_the_clock_left_out_is_a_wake() {
     use shekyl_timing_engine::{ManualClock, Tick};
@@ -114,8 +114,8 @@ fn a_sleep_the_clock_left_out_is_a_wake() {
     let short = clock.asleep();
     assert_eq!(
         lead(on_time, before, short),
-        [Input::Slept { total: short }],
-        "a short sleep is counted and is no wake"
+        [],
+        "a short sleep is stored on the core and is no wake"
     );
 
     // Past the bound: a move of exactly the bound is no wake, as a wait
@@ -125,11 +125,8 @@ fn a_sleep_the_clock_left_out_is_a_wake() {
     let slept_for = Duration::from_nanos(long.since(short));
     assert_eq!(
         lead(on_time, short, long),
-        [
-            Input::Slept { total: long },
-            Input::Resumed { late_by: slept_for }
-        ],
-        "the total first, then the wake"
+        [Input::Resumed { late_by: slept_for }],
+        "the wake, once"
     );
 
     // A late wait and a sleep in the same pass are one wake.
@@ -142,7 +139,7 @@ fn a_sleep_the_clock_left_out_is_a_wake() {
     assert!(
         matches!(
             both.as_slice(),
-            [Input::Slept { .. }, Input::Resumed { late_by }] if Some(*late_by) == late.max(Some(slept_for))
+            [Input::Resumed { late_by }] if Some(*late_by) == late.max(Some(slept_for))
         ),
         "{both:?}"
     );

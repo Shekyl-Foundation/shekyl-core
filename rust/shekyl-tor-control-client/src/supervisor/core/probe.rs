@@ -48,13 +48,13 @@
 use super::super::posture::{Cause, Directories, Inbound, InboundCause};
 use super::announce::Cadence;
 use super::directories::{
-    Counted, DirectoryAnswer, DirectoryCheck, DirectoryFetch, DirectoryHalf, DirectoryRow,
-    DirectoryVerdict, Exclusion, OpenUploads,
+    Counted, DirectoryCheck, DirectoryFetch, DirectoryHalf, DirectoryRow, DirectoryVerdict,
+    Exclusion, OpenUploads,
 };
 use super::onion_path::OnionPath;
 use super::resume::Marked;
 use super::{duration_ns, Action, Core, Duty, Phase, RoundTally};
-use crate::control::{DescriptorKey, RelayFingerprint, ServiceDescriptor, UploadEnd};
+use crate::control::{DescriptorKey, ServiceDescriptor, UploadEnd};
 
 /// The probe's place in its round.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,7 +279,7 @@ impl Core {
     }
 
     /// [`Self::trigger`], after `delay`.
-    fn trigger_after(&mut self, now: u64, delay: u64, confirms: bool) -> Vec<Action> {
+    pub(super) fn trigger_after(&mut self, now: u64, delay: u64, confirms: bool) -> Vec<Action> {
         if matches!(self.phase, Phase::Running { .. })
             && self.probe == Probe::Idle
             && !self.republish_cannot_help()
@@ -317,20 +317,26 @@ impl Core {
     /// the anchor is counted and moves the moment earlier (Rick,
     /// 2026-12-05). After a wake it is not before the wake plus
     /// `Policy::wake_floor`: Tor's own upload schedule is on the wall
-    /// clock, and its round usually begins first and moves the anchor. Another publisher holds the check off the same way a
-    /// clock or a refused round does, and leaves the anchor where it is, so
-    /// a check that came due while the send was held is due when one can
-    /// go. The probe keeps running under another publisher: only a clock or
-    /// a refused round stands it down. A round that ends with no upload
-    /// leaves the old anchor, so the check can be due at once: nothing
-    /// shows a fresh descriptor.
+    /// clock, and its round usually begins first and moves the anchor.
+    /// Another publisher holds the check off the same way a clock or a
+    /// refused round does, and Tor's own statement that its network is
+    /// down holds it the same way: nothing is republished while no upload
+    /// can succeed, and the anchor stays where it is, so a check that came
+    /// due while the send was held is due when one can go. The probe keeps
+    /// running under another publisher: only a clock or a refused round
+    /// stands it down. A round that ends with no upload leaves the old
+    /// anchor, so the check can be due at once: nothing shows a fresh
+    /// descriptor.
     pub(super) fn overdue_due(&self) -> Option<u64> {
-        if !self.rounds.is_empty() || self.republish_held_off() {
+        if !self.rounds.is_empty() || self.republish_held_off() || self.tor_says_unreachable() {
             return None;
         }
         let anchor = self.lifetime_from?;
         let due = self.aged(anchor, duration_ns(self.policy.descriptor_lifetime));
-        Some(due.max(self.wake_floor_until.unwrap_or(0)))
+        Some(match self.wake_floor_until {
+            Some(floor) => due.max(floor),
+            None => due,
+        })
     }
 
     /// The descriptor's lifetime ran out with no round begun (§4.5,
@@ -339,9 +345,10 @@ impl Core {
     /// held seed, which forces a fresh upload; that round's probe judges the
     /// facet. Inbound is not marked down: nothing shows peers cannot reach
     /// the onion yet. Not while the send is held — the clock is named, the
-    /// latest round was refused, or another publisher is — and the backoff
-    /// may hold it ([`Core::republish`]). Another publisher leaves the
-    /// anchor where it is; the probe and the directory check keep running.
+    /// latest round was refused, another publisher is, or Tor says its
+    /// network is down — and the backoff may hold it ([`Core::republish`]).
+    /// Another publisher leaves the anchor where it is, and its probe keeps
+    /// running. Tor's network statement leaves the anchor where it is too.
     /// The next lifetime counts from now, so a republish that brings no
     /// round does not ask again at every tick. A republish still waiting
     /// for its round a whole lifetime later never got one: that is its
@@ -353,7 +360,7 @@ impl Core {
             self.lifetime_from = Some(self.mark(now));
             return Vec::new();
         }
-        if self.republish_held_off() {
+        if self.republish_held_off() || self.tor_says_unreachable() {
             return Vec::new();
         }
         self.republish_failed(now);
@@ -409,20 +416,10 @@ impl Core {
     /// finish.
     ///
     /// Returns the floor. A wake restarts this node's own waits with that
-    /// same span ([`Self::probe_resumed`]). A network return stops here
-    /// ([`Core::network_edge`]).
+    /// same span ([`Self::probe_resumed`]).
     pub(super) fn schedule_at_floor(&mut self, now: u64) -> u64 {
         let floor = duration_ns(self.policy.probe_after_min);
-        match &mut self.probe {
-            Probe::Scheduled { at, .. } => {
-                *at = now.saturating_add(floor);
-                self.check_from = self.check_from.max(now);
-            }
-            Probe::Idle => {
-                self.trigger_after(now, floor, false);
-            }
-            Probe::InFlight { .. } | Probe::Refetching | Probe::Judging { .. } => {}
-        }
+        self.place_floor_check(now, floor);
         floor
     }
 
@@ -625,68 +622,18 @@ impl Core {
         if self.republish_cannot_help() {
             return super::produced(self.stand_down_probe());
         }
+        let held = self.fetches_held(now);
         let Some(DirectoryHalf::Open(check)) = &mut self.directories else {
             return Vec::new();
         };
         let fetches: Vec<Action> = check
-            .on_deadline(now)
+            .on_deadline(now, &held)
             .into_iter()
             .map(|hsdir| Action::FetchFromDirectory { hsdir })
             .collect();
         let mut items = super::produced(fetches);
         items.extend(self.judge(now));
         items
-    }
-
-    /// The fetch of `hsdir` was sent at `now`: its answer window starts.
-    pub(super) fn directory_fetch_sent(&mut self, now: u64, hsdir: RelayFingerprint) {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.dispatched(hsdir, now, duration_ns(self.policy.probe_within));
-        }
-    }
-
-    /// The fetch of `hsdir` was withheld at its turn in the queue.
-    pub(super) fn directory_fetch_withheld(&mut self, hsdir: RelayFingerprint) {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.withheld(hsdir);
-        }
-    }
-
-    /// Tor accepted one fetch. That fetch's answer window starts now.
-    pub(super) fn directory_fetch_accepted(
-        &mut self,
-        now: u64,
-        hsdir: RelayFingerprint,
-    ) -> Vec<Action> {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.accepted(hsdir, now, duration_ns(self.policy.probe_within));
-        }
-        Vec::new()
-    }
-
-    pub(super) fn directory_asked(
-        &mut self,
-        now: u64,
-        hsdir: RelayFingerprint,
-        descriptor_id: &str,
-    ) -> Vec<super::Produced> {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.requested(hsdir, descriptor_id);
-        }
-        self.judge(now)
-    }
-
-    pub(super) fn directory_answered(
-        &mut self,
-        now: u64,
-        hsdir: RelayFingerprint,
-        descriptor_id: Option<&str>,
-        answer: DirectoryAnswer,
-    ) -> Vec<super::Produced> {
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.answered(hsdir, descriptor_id, answer);
-        }
-        self.judge(now)
     }
 
     /// Both halves are in: the probe arrived or missed, and every directory
@@ -701,7 +648,7 @@ impl Core {
     /// Outbound must still be usable. A link that dropped while the
     /// directories were out discards the check, the same way a probe in
     /// flight is dropped at its bound: no refetch, and no inbound verdict.
-    fn judge(&mut self, now: u64) -> Vec<super::Produced> {
+    pub(super) fn judge(&mut self, now: u64) -> Vec<super::Produced> {
         let Probe::Judging { arrived, attempt } = self.probe else {
             return Vec::new();
         };
@@ -923,7 +870,7 @@ impl Core {
     /// round was refused, the facet already says what a probe could not
     /// change, and a probe that reached the old copy would overwrite it
     /// with Reachable (§4.2, §4.5). The next accepted round's probe judges.
-    fn probe_may_run(&self) -> bool {
+    pub(super) fn probe_may_run(&self) -> bool {
         self.outbound_usable() && self.onion_done() && !self.republish_cannot_help()
     }
 
@@ -1007,6 +954,8 @@ impl Core {
         self.probe = Probe::Idle;
         self.probe_confirms = false;
         self.directories = None;
+        // The control connection is gone, and so are its fetches.
+        self.retired_fetches.clear();
         self.rounds.clear();
         self.lifetime_from = None;
         self.queued_send = None;

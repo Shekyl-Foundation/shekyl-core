@@ -44,8 +44,8 @@
 //! ([`Marked`]). [`Asleep::elapsed`](shekyl_timing_engine::Asleep::elapsed)
 //! is how old that moment is, and [`Asleep::due`](shekyl_timing_engine::Asleep::due)
 //! is when a span from it comes due on this clock. The total arrives with
-//! [`Input::Slept`](crate::supervisor::Input::Slept), which the driver
-//! applies before the pass answers and folds first whenever it moved. A
+//! [`Core::hear_asleep`], which the driver calls before the pass answers,
+//! whenever the total moved. A
 //! probe's take is dated where it is taken, off the core: it comes in with
 //! the total read at the take
 //! ([`Input::ProbeArrived`](crate::supervisor::Input::ProbeArrived)), since
@@ -64,10 +64,10 @@
 //! | `RoundTrack::first`'s moment | this node's wait for the round before its probe | the wake |
 //! | `lifetime_from` | the descriptor's lifetime at the directories, which their clocks run | left where it is; the sleep is counted ([`Core::overdue_due`]) |
 //!
-//! A network return places only the check ([`Core::schedule_at_floor`]):
-//! the `Scheduled` row and, with no probe in hand, a new one at the floor.
-//! It does not restart an in-flight bound, a directory check or a round.
-//! Those rows are this node's waits, and a wake is what restarts them.
+//! A network return places only its own check, at the floor
+//! ([`Core::network_edge`]). It does not restart an in-flight bound, a
+//! directory check or a round. Those rows are this node's waits, and a wake
+//! is what restarts them.
 
 use std::time::Duration;
 
@@ -109,8 +109,14 @@ impl Core {
         self.asleep.due(mark.at, mark.asleep, span)
     }
 
-    /// The machine's sleep total moved to `total`.
-    pub(super) fn slept(&mut self, total: Asleep) {
+    /// The machine's sleep total, read by the driver beside `now`.
+    ///
+    /// Stored and nothing else. The total is the pass's other clock, not an
+    /// input: folding it would close the fold and step, and the driver would
+    /// have to throw that step away to answer a status ask with the total
+    /// the rest of the pass then folds. A total that is not past the one
+    /// already stored is the same reading.
+    pub fn hear_asleep(&mut self, total: Asleep) {
         if total <= self.asleep {
             return;
         }

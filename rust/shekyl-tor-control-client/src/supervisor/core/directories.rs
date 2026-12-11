@@ -19,7 +19,9 @@
 //! at all (`dirclient.c:713-727`), and its answer window decides it.
 //!
 //! The check is a closed set. A line counts only for a directory this check
-//! has already sent a fetch to. `REQUESTED` from one of those names the
+//! has already sent a fetch to. A fetch whose check was dropped is not this
+//! check's: its answer is discarded, and this check does not send to that
+//! directory until the answer arrives or the window ends. `REQUESTED` from one of those names the
 //! descriptor Tor's client is asking for; a directory whose upload was a
 //! different descriptor is then excluded. An answer that arrives before the
 //! send, or from any other directory, is not evidence: the probe and a
@@ -377,11 +379,26 @@ impl DirectoryCheck {
     /// answer window has elapsed is silent. A fetch's window starts
     /// when it is sent ([`Self::dispatched`]): the request queue sends one
     /// request at a time, so a fetch can wait behind others.
-    pub(super) fn on_deadline(&mut self, now: u64) -> Vec<RelayFingerprint> {
+    ///
+    /// `held` are directories whose previous check's fetch is still out.
+    /// This check does not send there yet: an answer cannot say which
+    /// fetch it belongs to, so the next send waits until that one ends.
+    /// The due moves to that end, and the deadline does not spin.
+    pub(super) fn on_deadline(
+        &mut self,
+        now: u64,
+        held: &[(RelayFingerprint, u64)],
+    ) -> Vec<RelayFingerprint> {
         self.expire(now);
         let mut fetch = Vec::new();
         for ask in &mut self.asks {
             if ask.is_pending() && ask.due.is_some_and(|due| now >= due) {
+                if let Some((_, until)) = held.iter().find(|(hsdir, _)| *hsdir == ask.hsdir) {
+                    if *until > now {
+                        ask.due = Some(*until);
+                        continue;
+                    }
+                }
                 ask.due = None;
                 fetch.push(ask.hsdir);
             }
@@ -667,5 +684,168 @@ impl DirectoryCheck {
                 (answered + usize::from(ask.answer.is_some()), fetched + 1)
             });
         answered * 2 > fetched
+    }
+
+    /// Fetches this check has sent and not decided: the directory, and when
+    /// its answer window ends.
+    pub(super) fn fetches_in_flight(&self) -> Vec<(RelayFingerprint, Option<u64>)> {
+        self.asks
+            .iter()
+            .filter(|ask| ask.is_open())
+            .map(|ask| (ask.hsdir, ask.answer_by))
+            .collect()
+    }
+
+    /// A held directory's previous fetch ended. Send this check's fetch on
+    /// the next deadline.
+    pub(super) fn release_held(&mut self, hsdir: RelayFingerprint, now: u64) {
+        for ask in &mut self.asks {
+            if ask.hsdir == hsdir && ask.is_pending() && !ask.sent {
+                ask.due = Some(now);
+            }
+        }
+    }
+}
+
+/// A fetch whose check is gone, and Tor may still answer it.
+///
+/// An answer names the directory, not which of our fetches it belongs to.
+/// Until this window ends, or the answer arrives and is discarded, the next
+/// check does not send there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RetiredFetch {
+    pub(super) hsdir: RelayFingerprint,
+    /// When the answer window ends. After this the fetch is not coming.
+    until: u64,
+}
+
+impl super::Core {
+    /// The open check's sent fetches outlive the check. Remember them, so a
+    /// later check does not count their answers as its own.
+    pub(super) fn retire_open_fetches(&mut self, now: u64) {
+        let Some(DirectoryHalf::Open(check)) = &self.directories else {
+            return;
+        };
+        let within = super::duration_ns(self.policy.probe_within);
+        for (hsdir, answer_by) in check.fetches_in_flight() {
+            let until = answer_by.unwrap_or_else(|| now.saturating_add(within));
+            if until <= now {
+                continue;
+            }
+            if let Some(existing) = self
+                .retired_fetches
+                .iter_mut()
+                .find(|row| row.hsdir == hsdir)
+            {
+                existing.until = existing.until.max(until);
+            } else {
+                self.retired_fetches.push(RetiredFetch { hsdir, until });
+            }
+        }
+    }
+
+    /// Directories whose previous fetch is still out, and when it ends.
+    /// A window that has passed is forgotten.
+    pub(super) fn fetches_held(&mut self, now: u64) -> Vec<(RelayFingerprint, u64)> {
+        self.retired_fetches.retain(|row| row.until > now);
+        self.retired_fetches
+            .iter()
+            .map(|row| (row.hsdir, row.until))
+            .collect()
+    }
+
+    /// Whether `hsdir` is still held. A passed window is not.
+    pub(super) fn fetch_is_held(&mut self, hsdir: RelayFingerprint, now: u64) -> bool {
+        self.fetches_held(now)
+            .iter()
+            .any(|(held, _)| *held == hsdir)
+    }
+
+    /// The answer is the previous check's. It does not count, and the next
+    /// check may send there now.
+    pub(super) fn take_retired_fetch(&mut self, hsdir: RelayFingerprint, now: u64) -> bool {
+        let Some(at) = self
+            .retired_fetches
+            .iter()
+            .position(|row| row.hsdir == hsdir)
+        else {
+            return false;
+        };
+        self.retired_fetches.swap_remove(at);
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.release_held(hsdir, now);
+        }
+        true
+    }
+
+    /// The fetch of `hsdir` was sent at `now`: its answer window starts.
+    /// A fetch whose previous check still holds the directory is not this
+    /// check's send.
+    pub(super) fn directory_fetch_sent(&mut self, now: u64, hsdir: RelayFingerprint) {
+        if self.fetch_is_held(hsdir, now) {
+            return;
+        }
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.dispatched(hsdir, now, super::duration_ns(self.policy.probe_within));
+        }
+    }
+
+    /// The fetch of `hsdir` was withheld at its turn in the queue.
+    pub(super) fn directory_fetch_withheld(&mut self, hsdir: RelayFingerprint) {
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.withheld(hsdir);
+        }
+    }
+
+    /// Tor accepted one fetch. That fetch's answer window starts now.
+    /// An acceptance of a held directory does not start this check's window.
+    pub(super) fn directory_fetch_accepted(
+        &mut self,
+        now: u64,
+        hsdir: RelayFingerprint,
+    ) -> Vec<super::Action> {
+        if self.fetch_is_held(hsdir, now) {
+            return Vec::new();
+        }
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.accepted(hsdir, now, super::duration_ns(self.policy.probe_within));
+        }
+        Vec::new()
+    }
+
+    /// Tor named the descriptor a sent fetch asks for. A held directory's
+    /// line is the previous check's and does not choose this check's
+    /// descriptor.
+    pub(super) fn directory_asked(
+        &mut self,
+        now: u64,
+        hsdir: RelayFingerprint,
+        descriptor_id: &str,
+    ) -> Vec<super::Produced> {
+        if !self.fetch_is_held(hsdir, now) {
+            if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+                check.requested(hsdir, descriptor_id);
+            }
+        }
+        self.judge(now)
+    }
+
+    /// A directory answered a fetch. An answer whose check was dropped ends
+    /// that hold and does not count for the check open now: the answer names
+    /// the directory, not which fetch it belongs to.
+    pub(super) fn directory_answered(
+        &mut self,
+        now: u64,
+        hsdir: RelayFingerprint,
+        descriptor_id: Option<&str>,
+        answer: DirectoryAnswer,
+    ) -> Vec<super::Produced> {
+        if self.take_retired_fetch(hsdir, now) {
+            return Vec::new();
+        }
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.answered(hsdir, descriptor_id, answer);
+        }
+        self.judge(now)
     }
 }
