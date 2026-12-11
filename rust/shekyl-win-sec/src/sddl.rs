@@ -312,6 +312,19 @@ impl OwnerOnlyDescriptor {
         Self::build(owner, logon_sid, "")
     }
 
+    /// [`Self::new`] at Low integrity, for a test only: a pipe that this
+    /// account owns and may open, and that the dial-side peer check refuses
+    /// for its label (`PeerCheckError::IntegrityTooLow`). Lowering an
+    /// object's label needs no privilege, so it stands in for something
+    /// that is not this account's node in any session, elevated or not.
+    #[cfg(feature = "test-utils")]
+    pub fn low_label_for_testing(
+        owner: &SidString,
+        logon_sid: &SidString,
+    ) -> Result<Self, SddlError> {
+        Self::build(owner, logon_sid, "S:(ML;;NW;;;LW)")
+    }
+
     /// Read the descriptor back as an SDDL string (**P-1**).
     ///
     /// This is the self-check the SDDL choice buys and hand-assembled ACLs

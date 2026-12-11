@@ -53,22 +53,24 @@ extension preserves the zero-knowledge proof system's security properties.
    - `k = H_ℓ(pqc_pk)`: cSHAKE256 under `shekyl/pqc-leaf-key-v1`, 64-byte read
      reduced mod ℓ, implemented once in
      `rust/shekyl-crypto-pq/src/derivation.rs` (`pqc_key_scalar` — the single
-     source). Forwarding-only entry points stay forwarding-only:
-     `shekyl_fcmp::leaf::PqcKeyScalar::from_pqc_public_key` and the FFI
-     `shekyl_fcmp_pqc_key_scalar()` in `rust/shekyl-ffi/src/legacy_fcmp.rs`
+     source). The forwarding-only entry point stays forwarding-only:
+     `shekyl_fcmp::leaf::PqcKeyScalar::from_pqc_public_key`
    - Blind derivation `r` (HKDF, `shekyl-pqc-leaf-blind ‖ idx ‖ ctr`) and the
      NUMS generators `PQC_LEAF_COMMITMENT_G_K` / `_J`
    - Public input handling: the verifier derives `K = k·G_k` from each
-     revealed key (`shekyl_fcmp_verify()` takes the scalars)
+     revealed key (`shekyl_fcmp::proof::verify` takes the scalars)
    - Hiding: no published per-output value (`CM`, the record, the leaf) is a
      function of `pqc_pk` alone (`FCMP_SPEND_LINKABILITY.md` §6.2, the
      fix-falsifier `pl_d1_fix_falsifier.rs`)
 
-4. **Cross-check: proof verification FFI boundary**
-   - `shekyl_fcmp_verify()` parameter handling (key images, pseudo-outs,
-     PQC hashes, tree root, tree depth)
-   - Verify that the Rust↔C++ FFI does not introduce data corruption,
-     truncation, or misalignment of proof inputs
+4. **Cross-check: the consensus caller of proof verification**
+   - The `I15` rule (`rust/shekyl-chain-rules/src/rules/tx_against.rs`,
+     `I15::verify`) assembles the inputs of `shekyl_fcmp::proof::verify`:
+     key images, pseudo-outs, PQC key scalars, tree root, depth and the
+     transaction's network-bound signable hash
+   - Verify that the caller passes each input in transaction order, with no
+     truncation or misalignment between the transaction's inputs and the
+     proof's
 
 ### Out-of-Scope
 
@@ -153,18 +155,18 @@ For the protocol specification of these properties, see
    - Verify: the composition `HKDF(unclamped_dh_ss || ml_kem_ss)` remains
      a secure combiner when the DH scalar is a mod-ℓ-reduced Ed25519 scalar
 
-5. **FFI boundary and C++ integration**
-   - `shekyl_view_pub_to_x25519_pub` FFI export
-   - `get_account_address_from_str`: derives X25519, assembles 1216-byte
-     `m_pqc_public_key`
-   - `generate_pqc_key_material`: derives X25519 from view key at wallet keygen
-   - `wallet2::load`: post-load consistency check
-     (`m_pqc_secret_key[0..32] == m_view_secret_key`)
-   - Verify: no C++ call site reintroduces clamping or constructs X25519
-     keys independently of the canonical derivation
-   - Files: `rust/shekyl-ffi/src/lib.rs`, `src/shekyl/shekyl_ffi.h`,
-     `src/cryptonote_basic/cryptonote_basic_impl.cpp`,
-     `src/cryptonote_basic/account.cpp`, `src/wallet/wallet2.cpp`
+5. **The X25519 derivation's call sites**
+   - `ed25519_pk_to_x25519_pk` (`rust/shekyl-crypto-pq/src/montgomery.rs`) is
+     the one derivation of a recipient's X25519 key from its view key. Its
+     callers: the wallet's transfer, proof and drain paths
+     (`rust/shekyl-engine-core/src/engine/`) and the genesis tool
+   - The account's KEM keys are derived from the seed in
+     `rust/shekyl-crypto-pq/src/account.rs` (`rederive_account`).
+     `check_pqc_public_key_matches_view` there checks the X25519 half of a
+     PQC public key against the view key; the address-derivation vectors
+     call it
+   - Verify: no call site clamps, or derives an X25519 key other than through
+     the canonical derivation
 
 ### Key Questions for the Reviewer
 
@@ -199,7 +201,6 @@ For the protocol specification of these properties, see
 | Diff from upstream | `git diff 92af05e0..HEAD` in monero-oxide | Precise changeset under review |
 | `shekyl-fcmp` crate | `rust/shekyl-fcmp/` | Rust FCMP++ integration: leaf hashing, proof calls |
 | `shekyl-crypto-pq` crate | `rust/shekyl-crypto-pq/` | PQC crypto: KEM, output construction/scanning, Montgomery conversion |
-| `shekyl-ffi` crate | `rust/shekyl-ffi/` | FFI exports called from C++ |
 | FCMP++ specification | `docs/FCMP_PLUS_PLUS.md` | Full technical reference |
 | PQC specification | `docs/POST_QUANTUM_CRYPTOGRAPHY.md` | PQC key derivation, DH semantics, X25519 binding |
 | X25519 derivation test vectors | `docs/test_vectors/PQC_TEST_VECTOR_005_X25519_DERIVATION.json` | Pinned Ed25519→X25519 derivation, unclamped DH, combined_ss |

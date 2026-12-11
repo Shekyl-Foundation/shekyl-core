@@ -30,7 +30,6 @@ shekyl-ec-gadgets/src/dlog.rs:216	e832e28d4729	`GenericArray::default_boxed()` (
 shekyl-ec-gadgets/src/dlog.rs:218	4a499a52ce66	loop exit over the constant YxCoefficients length on public challenge values
 shekyl-ec-gadgets/src/dlog.rs:252	5b2fc6d513db	loop exit over divisor.yx, a GenericArray of constant length holding Variable indices (no values)
 shekyl-ec-gadgets/src/dlog.rs:269	eb75307b0fba	loop over the constant-length divisor.yx Variables, LinComb::term's match on the Variable kind and Vec push capacity checks, bounds checks at constant indices; all structural
-shekyl-ec-gadgets/src/dlog.rs:272	2f7f56da9715	`u64::try_from(j + 1).unwrap()` on a small loop index; never taken
 shekyl-ec-gadgets/src/dlog.rs:275	b205bb878aa3	bounds check of `challenge.yx[j - 1]`, j below the constant YxCoefficients length; never taken
 shekyl-ec-gadgets/src/dlog.rs:281	b55274798f33	loop exit over the constant-length x_from_power_of_2 Variables
 shekyl-ec-gadgets/src/dlog.rs:301	184e66af5e61	loop exit of a zip over constant-length Variable and public challenge arrays (re-reviewed for the monero-oxide 676a83a port, which boxed it; the line holds Variable indices, no values)
@@ -38,7 +37,6 @@ shekyl-ec-gadgets/src/dlog.rs:305	43cf7cb70c7b	loop exit over the constant-lengt
 shekyl-ec-gadgets/src/dlog.rs:327	33eb33ce333c	Taken only for a negligible fraction of secret values, where proving aborts (CA-5 ruling, 2026-11-30): `p_d.invert().unwrap()` tests for zero the secret divisor's evaluation at the challenge point (p_d = circuit.eval of the divisor LinComb under the witness assignment); not taken for any valid witness and challenge except with negligible probability; `circuit.eval(&p_n).unwrap()` is the role Option (public)
 shekyl-ec-gadgets/src/dlog.rs:329	76c7c6a29af4	`equality` builds p_n - n_claim (LinComb concatenation, BTreeMap over commitment indices) and pushes the constraint; structural, no values
 shekyl-ec-gadgets/src/dlog.rs:331	d10b36aa74a5	drop glue of the function's LinCombs (Vec/BTreeMap dealloc on structural capacities)
-shekyl-ec-gadgets/src/dlog.rs:400	96001d0c91d6	prologue of discrete_log_challenge, whose loops run over public generator counts and transcript challenges
 shekyl-ec-gadgets/src/dlog.rs:425	61df932404f7	the sqrt Option and retry of a transcript-derived challenge x (public; the verifier samples the same)
 shekyl-ec-gadgets/src/dlog.rs:433	de875f1697e4	is_odd of a challenge point's y against transcript sign bits (public)
 shekyl-ec-gadgets/src/dlog.rs:447	f432822e8bd5	`x1 == x2` on two transcript challenge points (public)
@@ -62,7 +60,6 @@ shekyl-ec-gadgets/src/dlog.rs:526	c831bf5f5e10	Vec::push capacity check over the
 shekyl-ec-gadgets/src/dlog.rs:560	5e1fba5e7e9f	loop over a chain of constant-length Variable arrays (debug_assert compiled out); structural
 shekyl-ec-gadgets/src/dlog.rs:575	50425fafc103	LinComb concatenation of the three divisor evaluations (Vec extend, BTreeMap over commitment indices); structural
 shekyl-ec-gadgets/src/dlog.rs:581	8187c6d699e5	loop exit of a zip over the constant-length dlog Variables and challenged generator weights (re-reviewed for the monero-oxide 676a83a port, which boxed it; the line holds Variable indices, no values)
-shekyl-ec-gadgets/src/dlog.rs:583	d10b36aa74a5	Vec push capacity/bounds check in LinComb::term over a constant term count; never taken
 shekyl-ec-gadgets/src/dlog.rs:604	d10b36aa74a5	drop glue of discrete_log's LinCombs and divisor arrays (structural capacities)
 shekyl-ec-gadgets/src/lib.rs:113	9d8b2b5670d1	the inequality call's inlined LinComb subtraction and witness Option map on the role; the inversion's zero test is attributed to gadgets.rs:24
 shekyl-ec-gadgets/src/lib.rs:121	0ca6e3579633	`self.eval(...).unwrap()` on the role Option (always Some inside the proving map), plus LinComb::from allocation and evaluate's loop over a one-term list; structural
@@ -85,7 +82,6 @@ shekyl-fcmp-membership/src/circuit.rs:169	d10b36aa74a5	drop glue at the end of f
 shekyl-fcmp-membership/src/circuit.rs:185	3fdf661d10f0	`remove(0)` bounds check on the one-element challenged-generator Vec; never taken
 shekyl-fcmp-membership/src/circuit.rs:186	d10b36aa74a5	drop glue of the challenged-generator Vec (structural)
 shekyl-fcmp-membership/src/circuit.rs:208	9d8b2b5670d1	collect of the branch Variables (public layer width) into LinCombs and the member_of_list call; structural
-shekyl-fcmp-membership/src/circuit.rs:90	815bcb33b0e0	prologue of first_layer; its loops run over public counts
 shekyl-fcmp-membership/src/gadgets/interactive.rs:25	e56f919f11f1	loop over the member and list Variables, the leaf layer padded to the constant leaf_layer_len; structural
 shekyl-fcmp-membership/src/gadgets/interactive.rs:27	5d08c79be53e	assert that each Variable is a CG reference (structural); never taken
 shekyl-fcmp-membership/src/gadgets/interactive.rs:35	67078d1ae77b	Vec push of transcript challenges over the constant member width
@@ -116,9 +112,7 @@ shekyl-fcmp-membership/src/lib.rs:1041	0a9083b36989	in Fcmp::verify (verifier-on
 shekyl-fcmp-membership/src/lib.rs:1044	d9a62c8bff9d	in Fcmp::verify (verifier-only, all data public): push of (weight, public point) pairs into the batch verifier (reallocation)
 shekyl-fcmp-membership/src/lib.rs:1074	dc4576dfc18e	in Fcmp::verify (verifier-only, all data public): loop over inputs.zip(input_openings) (public input count), clone of the root's Variable indices, `?` on Self::input and per-iteration drop glue
 shekyl-fcmp-membership/src/lib.rs:1083	8256dd350424	in Fcmp::verify (verifier-only, all data public): loop over inputs.zip(input_openings) (public input count), clone of the root's Variable indices, `?` on Self::input and per-iteration drop glue
-shekyl-fcmp-membership/src/lib.rs:1091	d10b36aa74a5	in Fcmp::verify (verifier-only, all data public): loop over inputs.zip(input_openings) (public input count), clone of the root's Variable indices, `?` on Self::input and per-iteration drop glue
 shekyl-fcmp-membership/src/lib.rs:1097	78587756d52e	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
-shekyl-fcmp-membership/src/lib.rs:1101	9cf938a72639	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
 shekyl-fcmp-membership/src/lib.rs:1103	72f40e02ac13	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
 shekyl-fcmp-membership/src/lib.rs:1104	d7a4df078ca0	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
 shekyl-fcmp-membership/src/lib.rs:1106	e5e06aa76439	in Fcmp::verify (verifier-only, all data public): `?`/ok_or on generators.reduce(), statement() and statement.verify(): results of public size checks and of verifying the public proof
@@ -204,7 +198,6 @@ shekyl-fcmp-membership/src/lib.rs:569	bc877c498ba4	unwrap of the dlog challenge 
 shekyl-fcmp-membership/src/lib.rs:571	2a59e2e2362c	to_xy(prior_commitment).ok_or(IdentityPoint)? on the blinded vector commitment, which is in the proof (public)
 shekyl-fcmp-membership/src/lib.rs:576	d10b36aa74a5	loop back-edge/iterator and drop glue closing the per-layer loops: Option/iterator discriminants over public branch counts and Variable indices
 shekyl-fcmp-membership/src/lib.rs:579	d10b36aa74a5	loop back-edge/iterator and drop glue closing the per-layer loops: Option/iterator discriminants over public branch counts and Variable indices
-shekyl-fcmp-membership/src/lib.rs:589	221f8f62ca9e	back-edge attributed to prove's signature: drop/zeroize glue of the consumed BranchesWithBlinds, loops over public per-input/blind counts and fixed-length decompositions
 shekyl-fcmp-membership/src/lib.rs:598	d00408a1577b	match on branches.root (RootBranch variant), fixed by the public tree depth
 shekyl-fcmp-membership/src/lib.rs:601	7989837aef58	loop over the root leaf layer (leaves.zip(cm_xs)) when the root is the leaves: the whole published layer, public length and contents
 shekyl-fcmp-membership/src/lib.rs:602	cf889cda262a	unwrap of to_xy on a root-layer leaf's O/I/C (public tree contents, never identity in the tree); never taken
@@ -251,13 +244,11 @@ shekyl-fcmp-membership/src/lib.rs:742	43eb80afd2f8	to_vec of the proof's commitm
 shekyl-fcmp-membership/src/lib.rs:770	0e59920cb781	loop over per-input transcripted branches zipped with per_input and transcripted inputs; public input count
 shekyl-fcmp-membership/src/lib.rs:783	8256dd350424	clone of the root's Variable indices (public, allocation)
 shekyl-fcmp-membership/src/lib.rs:790	72f40e02ac13	`?` on Self::input (fails only on an identity blinded commitment, public) plus per-iteration iterator/drop glue over public counts
-shekyl-fcmp-membership/src/lib.rs:791	d10b36aa74a5	`?` on Self::input (fails only on an identity blinded commitment, public) plus per-iteration iterator/drop glue over public counts
 shekyl-fcmp-membership/src/lib.rs:798	e9336b8dbc9d	`?`/ok_or on statement() and generators.reduce(): fail only on public size mismatches
 shekyl-fcmp-membership/src/lib.rs:810	1df8890a60de	`?`/ok_or on statement() and generators.reduce(): fail only on public size mismatches
 shekyl-fcmp-membership/src/lib.rs:87	9ab7593b017e	Output's derived equality (O), reached only from prover Branches::new's comparison of a one-layer tree's root leaves across inputs: public tree data
 shekyl-fcmp-membership/src/lib.rs:826	d10b36aa74a5	drop glue at the end of prove (vectors, circuits, Option<Zeroizing<F>> root-blind nonces): drop flags fixed by the public tree variant and error path, loops over public lengths; zeroize itself is branch-free
 shekyl-fcmp-membership/src/lib.rs:88	3d6a207b0740	Output's derived equality (I), reached only from prover Branches::new's comparison of a one-layer tree's root leaves across inputs: public tree data
-shekyl-fcmp-membership/src/lib.rs:841	9e420bd1a1a5	in Fcmp::verify (verifier-only, all data public): drop/zeroize glue at entry/exit of verify over public-length vectors and verifier state
 shekyl-fcmp-membership/src/lib.rs:851	6695516e0c3e	in Fcmp::verify (verifier-only, all data public): `(layers == 0) || inputs.is_empty()` on the caller's public layer and input counts
 shekyl-fcmp-membership/src/lib.rs:860	c04d82922cbc	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
 shekyl-fcmp-membership/src/lib.rs:861	be2b8f0a49fe	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
@@ -276,8 +267,6 @@ shekyl-fcmp-membership/src/lib.rs:180	e1af248d1627	FcmpError's derived Debug: th
 shekyl-fcmp-membership/src/lib.rs:234	6215abb27915	zeroize of the proof bytes: the loop over the Vec's public length and its 8-byte alignment test; the bytes are written, never tested
 shekyl-fcmp-membership/src/lib.rs:353	22110131fa6b	Blake2b buffer-position branches in res.update over the fixed-length public tree root (aarch64 attributes them to the update line)
 shekyl-fcmp-membership/src/lib.rs:357	22110131fa6b	Blake2b buffer-position branches in res.update over the fixed-length public tree root (aarch64 attributes them to the update line)
-shekyl-fcmp-membership/src/lib.rs:618	7e0386005aee	loop over the root branch zipped with public generators; root branch = published root layer, public
-shekyl-fcmp-membership/src/lib.rs:628	7d1927c74706	loop over the root branch zipped with public generators; root branch = published root layer, public
 shekyl-fcmp-membership/src/lib.rs:707	6a6a2c923c72	`root_blind_r_C1 = Some(root_blind_r)` drops the previous value first: the test of its `Option` discriminant (None from its declaration, so the zeroizing drop is skipped); the discriminant is structure, never the scalar
 shekyl-fcmp-membership/src/lib.rs:729	b631a6563468	`root_blind_r_C1.unwrap()` tests the discriminant line 707 set to Some on the same branch (the public tree root's variant); never taken
 shekyl-fcmp-membership/src/lib.rs:912	f65f0ac4aa62	in Fcmp::verify (verifier-only, all data public): Vec::with_capacity size arithmetic and allocation over public input/layer counts
@@ -302,7 +291,6 @@ shekyl-fcmp-membership/src/lib.rs:993	07469c2547aa	in Fcmp::verify (verifier-onl
 shekyl-fcmp-membership/src/lib.rs:997	edcb5a1bb183	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
 shekyl-fcmp-membership/src/lib.rs:999	7d0ea72354f8	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
 shekyl-fcmp-membership/src/lib.rs:1003	e2e059b02e76	in Fcmp::verify (verifier-only, all data public): root-variant selection on public `layers % 2`, match on the root's Variable kind, and the bounds check of the proof's commitment index; all public
-shekyl-fcmp-membership/src/params.rs:49	9f4196d8d409	prologue of FcmpParams::new over public generators
 shekyl-fcmp-membership/src/params.rs:64	2eb6a37c5da5	`to_xy(G).unwrap()` of a public generator; never taken
 shekyl-fcmp-membership/src/params.rs:66	7f23790fe027	`to_xy(T).unwrap()` of a public generator; never taken
 shekyl-fcmp-membership/src/params.rs:68	4f13054a328c	`to_xy(U).unwrap()` of a public generator; never taken
@@ -384,7 +372,6 @@ shekyl-fcmp-membership/src/prover/mod.rs:390	c26f52d5bad6	match on the root kind
 shekyl-fcmp-membership/src/prover/mod.rs:395	63dbc42f3dff	append of the root branch, shared by every path and so public, at its public length
 shekyl-fcmp-membership/src/prover/mod.rs:396	6a40751b2eed	append of the root branch, shared by every path and so public, at its public length
 shekyl-fcmp-membership/src/prover/mod.rs:402	b67f9b842f52	collect over the public input count
-shekyl-fcmp-membership/src/prover/mod.rs:406	e7d7a51a966f	prologue of transcript_inputs; loops over the public input count
 shekyl-fcmp-membership/src/prover/mod.rs:411	e92e41f3d370	loop exit over per_input (public input count)
 shekyl-fcmp-membership/src/prover/mod.rs:424	df3982fd6101	closure's divisor clone (Poly lengths fixed by public degree bounds via trimmed_to) and the Some wrappers; structural
 shekyl-fcmp-membership/src/prover/mod.rs:430	6c93838977e4	`to_xy(output.O).unwrap()`: the spent output's O passed Output::new's identity refusal; never taken
@@ -433,7 +420,6 @@ shekyl-fcmp-membership/src/tape.rs:165	7dc87e5841db	Vec append/reallocation of t
 shekyl-fcmp-membership/src/tape.rs:167	3442d05962b5	unwrap of variables.pop() on a fixed 256-long Variable vector; never taken
 shekyl-fcmp-membership/src/tape.rs:168	2d903f5894c6	drain(dlog_bits..255) bounds on a fixed-length Variable vector; never taken
 shekyl-fcmp-membership/src/tape.rs:169	3251f33ed5d7	GenericArray::try_from_vec length check (its unwrap never taken: the Vec holds exactly ScalarBits indices) and the Box's allocation-failure path, over the fixed-length dlog Variable indices (re-reviewed for the monero-oxide 676a83a port, which boxed it; the line holds Variable indices, no values)
-shekyl-fcmp-membership/src/tape.rs:171	d10b36aa74a5	drop glue of the Variable vectors (constant lengths)
 shekyl-fcmp-membership/src/tape.rs:178	cf5838fbde4c	Option::map on the divisor (prove vs verify mode) and its closure/drop glue
 shekyl-fcmp-membership/src/tape.rs:181	57ebbef7844d	Vec::with_capacity(256), constant
 shekyl-fcmp-membership/src/tape.rs:182	11404dc02d48	y_coefficients.first().unwrap_or(ZERO): divisor_to_poly always builds a 1-long y_coefficients, a fixed shape
@@ -485,9 +471,7 @@ shekyl-fcmp-membership/src/tape.rs:99	983fe62414a8	loop over 0..words_in_branch 
 shekyl-fcmp-membership/src/tape.rs:100	3df07f9fa734	loop over 0..words_in_branch (public branch_len / 128) and the Some/None mode map
 shekyl-fcmp-membership/src/tape.rs:101	01f0a7aee06f	slice-bounds/overflow checks of branch[(b*128)..((b+1)*128)] with b below the public word count; never taken
 shekyl-fcmp-membership/src/tape.rs:102	d24050ed52a5	loop over 0..words_in_branch (public branch_len / 128) and the Some/None mode map
-shekyl-fcmp-membership/src/tape.rs:245	a4fb98b48aee	the stack probe at append_claimed_point's entry (aarch64: a loop of page-sized `str xzr` steps down to the constant frame size); no input is live there
 shekyl-fcmp-membership/src/tree.rs:23	54019cf419a9	`new_children.is_empty()`: every caller passes a non-empty chunk; never taken
-shekyl-fcmp-membership/src/tree.rs:24	cb343b84c5b7	MSVC only, all filed under `return None` in hash_grow: the `g_bold_slice().get(offset)?` bound test (generator count minus the public offset, jbe), the entry test of the children loop (`len == 1`, jne), and the allocation-failure path of its Vec::with_capacity (a backward je, not a loop); public chunk length and offset
 shekyl-fcmp-membership/src/tree.rs:27	55d958626322	hash_grow: Vec::with_capacity's size-overflow checks on the public chunk length (read by disassembly: a setne/seta overflow test and the allocation call); never taken
 shekyl-fcmp-membership/src/tree.rs:32	6553f35cc486	`g_bold_slice().get(offset)?` with offset 0 below the public generator count; never taken
 shekyl-fcmp-membership/src/tree.rs:34	b35b52231792	loop exit of hash_grow over a chunk's new children: the daemon's and the wallet's tree building from public outputs; the wallet's fold of its own path runs only after a failed membership self-verify (CA-7, Rick 2026-11-30)
@@ -647,9 +631,6 @@ shekyl-gbp/src/arithmetic_circuit_proof.rs:856	7dd3e26c1195	verifier-only (Arith
 shekyl-gbp/src/arithmetic_circuit_proof.rs:859	d10b36aa74a5	verifier-only (ArithmeticCircuitStatement::verify): function-end drop glue over public lengths
 shekyl-gbp/src/arithmetic_circuit_proof.rs:94	d10b36aa74a5	function-end drop/zeroize glue of ArithmeticCircuitWitness::new (error path) over public vector lengths
 shekyl-gbp/src/arithmetic_circuit_proof.rs:244	42856de1e4a3	AcProveError's derived Debug: the variant match and the formatter's flags, run only to format an error after proving has already refused; no witness is live
-shekyl-gbp/src/arithmetic_circuit_proof.rs:589	606552e56308	poly_eval's zip bound inlined at its call: the public coefficient index against the public vector length (aarch64 attributes it to the call)
-shekyl-gbp/src/arithmetic_circuit_proof.rs:590	2f7a6ed44a54	poly_eval's zip bound inlined at its call: the public coefficient index against the public vector length (aarch64 attributes it to the call)
-shekyl-gbp/src/arithmetic_circuit_proof.rs:726	781ac7344fbf	verifier-only (ArithmeticCircuitStatement::verify), MSVC only: the reads of T_after_ni (lines 718-724) filed here: Vec::with_capacity's size-overflow test and allocation-failure path over the public t_poly_len - (ni + 1), the loop bound, `read_point`'s result on the proof's bytes (public), the push's capacity test, and the drop of its io::Error; everything in the verifier is public
 shekyl-gbp/src/inner_product.rs:0	c653dbc8a815	verifier-only (IpStatement::verify): line-0 compiler glue (drop/length glue with no source line) inside the verifier; everything in a verifier function is public
 shekyl-gbp/src/inner_product.rs:128	4ea9a646d249	compares the public generator count with the IPA witness length (public n)
 shekyl-gbp/src/inner_product.rs:132	c317fdde7666	`to_vec` copy of the public g_bold generators (allocation and copy over a public length)
@@ -687,7 +668,6 @@ shekyl-gbp/src/inner_product.rs:260	1c7f69fc726c	verifier-only (IpStatement::ver
 shekyl-gbp/src/inner_product.rs:261	27390b46bf09	verifier-only (IpStatement::verify): shift/overflow check on the public round index; never taken
 shekyl-gbp/src/inner_product.rs:262	719029a76773	verifier-only (IpStatement::verify): loop `while slots > 0` over a public count
 shekyl-gbp/src/inner_product.rs:263	7b2f77642ef8	verifier-only (IpStatement::verify): bounds checks of `products[slots]` on a public index; never taken
-shekyl-gbp/src/inner_product.rs:264	e933bcd43e58	verifier-only (IpStatement::verify): bounds check of `products[slots - 1]` on a public index; never taken
 shekyl-gbp/src/inner_product.rs:295	bf26630bc2aa	verifier-only (IpStatement::verify): compares the batch-verifier g_bold length with the public generator count
 shekyl-gbp/src/inner_product.rs:296	955e5fdedf59	verifier-only (IpStatement::verify): `resize` over the public generator count
 shekyl-gbp/src/inner_product.rs:298	224736995bb0	verifier-only (IpStatement::verify): compares the batch-verifier h_bold length with the public generator count
@@ -803,21 +783,17 @@ shekyl-gbp/src/lincomb.rs:285	0e1ef2eac493	loop over the public commitment count
 shekyl-gbp/src/lincomb.rs:286	0141831ba1e9	`is_zero` on an accumulated public WV constraint weight (statement structure, no witness)
 shekyl-gbp/src/lincomb.rs:295	d10b36aa74a5	function-end drop glue of the weight vector (public length)
 shekyl-gbp/src/lincomb.rs:319	5b640253bab8	`row.get(index)` Option on a public constraint index vs a public row length, inside the Sum loop
-shekyl-gbp/src/lincomb.rs:331	ec09ea1bb816	BTreeMap iteration over the public WCG keys
 shekyl-gbp/src/lincomb.rs:335	bf19a6eb99d3	`get(*commitment)` Option on a public commitment index
 shekyl-gbp/src/lincomb.rs:344	7332c8a44986	`get(index)` Option on a public Pedersen-opening index
-shekyl-gbp/src/lincomb.rs:362	e15319dccb65	`sum` loop over the public term list
 shekyl-gbp/src/lincomb.rs:371	7e18d213d994	loop over the public sparse term list in accumulate_vector (indices and weights are statement data)
 shekyl-gbp/src/openings.rs:17	3fd8c47f6db3	derive line of Openings: the inlined frames are drop and zeroize only (119 jumps = 35+30+14+12 drop, 10+10+4+4 zeroize), loops over the public opening counts and lengths, no eq frame (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
 shekyl-gbp/src/openings.rs:55	04bc8501919d	iterator glue over the public vector-commitment count
 shekyl-gbp/src/openings.rs:62	125bb5c6b27e	`ok_or` on the commit length check over public lengths (assumption owned by the fcmps row sets: opening lengths are public, per-input branches padded to constant lengths and the root branch at the published root width)
 shekyl-gbp/src/openings.rs:64	e3760cd609dc	`collect` / `?` over the public commitment count; error only on a length mismatch
-shekyl-gbp/src/openings.rs:69	b67f9b842f52	the scalar openings' `map(..).collect()` over their public count: the capacity-overflow, zero-size and null-allocation tests, the empty-slice test and the loop exit; the multiexp it calls is constant-time
 shekyl-gbp/src/openings.rs:75	d10b36aa74a5	function-end drop glue over public lengths
 shekyl-gbp/src/point_vector.rs:112	c6df201bf875	`split_off(len / 2)` bound check on the public generator count
 shekyl-gbp/src/point_vector.rs:108	c93dda582aff	assert on the public, even, nonzero generator count; never taken
 shekyl-gbp/src/scalar_vector.rs:119	119fe0b5b92f	`assert_eq` of two public vector lengths; never taken
-shekyl-gbp/src/scalar_vector.rs:135	eb80cb5209ad	zip/sum loop over public vector lengths
 shekyl-gbp/src/scalar_vector.rs:19	79c6239ac952	derive line of ScalarVector: the inlined frames are clone only (aL clone in Prover::new), copy loop over the public length, no eq frame
 shekyl-gbp/src/scalar_vector.rs:145	8657f16ffd66	`split_off(at)` bound check on the public half length
 shekyl-gbp/src/scalar_vector.rs:20	adac0e3bd5ae	struct line of ScalarVector: the inlined frames are clone only (aO clone in prove), copy loop over the public length, no eq frame
@@ -868,24 +844,12 @@ shekyl-gbp/src/zip_exact.rs:17	119fe0b5b92f	`assert_eq` of two public vector len
 shekyl-gbp/src/zip_exact.rs:22	6847d776d76a	zip loop over the public vector length
 
 # The 1.97.1 read of 2026-12-05 (#1628; CRYPTO_AUDIT.md §5): the lines rustc 1.97.1 moved or newly
-# branches on, read in the release twins of every target. The 1.94.0 entries above stay: the GUI
-# still builds at 1.94.0.
-shekyl-fcmp-membership/src/circuit.rs:0	a3ff17578736	Circuit::first_layer: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
-shekyl-fcmp-membership/src/lib.rs:0	4bdb7f868917	Fcmp::verify (verifier-only): the stack probe at the function's entry (aarch64 and x86_64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
-shekyl-fcmp-membership/src/lib.rs:0	52e73d9a1bd9	Fcmp::prove: the stack probe at the function's entry (aarch64 and x86_64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
+# branches on, read in the release twins of every target. The re-read of 2026-12-08 (CRYPTO_AUDIT.md §5), with the
+# GUI at 1.97.1, removed the rows no release binary branches on, the GUI's MSVC exe included.
 shekyl-fcmp-membership/src/lib.rs:1075	649b12eca3fc	Fcmp::input inlined into Fcmp::verify (verifier-only) at this call, its line-0 code with the file dropped by binutils 2.38 (2.42 and 2.44 key it shekyl-fcmp-membership/src/lib.rs:0, bound to this line): the root_is_c1 flag, the layer count and the branch iterators' state; read at rustc 1.97.1 on x86_64, aarch64 and windows-gnu
 shekyl-fcmp-membership/src/lib.rs:775	649b12eca3fc	Fcmp::input inlined into Fcmp::prove at this call, its line-0 code with the file dropped by binutils 2.38 (2.42 and 2.44 key it shekyl-fcmp-membership/src/lib.rs:0, bound to this line): tests of the public layer count (its parity, which is root_is_c1, and the per-curve branch count's zero test) and of the per-curve branch iterators' state (Option tags set once an inner Vec<Variable> is taken); read at rustc 1.97.1 on x86_64, aarch64 and windows-gnu; no witness value is loaded
-shekyl-fcmp-membership/src/prover/blinds.rs:53	86f5f1ba7b58	aarch64, ScalarMulAndDivisor's derived Clone: `cbnz` on len >> 59, the capacity-overflow test of the divisor's coefficient vector, whose length the public divisor degree fixes; leads only to the allocation panic
-shekyl-fcmp-membership/src/prover/mod.rs:0	fd69dcc9a214	Branches::new's drop glue: `test capacity; je` before deallocating a vector of field elements whose capacity is a public layer width; line 0 at rustc 1.97.1
-shekyl-fcmp-membership/src/tape.rs:0	fa198e06b380	VectorCommitmentTape::append_claimed_point: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
-shekyl-fcmp-membership/src/tape.rs:0	64811543a221	the LazyLock<FcmpParams> initialiser (public generators): the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
-shekyl-fcmp-membership/src/tape.rs:0	df57a87ac8f9	the LazyLock<FcmpParams> initialiser's FnOnce shim (public generators): the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
 shekyl-gbp/src/arithmetic_circuit_proof.rs:451	a3939ecc4a14	aarch64, accumulate_vector inlined: the empty test on the constraint's public WR term list and its index bound check (statement structure, no witness)
 shekyl-gbp/src/arithmetic_circuit_proof.rs:452	54ceed0c11c7	aarch64, accumulate_vector inlined: the empty test on the constraint's public WO term list and its index bound check (statement structure, no witness)
-shekyl-gbp/src/lincomb.rs:352	fdff568e9a93	`vector_commitments.sum()`: the inlined BTreeMap iteration over the public WCG keys (node navigation, the remaining-length test, its unwraps), attributed to the sum at rustc 1.97.1 (:331 at 1.94.0)
-shekyl-gbp/src/transcript.rs:0	a3ff17578736	Circuit::first_layer: the stack probe at the function's entry (x86_64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
-shekyl-gbp/src/transcript.rs:0	3a069b64d286	BranchesWithBlinds::transcript_inputs, bound to prover/mod.rs:410: the stack probe at the function's entry (x86_64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
-shekyl-gbp/src/transcript.rs:0	7a9ed50e266c	BranchesWithBlinds::transcript_inputs: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
 # The GUI's MSVC release build at shekyl-core 42f2abb794 (GUI #104's dry run of 2026-12-06): the one
 # line that build branches on and no twin does.
 shekyl-fcmp-membership/src/lib.rs:494	901ce0f418c2	in Fcmp::input (prover): `root_is_c1` on public `layers % 2`, the tree's depth, as Fcmp::verify's root-variant selection (lib.rs:1008); seen in the GUI's MSVC build
