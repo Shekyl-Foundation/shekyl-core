@@ -41,15 +41,28 @@
 //! neither (Rick, 2026-12-05): the evidence behind a `Reachable`, and the
 //! descriptor's lifetime at the directories. Other clocks age them through
 //! the sleep, so each is kept with the machine's sleep total at its moment
-//! ([`Marked`]), and its age adds the sleep since. The total arrives with
+//! ([`Marked`]). [`Asleep::elapsed`](shekyl_timing_engine::Asleep::elapsed)
+//! is how old that moment is, and [`Asleep::due`](shekyl_timing_engine::Asleep::due)
+//! is when a span from it comes due on this clock. The total arrives with
 //! [`Input::Slept`](crate::supervisor::Input::Slept), which the driver
-//! folds first whenever it moved. A probe's take is dated where it is
-//! taken, off the core: it comes in with the total read at the take
+//! applies before the pass answers and folds first whenever it moved. A
+//! probe's take is dated where it is taken, off the core: it comes in with
+//! the total read at the take
 //! ([`Input::ProbeArrived`](crate::supervisor::Input::ProbeArrived)), since
-//! the fold can follow a sleep the take was before. The next check is at
-//! the wake plus the
-//! probe delay's floor ([`Core::probe_resumed`], which lists every moment
-//! the probe keeps by what it stands for).
+//! the fold can follow a sleep the take was before.
+//!
+//! Each moment the probe keeps is one of two kinds
+//! ([`Core::probe_resumed`]):
+//!
+//! | Moment | What it stands for | At a wake |
+//! | --- | --- | --- |
+//! | `Probe::InFlight::bound_at` | this node's own wait for its dial | the whole bound from the wake |
+//! | `Probe::Scheduled::at` | this node's own wait before it checks | the wake plus the delay's floor, earlier or later than it stood |
+//! | `check_from` | where the check's fetches count their delays from | the wake, when it was earlier |
+//! | an open check's fetch times and answer windows | this node's own waits | from the wake (`DirectoryCheck::resumed`) |
+//! | `RoundTrack::started_at` | this node's wait for Tor's round to end, or to count as stuck | the wake |
+//! | `RoundTrack::first`'s moment | this node's wait for the round before its probe | the wake |
+//! | `lifetime_from` | the descriptor's lifetime at the directories, which their clocks run | left where it is; the sleep is counted ([`Core::overdue_due`]) |
 
 use std::time::Duration;
 
@@ -71,6 +84,12 @@ pub(super) struct Marked {
 }
 
 impl Core {
+    /// The sleep total last folded. The supervisor's view reads it; the
+    /// total is not part of the core's public surface.
+    pub(in crate::supervisor) const fn asleep(&self) -> Asleep {
+        self.asleep
+    }
+
     /// `now`, marked with the sleep total.
     pub(super) const fn mark(&self, now: u64) -> Marked {
         Marked {
@@ -82,9 +101,7 @@ impl Core {
     /// When `mark` is `span` old with the sleep since it counted, as a
     /// moment on the core's clock: the sleep moves it earlier.
     pub(super) const fn aged(&self, mark: Marked, span: u64) -> u64 {
-        mark.at
-            .saturating_add(span)
-            .saturating_sub(self.asleep.since(mark.asleep))
+        self.asleep.due(mark.at, mark.asleep, span)
     }
 
     /// The machine's sleep total moved to `total`.

@@ -297,10 +297,7 @@ fn found_at_every_directory_and_the_probe_arrives_is_reachable() {
 
 /// What the status on the wire says of the directories at `now`.
 fn wire_directory(core: &Core, now: u64) -> Option<shekyl_tor_status::OnionDirectory> {
-    core.view(now, shekyl_timing_engine::Asleep::NONE)
-        .onion
-        .expect("an onion is offered")
-        .directory
+    core.view(now).onion.expect("an onion is offered").directory
 }
 
 /// The onion-path facts a step's checks report to the host.

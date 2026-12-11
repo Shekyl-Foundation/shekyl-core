@@ -558,6 +558,9 @@ pub enum OnionCause {
     /// The onion keeps its second-layer guards and Tor's view of the network
     /// could not fill the set, so it is not published yet (`TSR-W1`).
     GuardsUnfilled,
+    /// Tor says it cannot reach its network, or that no directory answers:
+    /// nobody reaches the onion through it until it does.
+    NetworkDown,
     /// No check of the onion has come back within the bound a healthy
     /// instance keeps: whether it can be reached is unknown. Not a finding
     /// that it cannot. Said of a staking wallet's onion, on the wallet's
@@ -590,6 +593,8 @@ pub enum OnionFault {
     GuardsRefused,
     /// [`OnionCause::GuardsUnfilled`].
     GuardsUnfilled,
+    /// [`OnionCause::NetworkDown`].
+    NetworkDown,
     /// [`OnionCause::Unchecked`].
     Unchecked,
 }
@@ -604,6 +609,7 @@ impl From<OnionFault> for OnionCause {
             OnionFault::PublishedElsewhere => Self::PublishedElsewhere,
             OnionFault::GuardsRefused => Self::GuardsRefused,
             OnionFault::GuardsUnfilled => Self::GuardsUnfilled,
+            OnionFault::NetworkDown => Self::NetworkDown,
             OnionFault::Unchecked => Self::Unchecked,
         }
     }
@@ -619,6 +625,7 @@ impl Serialize for OnionCause {
             Self::PublishedElsewhere => one_key(serializer, "published-elsewhere", &()),
             Self::GuardsRefused => one_key(serializer, "guards-refused", &()),
             Self::GuardsUnfilled => one_key(serializer, "guards-unfilled", &()),
+            Self::NetworkDown => one_key(serializer, "network-down", &()),
             Self::Unchecked => one_key(serializer, "unchecked", &()),
             Self::Unknown { tag } => one_key(serializer, tag, &()),
         }
@@ -655,6 +662,10 @@ one_key_visitor!(
             "guards-unfilled" => {
                 map.next_value::<()>()?;
                 OnionCause::GuardsUnfilled
+            }
+            "network-down" => {
+                map.next_value::<()>()?;
+                OnionCause::NetworkDown
             }
             "unchecked" => {
                 map.next_value::<()>()?;

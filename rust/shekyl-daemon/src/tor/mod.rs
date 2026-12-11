@@ -22,7 +22,7 @@ use shekyl_daemon_rpc::chain_facts::FactsFault;
 use shekyl_daemon_rpc::tor_facts::{TorFacts, TorFuture, TorHandle};
 use shekyl_node::Network;
 use shekyl_p2p::{ProbeSink, SupervisorFeeds, TOR_SOCKS_TIMEOUT};
-use shekyl_timing_engine::{Clock, EngineError, MonotonicClock};
+use shekyl_timing_engine::EngineError;
 use shekyl_tor_control_client::binary::{
     discover_and_verify, discover_and_verify_at, TorBinaryError,
 };
@@ -166,8 +166,7 @@ impl ProbeSink for ProbesToInstance {
         self.0.probe_arrived(ProbeArrival {
             minted_at: arrival.minted_at,
             arrived_at: arrival.arrived_at,
-            // The session read the tick at the take and calls this at once.
-            asleep: MonotonicClock::new().asleep(),
+            asleep: arrival.asleep,
         });
     }
 }

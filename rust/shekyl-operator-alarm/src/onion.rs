@@ -145,6 +145,7 @@ fn fault(cause: InboundCause) -> OnionFault {
         InboundCause::PublishedElsewhere => OnionFault::PublishedElsewhere,
         InboundCause::GuardsRefused => OnionFault::GuardsRefused,
         InboundCause::GuardsUnfilled => OnionFault::GuardsUnfilled,
+        InboundCause::NetworkDown => OnionFault::NetworkDown,
     }
 }
 
@@ -268,6 +269,7 @@ mod tests {
             fault(InboundCause::PublishedElsewhere),
             fault(InboundCause::GuardsRefused),
             fault(InboundCause::GuardsUnfilled),
+            fault(InboundCause::NetworkDown),
         ];
         for (at, one) in named.iter().enumerate() {
             assert_ne!(*one, OnionFault::Unchecked);

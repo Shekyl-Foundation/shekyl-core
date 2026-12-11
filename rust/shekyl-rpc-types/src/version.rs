@@ -148,15 +148,23 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// node was awake. The ages of the other onion states, `tor.age` and
 /// `tor_quiet`'s age stay awake time.
 ///
-/// 4.15: `tor.onion` in `daemon_status` gains `directory`
+/// 4.15: the onion's cause `network-down` (`TOR_SUPERVISOR.md` §4.5; Rick,
+/// 2026-12-11): while the managed Tor says it cannot reach its network, or
+/// that no directory answers, the onion is `unreachable` for this cause
+/// where it stayed `reachable` on the last probe's evidence. When Tor says
+/// it reaches its network again the onion is `publishing` until the check
+/// scheduled then comes back. A 4.14 reader decodes it as an onion cause it
+/// does not know.
+///
+/// 4.16: `tor.onion` in `daemon_status` gains `directory`
 /// (`TOR_PERSONA_HOST_ROUND.md` §1.1, `TSR-Q24`; Rick, 2026-12-10). It is
 /// `null` unless the onion is `reachable`, and then one of `held` (more
 /// than half of the directories the check counted hold this node's
 /// descriptor) or `unmatched` (the check counted no directory, so the
 /// probe alone decided). A `reachable` that rests on the probe alone is
-/// thereby told apart from one the directories agreed with. A 4.14 reader
-/// ignores the key; a 4.15 reader of a 4.14 reply reads `null`.
-pub const CORE_RPC_VERSION_MINOR: u32 = 15;
+/// thereby told apart from one the directories agreed with. A 4.15 reader
+/// ignores the key; a 4.16 reader of a 4.15 reply reads `null`.
+pub const CORE_RPC_VERSION_MINOR: u32 = 16;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -170,15 +178,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 15)` is `(4 << 16) | 15` = 262159. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 16)` is `(4 << 16) | 16` = 262160. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_159);
+        assert_eq!(CORE_RPC_VERSION, 262_160);
         assert_eq!(CORE_RPC_VERSION, (4 << 16) | 15);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
         assert_eq!(CORE_RPC_VERSION_MINOR, 15);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.15");
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.16");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

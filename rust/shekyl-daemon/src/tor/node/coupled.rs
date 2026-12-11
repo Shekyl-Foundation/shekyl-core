@@ -114,12 +114,8 @@ impl Coupled {
 
     /// The status at `now`: the node layer's part and the instance's own.
     pub(in crate::tor) fn view(&self, now: u64) -> TorStatus {
-        self.node.status(
-            self.core
-                .as_ref()
-                .map(|core| core.view(now, shekyl_timing_engine::Asleep::NONE)),
-            now,
-        )
+        self.node
+            .status(self.core.as_ref().map(|core| core.view(now)), now)
     }
 
     /// Health's one boolean.

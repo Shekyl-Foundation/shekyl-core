@@ -24,9 +24,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_timing_engine::{Asleep, Clock, MonotonicClock};
-use shekyl_tor_control_client::supervisor::{
-    evidence_age, Directories, Inbound, InboundCause, VERDICT_FRESH,
-};
+use shekyl_tor_control_client::supervisor::{Directories, Inbound, InboundCause, VERDICT_FRESH};
 use shekyl_tor_supervisor::RouteMark;
 use shekyl_types::PSlot;
 use tokio::sync::watch;
@@ -210,7 +208,7 @@ impl Verdicts {
                 asleep: taken,
                 directories,
             }) => {
-                let age = evidence_age(evidence_at, taken, now, asleep);
+                let age = asleep.elapsed(evidence_at, taken, now) / NANOS_PER_SECOND;
                 if age >= bound {
                     OnionReading::Unchecked { age }
                 } else {

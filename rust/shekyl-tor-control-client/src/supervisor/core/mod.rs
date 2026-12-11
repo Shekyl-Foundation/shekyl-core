@@ -237,11 +237,12 @@ pub const CLOCK_BEHIND_AFTER: Duration =
     Duration::from_secs(CONSENSUS_DIST_DELAY.as_secs() + EARLY_CONSENSUS_SKEW.as_secs());
 
 /// How long after a wake the overdue check waits for Tor's own upload
-/// round. UNMEASURED: the floor device's figure is owed (`TSR-M17`,
-/// `TOR_SUPERVISOR.md` §10; the ledger's `tor_wake_floor_ns`). Until it is
-/// recorded this is one held probe check: a republish before then would
-/// cost a second round where Tor was about to start its own.
-pub const WAKE_FLOOR: Duration = HELD_PROBE_LONGEST;
+/// round: twice the 75.646 s the floor device measured from a wake to
+/// that round's first upload, to the second above (`TSR-M17`,
+/// `TOR_SUPERVISOR.md` §10; the ledger's `tor_wake_floor_ns`). A republish
+/// before then would cost a second round where Tor was about to start its
+/// own.
+pub const WAKE_FLOOR: Duration = Duration::from_secs(152);
 
 /// Tor's `HS_DESC_DEFAULT_LIFETIME` at the pinned tor 0.4.9.14
 /// (`src/feature/hs/hs_descriptor.h:30`): 3 hours.
@@ -259,7 +260,7 @@ pub const DESCRIPTOR_LIFETIME: Duration = Duration::from_secs(3 * 60 * 60);
 /// [`PROBE_AFTER_MAX`], and the verdict takes up to two probe bounds
 /// ([`PROBE_WITHIN`]): the first attempt, and the one after the refetch.
 /// The age is the evidence's on the wake's clock: awake time, with the
-/// machine's sleep since counted ([`crate::supervisor::evidence_age`]).
+/// machine's sleep since counted ([`shekyl_timing_engine::Asleep::elapsed`]).
 pub const VERDICT_FRESH: Duration = DESCRIPTOR_LIFETIME
     .saturating_add(WAKE_FLOOR)
     .saturating_add(ROUND_WAIT)
@@ -1003,6 +1004,9 @@ pub struct Core {
     /// The overdue check does not fire before this: a wake plus
     /// `Policy::wake_floor`.
     wake_floor_until: Option<u64>,
+    /// Tor said it cannot reach its network while it runs, as of the last
+    /// fold ([`Core::network_edge`]).
+    network_down: bool,
     /// The anchor and hold to restore if the remedial send in
     /// [`clock::QueuedSend`] is withheld before it is published.
     queued_send: Option<clock::QueuedSend>,
@@ -1066,6 +1070,7 @@ impl Core {
             lifetime_from: None,
             asleep: Asleep::NONE,
             wake_floor_until: None,
+            network_down: false,
             queued_send: None,
             check_from: 0,
             probe_confirms: false,
@@ -1931,7 +1936,13 @@ impl Core {
         }
     }
 
-    fn step(&mut self, now: u64, items: Vec<Produced>) -> Step {
+    fn step(&mut self, now: u64, mut items: Vec<Produced>) -> Step {
+        // The one place every fold passes: a cause that another cause
+        // overwrote, or a phase that left Running, ends Tor's statement
+        // about its network as surely as Tor clearing it does.
+        if self.network_edge(now) {
+            items.extend(produced(self.say(now, Cadence::Due)));
+        }
         let mut items = self.route_requests(now, items);
         self.settle_shown(now);
         let inbound = self.inbound;

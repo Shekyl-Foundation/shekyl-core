@@ -16,11 +16,10 @@
 //! the managed Tor is asked, on the clock its own windows run on: awake time
 //! (IG-Q93, IG-Q96). One age is not this node's own wait: a `Reachable`
 //! onion's is the age of its evidence, and the evidence aged through every
-//! sleep since, so that age adds the machine's sleep since the probe came
-//! back ([`evidence_age`]; Rick, 2026-12-05). Nothing it returns is a
-//! clock reading. The bootstrap's
-//! figures are a reading taken at the last sample and cross as they were
-//! taken.
+//! sleep the core has folded since the probe came back
+//! ([`shekyl_timing_engine::Asleep::elapsed`]; Rick, 2026-12-05). Nothing
+//! it returns is a clock reading. The bootstrap's figures are a reading
+//! taken at the last sample and cross as they were taken.
 
 use shekyl_timing_engine::Asleep;
 use shekyl_tor_status as wire;
@@ -38,18 +37,17 @@ pub fn age(since: u64, now: u64) -> u64 {
     now.saturating_sub(since) / NANOS_PER_SECOND
 }
 
-/// Whole seconds since evidence taken at `evidence_at`, with the machine's
-/// sleep total `taken` then: the awake time to `now`, and the sleep to
-/// `asleep`, the total at the read.
-#[must_use]
-pub fn evidence_age(evidence_at: u64, taken: Asleep, now: u64, asleep: Asleep) -> u64 {
-    now.saturating_sub(evidence_at)
-        .saturating_add(asleep.since(taken))
-        / NANOS_PER_SECOND
+/// Whole seconds of [`Asleep::elapsed`](shekyl_timing_engine::Asleep::elapsed).
+fn evidence_seconds(evidence_at: u64, taken: Asleep, now: u64, asleep: Asleep) -> u64 {
+    asleep.elapsed(evidence_at, taken, now) / NANOS_PER_SECOND
 }
 
 /// `status`, read at `now` with the machine's sleep total `asleep`, in the
 /// wire's shape: the `tor` part of the node's status.
+///
+/// `asleep` is the total the core has folded. [`super::core::Core::view`]
+/// passes its own. A `Reachable` onion's age is that total against the
+/// sleep stored with the evidence.
 #[must_use]
 pub fn managed(status: &Status, now: u64, asleep: Asleep) -> wire::ManagedTor {
     // The bootstrap is spoken of while the state is bootstrapping and while
@@ -139,7 +137,7 @@ fn onion(inbound: Inbound, now: u64, asleep: Asleep) -> Option<wire::Onion> {
             directories,
         } => wire::Onion {
             state: wire::OnionState::Reachable,
-            age: evidence_age(evidence_at, taken, now, asleep),
+            age: evidence_seconds(evidence_at, taken, now, asleep),
             cause: None,
             directory: Some(match directories {
                 Directories::Held => wire::OnionDirectory::Held,
@@ -157,6 +155,7 @@ fn onion(inbound: Inbound, now: u64, asleep: Asleep) -> Option<wire::Onion> {
                 InboundCause::PublishedElsewhere => wire::OnionCause::PublishedElsewhere,
                 InboundCause::GuardsRefused => wire::OnionCause::GuardsRefused,
                 InboundCause::GuardsUnfilled => wire::OnionCause::GuardsUnfilled,
+                InboundCause::NetworkDown => wire::OnionCause::NetworkDown,
                 InboundCause::ClockBehind { behind } => {
                     wire::OnionCause::ClockBehind(behind.as_secs())
                 }
@@ -168,12 +167,10 @@ fn onion(inbound: Inbound, now: u64, asleep: Asleep) -> Option<wire::Onion> {
 impl super::core::Core {
     /// The managed Tor's part of the status at `now`, in the wire's shape:
     /// what this instance answers a status ask with. Its ages are taken
-    /// now, by this instance; the node layer's part carries its own.
-    /// `asleep` is the process clock's sleep total read with `now`, not the
-    /// one last folded: an ask between a wake and the next fold already
-    /// shows the sleep.
+    /// now, by this instance, against the sleep total it has folded. The
+    /// node layer's part carries its own.
     #[must_use]
-    pub fn view(&self, now: u64, asleep: Asleep) -> wire::ManagedTor {
-        managed(&self.status(), now, asleep)
+    pub fn view(&self, now: u64) -> wire::ManagedTor {
+        managed(&self.status(), now, self.asleep())
     }
 }

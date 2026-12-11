@@ -8,6 +8,7 @@
 //! share.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use super::*;
 use shekyl_tor_control_client::supervisor::{wire_cause, Cause};

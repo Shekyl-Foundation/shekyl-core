@@ -37,4 +37,4 @@ pub use posture::{
     BootstrapLine, BootstrapPace, Carriage, Cause, Directories, Inbound, InboundCause,
     ReportedSkew, Shown, Space, Status,
 };
-pub use view::{age, evidence_age, managed, wire_cause};
+pub use view::{age, managed, wire_cause};

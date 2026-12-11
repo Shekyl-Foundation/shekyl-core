@@ -111,7 +111,8 @@ fn onion_cause_arm(cause: &OnionCause) -> u8 {
         OnionCause::PublishedElsewhere => 5,
         OnionCause::GuardsRefused => 6,
         OnionCause::GuardsUnfilled => 7,
-        OnionCause::Unchecked => 8,
+        OnionCause::NetworkDown => 8,
+        OnionCause::Unchecked => 9,
         OnionCause::Unknown { .. } => 4,
     }
 }
@@ -125,6 +126,7 @@ fn onion_causes() -> Vec<OnionCause> {
         OnionCause::PublishedElsewhere,
         OnionCause::GuardsRefused,
         OnionCause::GuardsUnfilled,
+        OnionCause::NetworkDown,
         OnionCause::Unchecked,
         OnionCause::Unknown {
             tag: unknown("blinded"),
@@ -327,7 +329,7 @@ fn the_table_covers_every_arm() {
             .as_ref()
             .map(onion_cause_arm)
     });
-    assert_eq!(onion.len(), 9, "{onion:?}");
+    assert_eq!(onion.len(), 10, "{onion:?}");
     let quiet = seen(&|s| s.tor_quiet.as_ref().map(quiet_arm));
     assert_eq!(quiet.len(), 2, "{quiet:?}");
     let skews: HashSet<_> = causes_of(&table)

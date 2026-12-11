@@ -140,6 +140,7 @@ impl Schema for OnionCause {
             ("published-elsewhere", None),
             ("guards-refused", None),
             ("guards-unfilled", None),
+            ("network-down", None),
         ])
     }
 }
