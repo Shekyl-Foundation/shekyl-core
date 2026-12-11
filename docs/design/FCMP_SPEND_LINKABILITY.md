@@ -260,13 +260,16 @@ Parker, is the same argument with vector commitments over the curve cycle).
 A prover who can compute discrete logarithms among the generators can open a
 commitment to more than one vector and prove any statement. The Pedersen
 hashes that form the tree layers are collision-resistant under the same
-assumption. **The vendored crates state no soundness assumption at all**
-(zero hits for "soundness"/"discrete log" in
+assumption. **At `42333d34f` the vendored crates stated no soundness
+assumption at all** (zero hits for "soundness"/"discrete log" in
 `rust/shekyl-oxide/crypto/generalized-bulletproofs/src/lib.rs` and
-`crypto/fcmps/src/lib.rs` at the pin; the Cypher Stack review referenced at
-`docs/MONERO_OXIDE_VENDOR_STATUS.md:232–238` is the external statement) —
+`crypto/fcmps/src/lib.rs` there; the Cypher Stack review referenced at
+`docs/MONERO_OXIDE_VENDOR_STATUS.md:232–238` was the external statement) —
 a documentation gap recorded in §12, since a consensus-critical crate that
-does not name its assumption cannot be held to it.
+does not name its assumption cannot be held to it. `PL-D3` (`20738bf714`)
+closed it (row A5-12): the crates, now `rust/shekyl-gbp` and
+`rust/shekyl-fcmp-membership`, state the assumption in their crate-level
+doc.
 
 An adversary who "could break the EC discrete log problem" breaks it on
 Ed25519, Helios and Selene alike (all three are ~2^126-security prime-order
@@ -796,7 +799,7 @@ A5-1…A5-7 are a firewall re-ruling, not a leaf fix — their carrier is the
 | A5-9 | `docs/DESIGN_CONCEPTS.md` §14 Mechanism A | "do not build this" on a refuted premise | Premise corrected at source in this branch; the disposition is re-ruled with §6 |
 | A5-10 | `docs/CHANGELOG.md:5969` and other ledger lines | historical wording | Ledger; not edited (rule 95) |
 | A5-11 | `docs/POST_QUANTUM_CRYPTOGRAPHY.md` (Security Goals, curve tower, ownership binding, privacy boundary); `docs/MERKLE_TREE.md` §"Our 4th scalar"; `docs/FCMP_PLUS_PLUS.md` §2; `docs/completed/FCMP_MEMBERSHIP_ONLY.md` §7 wargame | `PL-D2` claims | **Applied** in this branch (§4.5), ruled 2026-09-14 |
-| A5-12 | `rust/shekyl-oxide/crypto/generalized-bulletproofs`, `crypto/fcmps` crate docs | no stated soundness assumption | Add the assumption to the crate-level doc (rule 30: state what the primitive rests on) — a one-paragraph PR, independent of the fix |
+| A5-12 | `rust/shekyl-gbp`, `rust/shekyl-fcmp-membership` crate docs (at `42333d34f`: `rust/shekyl-oxide/crypto/generalized-bulletproofs`, `crypto/fcmps`) | no stated soundness assumption | **DONE** (`PL-D3`, `20738bf714`): each crate's README states it under "Soundness assumption (Shekyl, `A5-12`)", and its `lib.rs` takes the README as the crate-level doc (`#![doc = include_str!("../README.md")]`; rule 30) |
 
 ---
 
