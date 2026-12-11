@@ -11,15 +11,8 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
-  - Owner: PR A, the fee on each transaction's own weight — [`ARCHIVAL_BOND_POST_DELAY.md`](design/ARCHIVAL_BOND_POST_DELAY.md) §3.7
-  - Target: pre-genesis
-
 - **A reference outside the age window still pays for its proofs before the door refuses it.** The window (CEN-I11) reads only public chain facts, but it is judged inside the chain-bound step, after the proofs (`rust/shekyl-chain-rules/src/rules/tx_against.rs`). Named blocker: moving it before the proofs splits a consensus step in `shekyl-chain-rules`, which is its own round (rule 126); the Step 0 review recorded it as a finding (Rick, 2026-11-23).
   - Owner: the chain-rules lane, as its own round — [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) (CEN-I11; recorded by the Step 0 review, `docs/design/POOL_OWNER_ROUND.md` §5b)
-  - Target: pre-genesis
-
-- **The GUI builds core's crates on its own toolchain and profile, which the rustc 1.97.1 pin has not reached.** `shekyl-gui-wallet` still pins rustc 1.94.0 and sets no build profile, so its release build of core's crates runs with overflow checks off, unlike core's. The dependency-shape scan of the 1.97.1 miscompile review covered core's release graph, not the GUI's own. The three move together: the GUI's pin to 1.97.1, a profile that matches core's, and the scan over the GUI's graph (Rick, 2026-12-05: a core PR does not wait on the GUI). Once the GUI builds at 1.97.1, the Crypto Audit lane removes the 1.94.0 entries of the constant-time branch gate's allowlists (`scripts/ci/ct-branch-gate/`), which stay only while the GUI builds at 1.94.0 (Rick, 2026-12-05).
-  - Owner: the GUI sync lane, in `shekyl-gui-wallet` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`: a toolchain move re-checks every shipped build of the crypto crates)
   - Target: pre-genesis
 
 - **The GUI wallet's checks on core block a merge again at beta.** Until beta, `gui-drift.yml`'s wallet build and pin checks (manifest pin, shared lock, crypto closure) are advisory on pull requests and pushes: a failure warns and the job succeeds (Rick, 2026-12-07: while the daemon settles, the two repositories keep landing out of step, and a red there held every core merge). The nightly still fails and opens its tracking issue, and the wallet's own CI still fails on a break. At beta, `advisory: true` and the pin steps' `continue-on-error` come out, together.
@@ -1320,8 +1313,28 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
   - Target: pre-genesis
 
-- **curve25519-dalek moves to 5.x, at the end of the crypto audit (Rick, 2026-11-29); until then RUSTSEC-2026-0620 is ignored (`CA-6`).** The advisory's AVX-512 backend is compiled in only by nightly toolchains on 4.x, and nothing shipped is built on nightly. The blocker is the audit's own order: the major bump crosses `shekyl-ed25519` (serai's `dalek-ff-group`), `ed25519-dalek` and `x25519-dalek`, so it comes after the audit's open rows.
-  - Owner: `CA-6` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, reopen criteria; the ignore is in `rust/.cargo/audit.toml`)
+- **curve25519-dalek moves to 5.x when the stack can take it; until then RUSTSEC-2026-0620 is ignored (`CA-6`).** No shipped build compiles the advisory's AVX-512 backend in. The blocker (2026-12-08): 5.x's `Scalar` does not implement `PrimeFieldBits`, which `Ciphersuite::F` and multiexp need on the Ed25519 scalar, and the ecosystem's replacement is unsettled (upstream monero-oxide issue 219; curve25519-dalek issue 937).
+  - Owner: the structural lane (from the crypto-audit lane, 2026-12-08) — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, the four reopen triggers; the ignores are in `rust/.cargo/audit.toml` and the fork's `deny.toml`)
+  - Target: pre-genesis
+
+- **Constant-rate ownership work in sync, so T8's attacker cannot time which blocks pay the wallet (`CA-8a`, `CA-8b`, `CA-8d`; Rick, 2026-12-08).** The scan only queues a recognised output. Every block runs a fixed number of slots doing the full owned-output work on a queued output or on random inputs. The curve tree's writes for owned outputs, the final-spend commit and the held set's publish go out on the same cadence in a fixed shape. Catch-up sync runs the slots per scanned block, then drains at the fixed rate. The slot count is sized, and its CPU measured, on the floor device. The design states the queue's bound, the drain's stop rule, and when recovered funds become visible. Falsify by (Rick, 2026-12-10): equal public histories run through wallets with different ownership, over an empty queue, a backlog, catch-up, a restart and a reorg, measured through the last write and the readiness publish, read flat in registered sessions on the floor device and the x86 host.
+  - Owner: the wallet lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8a`, `CA-8b`, `CA-8d`: findings, close criteria)
+  - Target: pre-genesis
+
+- **The staking persona scan's discovery work becomes fixed-work (`CA-8c`); SP-1a's deferral of constant-time scanning is reopened by its own criterion (a) (Rick, 2026-12-08).**
+  - Owner: the wallet lane, with the persona scan's design — [`ARCHIVAL_BOND_2D1_PSCAN_PLAN.md`](design/ARCHIVAL_BOND_2D1_PSCAN_PLAN.md) (SP-1a) and [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8c`)
+  - Target: pre-genesis
+
+- **ML-KEM decapsulation in sync can follow ownership where CA-4's gap shows (`CA-8e`).** On the Tiger Lake laptop an invalid ciphertext decapsulates slower, and in sync every output not addressed to the wallet is one, so CA-4's acceptance on the RPC channel's bounds does not carry over to sync. Falsify by: a registered dynamic run of owned against not-owned outputs in the release profile, on x86 hosts that include the Tiger Lake family, with its minimum detectable effect registered before it runs (Rick, 2026-12-10), read against the owned-output work the constant-rate slots carry.
+  - Owner: the RPC connection security lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8e`)
+  - Target: pre-genesis
+
+- **CA-4's band re-baselined at rustc 1.97.1.** The band (8 runs of H3, reopen above 43.18 ns at crop 30) was read from a binary built at rustc 1.94.0; on a toolchain change the band is re-baselined (Rick, 2026-12-10): H3 rebuilt at the new toolchain, 8 runs on the laptop by the band's protocol, the new SHA-256 and band recorded. The laptop's RT-P4 run at 1.97.1 (`|t|` 2.08 on `valid-vs-invalid`) is information, not a band reading. Falsify by: `CRYPTO_AUDIT.md` §4 naming a 1.97.1 H3 binary's hash and its band.
+  - Owner: the RPC connection security lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §4 (`CA-4`: the band and its re-baseline)
+  - Target: pre-genesis (due: before the next release cut; the release checklist reads the harness against the band)
+
+- **The multisig receive path does extra work for an owned output, and nothing in sync calls it yet (`CA-8f`).** The pull request that calls it from sync shows it adds no owned-only time signal, on the constant-rate cadence.
+  - Owner: the wallet lane — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8f`)
   - Target: pre-genesis
 
 - **One surge factor at every tree depth: how is the surge bound derived dynamically, so it is not a constant signed at the deepest legal depth? (Rick, 2026-11-28 and 2026-11-29; gated before genesis).** S = 2 (C2-R2 Q3, re-signed 2026-11-28) is a placeholder held by ruling until this round. It is set for the deepest legal tree: verification cost per weight byte rises about threefold from depth 2 to depth 14 while weight barely moves (floor `surge_max` 5.80 at depth 2, 2.02 at depth 14, `gap7_block_verify_pi4_rust_20261128T062911Z.txt`; 2.012 at depth 14 with #1575's RandomX, `gap7_zone_recheck_pi4_rust_20261129T061205Z.txt`). So one weight limit is set for the worst depth, and today's chain is charged for a depth it will not reach for decades, if ever. S is not re-swept before this round (ruled 2026-11-29). The round's question is how the bound follows the chain rather than being signed once. One candidate is that weight carries a membership-proof verification charge, as it does for range proofs, so that one S holds at every depth (`ICD-Q6`); it is a candidate, not the round's scope. Whatever the round chooses must cover what it does to fees as the tree deepens, and to the input cap, the generator counts and the exit reserve, which all recompute from the weight model. It is not a table of S by depth (rejected 2026-11-08). Falsify by: a surge bound derived from the chain's own state and ratified, or a ruling that keeps S a constant signed at the deepest legal depth.

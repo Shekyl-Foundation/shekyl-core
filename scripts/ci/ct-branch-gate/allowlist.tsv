@@ -75,7 +75,6 @@ fips203-0.5.0/src/k_pke.rs:226	d10b36aa74a5	loop back-edge over a fixed count (K
 fips203-0.5.0/src/k_pke.rs:287	1717d0e279ee	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/k_pke.rs:297	d10b36aa74a5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/k_pke.rs:96	d10b36aa74a5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
-fips203-0.5.0/src/lib.rs:294	a1e6d6aed5f2	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/ml_kem.rs:144	dd758b41b70a	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/ml_kem.rs:148	d10b36aa74a5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/ntt.rs:109	2ea42ae0c949	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
@@ -85,11 +84,9 @@ fips203-0.5.0/src/ntt.rs:86	d24390bca2d7	loop back-edge over a fixed count (K, t
 fips203-0.5.0/src/sampling.rs:53	b712292f6674	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/types.rs:12	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/types.rs:18	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
-fips203-0.5.0/src/types.rs:39	e595fe14ca44	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/types.rs:6	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 54b76cf/src/helpers.rs:110	ca1b3e361c13	loop back-edge over a fixed count (K or L, the 256 coefficients)
 54b76cf/src/helpers.rs:113	833e02d07bcc	loop back-edge over a fixed count (K or L, the 256 coefficients)
-54b76cf/src/helpers.rs:119	d10b36aa74a5	loop back-edge over a fixed count (K or L, the 256 coefficients)
 54b76cf/src/helpers.rs:131	cc5725f51b3d	loop back-edge over a fixed count (K or L, the 256 coefficients)
 54b76cf/src/helpers.rs:137	db3c8fbb3848	loop back-edge over a fixed count (K or L, the 256 coefficients)
 54b76cf/src/helpers.rs:157	dc8187cb6886	loop back-edge over a fixed count (K or L, the 256 coefficients)
@@ -100,10 +97,7 @@ shekyl-helioselene/src/field/verified/invert.rs:197	6dcc48b22168	loop back-edge 
 shekyl-helioselene/src/field/verified/sqrt.rs:78	3490dad0c522	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
 fips203-0.5.0/src/byte_fns.rs:49	9202b33d5e0f	loop back-edge of byte_encode's packing loop (fixed count); seen in the aarch64 build
 fips203-0.5.0/src/byte_fns.rs:94	66c5464e14cc	loop back-edge of byte_decode's byte loop (fixed count); seen in the aarch64 build
-fips203-0.5.0/src/k_pke.rs:133	ee5fd9714843	loop back-edge attributed to k_pke_encrypt's signature line: its loops over K and the 256 coefficients (fixed counts); seen in the aarch64 build
 fips203-0.5.0/src/sampling.rs:88	66c5464e14cc	loop back-edge of sample_poly_cbd's byte loop (fixed count); seen in the aarch64 build
-54b76cf/src/helpers.rs:105	53cacbdd6b99	loop back-edge attributed to mat_vec_mul's signature line: its loops over K, L and the 256 coefficients (fixed counts); seen in the aarch64 build
-54b76cf/src/high_low.rs:15	c81cef007bf3	loop back-edge attributed to power2round's signature line: its loop over K and the 256 coefficients (fixed counts); seen in the aarch64 build
 fips203-0.5.0/src/byte_fns.rs:55	f86db0d3ebdb	never-taken bounds check on byte_encode's output index (fixed length)
 fips203-0.5.0/src/helpers.rs:257	2f8831bd4875	never-taken overflow check in compress: (coefficient < Q) << d plus Q/2 fits u32 for d <= 11 (constant direction)
 fips203-0.5.0/src/helpers.rs:276	f339518d9cbe	never-taken overflow check in decompress: Q * y + 2^(d-1) fits u32 for y < 2^d (constant direction)
@@ -142,29 +136,11 @@ ff-0.13.1/src/batch.rs:75	e6cc8d997216	length assertion on public sizes
 ff-0.13.1/src/batch.rs:78	746cf79e8d55	loop over the batch (public length)
 ff-0.13.1/src/batch.rs:82	ead924d0b42d	never-taken panic: unwrap of the inverse of a product that skips zero elements, so is never zero
 ff-0.13.1/src/batch.rs:85	d989cd388c2f	reverse loop over the batch (public length)
-fips203-0.5.0/src/helpers.rs:170	d10b36aa74a5	end of a hash helper: drop/zeroize of its fixed-size state (public length); seen in the GUI's MSVC build
-fips203-0.5.0/src/helpers.rs:222	d10b36aa74a5	end of a hash helper: drop/zeroize of its fixed-size state (public length); seen in the GUI's MSVC build
-fips203-0.5.0/src/helpers.rs:42	3514ecbf57da	loop over the 256 coefficients (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:112	467303fa3660	sample_ntt over the public seed rho for each matrix entry (fixed count; rejection on public data); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:164	2429fce7176f	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:176	c17824d4d1ed	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:188	2429fce7176f	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:195	bbefcf8a717e	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:281	e688675703f2	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:50	12cc47c90f5e	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:62	988e30005381	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:69	12cc47c90f5e	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/k_pke.rs:74	988e30005381	loop over K (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/ntt.rs:110	5fe140952099	loop over the 256 coefficients (fixed count); seen in the GUI's MSVC build
-fips203-0.5.0/src/ntt.rs:40	2f42de98ce28	never-taken bounds check on a public index (j + len < 256); seen in the GUI's MSVC build
-fips203-0.5.0/src/ntt.rs:43	5c466474c0ad	NTT inner loop (public counters); seen in the GUI's MSVC build
-fips203-0.5.0/src/ntt.rs:95	f3bf3595db0f	inverse NTT inner loop (public counters); seen in the GUI's MSVC build
 fips203-0.5.0/src/lib.rs:1	3c04c282fdfe	MSVC line-table artifact: ml_kem_decaps_internal's slice bounds checks on the stored key's fixed layout and its `?` on decoding results (public ciphertext, valid key), attributed to line 1
 54b76cf/src/helpers.rs:37	deca1211e0c9	never-taken overflow check in partial_reduce64 (input bound stated by its debug_assert; constant direction)
 54b76cf/src/helpers.rs:39	deca1211e0c9	never-taken overflow check in partial_reduce64 (constant direction)
 54b76cf/src/helpers.rs:40	03bd95920b23	never-taken overflow check in partial_reduce64 (constant direction)
 54b76cf/src/helpers.rs:114	5fb078244748	never-taken overflow check on mat_vec_mul's accumulation of L bounded Montgomery products (constant direction)
-ff-0.13.1/src/batch.rs:54	d10b36aa74a5	MSVC unwind cleanup funclets of batch_invert/Interpolator::new (panic = unwind builds): a drop-flag test and the scratch Vec capacity test before __rust_dealloc; no element store (gate-windows-shipped/batch54/)
 shekyl-helioselene/src/field/verified/pow.rs:29	cedbbb12027b	pow's loop over the exponent's bit iterator (fixed length) and its bounds check; the bits themselves go only through ct_eq/conditional_select; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:35	3cad9387bd65	pow: `(i + 1) % 4 == 0` on the public loop counter; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:36	be09da580c23	pow: `i != 3` on the public loop counter; seen in the windows-gnu build
@@ -177,14 +153,13 @@ shekyl-helioselene/src/field/verified/pow.rs:54	d10b36aa74a5	pow: the end of its
 54b76cf/src/high_low.rs:174	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
 54b76cf/src/high_low.rs:186	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
 fips203-0.5.0/src/byte_fns.rs:0	98c78336612f	byte_encode inlined at k_pke.rs:216 (line 0 in DWARF): cbz on the remaining output length, computed from public slice lengths, leaving the byte-store loop for the bounds-check panic. Public; never taken for valid lengths. aarch64-apple-darwin and aarch64-unknown-linux-gnu, 2026-11-29.
-fips203-0.5.0/src/k_pke.rs:20	c4902857c74a	k_pke_key_gen's prologue stack probe (sub sp, #0x1000; str xzr, [sp]; cmp sp, x9; b.ne): a loop over the constant frame size. Public. aarch64-apple-darwin, 2026-11-29.
 shekyl-helioselene/src/field/limbs.rs:214	119fe0b5b92f	`from_le_slice`'s `assert_eq!` of the slice's length with the integer's width: every caller passes a fixed-width slice (the halves of a 64-byte array, a `[u8; 32]`); a length, never taken
 shekyl-helioselene/src/field/limbs.rs:507	36fcc98dbd83	`Debug`: the writer's error checks and core's hex digit loop, inlined at this line. It runs only when a value is printed, which discloses the value outright; no production path prints a secret
 shekyl-helioselene/src/field/limbs.rs:509	57d3b15811e2	`Debug`: the writer's error checks and core's hex digit loop, inlined at this line. It runs only when a value is printed, which discloses the value outright; no production path prints a secret
 
 # The 1.97.1 read of 2026-12-05 (#1628; CRYPTO_AUDIT.md §5): the lines rustc 1.97.1 moved or newly
-# branches on, read in the release twins of every target. The 1.94.0 entries above stay: the GUI
-# still builds at 1.94.0.
+# branches on, read in the release twins of every target. The re-read of 2026-12-08 (CRYPTO_AUDIT.md §5), with the
+# GUI at 1.97.1, removed the rows no release binary branches on, the GUI's MSVC exe included.
 54b76cf/src/high_low.rs:0	a412cbb7f25f	decompose inlined into use_hint at :163: called only from verify_internal (public signature, hints and public key); line 0 at rustc 1.97.1
 54b76cf/src/high_low.rs:163	a412cbb7f25f	use_hint's decompose call: called only from verify_internal (public signature, hints and public key); seen in the windows-gnu build
 fips203-0.5.0/src/helpers.rs:275	e9437dda4903	decompress_vector's loop back-edge (the slice iterator's end test) over the fixed K*256 or 256 coefficients, attributed to the `for` line at rustc 1.97.1; read in k_pke_encrypt and k_pke_decrypt
