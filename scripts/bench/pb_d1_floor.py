@@ -83,6 +83,7 @@ import argparse
 import json
 import os
 import platform
+import signal
 import subprocess
 import sys
 import tempfile
@@ -295,16 +296,22 @@ def run_pass(pass_name, work, run, log, bench_bin):
     open(probe_out, "w", encoding="utf-8").close()
     env = dict(os.environ, TMPDIR=os.path.join(work, "tmp"))
     os.makedirs(env["TMPDIR"], exist_ok=True)
-    probe = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "fsync_probe.py"), "run",
-         "--dir", probe_dir, "--out", probe_out],
-        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    # The probe's own diagnostics go to the run log beside the bench's.
+    with open(log, "a", encoding="utf-8") as probe_log:
+        probe = subprocess.Popen(
+            [sys.executable, os.path.join(HERE, "fsync_probe.py"), "run",
+             "--dir", probe_dir, "--out", probe_out],
+            stdout=probe_log, stderr=subprocess.STDOUT)
     started = time.time()
+    early = None
     try:
         with open(log, "a", encoding="utf-8") as err:
             code, stdout, peak = measured(capped(bench_command([pass_name], bench_bin)),
                                           RUST, env, err)
     finally:
+        # The probe samples until it is stopped: one that has already
+        # exited stopped watching early, whatever it wrote before.
+        early = probe.poll()
         probe.terminate()
         try:
             probe.wait(timeout=10)
@@ -312,6 +319,10 @@ def run_pass(pass_name, work, run, log, bench_bin):
             probe.kill()
             probe.wait()
     ended = time.time()
+    if refusal := probe_exit_refusal(early, probe.returncode):
+        print(f"pb_d1_floor: the {pass_name} pass, run {run}: {refusal}; see {log}",
+              file=sys.stderr)
+        return None
     if code == KILLED:
         print(f"pb_d1_floor: FINDING: the {pass_name} pass, run {run}, was killed under the "
               f"{MEMORY_CAP} cap (peak {peak} kB); see {log}", file=sys.stderr)
@@ -366,6 +377,21 @@ def build_snapshots(bench_bin, log):
         builds.append(dict(rows[0], wall_s=round(time.time() - started, 3),
                            peak_rss_kB=peak))
     return builds
+
+
+def probe_exit_refusal(early, final):
+    """Why the probe's exit refuses the pass, or None when it sampled
+    until the runner stopped it.
+
+    `early` is its exit status before the stop (None while it ran), and
+    `final` the status after: a probe that exited on its own, or that the
+    stop did not end, did not watch the whole pass, whatever it wrote.
+    """
+    if early is not None:
+        return f"the fsync probe exited on its own (status {early}) before the pass ended"
+    if final != -signal.SIGTERM:
+        return f"the fsync probe did not stop on SIGTERM (status {final})"
+    return None
 
 
 def probe_refusal(samples):
@@ -559,6 +585,17 @@ def _selftest():
           "its file system cannot be determined")
     check("tmpfs is refused", storage_refusal("tmpfs"), "tmpfs, a memory file system")
     check("ext4 is the device's storage", storage_refusal("ext4"), None)
+    check("a probe stopped by the runner passes", probe_exit_refusal(None, -signal.SIGTERM),
+          None)
+    check("a probe that exited early is refused",
+          probe_exit_refusal(1, 1) is not None and "on its own" in probe_exit_refusal(1, 1),
+          True)
+    check("a probe that exited cleanly early is refused", probe_exit_refusal(0, 0) is not None,
+          True)
+    check("a probe the stop did not end is refused",
+          probe_exit_refusal(None, -signal.SIGKILL) is not None, True)
+    check("a probe that exited on the stop with an error is refused",
+          probe_exit_refusal(None, 1) is not None, True)
     check("a probe that recorded nothing is refused", probe_refusal([]),
           "the probe recorded no sample")
     check("one probe sample is a control channel", probe_refusal([(1.0, 2.0)]), None)
