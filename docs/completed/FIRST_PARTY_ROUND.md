@@ -1,6 +1,7 @@
 # The first-party round: the vendored crypto leaves the vendored set
 
-**Status:** OPEN for one decision (below). Opened 2026-11-29 by Rick's brief (the reorder);
+**Status:** CLOSED-as-record, archived to `docs/completed/` 2026-12-11; its last decision, the fork
+repository's fate, was ruled 2026-12-07 (below). Opened 2026-11-29 by Rick's brief (the reorder);
 `helioselene` went first, the other five crates followed on 2026-12-04, serai's nine crypto crates the
 same day (Rick's brief of that date, Part B), and CA-1's removal of crypto-bigint 0.5 with them
 (Part C). Nothing in shekyl-core is vendored now.
@@ -37,12 +38,12 @@ by review, not mirrored.
   where they now live. **The Veridise provenance labels** stay on the code they label
   (`shekyl-helioselene`'s `src/field/verified/`), with each change since logged in the README.
 
-## Open, for Rick
-
-- **The fork repository's fate** (`Shekyl-Foundation/monero-oxide`): no gate reads it, and it is not
-  this code's upstream. It stays as it is until Rick rules.
-
 ## Decided
+
+- **The fork repository's fate** (`Shekyl-Foundation/monero-oxide`), ruled by Rick 2026-12-07:
+  archived. No gate read it, and it is not this code's upstream. Its last change (fork PR 17, merged
+  2026-12-07 as `e5373697b4`) is a README saying it is archived and that the crates live in
+  shekyl-core; the repository was archived read-only the same day.
 
 - **CA-1's crypto-bigint 0.5** (`CRYPTO_AUDIT.md` §1): removed (#1632), by Rick's brief of
   2026-12-04, Part C: `Field25519` on fiat-crypto's arithmetic, a first-party limb module for

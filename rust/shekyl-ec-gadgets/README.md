@@ -3,6 +3,24 @@
 Gadgets for working with an embedded elliptic curve in a Generalized Bulletproofs circuit
 (`shekyl-gbp-circuit`).
 
+## Why the added point is not constrained again
+
+`incomplete_add_fixed(a, b, c)` (FCMP++'s `incomplete_add_pub`, in `shekyl-fcmp-membership`'s
+`src/gadgets/mod.rs`) constrains `c = a + b` for a public point `a` and does not constrain `c` on the
+curve itself. It need not, for two reasons:
+
+- **The type.** `c` is an `OnCurve`, whose fields are private to this crate. Only `on_curve` makes one,
+  by constraining `y² = x³ + A·x + B` (`CurveSpec`'s `a` and `b`); `discrete_log` returns the point it
+  passed through `on_curve`, and `incomplete_add_fixed` returns the `c` it was given. Every `OnCurve` a
+  caller holds has been constrained on the curve.
+- **The constraints.** With `b.x ≠ a.x` enforced, `slope·(b.x − a.x) = b.y − a.y` puts `b` on the
+  line through `a` of that slope. On such a curve the three x-coordinates where a line meets it sum to
+  `slope²`, so `slope² = a.x + b.x + c.x` makes `c.x` the third, and `slope·(c.x − a.x) = −c.y − a.y`
+  makes `c` that point reflected: `a + b`, on the curve whenever `a` and `b` are.
+
+Reopen if `OnCurve` gains a constructor that does not constrain its point, if its fields become
+visible outside this crate, or if `CurveSpec` describes a curve other than a short Weierstrass one.
+
 ## Provenance
 
 - **Origin.** monero-oxide's `crypto/fcmps/ec-gadgets` (upstream: `monero-oxide/monero-oxide`), by Luke
