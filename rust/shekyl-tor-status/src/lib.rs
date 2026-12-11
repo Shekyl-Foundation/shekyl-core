@@ -546,6 +546,9 @@ pub enum OnionCause {
     /// The onion keeps its second-layer guards and Tor's view of the network
     /// could not fill the set, so it is not published yet (`TSR-W1`).
     GuardsUnfilled,
+    /// Tor says it cannot reach its network, or that no directory answers:
+    /// nobody reaches the onion through it until it does.
+    NetworkDown,
     /// A key this build does not know.
     Unknown {
         /// The key as it arrived.
@@ -563,6 +566,7 @@ impl Serialize for OnionCause {
             Self::PublishedElsewhere => one_key(serializer, "published-elsewhere", &()),
             Self::GuardsRefused => one_key(serializer, "guards-refused", &()),
             Self::GuardsUnfilled => one_key(serializer, "guards-unfilled", &()),
+            Self::NetworkDown => one_key(serializer, "network-down", &()),
             Self::Unknown { tag } => one_key(serializer, tag, &()),
         }
     }
@@ -598,6 +602,10 @@ one_key_visitor!(
             "guards-unfilled" => {
                 map.next_value::<()>()?;
                 OnionCause::GuardsUnfilled
+            }
+            "network-down" => {
+                map.next_value::<()>()?;
+                OnionCause::NetworkDown
             }
             _ => return Ok(None),
         }))

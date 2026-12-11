@@ -9,7 +9,7 @@
 //! names a blocked link only while Running, and only when nothing else is
 //! named, and it clears only the causes about reaching the network.
 
-use super::super::posture::Cause;
+use super::super::posture::{Cause, Inbound, InboundCause};
 use super::announce::Cadence;
 use super::{Action, Core};
 use crate::control::NetworkView;
@@ -45,6 +45,9 @@ impl Core {
     /// Name an external cause. The process stays up.
     pub(super) fn external(&mut self, now: u64, cause: Cause) -> Vec<Action> {
         self.set_cause(cause);
+        // Before the line is said, so one line carries the cause and the
+        // onion it took down.
+        self.network_edge(now);
         self.say(now, Cadence::Due)
     }
 
@@ -61,6 +64,57 @@ impl Core {
             return Vec::new();
         }
         self.set_cause(Cause::None);
+        self.network_edge(now);
         self.say(now, Cadence::Now)
+    }
+
+    /// Follow Tor's statement about its network onto the onion's facet
+    /// (Rick, 2026-12-11). Returns whether the facet changed.
+    ///
+    /// While Tor runs and says it cannot reach its network, or that no
+    /// directory answers, the facet is not `Reachable`: the evidence behind
+    /// it is from before Tor was cut off. A facet already down for its own
+    /// cause keeps that cause, and one still `Publishing` stays so. No
+    /// republish is sent and no probe is added: Tor's report is the only
+    /// signal, and its timing is Tor's.
+    ///
+    /// When that statement ends, the facet is `Publishing` again and a
+    /// check is put at `probe_after_min`, as at a wake
+    /// ([`Core::probe_resumed`]): a scheduled probe moves there, and with
+    /// none in hand one is scheduled under a round's gates. `Reachable`
+    /// returns with that check and not before.
+    ///
+    /// The statement ends when Tor clears it, when another cause replaces
+    /// it, and when Tor leaves Running. This reads the state, not the
+    /// input, so each of those is the same edge; [`Core::step`] calls it at
+    /// the close of every fold.
+    pub(super) fn network_edge(&mut self, now: u64) -> bool {
+        let down = self.tor_says_unreachable();
+        if down == self.network_down {
+            return false;
+        }
+        self.network_down = down;
+        if down {
+            if matches!(self.inbound, Inbound::Reachable { .. }) {
+                self.inbound = Inbound::Unreachable {
+                    cause: InboundCause::NetworkDown,
+                    since: now,
+                };
+                return true;
+            }
+            return false;
+        }
+        let held = matches!(
+            self.inbound,
+            Inbound::Unreachable {
+                cause: InboundCause::NetworkDown,
+                ..
+            }
+        );
+        if held {
+            self.inbound = Inbound::Publishing { since: now };
+        }
+        self.check_after_network_returned(now);
+        held
     }
 }

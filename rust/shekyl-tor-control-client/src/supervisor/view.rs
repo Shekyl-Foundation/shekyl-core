@@ -148,6 +148,7 @@ fn onion(inbound: Inbound, now: u64, asleep: Asleep) -> Option<wire::Onion> {
                 InboundCause::PublishedElsewhere => wire::OnionCause::PublishedElsewhere,
                 InboundCause::GuardsRefused => wire::OnionCause::GuardsRefused,
                 InboundCause::GuardsUnfilled => wire::OnionCause::GuardsUnfilled,
+                InboundCause::NetworkDown => wire::OnionCause::NetworkDown,
                 InboundCause::ClockBehind { behind } => {
                     wire::OnionCause::ClockBehind(behind.as_secs())
                 }

@@ -1155,6 +1155,31 @@ and the directory check keep running. Standing them down would leave
 refused round, once it names itself over this cause, stands the probe down
 as above.
 
+**Tor's network down (Rick, 2026-12-11).** A `Reachable` is the evidence of
+a probe that came back. While Tor runs and says it cannot reach its network,
+or that no directory answers (§4.2: `ExternalBlocked`,
+`DirectoryUnreachable`), that evidence is from before Tor was cut off, and
+inbound is `Unreachable` with `NetworkDown`, said as "Peers cannot reach this
+node through Tor until Tor reaches its network again." after the outbound
+cause's own sentence. Nothing is republished and no probe is sent: nothing is
+wrong with the descriptor, and no probe is judged while outbound is not
+usable. A facet already down for its own cause keeps it, and one still
+`Publishing` stays so. When Tor's statement ends, which is when Tor clears
+it, another cause replaces it or Tor leaves Running, inbound is `Publishing`
+and a check is put at `probe_after_min` as at a wake (§5, "Resumed from
+suspend"): a scheduled probe moves there and none is stacked on it.
+`Reachable` returns with that check and not before. A clear with no such
+statement standing is not that edge and schedules nothing: Tor says
+`CIRCUIT_ESTABLISHED` often.
+
+**The limit: an outage shorter than Tor's own detection is not seen.** Tor
+handles Tor. The only signal is Tor's report, and its timing is Tor's own
+tuning for an uncertain network; this node adds no timer and no probe to see
+an outage sooner. On the floor device, with its link taken down under a
+running Tor, Tor's log first said it had seen no network activity 991 s
+later (2026-12-11, one run). Until Tor says so the facet stays `Reachable`
+on the last probe's evidence, and its age says how old that is.
+
 A republish has two triggers only: the overdue upload and the two-miss
 rule.
 
@@ -1700,6 +1725,7 @@ that detail, not variants of `ManagedTorFix`.
 | Onion unreachable | two consecutive probes past their bound, the second after `HSFETCH`, or a directory check that misses twice (§4.5) | Degraded (inbound) | peers cannot reach this node through Tor right now, and its address is being published again; no fix, after the outbound cause and its fix when one stands | none | republish (`DEL_ONION`, then `ADD_ONION`) when the backoff allows; a refused republish is a process fault |
 | Clock behind the network | `consensus/valid-after` ahead of the wall time by more than `TSR-M13` (360 s), at a liveness sample, Bootstrapping or Running (§4.2). Clears when a sample is inside the tolerance, including a fixed consensus that aged there. That clear does not retire a standing "Clock skew" | Degraded (inbound) | this computer's clock is at least N behind the Tor network's; others may not be able to reach this node; check this computer's date and time (N from `Status::clock_behind`). Beside "Clock skew" it is that row's one sentence, with Tor's figure. The bootstrap's progress line is not said while it stands, since it would carry the clock again | none | none: no republish and no probe until it clears |
 | Uploads refused | a round in which more than half of the uploads ended `UPLOAD_REJECTED` (§4.2) | Degraded (inbound) | the Tor network is not accepting this node's address right now; others may not be able to reach this node | none | none: no republish and no probe until a round in which an upload succeeded is not refused |
+| Tor's network down | Tor says it cannot reach its network, or that no directory answers, while the onion stood `Reachable` (§4.5) | Degraded (inbound, with the outbound cause) | after the outbound cause's words: peers cannot reach this node through Tor until Tor reaches its network again | the outbound cause's | none: no republish and no probe; when Tor says it reaches its network, `Publishing` and one check at `probe_after_min` |
 | Guards refused | a persistent onion's first guard pin on this Tor, its `SETCONF` refused (§4.4, guard pinning) | Degraded (inbound) | Tor refused this node's guard settings, so its address is not published; a fault in this release, to report; the node keeps trying | none | no publish; retry the pin at the cap; never respawn |
 | Guards unfilled | a persistent onion's first guard pin on this Tor, its set not filled from Tor's view (§4.4, guard pinning) | Degraded (inbound) | Tor does not yet know enough of the network to choose this node's guards, so its address is not published yet | none | no publish; retry the pin at the next consensus; never respawn |
 | Tor exited or wedged | exit, EOF, reply bound | Restarting | none unless repeated; then the count and the last exit, and where the previous log is | none | respawn |

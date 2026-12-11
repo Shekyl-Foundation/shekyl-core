@@ -1173,6 +1173,7 @@ mod directories;
 mod directory_silence;
 mod directory_uploads;
 mod guards;
+mod network_down;
 mod onion_path;
 mod overdue;
 mod pace;

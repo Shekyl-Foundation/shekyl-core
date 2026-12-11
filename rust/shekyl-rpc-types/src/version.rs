@@ -147,7 +147,15 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// reply, and reads as awake time a figure that can now be longer than the
 /// node was awake. The ages of the other onion states, `tor.age` and
 /// `tor_quiet`'s age stay awake time.
-pub const CORE_RPC_VERSION_MINOR: u32 = 14;
+///
+/// 4.15: the onion's cause `network-down` (`TOR_SUPERVISOR.md` §4.5; Rick,
+/// 2026-12-11): while the managed Tor says it cannot reach its network, or
+/// that no directory answers, the onion is `unreachable` for this cause
+/// where it stayed `reachable` on the last probe's evidence. When Tor says
+/// it reaches its network again the onion is `publishing` until the check
+/// scheduled then comes back. A 4.14 reader decodes it as an onion cause it
+/// does not know.
+pub const CORE_RPC_VERSION_MINOR: u32 = 15;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -161,15 +169,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 14)` is `(4 << 16) | 14` = 262158. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 15)` is `(4 << 16) | 15` = 262159. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_158);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 14);
+        assert_eq!(CORE_RPC_VERSION, 262_159);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 15);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 14);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.14");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 15);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.15");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

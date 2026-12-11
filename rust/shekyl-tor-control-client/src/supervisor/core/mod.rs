@@ -985,6 +985,9 @@ pub struct Core {
     /// The overdue check does not fire before this: a wake plus
     /// `Policy::wake_floor`.
     wake_floor_until: Option<u64>,
+    /// Tor said it cannot reach its network while it runs, as of the last
+    /// fold ([`Core::network_edge`]).
+    network_down: bool,
     /// The anchor and hold to restore if the remedial send in
     /// [`clock::QueuedSend`] is withheld before it is published.
     queued_send: Option<clock::QueuedSend>,
@@ -1048,6 +1051,7 @@ impl Core {
             lifetime_from: None,
             asleep: Asleep::NONE,
             wake_floor_until: None,
+            network_down: false,
             queued_send: None,
             check_from: 0,
             probe_confirms: false,
@@ -1913,7 +1917,13 @@ impl Core {
         }
     }
 
-    fn step(&mut self, now: u64, items: Vec<Produced>) -> Step {
+    fn step(&mut self, now: u64, mut items: Vec<Produced>) -> Step {
+        // The one place every fold passes: a cause that another cause
+        // overwrote, or a phase that left Running, ends Tor's statement
+        // about its network as surely as Tor clearing it does.
+        if self.network_edge(now) {
+            items.extend(produced(self.say(now, Cadence::Due)));
+        }
         let mut items = self.route_requests(now, items);
         self.settle_shown(now);
         let inbound = self.inbound;

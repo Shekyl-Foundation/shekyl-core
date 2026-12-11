@@ -382,6 +382,10 @@ fn onion_sentence(tor: &ManagedTor, unknown: &mut bool) -> Option<String> {
             "Tor does not yet know enough of the network to choose this node's guards, so its address is not published yet and peers cannot reach it through Tor. It is published once Tor's view of the network is complete."
                 .to_owned(),
         ),
+        (OnionState::Unreachable, Some(OnionCause::NetworkDown)) => Some(
+            "Peers cannot reach this node through Tor until Tor reaches its network again."
+                .to_owned(),
+        ),
         (OnionState::Unknown { .. }, _) | (_, Some(OnionCause::Unknown { .. })) => {
             *unknown = true;
             None

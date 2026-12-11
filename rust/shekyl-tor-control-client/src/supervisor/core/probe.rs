@@ -437,6 +437,26 @@ impl Core {
         }
     }
 
+    /// Tor says it reaches its network again
+    /// ([`Core::network_edge`]): the check a wake gets, at the delay's
+    /// floor. A scheduled probe moves there and none is stacked on it; with
+    /// none in hand one is scheduled under a round's gates. A probe in
+    /// flight, a refetch and a judgment are left to end as they will.
+    pub(super) fn check_after_network_returned(&mut self, now: u64) {
+        let floor = duration_ns(self.policy.probe_after_min);
+        match &mut self.probe {
+            Probe::Scheduled { at, .. } => {
+                *at = now.saturating_add(floor);
+                self.check_from = self.check_from.max(now);
+            }
+            Probe::Idle => {
+                // Not a republish's round: its arrival confirms none.
+                self.trigger_after(now, floor, false);
+            }
+            Probe::InFlight { .. } | Probe::Refetching | Probe::Judging { .. } => {}
+        }
+    }
+
     /// An open round's deadline fired. Its wait ran out: the probe goes
     /// ahead with the first upload's draw. It has been open too long: it is
     /// counted, and the driver says so once and ends it in the coalescer.

@@ -1,0 +1,243 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Tor's statement about its network, on the onion's facet
+//! (`TOR_SUPERVISOR.md` §4.5; Rick, 2026-12-11).
+//!
+//! A `Reachable` is evidence from a probe that came back. When Tor then
+//! says it cannot reach its network, or that no directory answers, that
+//! evidence is from before Tor was cut off, and the facet says so:
+//! `Unreachable` for [`InboundCause::NetworkDown`], with no republish and
+//! no probe of this node's own. When Tor's statement ends the facet is
+//! `Publishing`, and the check a wake gets is scheduled; `Reachable`
+//! returns with that check. Tor's report is the only signal: an outage Tor
+//! has not reported changes nothing here.
+
+use super::super::super::posture::{Inbound, InboundCause};
+use super::super::probe::Probe;
+use super::super::{duration_ns, Core, Input};
+use super::overdue::reached;
+use super::policy;
+use super::probe::{
+    arrival, probes, published, publishes_inbound, republishes, run_timed, secs, uploaded,
+};
+
+fn floor() -> u64 {
+    duration_ns(policy().probe_after_min)
+}
+
+fn down_since(since: u64) -> Inbound {
+    Inbound::Unreachable {
+        cause: InboundCause::NetworkDown,
+        since,
+    }
+}
+
+/// A published core whose round's probe is in flight, minted at the
+/// returned moment.
+fn in_flight() -> (Core, u64) {
+    let mut core = published();
+    core.on(
+        Input::UploadRoundStarted {
+            descriptor: super::D0,
+        },
+        0,
+    );
+    core.on(
+        Input::FirstUploaded {
+            descriptor: super::D0,
+            draw: 0,
+        },
+        0,
+    );
+    core.on(uploaded(0), secs(5));
+    let (probe_at, step) = run_timed(&mut core, secs(20));
+    assert_eq!(probes(&step), 1, "the round's probe");
+    core.on(
+        Input::ProbeDialed {
+            minted_at: probe_at,
+        },
+        probe_at,
+    );
+    (core, probe_at)
+}
+
+/// Tor says its link is blocked, or that no directory answers, while the
+/// onion stands `Reachable`: the facet goes to `NetworkDown` in that fold
+/// and the host is told. Nothing is published again and no probe is sent.
+/// Leaving the facet `Reachable` while Tor is cut off fails this.
+#[test]
+fn tor_saying_its_network_is_down_takes_the_onion_off_reachable() {
+    for said in [Input::ExternalBlocked, Input::DirectoryUnreachable] {
+        let (mut core, _) = reached(0);
+        let at = secs(600);
+        let step = core.on(said.clone(), at);
+        assert_eq!(core.status().inbound, down_since(at), "{said:?}");
+        assert_eq!(publishes_inbound(&step), [down_since(at)], "{said:?}");
+        assert_eq!(republishes(&step), 0, "{:?}", step.actions());
+        assert_eq!(probes(&step), 0, "{:?}", step.actions());
+        assert_eq!(core.probe, Probe::Idle, "no probe of this node's own");
+    }
+}
+
+/// When Tor says it reaches its network again the facet is `Publishing`,
+/// not `Reachable`, and one check is scheduled at the delay's floor, as at
+/// a wake. `Reachable` returns when that check's probe comes back. A clear
+/// that restores the old `Reachable`, or one that schedules no check,
+/// fails this.
+#[test]
+fn the_onion_returns_only_with_the_check_after_tor_clears() {
+    let (mut core, _) = reached(0);
+    core.on(Input::ExternalBlocked, secs(600));
+    let cleared = secs(1_800);
+    let step = core.on(Input::ExternalCleared, cleared);
+    assert_eq!(
+        core.status().inbound,
+        Inbound::Publishing { since: cleared },
+        "the old evidence does not come back with the link"
+    );
+    assert_eq!(
+        publishes_inbound(&step),
+        [Inbound::Publishing { since: cleared }]
+    );
+    assert_eq!(probes(&step), 0, "the check waits its floor");
+    assert_eq!(
+        core.probe.due(),
+        Some(cleared + floor()),
+        "{:?}",
+        core.probe
+    );
+    let (at, step) = run_timed(&mut core, cleared + floor());
+    assert_eq!(
+        (at, probes(&step)),
+        (cleared + floor(), 1),
+        "{:?}",
+        step.actions()
+    );
+    core.on(Input::ProbeDialed { minted_at: at }, at);
+    let arrived = at + secs(5);
+    core.on(arrival(at, arrived), arrived);
+    assert!(
+        matches!(core.status().inbound, Inbound::Reachable { evidence_at, .. } if evidence_at == arrived),
+        "{:?}",
+        core.status().inbound
+    );
+}
+
+/// A clear that names nothing is not an edge: Tor says `CIRCUIT_ESTABLISHED`
+/// often, and a `Reachable` with no block standing keeps its evidence and
+/// gets no extra check. Scheduling on every clear fails this.
+#[test]
+fn a_clear_with_no_block_standing_changes_nothing() {
+    let (mut core, _) = reached(0);
+    let before = core.status().inbound;
+    let step = core.on(Input::ExternalCleared, secs(600));
+    assert_eq!(core.status().inbound, before);
+    assert_eq!(publishes_inbound(&step), []);
+    assert_eq!(core.probe, Probe::Idle, "no check was asked for");
+}
+
+/// A facet already down for its own cause keeps that cause through a
+/// block, and one still `Publishing` stays so: the block explains neither.
+/// The clear still schedules the check. Overwriting the standing cause
+/// with `NetworkDown` fails this.
+#[test]
+fn a_block_leaves_a_facet_that_was_not_reachable() {
+    let mut core = published();
+    let publishing = core.status().inbound;
+    core.on(Input::ExternalBlocked, secs(10));
+    assert_eq!(core.status().inbound, publishing);
+    core.on(Input::ExternalCleared, secs(20));
+    assert_eq!(core.status().inbound, publishing);
+    assert_eq!(core.probe.due(), Some(secs(20) + floor()));
+
+    let (mut core, _) = reached(0);
+    let missed = Inbound::Unreachable {
+        cause: InboundCause::ProbeTimedOut,
+        since: secs(300),
+    };
+    core.inbound = missed;
+    core.on(Input::ExternalBlocked, secs(600));
+    assert_eq!(core.status().inbound, missed);
+    core.on(Input::ExternalCleared, secs(700));
+    assert_eq!(core.status().inbound, missed);
+    assert_eq!(core.probe.due(), Some(secs(700) + floor()));
+}
+
+/// A probe already scheduled when Tor clears moves to the floor, and no
+/// second one is stacked on it. A probe in flight is left to its own
+/// bound. Scheduling beside a probe in hand fails this.
+#[test]
+fn a_clear_with_a_probe_in_hand_stacks_no_second() {
+    let mut core = published();
+    core.on(
+        Input::UploadRoundStarted {
+            descriptor: super::D0,
+        },
+        0,
+    );
+    core.on(
+        Input::FirstUploaded {
+            descriptor: super::D0,
+            draw: 0,
+        },
+        0,
+    );
+    let longest = duration_ns(policy().probe_after_max);
+    core.on(uploaded(longest - floor()), secs(5));
+    assert_eq!(core.probe.due(), Some(secs(5) + longest));
+    core.on(Input::ExternalBlocked, secs(6));
+    core.on(Input::ExternalCleared, secs(7));
+    assert_eq!(
+        core.probe.due(),
+        Some(secs(7) + floor()),
+        "{:?}",
+        core.probe
+    );
+
+    let (mut core, _) = in_flight();
+    let in_hand = core.probe;
+    core.on(Input::ExternalBlocked, secs(21));
+    core.on(Input::ExternalCleared, secs(22));
+    assert_eq!(core.probe, in_hand, "the probe in flight is the check");
+}
+
+/// A probe that comes back while Tor says it is cut off proves nothing:
+/// the facet does not become `Reachable` under a standing block. Judging
+/// the arrival under the block fails this.
+#[test]
+fn a_probe_that_arrives_under_a_block_is_no_evidence() {
+    let (mut core, probe_at) = in_flight();
+    core.on(Input::ExternalBlocked, probe_at + secs(1));
+    let arrived = probe_at + secs(2);
+    core.on(arrival(probe_at, arrived), arrived);
+    assert!(
+        !matches!(core.status().inbound, Inbound::Reachable { .. }),
+        "{:?}",
+        core.status().inbound
+    );
+}
+
+/// Tor's statement also ends when another cause replaces it. The facet
+/// does not keep saying the network is down under a cause that is not the
+/// network: it is `Publishing` from that fold. Reading only Tor's own
+/// clear as the end fails this.
+#[test]
+fn another_cause_ends_the_statement_as_a_clear_does() {
+    let (mut core, _) = reached(0);
+    core.on(Input::ExternalBlocked, secs(600));
+    let at = secs(900);
+    let step = core.on(Input::TooManyFiles { open: 1024 }, at);
+    assert_eq!(
+        core.status().inbound,
+        Inbound::Publishing { since: at },
+        "{:?}",
+        step.actions()
+    );
+    assert_eq!(
+        publishes_inbound(&step),
+        [Inbound::Publishing { since: at }]
+    );
+}

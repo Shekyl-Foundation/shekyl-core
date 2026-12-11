@@ -111,6 +111,7 @@ fn onion_cause_arm(cause: &OnionCause) -> u8 {
         OnionCause::PublishedElsewhere => 5,
         OnionCause::GuardsRefused => 6,
         OnionCause::GuardsUnfilled => 7,
+        OnionCause::NetworkDown => 8,
         OnionCause::Unknown { .. } => 4,
     }
 }
@@ -124,6 +125,7 @@ fn onion_causes() -> Vec<OnionCause> {
         OnionCause::PublishedElsewhere,
         OnionCause::GuardsRefused,
         OnionCause::GuardsUnfilled,
+        OnionCause::NetworkDown,
         OnionCause::Unknown {
             tag: unknown("blinded"),
         },

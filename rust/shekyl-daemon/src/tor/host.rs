@@ -193,6 +193,7 @@ fn link_inbound(inbound: Inbound) -> shekyl_p2p::InboundFacet {
                 InboundCause::PublishedElsewhere => LinkCause::PublishedElsewhere,
                 InboundCause::GuardsRefused => LinkCause::GuardsRefused,
                 InboundCause::GuardsUnfilled => LinkCause::GuardsUnfilled,
+                InboundCause::NetworkDown => LinkCause::NetworkDown,
             },
             since: Tick::new(since),
         },
