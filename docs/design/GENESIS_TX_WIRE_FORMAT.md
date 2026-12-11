@@ -745,7 +745,9 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   - `multiexp` → `shekyl-multiexp`, `dalek-ff-group` 0.5.0 → `shekyl-ed25519`,
     `ciphersuite` → `shekyl-ciphersuite`, `flexible-transcript` → `shekyl-transcript`.
 
-  The proof's Ed25519 group, its transcript and its multiexp are among them.
+  The proof's Ed25519 group and its multiexp are among them. Its transcript is not: the
+  membership proof takes `shekyl-gbp`'s own (`shekyl_gbp::transcript`), and
+  `shekyl-transcript` serves the FROST multisig path, which the pinned proof does not run.
   `dalek-ff-group` 0.4.6 leaves the graph. Release `shekyld` and `shekyl-cli` were
   compared function by function before the move (`a69f0f694b`) and after it
   (`f67820cd20`): every function of the nine crates is identical. The fixes the review
