@@ -79,7 +79,7 @@ user-behavior only):
 |----|---------|------------------|--------|
 | **T6** | Quantum observer + off-chain address → view-tag receive clustering | **Closed on account-output path** at genesis (FA-6 PQ-keyed `view_tag_prefilter`) | Multisig outputs carry no per-member hints (`0x09` retired): a group scans its one `0x06` ciphertext with the same PQ-keyed `view_tag_prefilter` ([`PQC_MULTISIG.md`](PQC_MULTISIG.md) §8.1) |
 | **T7** | Leaked receive address — phishing, dust, substitution, liveness | **R2-F9 pinned** | Dust **receive/spend oracle closed** (FCMP++); substitution + T6 harvest + app-layer probes **named** below |
-| **T8** | Another user, process or VM sharing the wallet's CPU, timing it without reading its files or memory (`CA-2`, `CA-7`, `CA-8`) | **`CA-2` fixed in the release after 3.1.0-alpha.12, open in alpha.12 and earlier; `CA-7` open: #1609 fixes the prover and the path assembly's code, and on the floor device the wallet's store reads still show the position, which the storage fix closes; `CA-8` open, not yet reviewed** | The prover's field arithmetic on some x86_64 processors (`CA-2`), the spent output's position in the curve tree (`CA-7`), whether sync's work follows which outputs are ours (`CA-8`); local only, not remote. Named below |
+| **T8** | Another user, process or VM sharing the wallet's CPU, timing it without reading its files or memory (`CA-2`, `CA-7`, `CA-8`) | **`CA-2` fixed in the release after 3.1.0-alpha.12, open in alpha.12 and earlier; `CA-7` fixed in the release after alpha.12 (#1609, #1625; closed 2026-12-09), open in alpha.12 and earlier, the branch gate holding the spend path in the CLI, the wallet RPC and the GUI wallet (the GUI's added 2026-12-10); `CA-8` open: reviewed and ruled, six findings with owners and close criteria, the fix constant-rate ownership work** | The prover's field arithmetic on some x86_64 processors (`CA-2`), the spent output's position in the curve tree (`CA-7`), whether sync's work follows which outputs are ours (`CA-8`); local only, not remote. Named below |
 
 ### T6 after FA-6
 
@@ -170,14 +170,30 @@ The storage fix (#1625) holds every captured chunk and the newest leaf chunk in 
 all of them on every spend, carries the path at the circuit's full width from the wallet's
 assembly to the prover, and deletes a spent output's captured chunks once the spend is past the
 tree's rollback margin, keeping any chunk an output still held needs. The held chunks take
-about 4.5 KB of memory per output the wallet holds. Its timing sessions on the floor device and
-the x86 host are registered before they run. Status and evidence:
-[`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7 (`CA-7`).
+about 4.5 KB of memory per output the wallet holds. Registered timing sessions on the floor
+device and the x86 host read flat at the storage fix, and `CA-7` closed on 2026-12-09.
+- **Status:** fixed in the release after alpha.12, open in alpha.12 and earlier. The shipped-binary
+  branch gate holds the spend path's code in every release binary that contains it: the CLI, the
+  wallet RPC and the GUI wallet. The GUI wallet's was outside the gate until an outside review of
+  2026-12-10 found it. The finding, the fixes and their measurements:
+  [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7 (`CA-7`).
 
-**Whether an output is ours, while the wallet syncs (`CA-8`).** Open: does syncing or scanning
-do CPU work that depends on which outputs belong to the wallet, so that T8's attacker could time
-which blocks pay it? Registered 2026-12-03, not yet reviewed:
-[`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8.
+**Whether an output is ours, while the wallet syncs (`CA-8`).** Open. Syncing does CPU work that
+depends on which outputs belong to the wallet, so T8's attacker could time which blocks pay it:
+- the scan does extra work for an output it recognises as the wallet's, in the block that pays it;
+- the curve tree's writes for the wallet's outputs land at heights those outputs decide;
+- the staking persona's scan does extra work for an output it discovers;
+- work that grows with the wallet's holdings changes in the block that paid.
+- on one Tiger Lake laptop (`CA-4`'s gap), ML-KEM decapsulation is slower for an output that is not the wallet's, so there the decapsulation every output gets follows ownership.
+
+The fix (Rick, 2026-12-08) is constant-rate ownership work. The scan only queues a recognised
+output, and every block runs the same fixed number of work slots, each doing the full owned-output
+work on a queued output or on random inputs. The writes and the published state go out on the same
+cadence in a fixed shape. It closes when wallets with different holdings, run over the same blocks
+(an empty queue, a backlog, catching up, a restart, a reorg), cannot be told apart by their timing
+through the last write and the published state (Rick, 2026-12-10). Until it lands, a wallet whose
+CPU is shared with software you do not trust can be timed into revealing which blocks pay it. Findings, owners and close criteria:
+[`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §8 (`CA-8a` to `CA-8f`).
 
 ---
 

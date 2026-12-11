@@ -40,7 +40,11 @@
 //! `BlockPath` makes the connector's three calls on one thread, so the
 //! row leaves out the block's proof-of-work hash (its own row,
 //! `shekyl-pow-randomx` `benches/verify_header_iai.rs`), the actor's
-//! mailbox and the tip's publication.
+//! mailbox and the tip's publication. The hash is worked out before the
+//! timed calls by the production hasher (`production_longhash`) and handed
+//! to `form` (`BlockPath::form_hashed`), so the store records the block's
+//! real hash, as the replay that wrote the trace did, and its digest is the
+//! trace's.
 //!
 //! The store is written under the temporary directory: on the floor
 //! device that must be the device's storage, not a memory file system,
@@ -48,15 +52,20 @@
 //! the mount).
 
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use shekyl_chain_forge::{
     is_max_bundle_event, max_bundle_eve_event, max_bundle_event, Action, MAIN_BRANCH,
 };
-use shekyl_chain_ingest::bench_support::{extend_at, offer_at, BlockPath};
+use shekyl_chain_ingest::bench_support::{extend_at, offer_at, production_longhash, BlockPath};
 use shekyl_chain_ingest::forged_snapshot::{self, CHAIN_M};
 use shekyl_chain_ingest::source::SequenceNo;
+use shekyl_chain_ingest::{Metrics, ProductionPow};
 use shekyl_chain_rules::Candidate;
+use shekyl_hash_budget::Budget;
+use shekyl_hasher::Hasher;
 
 /// The two passes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -106,12 +115,13 @@ struct Timed {
     to: f64,
 }
 
-fn whole(chain: &mut BlockPath, candidate: Candidate) -> Timed {
+fn whole(chain: &mut BlockPath, candidate: Candidate, pow: &ProductionPow) -> Timed {
     let claimed = chain.claims(&candidate);
     chain.remember_window(&claimed);
+    let hashed = production_longhash(pow, &candidate, &claimed);
     let from = wall();
     let started = Instant::now();
-    let formed = chain.form(candidate, &claimed);
+    let formed = chain.form_hashed(candidate, &claimed, &hashed);
     let form_s = started.elapsed().as_secs_f64();
     let started = Instant::now();
     chain.connect(formed, &claimed);
@@ -189,6 +199,10 @@ fn main() {
         .enable_all()
         .build()
         .expect("a runtime for the snapshots' replays");
+    // The measured blocks' own hashes, worked out before each timed call
+    // (module docs): one hasher, the production one.
+    let (hasher, owner) = Hasher::start(Budget::new(NonZeroUsize::MIN)).expect("the hasher starts");
+    let pow = ProductionPow::new(hasher, Arc::new(Metrics::new()));
     for (name, eve) in measured_on_main() {
         let at = forged_snapshot::event(CHAIN_M, &eve);
         let measured = at.main(&name);
@@ -211,7 +225,7 @@ fn main() {
                     control.block.header.previous, candidate.block.header.previous,
                     "`{name}`'s control is offered beside it, onto `{eve}`"
                 );
-                let timed = whole(&mut chain, candidate);
+                let timed = whole(&mut chain, candidate, &pow);
                 println!(
                     "{{\"pass\":\"whole\",\"block\":\"measured\",\"event\":\"{name}\",\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3}}}",
                     measured.height.to_raw(),
@@ -229,7 +243,7 @@ fn main() {
                 drop(chain);
                 let (transactions, inputs) = shape(&control);
                 let mut beside = BlockPath::resumed(|to| at.open(ensured.cached(), to), at.rules());
-                let timed = whole(&mut beside, control);
+                let timed = whole(&mut beside, control, &pow);
                 println!(
                     "{{\"pass\":\"whole\",\"block\":\"control\",\"event\":\"{name}\",\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3}}}",
                     measured.height.to_raw(),
@@ -243,7 +257,8 @@ fn main() {
             Pass::Section => {
                 let claimed = chain.claims(&candidate);
                 chain.remember_window(&claimed);
-                let formed = chain.form(candidate, &claimed);
+                let hashed = production_longhash(&pow, &candidate, &claimed);
+                let formed = chain.form_hashed(candidate, &claimed, &hashed);
                 let from = wall();
                 let share = chain.connect_judging_section(formed, &claimed);
                 let to = wall();
@@ -264,4 +279,5 @@ fn main() {
             }
         }
     }
+    owner.stop();
 }
