@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# RT-P10: summarise a run of the tunnel's pool under load
+# (rust/shekyl-rpc-tunnel/examples/rt_p10_tunnel_load.rs), check its
+# registered gates, and read its five pass lines.
+#
+#   rt_p10_summary.py RUN_DIR    Markdown on stdout
+#
+# The registered shape, gates and lines are
+# docs/benchmarks/rt_p10_tunnel_pool_load_20261211.md ("The capture's
+# layout"). A file that is not that shape is refused before any table is
+# written. A run with a void step is reported, says VOID, reads no line and
+# exits 3. A run whose lines are read exits 0, whatever they say.
+
+import math
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+
+WARMUP_S = 15
+READ_S = 60
+NS_PER_S = 1_000_000_000
+# The registered rates, in order. The half-knee step is any other rate.
+RATES = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
+# A step whose served rate is below this share of its offered rate is the knee.
+KNEE_SHARE = 0.95
+# Line 1: the two-key arm may serve at most this much more at the knee.
+CAPACITY_MARGIN = 0.10
+# Line 1 counts only below this busy share of the client host, per second.
+SATURATION_PERMILLE = 800
+# Line 3: a churn cycle's reopen cost, as a share of one daemon core.
+CHURN_COST_SHARE = 0.01
+# Line 3: gaps shorter than this reopen nothing (EXTRA_SESSION_IDLE).
+EXTRA_SESSION_IDLE_S = 30
+CHURN_BURST_S = 30
+# Line 5: bursts of at least this many connections show no reset or eof.
+BURST_FLOOR = 5
+# The floor device's under-voltage bit, now, in `vcgencmd get_throttled`.
+UNDER_VOLTAGE = 0x1
+
+ARMS = ("S", "L")
+OUTCOMES = (
+    "ok", "pool_full", "session_cap", "other_502", "other_status",
+    "reset", "eof", "timeout", "connect_failed",
+)
+REQUEST_COLUMNS = (
+    "seq", "phase", "tunnel", "scheduled_ns", "connect_call_ns",
+    "connect_done_ns", "written_ns", "first_byte_ns", "last_byte_ns",
+    "outcome", "detail",
+)
+STRANGER_COLUMNS = (
+    "second", "held", "redials", "refused", "probe_outcome", "probe_ns", "detail",
+)
+
+
+def refuse(message):
+    raise SystemExit(message)
+
+
+def percentile(sorted_values, p):
+    """Nearest-rank percentile of an ascending list, p in (0, 100]."""
+    if not sorted_values:
+        raise ValueError("no samples")
+    rank = max(1, math.ceil(p / 100 * len(sorted_values)))
+    return sorted_values[rank - 1]
+
+
+def stats(values):
+    ordered = sorted(values)
+    return {
+        "median": percentile(ordered, 50),
+        "p90": percentile(ordered, 90),
+        "p99": percentile(ordered, 99),
+        "max": ordered[-1],
+    }
+
+
+def ms(ns):
+    return f"{ns / 1_000_000:,.3f}"
+
+
+def parse_int(text, where):
+    if not re.fullmatch(r"-?\d+", text):
+        refuse(f"{where}: {text!r} is not a whole number")
+    return int(text)
+
+
+def read_tsv(path, columns, header=True):
+    """The rows of `path` after its `#` lines, each as a dict of `columns`;
+    and the `# start` epoch if it has one."""
+    if not os.path.isfile(path):
+        refuse(f"{path}: missing")
+    start = None
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        for number, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            where = f"{path}:{number}"
+            if line.startswith("# start\t"):
+                start = parse_int(line.split("\t", 1)[1], where)
+                continue
+            if line.startswith("#") or not line:
+                continue
+            cells = line.split("\t")
+            if len(cells) != len(columns):
+                refuse(f"{where}: {len(cells)} cells, the shape has {len(columns)}")
+            rows.append(dict(zip(columns, cells)))
+    if header and start is None:
+        refuse(f"{path}: no `# start` line")
+    return start, rows
+
+
+@dataclass
+class Request:
+    phase: str
+    tunnel: int
+    connect_call: int
+    last_byte: int  # -1 when not reached
+    outcome: str
+
+
+def load_requests(path):
+    start, rows = read_tsv(path, REQUEST_COLUMNS)
+    requests = []
+    for number, row in enumerate(rows, 1):
+        where = f"{path}: row {number}"
+        if row["outcome"] not in OUTCOMES:
+            refuse(f"{where}: outcome {row['outcome']!r} is not a registered class")
+        last = row["last_byte_ns"]
+        requests.append(Request(
+            phase=row["phase"],
+            tunnel=parse_int(row["tunnel"], where),
+            connect_call=parse_int(row["connect_call_ns"], where),
+            last_byte=-1 if last == "-" else parse_int(last, where),
+            outcome=row["outcome"],
+        ))
+    if not requests:
+        refuse(f"{path}: no requests")
+    return start, requests
+
+
+@dataclass
+class Sampler:
+    """One sampler's rows, keyed by whole second on the epoch."""
+    seconds: dict = field(default_factory=dict)
+
+    def window(self, start_ns, length_s):
+        first = start_ns // NS_PER_S
+        return [self.seconds.get(first + s) for s in range(length_s)]
+
+
+def load_floor(path):
+    _, rows = read_tsv(path, ("epoch_ns", "cpu_ticks", "rss_kb", "fds", "throttled"),
+                       header=False)
+    sampler = Sampler()
+    for number, row in enumerate(rows, 1):
+        where = f"{path}: row {number}"
+        sampler.seconds[parse_int(row["epoch_ns"], where) // NS_PER_S] = {
+            "cpu_ticks": parse_int(row["cpu_ticks"], where),
+            "rss_kb": parse_int(row["rss_kb"], where),
+            "fds": None if row["fds"] == "unread" else parse_int(row["fds"], where),
+            "throttled": int(row["throttled"], 16),
+        }
+    return sampler
+
+
+def load_client(path):
+    _, rows = read_tsv(path, ("epoch_ns", "busy_permille"), header=False)
+    sampler = Sampler()
+    for number, row in enumerate(rows, 1):
+        where = f"{path}: row {number}"
+        sampler.seconds[parse_int(row["epoch_ns"], where) // NS_PER_S] = parse_int(
+            row["busy_permille"], where)
+    return sampler
+
+
+def load_opens(path):
+    """The forwarder's `open` events: (epoch_ns, upstream connect ns)."""
+    _, rows = read_tsv(path, ("event", "connection", "epoch_ns", "upstream_connect_ns"),
+                       header=False)
+    opens = []
+    for number, row in enumerate(rows, 1):
+        where = f"{path}: row {number}"
+        if row["event"] not in ("open", "close"):
+            refuse(f"{where}: event {row['event']!r} (a failed upstream connect voids the run)")
+        if row["event"] == "open":
+            opens.append((parse_int(row["epoch_ns"], where),
+                          parse_int(row["upstream_connect_ns"], where)))
+    return opens
+
+
+@dataclass
+class Step:
+    name: str
+    rate: int
+    start: int
+    requests: list
+    tunnels: int
+    void: list = field(default_factory=list)
+
+    def read(self):
+        return [r for r in self.requests if r.phase == "read"]
+
+    def served(self):
+        end = (WARMUP_S + READ_S) * NS_PER_S
+        return sum(1 for r in self.read() if r.outcome == "ok" and 0 <= r.last_byte <= end)
+
+    def served_rate(self):
+        return self.served() / READ_S
+
+    def window(self):
+        return self.start + WARMUP_S * NS_PER_S, READ_S
+
+
+@dataclass
+class Run:
+    handshake_p99_ns: int
+    clk_tck: int
+    floor: Sampler
+    client: Sampler
+    opens: list  # per forwarder
+    arms: dict  # arm -> {rate: Step}, the one-key series
+    two_key: dict  # arm -> {rate: Step}
+    churn: list  # (gap_s, k, Step)
+    bursts: list  # (pool, n, k, Step)
+    strangers: list  # (pass, n, start, rows)
+
+
+def opens_between(opens, first_ns, last_ns):
+    return sum(1 for at, _ in opens if first_ns <= at < last_ns)
+
+
+def load_step(path, name, rate, tunnels):
+    start, requests = load_requests(path)
+    return Step(name=name, rate=rate, start=start, requests=requests, tunnels=tunnels)
+
+
+def numbered(directory, pattern):
+    """The files in `directory` whose names match `pattern`, with its groups."""
+    if not os.path.isdir(directory):
+        refuse(f"{directory}: missing")
+    found = []
+    for entry in sorted(os.listdir(directory)):
+        match = re.fullmatch(pattern, entry)
+        if not match:
+            refuse(f"{directory}/{entry}: not a registered file name")
+        found.append((tuple(int(g) if g.isdigit() else g for g in match.groups()),
+                      os.path.join(directory, entry)))
+    return found
+
+
+def read_one(path):
+    with open(path, encoding="utf-8") as f:
+        return parse_int(f.read().strip(), path)
+
+
+def load(run_dir):
+    run = Run(
+        handshake_p99_ns=read_one(os.path.join(run_dir, "handshake_p99_ns")),
+        clk_tck=read_one(os.path.join(run_dir, "clk_tck")),
+        floor=load_floor(os.path.join(run_dir, "floor.tsv")),
+        client=load_client(os.path.join(run_dir, "client.tsv")),
+        opens=[load_opens(os.path.join(run_dir, f"forward_{i}.tsv")) for i in (0, 1)],
+        arms={}, two_key={}, churn=[], bursts=[], strangers=[],
+    )
+    for arm in ARMS:
+        run.arms[arm] = {
+            rate: load_step(path, f"{arm} {rate}/s", rate, 1)
+            for (rate,), path in numbered(os.path.join(run_dir, arm), r"(\d+)\.tsv")
+        }
+        if 1 not in run.arms[arm]:
+            refuse(f"{run_dir}/{arm}: no 1/s step")
+        run.two_key[arm] = {
+            rate: load_step(path, f"{arm} two keys {rate}/s", rate, 2)
+            for (rate,), path in numbered(os.path.join(run_dir, f"{arm}2"), r"(\d+)\.tsv")
+        }
+    for (gap, k), path in numbered(os.path.join(run_dir, "churn"), r"gap(\d+)_(\d+)\.tsv"):
+        run.churn.append((gap, k, load_step(path, f"churn gap {gap} s #{k}", 0, 1)))
+    for (pool, n, k), path in numbered(os.path.join(run_dir, "burst"),
+                                      r"(idle|warm)_(\d+)_(\d+)\.tsv"):
+        run.bursts.append((pool, n, k, load_step(path, f"burst {pool} {n} #{k}", 0, 1)))
+    for (cap, n), path in numbered(os.path.join(run_dir, "strangers"),
+                                  r"(raised|default)_(\d+)\.tsv"):
+        start, rows = read_tsv(path, STRANGER_COLUMNS)
+        run.strangers.append((cap, n, start, rows))
+    return run
+
+
+def step_opens(run, step):
+    first, length = step.window()
+    return sum(opens_between(run.opens[i], first, first + length * NS_PER_S)
+               for i in range(step.tunnels))
+
+
+def gate(run, step):
+    """The registered gates of one load step; the reasons it is void."""
+    void = []
+    first, length = step.window()
+    floor = run.floor.window(first, length)
+    if any(s is None or s["fds"] is None for s in floor):
+        void.append("a floor sampler second is missing or unread")
+    if any(s is not None and s["throttled"] & UNDER_VOLTAGE for s in floor):
+        void.append("the under-voltage alarm was raised")
+    if any(s is None for s in run.client.window(first, length)):
+        void.append("a client sampler second is missing")
+    if step.rate == 1 and any(r.outcome != "ok" for r in step.read()):
+        void.append("a request at 1/s did not end ok")
+    end = step.start + (WARMUP_S + READ_S) * NS_PER_S
+    for tunnel in sorted({r.tunnel for r in step.requests if r.outcome == "ok"}):
+        if not opens_between(run.opens[tunnel], 0, end):
+            void.append(f"tunnel {tunnel}'s forwarder saw no connection where its "
+                        "requests ended ok")
+    return void
+
+
+def knee(steps):
+    for rate in sorted(r for r in steps if r in RATES):
+        if steps[rate].served_rate() < KNEE_SHARE * rate:
+            return rate
+    return None
+
+
+def exchange_ns(request):
+    return request.last_byte - request.connect_call
+
+
+def busy_max(run, step):
+    first, length = step.window()
+    return max(run.client.window(first, length))
+
+
+def judge(run):
+    """(void reasons, line verdicts, tables)."""
+    void = []
+    every_step = [s for arm in ARMS for s in run.arms[arm].values()] + [
+        s for arm in ARMS for s in run.two_key[arm].values()]
+    for step in every_step:
+        step.void = gate(run, step)
+        void += [f"{step.name}: {why}" for why in step.void]
+    if void:
+        return void, [], {}
+    lines = []
+    knees = {arm: knee(run.arms[arm]) for arm in ARMS}
+    round_trip = percentile(sorted(c for opens in run.opens for _, c in opens), 50)
+    open_ns = run.handshake_p99_ns + 2 * round_trip
+    for arm in ARMS:
+        steps, at = run.arms[arm], knees[arm] or 500
+        one, two = steps.get(at), run.two_key[arm].get(at)
+        if one is None or two is None:
+            lines.append((1, arm, "FAIL", f"no one-key or two-key step at {at}/s"))
+        else:
+            saturated = max(busy_max(run, one), busy_max(run, two)) >= SATURATION_PERMILLE
+            ok = two.served_rate() <= (1 + CAPACITY_MARGIN) * one.served_rate()
+            verdict = "NOT COUNTED" if saturated else ("PASS" if ok else "FAIL")
+            lines.append((1, arm, verdict,
+                          f"at {at}/s two keys serve {two.served_rate():.2f}/s, one key "
+                          f"{one.served_rate():.2f}/s; client busy max "
+                          f"{max(busy_max(run, one), busy_max(run, two))}‰"))
+        base = percentile(sorted(exchange_ns(r) for r in steps[1].read()), 50)
+        half = at // 2
+        if half not in steps:
+            lines.append((2, arm, "FAIL", f"no half-knee step at {half}/s"))
+        else:
+            waits = sorted(exchange_ns(r) - base for r in steps[half].read()
+                           if r.outcome == "ok")
+            p99 = percentile(waits, 99)
+            lines.append((2, arm, "PASS" if p99 < open_ns else "FAIL",
+                          f"at {half}/s the wait's p99 is {ms(p99)} ms against one "
+                          f"session open, {ms(open_ns)} ms"))
+        limit = knees[arm] or max(steps)
+        steady = [s for r, s in steps.items() if r <= limit]
+        opened = {s.name: step_opens(run, s) for s in steady}
+        lines.append((3, arm, "PASS" if not any(opened.values()) else "FAIL",
+                      "sessions opened in the steady steps' read windows: "
+                      + ", ".join(f"{n} {c}" for n, c in opened.items())))
+        failed = {s.name: sum(1 for r in s.read() if r.outcome != "ok") for s in steady}
+        lines.append((4, arm, "PASS" if not any(failed.values()) else "FAIL",
+                      "requests not ok at or below the knee: "
+                      + ", ".join(f"{n} {c}" for n, c in failed.items())))
+    churn_ok, churn_notes = True, []
+    for gap, k, step in run.churn:
+        burst_end = step.start + CHURN_BURST_S * NS_PER_S
+        opened = sum(opens_between(o, step.start, burst_end) for o in run.opens)
+        cost = opened * run.handshake_p99_ns / ((CHURN_BURST_S + gap) * NS_PER_S)
+        bad = (gap < EXTRA_SESSION_IDLE_S and opened) or cost > CHURN_COST_SHARE
+        churn_ok &= not bad
+        churn_notes.append(f"gap {gap} s #{k}: {opened} opened, {cost:.4%} of a core")
+    lines.append((3, "churn", "PASS" if churn_ok else "FAIL", "; ".join(churn_notes)))
+    caps = sum(1 for s in every_step + [c[2] for c in run.churn] + [b[3] for b in run.bursts]
+               for r in s.requests if r.outcome == "session_cap")
+    lines.append((4, "any", "FAIL" if caps else "PASS", f"{caps} session_cap at any rate"))
+    broken = [(pool, n, k, sum(1 for r in s.requests if r.outcome in ("reset", "eof")))
+              for pool, n, k, s in run.bursts if n >= BURST_FLOOR]
+    lines.append((5, "bursts", "FAIL" if any(b[3] for b in broken) else "PASS",
+                  "; ".join(f"{p} {n} #{k}: {c} reset or eof" for p, n, k, c in broken)))
+    return void, lines, {"knees": knees, "open_ns": open_ns, "round_trip": round_trip}
+
+
+def stranger_rows(run):
+    out = []
+    for cap, n, start, rows in run.strangers:
+        floor = [s for s in run.floor.window(start, len(rows)) if s is not None]
+        rss = [s["rss_kb"] for s in floor]
+        fds = [s["fds"] for s in floor if s["fds"] is not None]
+        held = sorted(parse_int(r["held"], "held") for r in rows)
+        served = sum(1 for r in rows if r["probe_outcome"] == "ok")
+        out.append(f"| {cap} | {n} | {held[0]} | {percentile(held, 50)} | "
+                   f"{max(rss) if rss else '-'} | {max(fds) if fds else '-'} | "
+                   f"{len(fds)} of {len(rows)} | {served} of {len(rows)} |")
+    return out
+
+
+def render(run, void, lines, figures):
+    out = ["# RT-P10 summary", ""]
+    out += ["| Step | Offered /s | Served /s | Outcomes not ok | Exchange p99 ms | "
+            "Opens in read | Client busy max ‰ |", "|---|---:|---:|---|---:|---:|---:|"]
+    for table in (run.arms, run.two_key):
+        for arm in ARMS:
+            for rate in sorted(table[arm]):
+                s = table[arm][rate]
+                bad = {o: sum(1 for r in s.read() if r.outcome == o) for o in OUTCOMES[1:]}
+                exchanges = [exchange_ns(r) for r in s.read() if r.outcome == "ok"]
+                p99 = ms(stats(exchanges)["p99"]) if exchanges else "-"
+                busy = busy_max(run, s) if all(
+                    x is not None for x in run.client.window(*s.window())) else "-"
+                out.append(f"| {s.name} | {rate} | {s.served_rate():.2f} | "
+                           + (", ".join(f"{o} {c}" for o, c in bad.items() if c) or "none")
+                           + f" | {p99} | {step_opens(run, s)} | {busy} |")
+    out += ["", "## Strangers", "",
+            "| Cap | N | Held min | Held median | RSS max kB | Descriptors max | "
+            "Descriptors read | Probe ok |", "|---|---:|---:|---:|---:|---:|---|---|"]
+    out += stranger_rows(run)
+    out.append("")
+    if void:
+        out += ["## VOID", ""] + [f"- {why}" for why in void]
+        return "\n".join(out) + "\n"
+    out += ["## Pass lines", "",
+            f"Knees: S {figures['knees']['S']}, L {figures['knees']['L']}. One session "
+            f"open: {ms(figures['open_ns'])} ms (the handshake's daemon p99 plus two "
+            f"round trips of {ms(figures['round_trip'])} ms).", "",
+            "| Line | Arm | Verdict | Reading |", "|---|---|---|---|"]
+    out += [f"| {n} | {arm} | {verdict} | {reading} |" for n, arm, verdict, reading in lines]
+    return "\n".join(out) + "\n"
+
+
+def summarise(run_dir):
+    run = load(run_dir)
+    void, lines, figures = judge(run)
+    return render(run, void, lines, figures), bool(void)
+
+
+def main(argv):
+    if len(argv) != 2:
+        refuse("usage: rt_p10_summary.py RUN_DIR")
+    text, void = summarise(argv[1])
+    sys.stdout.write(text)
+    return 3 if void else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

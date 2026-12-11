@@ -147,9 +147,10 @@ two-key arm then run at 500 requests per second.
 with two enrolled keys, two tunnels and two forwarders, giving the daemon
 8 sessions. Arrivals alternate between the tunnels.
 
-**The churn series.** Arm S, at half the knee rate. Each cycle is a burst
-of 30 s followed by an idle gap. The gaps are 10, 20, 29, 31, 45 and 60 s,
-three cycles of each, in that order.
+**The churn series.** Arm S, at half the knee rate. A first 30 s burst
+fills the pool and is not read. Each cycle is then an idle gap followed
+by a 30 s burst, and the burst's opens are that gap's reopens. The gaps
+are 10, 20, 29, 31, 45 and 60 s, three cycles of each, in that order.
 
 **The burst step** (Rick, 2026-12-11). On one tunnel, bursts of 5, 8 and
 16 connections opened at once, three of each. One set runs on a pool idle
@@ -214,15 +215,16 @@ toolchain moved to rustc 1.97.1 (`71b51abfaa`). Its capture is
      1 request per second. That median is the exchange with no queue.
    - **One session open** is the handshake cell's 99th percentile of the
      daemon's whole handshake, plus two LAN round trips. A round trip is
-     the median of the forwarders' connect times to the daemon in the
-     same step.
+     the median of the forwarders' connect times to the daemon over the
+     whole run. A warm step opens no session, so it has none of its own.
 3. **Churn, `EXTRA_SESSION_IDLE`.**
    - After the warm-up, the steady steps open no session beyond the pool's
      first fill: the forwarder counts nothing new.
    - In the churn series, gaps shorter than 30 s reopen nothing.
-   - In each burst-and-gap cycle, the reopen cost is at most 1 % of one
-     daemon core. The cost is the sessions opened in the cycle times the
-     handshake cell's daemon 99th percentile, over the cycle's length.
+   - In each gap-and-burst cycle, the reopen cost is at most 1 % of one
+     daemon core. The cost is the sessions opened in the cycle's burst
+     times the handshake cell's daemon 99th percentile, over the cycle's
+     length (the gap plus 30 s).
 4. **Failures.**
    - No request ends other than `ok` at or below the knee.
    - Above the knee, every outcome is counted by class and never retried.
@@ -255,12 +257,28 @@ load, temperature, governor and under-voltage alarm, and whether its
 testnet daemon is active; the client host's load; and the LAN round trip
 read by the forwarders.
 
+**The capture's layout.** One directory per attempt, which the summary
+reads and refuses in any other shape:
+- `S/<rate>.tsv` and `L/<rate>.tsv`: the one-key steps' request rows,
+  the half-knee step among them;
+- `S2/<rate>.tsv` and `L2/<rate>.tsv`: the two-key arm's;
+- `churn/gap<g>_<k>.tsv`, `burst/<idle|warm>_<n>_<k>.tsv` and
+  `strangers/<raised|default>_<n>.tsv`;
+- `forward_0.tsv` and `forward_1.tsv`: the two forwarders' rows for the
+  whole series;
+- `floor.tsv`: the floor device's sampler, each second the epoch time,
+  CPU ticks, `VmRSS` in kB, descriptors or `unread`, and
+  `vcgencmd get_throttled`;
+- `client.tsv`: the client host's sampler, each second the epoch time
+  and the busy share in thousandths;
+- `clk_tck`: the floor device's clock ticks per second;
+- `handshake_p99_ns`: the handshake cell's daemon 99th percentile.
+
+A forwarder's failed upstream connect makes the capture refused.
+
 **Captures:** `docs/benchmarks/rt_p10_tunnel_pool_load_<date>_captures/`.
-They hold:
-- each step's request rows, forwarder rows and both samplers' rows;
-- the burst and stranger rows;
-- the summary and the conditions;
-- `SHA256SUMS`.
+They hold that directory, the summary, the conditions, the script that
+drove the series, and `SHA256SUMS`.
 
 Addresses are recorded as their roles ("the floor device", "the client
 host").
