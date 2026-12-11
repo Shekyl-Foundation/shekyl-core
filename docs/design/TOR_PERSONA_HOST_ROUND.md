@@ -1,10 +1,10 @@
 # TSR-W3 Round 0: the persona host on the shared Tor supervisor
 
-**Status:** OPEN, Round 0 (rule 126), 2026-12-10. Rick read it on
-2026-12-10 and ruled `TSR-Q24` (§1.1) and `TSR-Q25` (§1.2). `TSR-Q29`
-(§6) is written as his reading states it and awaits his word. `TSR-Q26`,
-`TSR-Q27`, `TSR-Q28` and `TSR-Q30` are proposed. The wallet lane answered
-`TSR-F30` on #1790 (§6.2). Bound, not reopened:
+**Status:** RULED, Round 0 (rule 126). Rick ruled `TSR-Q24` and `TSR-Q25`
+on 2026-12-10, and on 2026-12-11 ruled `TSR-Q29` and approved `TSR-Q26`,
+`TSR-Q27`, `TSR-Q28` and `TSR-Q30` as written with one change (§7: the
+endpoint-outlives-its-Tor test runs on a real Tor). The wallet lane
+answered `TSR-F30` on #1790 (§6.2). The build can start. Bound, not reopened:
 [`TOR_SUPERVISOR_LIFT_ROUND.md`](TOR_SUPERVISOR_LIFT_ROUND.md) §0.2 and
 §0.3.
 
@@ -251,7 +251,7 @@ new process mints its own `FirstInProcess`.
 
 ---
 
-## 2. The persona's host bodies (`TSR-Q26`, PROPOSED)
+## 2. The persona's host bodies (`TSR-Q26`, RULED 2026-12-11)
 
 One type in `shekyl-p-host`, `PersonaHost`, implements `InstanceHost` and
 is started with `Alone`. No signature L2 landed is edited.
@@ -280,7 +280,7 @@ the array from it; this round does not pick the literal.
 
 ---
 
-## 3. The persona's `Start` values (`TSR-Q27`, PROPOSED)
+## 3. The persona's `Start` values (`TSR-Q27`, RULED 2026-12-11)
 
 As the lift round's §3.2 lists them, with nothing added:
 
@@ -303,11 +303,12 @@ Tor's files directly in `<wallet>.tor`; `Durable` keeps them in
 `tor-data` under the root. An existing wallet's guard state is therefore
 not found at the first start on the new driver, and its guards are drawn
 again once. Before genesis that is acceptable, as the daemon's root move
-was (lift round §0.3 item 3). The PR body names it.
+was (lift round §0.3 item 3). The PR body and a `changelog.d` entry name
+it (Rick, 2026-12-11).
 
 ---
 
-## 4. The alarm producer (`TSR-Q28`, PROPOSED)
+## 4. The alarm producer (`TSR-Q28`, RULED 2026-12-11)
 
 The record is the lift round's §7, agreed with the wallet lane. What this
 round adds is how it is driven.
@@ -368,7 +369,7 @@ words, with the limit beside it.
 
 ---
 
-## 6. One timeline for a persona's first publish (`TSR-Q29`, AWAITS RICK'S WORD)
+## 6. One timeline for a persona's first publish (`TSR-Q29`, RULED 2026-12-11)
 
 ### 6.1 The anchors, on their own clocks
 
@@ -484,7 +485,7 @@ hosts, which the operator chooses.
 
 ---
 
-## 7. The deletion list (`TSR-Q30`, PROPOSED)
+## 7. The deletion list (`TSR-Q30`, RULED 2026-12-11)
 
 **Deleted with this PR:**
 
@@ -508,13 +509,17 @@ hosts, which the operator chooses.
   moves whole to `shekyl-p-transport`'s tests, which owns `PTorClient`.
 - The old supervisor's stand-in in two test files, `churning_tor` (a
   config whose binary cannot pass the pin, so a host starts with no real
-  Tor): `shekyl-p-host/tests/composition.rs`, whose
-  `the_serving_endpoint_outlives_tor_incarnations` uses it, and
-  `stake_engine/serving/task_lifecycle.rs`. Both keep their subjects (the
-  endpoint outliving its Tor; the serving task's lifecycle) on an
-  instance started with an unpinnable `PinSource`, which the shared
-  driver reports and retries the same way. Nine of `composition.rs`'s 29
-  tests start a host through it; none of them needs a Tor that runs.
+  Tor): `shekyl-p-host/tests/composition.rs` and
+  `stake_engine/serving/task_lifecycle.rs`. The tests whose subject is
+  not Tor (the serving task's lifecycle; the composition tests that only
+  need a host to exist) keep it on an instance started with an unpinnable
+  `PinSource`, which the shared driver reports and retries the same way.
+  Nine of `composition.rs`'s 29 tests start a host through it.
+- **One test does not stay on it** (Rick, 2026-12-11):
+  `the_serving_endpoint_outlives_tor_incarnations`. Its subject is the
+  endpoint outliving its Tor, so it moves into the live two-process test
+  of §9: the real Tor is killed, the endpoint stays up, and the onion
+  returns. It does not run against a Tor that never starts.
 
 - `OnionIdentity`, `ServiceId` and `OnionPow` are
   `shekyl-tor-control-client`'s already; their re-export goes.
@@ -533,7 +538,7 @@ hosts, which the operator chooses.
 
 ---
 
-## 8. Teardown order (`TSR-Q30`, PROPOSED)
+## 8. Teardown order (`TSR-Q30`, RULED 2026-12-11)
 
 Today: the Tor is stopped and reaped, then the endpoint and its runtime
 (`shekyl-p-host/src/host.rs:662–667`). The purpose is that nothing reaches
@@ -560,7 +565,9 @@ On real Tor, as the brief's section 5 sets them:
   persona, two processes, each with its own Tor and root; each probe
   recognised only by its own instance; killing either Tor leaves the
   other's root and onion untouched; both onions asserted published
-  (rule 47). Recorded outside CI where CI cannot carry it, and linked from
+  (rule 47). In the same test, the persona's serving endpoint outlives
+  its Tor: the real Tor is killed, the endpoint keeps its port, and the
+  onion comes back on the next incarnation (§7). Recorded outside CI where CI cannot carry it, and linked from
   the PR body.
 - **The FOLLOWUPS falsifier, on the floor device:** a persona whose own
   answer agrees with one of our other nodes dialing its onion.

@@ -116,14 +116,14 @@ From the brief (Rick, 2026-11-27 and 2026-11-28) and his answers in session
      means "requests are being answered", and a full cap means they are not,
      so no new row (rule 21). Its own cause keeps the words apart, so an
      operator under load is not sent to look at Tor.
-   - **The delay after a shared trigger is `TSR-W3` scope, not a residual**
-     (`TSR-F27`, §10). Host boot is the trigger that matters: it puts a new
-     daemon onion beside the persona's republish, and every boot repeats it,
-     so every daemon onion links to the same persona and so to each other.
-     That defeats the per-boot unlinkability of `TSR-Q2` and `TSR-Q8`. The
-     delay sits on each instance's first publish after a boot, is drawn
-     independently, and is sized against the persona's challenge window.
-     Its shape is `TSR-W3`'s open design point (§10).
+   - **A shared trigger was `TSR-W3`'s to settle** (`TSR-F27`, §10). Host
+     boot is the trigger that matters: it puts a new daemon onion beside
+     the persona's republish, and every boot repeats it. `TSR-W3`'s
+     Round 0 settled it (`TSR-Q29`; Rick, 2026-12-11): the daemon gets no
+     delay, the persona keeps its launch standoff, and a persona and a
+     node on one host sharing uptime is a stated limit with a reopening
+     condition ([`TOR_PERSONA_HOST_ROUND.md`](TOR_PERSONA_HOST_ROUND.md)
+     §6.2).
 
 6. **The node layer's announcements go through the instance's one cap**
    (Rick, 2026-11-29). The cap limits what the daemon says as a whole; two
@@ -1146,49 +1146,43 @@ The probe draws are uniform over 15–60 s
 
 Route, by trigger:
 
-- **Host boot: a `TSR-W3` mechanism** (`TSR-F27`, ruled by Rick, §0.3 item 5).
+- **Host boot: a stated limit** (`TSR-F27`; `TSR-Q29`, Rick, 2026-12-11).
   It is the one trigger that creates a new onion. The daemon's per-boot onion
   is minted once per start and kept across its respawns
   (`shekyl-tor-supervisor/src/driver/mod.rs:179–193`). So on a boot, a new daemon onion
-  publishes in the same window as the persona's long-lived one. Anyone who
-  sees both publish together links them, and every boot repeats it, so every
-  daemon onion links to the same persona and therefore to each other. That
-  defeats the per-boot unlinkability of `TSR-Q2` and `TSR-Q8` on any host
-  that runs a persona beside its node.
+  publishes in the same window as the persona's long-lived one, and every
+  boot repeats it.
 - **Link loss, resume and a clock step: a stated residual** (shared fate),
-  written into §11.1 at the lift. None of them mints an onion, so they add
-  no link that the boot did not already make. The only answer is separate
-  hosts or links, which the operator chooses.
+  written into §11.1 at the lift. None of them mints an onion. The only
+  answer is separate hosts or links, which the operator chooses.
 
-**`TSR-F27`: the open design point for `TSR-W3`.** Rick ruled the delay in;
-its shape is `TSR-W3`'s Round 0. What it has to settle:
+**`TSR-F27`, as `TSR-W3`'s Round 0 settled it**
+([`TOR_PERSONA_HOST_ROUND.md`](TOR_PERSONA_HOST_ROUND.md) §6.2, `TSR-Q29`;
+Rick, 2026-12-11):
 
-- **Where it sits.** On each instance's first publish after a boot, drawn
-  from that instance's own source (§5.3), independently of the other's.
-- **What counts as a boot.** A daemon cannot tell a host boot from its own
-  restart without a platform-specific boot id. A restart of one process
-  alone links nothing (the table's last row), so a delay on every start costs
-  reachability where it buys nothing. A delay keyed on the host's boot needs
-  that id on every supported platform. `TSR-W3` chooses, with the cost of each.
-- **Its size and who carries it.** The persona's share is bounded by its
-  challenge window, so the delay never costs an answered challenge. The
-  persona cannot afford minutes, so most of the spread falls on the daemon's
-  per-boot onion. The daemon's cost is inbound reachability for that time;
-  its outbound dials and sync do not wait, and its status reads `publishing`.
-- **What it buys, stated as a number.** The spread blurs one boot's pair of
-  publishes; it does not stop evidence from adding up over many boots.
-  `TSR-W3` states the linking signal per boot against the spread chosen.
-- **A daemon with a persistent onion** (`TSR-Q15`). Two long-lived onions that
-  publish together at every boot confirm the same link each time. The same
-  delay covers it.
+- **The daemon waits for nothing.** Its Tor starts at once and its onion
+  publishes when Tor is ready. No delay is added and `Start` gains no value.
+- **The persona keeps its launch standoff**, the draw it already makes
+  before every start. The wallet lane's reading of the challenge schedule
+  (`TSR-F30`) gives no reason to shorten it.
+- **A persona and a node on one host share uptime, and that is a stated
+  limit, not a mechanism.** They start after the same boot and stop at the
+  same shutdown (`TSR-F31`). An observer cannot time an onion's drop to
+  minutes by dialing it, so only long outages correlate between two
+  addresses, and slowly; the exact time of a publish is visible only to a
+  directory that holds both descriptors.
+- **Reopening condition:** evidence that an onion's liveness can be polled
+  reliably at minute resolution.
+- **A daemon with a persistent onion** (`TSR-Q15`) is under the same limit:
+  two long-lived onions on one host share uptime.
 
 ---
 
 ## 11. Open questions
 
 None that blocks L1 or L2. Rick ruled the five that this round asked (§0.3,
-2026-11-28) and how announcements reach the cap (2026-11-29). `TSR-F27`'s
-shape is `TSR-W3`'s open design point (§10), not a question for this round.
+2026-11-28) and how announcements reach the cap (2026-11-29). `TSR-F27`
+is settled in `TSR-W3`'s Round 0 (§10).
 
 Two open items, to be decided on purpose rather than left by accident, and
 one that L2 answered:
