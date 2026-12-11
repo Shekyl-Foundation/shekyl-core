@@ -1,0 +1,1 @@
+- **The forge's determinism check runs at the machine's thread counts** (`CHAIN_FORGE.md` §9, `CF-R2`): of its two forgings, one runs at one runtime worker and one hasher and the other at every CPU the process may use for both, so they differ in every dimension on any host and the faster is as fast as the host allows; a one-CPU host is refused.
