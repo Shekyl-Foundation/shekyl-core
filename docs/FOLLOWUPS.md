@@ -11,14 +11,8 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
-  - Owner: PR A, the fee on each transaction's own weight — [`ARCHIVAL_BOND_POST_DELAY.md`](design/ARCHIVAL_BOND_POST_DELAY.md) §3.7
-  - Target: pre-genesis
-
 - **A reference outside the age window still pays for its proofs before the door refuses it.** The window (CEN-I11) reads only public chain facts, but it is judged inside the chain-bound step, after the proofs (`rust/shekyl-chain-rules/src/rules/tx_against.rs`). Named blocker: moving it before the proofs splits a consensus step in `shekyl-chain-rules`, which is its own round (rule 126); the Step 0 review recorded it as a finding (Rick, 2026-11-23).
   - Owner: the chain-rules lane, as its own round — [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) (CEN-I11; recorded by the Step 0 review, `docs/design/POOL_OWNER_ROUND.md` §5b)
-  - Target: pre-genesis
-
-  - Owner: the GUI sync lane, in `shekyl-gui-wallet` — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §2.2 (`CA-2`: a toolchain move re-checks every shipped build of the crypto crates)
   - Target: pre-genesis
 
 - **The GUI wallet's checks on core block a merge again at beta.** Until beta, `gui-drift.yml`'s wallet build and pin checks (manifest pin, shared lock, crypto closure) are advisory on pull requests and pushes: a failure warns and the job succeeds (Rick, 2026-12-07: while the daemon settles, the two repositories keep landing out of step, and a red there held every core merge). The nightly still fails and opens its tracking issue, and the wallet's own CI still fails on a break. At beta, `advisory: true` and the pin steps' `continue-on-error` come out, together.

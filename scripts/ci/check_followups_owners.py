@@ -146,7 +146,12 @@ class GateError(Exception):
 
 
 def parse_items(text: str) -> list[dict]:
-    """Top-level items with their heading, Owner: value and line number."""
+    """Top-level items with their heading, Owner: value and line number.
+
+    An item's sub-bullets follow it with no blank line between: a blank line
+    ends the item, so an `Owner:` left behind by a deleted heading attaches to
+    nothing (orphan_fields reports it) instead of overwriting the item above.
+    """
     items: list[dict] = []
     current: dict | None = None
     for lineno, line in enumerate(text.splitlines(), 1):
@@ -157,7 +162,7 @@ def parse_items(text: str) -> list[dict]:
             continue
         if current is None:
             continue
-        if line.startswith("- ") or line.startswith("## "):
+        if line.startswith("- ") or line.startswith("## ") or not line.strip():
             current = None
             continue
         om = OWNER_RE.match(line)
@@ -166,6 +171,29 @@ def parse_items(text: str) -> list[dict]:
         elif TARGET_RE.match(line):
             current["target"] = True
     return items
+
+
+def orphan_fields(text: str) -> list[int]:
+    """Line numbers of `Owner:` and `Target:` sub-bullets that belong to no item.
+
+    A sub-bullet belongs to the item it follows with no blank line between. One
+    after a blank line, a section heading or the file's start is what a deleted
+    item's heading leaves behind.
+    """
+    orphans: list[int] = []
+    in_item = False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        # Any top-level bullet owns the sub-bullets under it, a struck-through
+        # done item (`- ~~**…**~~`) included.
+        if line.startswith("- "):
+            in_item = True
+            continue
+        if line.startswith("## ") or not line.strip():
+            in_item = False
+            continue
+        if not in_item and (OWNER_RE.match(line) or TARGET_RE.match(line)):
+            orphans.append(lineno)
+    return orphans
 
 
 def registry_prefixes(rows: list[str]) -> set[str]:
@@ -264,6 +292,11 @@ def check(
             findings.append(
                 f"grandfathered heading no longer exists — remove it from the list: {g[:70]!r}"
             )
+    for lineno in orphan_fields(text):
+        findings.append(
+            f"FOLLOWUPS.md:{lineno}: an `Owner:` or `Target:` line under no item (a blank line or a "
+            "section heading above it): remove it with its item, or restore the item's heading"
+        )
     owned = 0
     for it in items:
         if it["owner"] is None:
@@ -386,6 +419,16 @@ def selftest() -> int:
         out = check(doc_owner + rows, gf4, prefixes, design, ceiling=20, slack=5)
         assert out and "lower the ceiling" in out[0], out
         assert check(doc_owner + rows, gf4, prefixes, design, ceiling=6, slack=5) == []
+        # A deleted heading's Owner:/Target: left behind → refused, and it does
+        # not overwrite the item above (that item keeps its own owner).
+        stray = "\n  - Owner: the ZZ-Q1 lane\n  - Target: pre-genesis\n"
+        out = run(doc_owner + stray, [])
+        assert len(out) == 2 and all("under no item" in f for f in out), out
+        assert parse_items(doc_owner + stray)[0]["owner"].startswith("[`LIVE.md`]"), parse_items(doc_owner + stray)
+        out = run("## Pre-genesis\n  - Owner: the ZZ-Q1 lane\n" + doc_owner, [])
+        assert len(out) == 1 and "FOLLOWUPS.md:2:" in out[0], out
+        # A struck-through done item's Target: is its own, not an orphan.
+        assert run(doc_owner + "\n- ~~**Done**~~ — DONE\n  - Target: pre-genesis\n", []) == []
         # Owned AND grandfathered → the list must burn down.
         out = run(doc_owner, ["A"])
         assert out and "still grandfathered" in out[0], out
@@ -403,7 +446,7 @@ def selftest() -> int:
             pass
         else:
             raise AssertionError("empty registry must be a missing subject")
-    print("followups owners selftest: 18 cases OK")
+    print("followups owners selftest: 21 cases OK")
     return 0
 
 
