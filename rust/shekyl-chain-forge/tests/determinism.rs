@@ -73,32 +73,51 @@ fn crate_dir() -> PathBuf {
 }
 
 /// The environments the two forgings run in. Everything here is a reason a
-/// forged chain might differ, and must not.
+/// forged chain might differ, and must not. The thread counts are the
+/// machine's: one forging takes every CPU the process may use, for the
+/// runtime's workers and for the hashers, the other one worker and one
+/// hasher, so the two differ in every dimension on whatever host runs the
+/// check and the faster of them is as fast as that host allows.
 struct Environment {
     name: &'static str,
-    tokio_threads: &'static str,
-    hashers: &'static str,
+    tokio_threads: String,
+    hashers: String,
     time_zone: &'static str,
     locale: &'static str,
 }
 
-const ENVIRONMENTS: [Environment; 2] = [
-    Environment {
-        name: "one-thread-utc-c",
-        tokio_threads: "1",
-        hashers: "2",
-        time_zone: "UTC",
-        locale: "C",
-    },
-    Environment {
-        name: "many-threads-chatham-turkish",
-        tokio_threads: "7",
-        hashers: "4",
-        // UTC+12:45, and a locale whose case mapping of `i` is not ASCII's.
-        time_zone: "Pacific/Chatham",
-        locale: "tr_TR.UTF-8",
-    },
-];
+/// [`Environment`]s for this machine: one thread, then all of them.
+///
+/// # Panics
+///
+/// On a host with one CPU: the two forgings would run at the same thread
+/// counts, and the check could not see a chain that moves with them.
+fn environments() -> [Environment; 2] {
+    let cpus = std::thread::available_parallelism()
+        .expect("the CPUs this process may use")
+        .get();
+    assert!(
+        cpus >= 2,
+        "the determinism check forges at one thread and at every CPU; this host has one"
+    );
+    [
+        Environment {
+            name: "one-thread-utc-c",
+            tokio_threads: "1".to_owned(),
+            hashers: "1".to_owned(),
+            time_zone: "UTC",
+            locale: "C",
+        },
+        Environment {
+            name: "all-threads-chatham-turkish",
+            tokio_threads: cpus.to_string(),
+            hashers: cpus.to_string(),
+            // UTC+12:45, and a locale whose case mapping of `i` is not ASCII's.
+            time_zone: "Pacific/Chatham",
+            locale: "tr_TR.UTF-8",
+        },
+    ]
+}
 
 /// Run this test binary's [`child_forge`] in its own process, under `env`,
 /// writing to `out`, from a working directory of its own.
@@ -140,8 +159,8 @@ fn spawn_child_with(
         ])
         .current_dir(cwd.path())
         .env(CHILD_OUT, out)
-        .env(CHILD_HASHERS, env.hashers)
-        .env("TOKIO_WORKER_THREADS", env.tokio_threads)
+        .env(CHILD_HASHERS, &env.hashers)
+        .env("TOKIO_WORKER_THREADS", &env.tokio_threads)
         .env("TZ", env.time_zone)
         .env("LC_ALL", env.locale)
         .env("LANG", env.locale);
@@ -381,7 +400,7 @@ fn each_source_drawn_from_the_os_moves_the_chain() {
         let out = tempfile::tempdir().expect("a directory");
         let started = std::time::Instant::now();
         let status = spawn_child(
-            &ENVIRONMENTS[0],
+            &environments()[0],
             out.path(),
             Some(source),
             Some(&ledger_path),
@@ -455,10 +474,10 @@ fn the_hosted_media_types_name_the_formats_they_carry() {
     );
 }
 
-/// `plan`, forged once in each of [`ENVIRONMENTS`] by a child process,
+/// `plan`, forged once in each of [`environments`] by a child process,
 /// each into its own directory.
 fn forge_in_two_processes(label: &str, plan: &str) -> Vec<tempfile::TempDir> {
-    ENVIRONMENTS
+    environments()
         .iter()
         .map(|env| forge_under(env, label, plan))
         .collect()
