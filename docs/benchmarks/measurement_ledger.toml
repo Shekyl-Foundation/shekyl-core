@@ -2424,15 +2424,19 @@ id = "tor-wake"
 spec = [
   "rust/shekyl-tor-control-client/src/supervisor/core",
 ]
+cleared = [
+  { through = "4cf51449666fc9286c4bc174ca502f08d01d5863", reason = "4cf5144966 (Rick's review fix on #1791): the probe's sleep total is read beside the take and the status age uses the total the core has folded. It changes where the supervisor reads the machine's sleep, not when Tor begins an upload round after a wake, which is the reading; the run was a freeze, in which that total does not move." },
+]
 
 [[constant]]
 name = "tor_wake_floor_ns"
 defined_in = "rust/shekyl-tor-control-client/src/supervisor/core/mod.rs"
-needle = "pub const WAKE_FLOOR: Duration = HELD_PROBE_LONGEST;"
+needle = "pub const WAKE_FLOOR: Duration = Duration::from_secs(152);"
 measured_by = ["BA-T50"]
-status = "unmeasured"
+status = "current"
 compiler_built = false
 compiler_independent_reason = "The time from a wake to Tor's own first upload round: set by Tor's wall-clock schedule and the network, not by this tree's codegen."
-carrier = "BA-T50 (TSR-M17). Until it is recorded the floor is one held probe check (HELD_PROBE_LONGEST, 180 s): a republish sooner would cost a second round where Tor was about to begin its own. A floor that is too short costs a duplicate round; one that is too long matters only when Tor uploads nothing after a wake."
+capture = "docs/benchmarks/tor_wake_floor_20261211.md"
+capture_rev = "294b47c8abdb34e8c90c50c6651a9a1da9871ca2"
+rev_source = "the record names the build: #1791 at 294b47c8ab, a release build with Policy::wake_floor raised to 30 min for the run so a slow round is read and not cut off (Rick, 2026-12-11). A freeze, not a suspend: the daemon and its Tor stopped and the node's link down for 11,400 s. One wake, one reading, 75.646 s; twice it, to the second above, is 152 s (Rick, 2026-12-11: one long freeze, the floor at twice the worst reading). The short leg (300 s, 5 wakes, at the 180 s the constant held then) gave no reading."
 path_set = "tor-wake"
-disposition = "floor"

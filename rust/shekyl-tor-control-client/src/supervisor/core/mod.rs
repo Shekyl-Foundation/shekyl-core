@@ -237,11 +237,12 @@ pub const CLOCK_BEHIND_AFTER: Duration =
     Duration::from_secs(CONSENSUS_DIST_DELAY.as_secs() + EARLY_CONSENSUS_SKEW.as_secs());
 
 /// How long after a wake the overdue check waits for Tor's own upload
-/// round. UNMEASURED: the floor device's figure is owed (`TSR-M17`,
-/// `TOR_SUPERVISOR.md` §10; the ledger's `tor_wake_floor_ns`). Until it is
-/// recorded this is one held probe check: a republish before then would
-/// cost a second round where Tor was about to start its own.
-pub const WAKE_FLOOR: Duration = HELD_PROBE_LONGEST;
+/// round: twice the 75.646 s the floor device measured from a wake to
+/// that round's first upload, to the second above (`TSR-M17`,
+/// `TOR_SUPERVISOR.md` §10; the ledger's `tor_wake_floor_ns`). A republish
+/// before then would cost a second round where Tor was about to start its
+/// own.
+pub const WAKE_FLOOR: Duration = Duration::from_secs(152);
 
 /// Tor's `HS_DESC_DEFAULT_LIFETIME` at the pinned tor 0.4.9.14
 /// (`src/feature/hs/hs_descriptor.h:30`): 3 hours.
