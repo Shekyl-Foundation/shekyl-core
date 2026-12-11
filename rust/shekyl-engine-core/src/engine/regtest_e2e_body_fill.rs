@@ -424,7 +424,7 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
         &seed,
         SLOT,
         PersonaFunding::OnChain,
-        FixtureStake::FirstStake,
+        FixtureStake::Stake,
         Some(wallet),
     )
     .await;

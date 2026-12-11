@@ -150,10 +150,19 @@ impl ServingLane {
         }
     }
 
+    /// Whether the last host has returned its token and no host holds the lane.
+    ///
+    /// A claim in progress and a poisoned lane are not down: an onion may
+    /// still be published (`SINGLE_STAKE_ENTRY.md` SV-Q7 draws its gap from
+    /// the drop, not from the serving slot clearing).
+    pub(crate) fn is_down(&self) -> bool {
+        matches!(*self.lock(), LaneState::Down(_))
+    }
+
     /// Whether a serving task holds the lane, or a lost host poisoned it.
     #[cfg(test)]
     pub(crate) fn is_claimed(&self) -> bool {
-        !matches!(*self.lock(), LaneState::Down(_))
+        !self.is_down()
     }
 
     /// Whether a lost host poisoned the lane.

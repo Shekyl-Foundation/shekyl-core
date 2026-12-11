@@ -246,7 +246,7 @@ FOLLOWUPS row.
 
 ### 4.1 One entry (SV-Q1, SV-Q2)
 
-- `first_stake` becomes the one entry. Its gates gain the amount gate
+- `StakeFacade::stake` (body `Engine::stake_entry`) is the one entry. Its gates gain the amount gate
   (moved from `stake_in`) and lose the preflight sweep.
 - The funding request is built for the handle at `S`: a payment
   destination read from the held bundle at `S`, not from `active`. It is

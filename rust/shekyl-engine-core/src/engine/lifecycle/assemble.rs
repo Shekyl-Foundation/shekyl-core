@@ -24,7 +24,7 @@ use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
 use super::serving_slot::{serving_slot_at_open, ServingAtOpen};
 use super::support::rederivation_failure_detail;
-use super::FirstStakeIntent;
+use super::StakeIntent;
 
 impl Engine<SoloSigner> {
     /// Internal field-by-field assembly used by [`Self::create`] and
@@ -41,7 +41,7 @@ impl Engine<SoloSigner> {
         daemon: DaemonClient,
         network: Network,
         capability: Capability,
-        first_stake_intent: Option<FirstStakeIntent>,
+        stake_intent: Option<StakeIntent>,
     ) -> Result<Self, OpenError> {
         let state_wrap_key = crate::engine::sealing_keys::state_wrap_key_from_wallet_file(&file);
 
@@ -214,7 +214,7 @@ impl Engine<SoloSigner> {
         // `WSS-Q1`(a): the body store belongs to the stake actor, and only
         // a staker opens one. `file_kek` is wiped on the next line, so the
         // key is derived here, and only when a stake engine will spawn.
-        let opens_stake = ledger.staking.staking_enabled || first_stake_intent.is_some();
+        let opens_stake = ledger.staking.staking_enabled || stake_intent.is_some();
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
         file.zeroize_transient_file_kek();
@@ -319,7 +319,7 @@ impl Engine<SoloSigner> {
             master_seed,
             network,
             &ledger.staking,
-            first_stake_intent,
+            stake_intent,
             p_store_key,
             file.base_path(),
         )?;
@@ -461,7 +461,7 @@ impl Engine<SoloSigner> {
         master_seed: &[u8; MASTER_SEED_BYTES],
         network: Network,
         staking: &StakingBlock,
-        first_stake_intent: Option<FirstStakeIntent>,
+        stake_intent: Option<StakeIntent>,
         p_store_key: Option<shekyl_p_store::StoreKey>,
         wallet_path: &std::path::Path,
     ) -> Result<Option<PreparedStakeEngine>, OpenError> {
@@ -474,7 +474,7 @@ impl Engine<SoloSigner> {
         // aborted first-stake (spawn without persist) leaves only transient
         // derivation, dropped when the actor dies at close; the durable
         // staker state is exactly what `persist_bond_record` writes.
-        if !staking.staking_enabled && first_stake_intent.is_none() {
+        if !staking.staking_enabled && stake_intent.is_none() {
             return Ok(None);
         }
 
@@ -519,7 +519,7 @@ impl Engine<SoloSigner> {
         // plan §5.0 step 3) — normally already inside the lookahead window
         // (the monotone cursor IS the next slot), but unioned explicitly so
         // the bootstrap spawn is the real spawn even for a non-default slot.
-        if let Some(intent) = first_stake_intent {
+        if let Some(intent) = stake_intent {
             slots.insert(intent.slot().to_raw());
         }
 
@@ -547,7 +547,7 @@ impl Engine<SoloSigner> {
         // not wipe the elect's keys mid-bootstrap. If the first-stake aborts,
         // the tag dies with the actor (transient); durable bondedness remains
         // solely `persist_bond_record`'s write.
-        if let Some(intent) = first_stake_intent {
+        if let Some(intent) = stake_intent {
             bonded.insert(intent.slot());
         }
 

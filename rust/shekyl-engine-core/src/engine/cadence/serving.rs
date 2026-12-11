@@ -302,3 +302,7 @@ async fn reconcile<S, D, L, E, R, P>(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "serving_liveness_tests.rs"]
+mod serving_liveness_tests;

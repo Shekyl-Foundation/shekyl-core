@@ -26,7 +26,7 @@ use shekyl_engine_file::WalletFile;
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::bond_orchestrator::{FirstStakeError, FirstStakeOutcome, StakePosture};
+use super::bond_orchestrator::{StakeError, StakeOutcome, StakePosture};
 use super::drain_facade::{DrainOutcome, DrainToPrincipalError};
 use super::drain_read::DrainBalanceReadError;
 use super::pscan::start::{PScanHandle, PScanStartError};
@@ -176,13 +176,13 @@ where
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q1). The fill reads the shards the bond
     /// owes from the wallet's own daemon before anything is durable
     /// (`WSS-Q4`).
-    pub async fn first_stake(
+    pub async fn stake(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
         slot: u32,
         amount: AtomicUnits,
         posture: StakePosture,
-    ) -> Result<FirstStakeOutcome, FirstStakeError> {
-        Engine::first_stake(engine, slot, amount, posture).await
+    ) -> Result<StakeOutcome, StakeError> {
+        Engine::stake_entry(engine, slot, amount, posture).await
     }
 }
 

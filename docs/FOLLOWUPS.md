@@ -749,7 +749,7 @@ Default. Lands before genesis if it should exist at launch.
 - **Multisig FROST spend path needs the single-sig spend-path consensus fixes.**
   - Target: pre-genesis
 
-- **Market-bond wallet entry — `first_stake`'s genesis posture cannot earn an emission.**
+- **Market-bond wallet entry — `stake`'s genesis posture cannot earn an emission.**
   - Target: pre-genesis
 
 - **Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.**

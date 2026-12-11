@@ -51,6 +51,33 @@ impl Message<MintPersonaHandle> for StakeEngine {
     }
 }
 
+/// The ledger persisted a bond record for `p_slot`. An ephemeral hold becomes
+/// bonded so the persona scan finds the funding this session
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q6). Idempotent for a slot already bonded.
+/// An unheld slot is [`StakeEngineError::LookaheadExhausted`].
+pub(crate) struct NotePersistedBond {
+    /// The slot whose bond record was just saved.
+    pub p_slot: PSlot,
+}
+
+impl Message<NotePersistedBond> for StakeEngine {
+    type Reply = Result<(), StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: NotePersistedBond,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let Some(held) = self.held.remove(&msg.p_slot) else {
+            return Err(StakeEngineError::LookaheadExhausted {
+                requested: msg.p_slot,
+            });
+        };
+        self.held.insert(msg.p_slot, held.note_persisted_bond());
+        Ok(())
+    }
+}
+
 /// Make the persona at `p_slot` the one this wallet serves, returning its
 /// public identity (`SINGLE_STAKE_ENTRY.md` SV-Q4). Sent when its stake
 /// comes due: a persona's onion comes up at its due, not at its funding.

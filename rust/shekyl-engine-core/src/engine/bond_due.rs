@@ -266,8 +266,15 @@ where
         let stake = { self_arc.read().await.stake_handle() }
             .ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
         // A plan that came due while another served draws the gap after that
-        // one's stop, and begins at the gap's end, not at the stop (SV-Q7).
+        // one's onion has dropped, and begins at the gap's end (SV-Q7). The
+        // actor's serving slot clears before the host's shutdown returns, so
+        // the draw waits until the lane is down: a gap counted during the
+        // teardown would be spent before the drop.
         if awaiting_stop {
+            let lane_down = self_arc.read().await.open_slots.serving.is_down();
+            if !lane_down {
+                return Err(DueBlock::Wait(PlanWait::PredecessorServing));
+            }
             let gap = stake
                 .draw_stop_gap(p_slot)
                 .await

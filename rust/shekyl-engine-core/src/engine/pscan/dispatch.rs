@@ -37,7 +37,7 @@ pub(crate) use super::dispatch_config::DispatchConfig;
 pub(crate) use super::end_date::{terminal_cause, REFERENCE_MAX_AGE};
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
 use shekyl_standoff::draw::bounded_uniform;
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, TxHash};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio_util::sync::CancellationToken;
 
 use crate::engine::bond_plan::FundingPlace;
@@ -63,6 +63,32 @@ pub(crate) trait SealingSeeder: Send {
         block: &mut shekyl_engine_state::pending_post_block::PendingPostBlock,
         tip: ChainCount,
     ) -> bool;
+
+    /// Whether a post at `slot` is this measurement's subject.
+    ///
+    /// The measurement sends those posts with no serving host. Every other
+    /// slot is the wallet's, and the onion gate stands
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4).
+    fn sends_without_host(&self, slot: PSlot) -> bool;
+}
+
+/// Whether the post at `slot` may leave this tick.
+///
+/// Production asks the signer, which reads the serving lane: the onion is
+/// up, or the post waits (`SINGLE_STAKE_ENTRY.md` SV-Q4). The sealing
+/// measurement names the slots it sends with no host; that predicate is
+/// the seeder's, and it is absent from a production build.
+fn post_may_leave<G: BondPlanSigner>(signer: &G, slot: PSlot) -> bool {
+    signer.onion_ready(slot)
+}
+
+#[cfg(all(test, feature = "gf7-hooks"))]
+fn post_may_leave_measured<G: BondPlanSigner>(
+    signer: &G,
+    seeder: Option<&dyn SealingSeeder>,
+    slot: PSlot,
+) -> bool {
+    post_may_leave(signer, slot) || seeder.is_some_and(|s| s.sends_without_host(slot))
 }
 
 use crate::engine::bond_assembly::PBoundBytes;
@@ -591,12 +617,6 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
         // is selected here, so it goes out in the tick it was signed in.
         let held = &self.held_this_session;
         let signer = &self.signer;
-        // The sealing run's seeded posts name personas no host serves: it
-        // measures the seal-to-send path, not tor, so its onions count as up.
-        #[cfg(all(test, feature = "gf7-hooks"))]
-        let hostless = self.seeder.is_some();
-        #[cfg(not(all(test, feature = "gf7-hooks")))]
-        let hostless = false;
         #[cfg(all(test, feature = "gf7-hooks"))]
         let seeder = &mut self.seeder;
         let (mark, covered) = self
@@ -612,7 +632,15 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
                 let candidate = (coverage == Coverage::Covered)
                     .then(|| {
                         select_dispatch_candidate(block.posts(), tip, held, |slot| {
-                            hostless || signer.onion_ready(slot)
+                            // Production: the onion is up. The measurement's
+                            // own slots are the seeder's answer, not a hole
+                            // in this gate.
+                            #[cfg(all(test, feature = "gf7-hooks"))]
+                            {
+                                post_may_leave_measured(signer, seeder.as_deref(), slot)
+                            }
+                            #[cfg(not(all(test, feature = "gf7-hooks")))]
+                            post_may_leave(signer, slot)
                         })
                     })
                     .flatten()

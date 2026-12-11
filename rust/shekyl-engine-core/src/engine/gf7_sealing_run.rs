@@ -421,6 +421,12 @@ impl SealingSeeder for RoundSeeder {
         }
         false
     }
+
+    fn sends_without_host(&self, slot: PSlot) -> bool {
+        // The run's personas are `0..PERSONAS_PER_WALLET`. A post on any
+        // other slot is not this measurement's, and needs its onion.
+        usize::try_from(slot.index()).is_ok_and(|index| index < PERSONAS_PER_WALLET)
+    }
 }
 
 /// One wallet's two sealing seams: the recorder that stamps its receipts

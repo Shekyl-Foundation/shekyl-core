@@ -75,11 +75,6 @@ use self::submit::SubmitLifecycleLeg;
 use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 
 pub(crate) use self::claim::EpochClaimLeg;
-#[cfg(test)]
-pub(crate) use self::claim::{
-    claim_fault, claimant_complete, evaluation_complete, log_claim_fault, ClaimLegState,
-    CLAIM_FAULT_ALARM_THRESHOLD,
-};
 pub(crate) use self::release::stopped_drain_owed;
 
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).
@@ -359,12 +354,12 @@ where
 /// assemble — leg 1 releases reservations before leg 3 snapshots the
 /// funding set; leg 4's prune is retire-class and precedes leg 3 too).
 ///
-/// Complete as of commit 6: leg 1 (submit lifecycle), leg 2 (serving
-/// liveness), the leg-4 slot (terminal-reject, body staged), leg 3
-/// (per-epoch claim) — registered last so every retire-class leg has
-/// already run when it snapshots the funding set. The pending-outcomes leg
-/// (WR-Q3) only reads, so its place is free; it sits before leg 3 with the
-/// other non-assembling legs.
+/// Leg 1 (submit lifecycle), leg 2 (serving liveness), the leg-4 slot
+/// (terminal-reject), then the pending-outcomes read, then leg 3 (per-epoch
+/// claim), then the stopped persona's Release. Claim precedes that Release
+/// so a reopen on which both are due reserves the claim's inputs first
+/// (SV-Q5). The submit-lifecycle leg still retires old reservations before
+/// either assembles.
 ///
 /// `WalletFile`-specialized because legs 2 and 3's construction sites
 /// (`start_serving_if_staker`, `submit_emission_claim`) are; the shared
@@ -404,13 +399,17 @@ where
             alarms: Arc::clone(alarms),
             logged: Arc::default(),
         }),
-        Box::new(release::StoppedReleaseLeg {
-            engine: Weak::clone(&engine),
-            state: Arc::default(),
-        }),
+        // Claim before the stopped persona's Release. A wallet that was
+        // closed through the cooldown reopens with both due; the claim
+        // must reserve its inputs before the Release does
+        // (`SINGLE_STAKE_ENTRY.md` SV-Q5).
         Box::new(EpochClaimLeg {
             engine: Weak::clone(&engine),
             alarms: Arc::clone(alarms),
+            state: Arc::default(),
+        }),
+        Box::new(release::StoppedReleaseLeg {
+            engine: Weak::clone(&engine),
             state: Arc::default(),
         }),
         // Last: its passes run on its own runner task, so its place in the

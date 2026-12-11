@@ -296,21 +296,12 @@ where
                 return;
             };
 
-            let mut ids = BTreeMap::new();
-            let mut unread = false;
-            for &raw in &stopped {
-                let slot = PSlot::from_raw(raw);
-                match stake.persona_canonical_id(slot).await {
-                    Ok(id) => {
-                        ids.insert(slot, id);
-                    }
-                    Err(e) => {
-                        unread = true;
-                        tracing::warn!(p_slot = raw, error = %e, "stopped-release leg: the stopped persona's id could not be read");
-                    }
-                }
+            let read = stake.read_canonical_ids(&stopped).await;
+            let unread = !read.unread.is_empty();
+            for (slot, error) in &read.unread {
+                tracing::warn!(p_slot = slot.index(), error = %error, "stopped-release leg: the stopped persona's id could not be read");
             }
-            let candidates = release_candidates(&ids, &pscan, pending.as_ref());
+            let candidates = release_candidates(&read.ids, &pscan, pending.as_ref());
 
             let release_rpc = daemon.bounded(RELEASE_RPC_TIMEOUT);
             let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();

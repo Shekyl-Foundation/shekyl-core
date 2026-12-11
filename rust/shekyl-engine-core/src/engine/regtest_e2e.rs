@@ -4520,7 +4520,7 @@ pub(super) async fn staker_wallet(
 /// the stake engine spawns for the stake and nothing durable names a persona
 /// until `first_stake` persists it. Unlike [`staker_wallet`] the record holds
 /// no bonded slot, so `slot` is still the cursor the entry stakes.
-pub(super) async fn first_stake_wallet(
+pub(super) async fn stake_wallet(
     rpc: DaemonTransport,
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     slot: super::stake_engine::PSlot,
@@ -4530,7 +4530,7 @@ pub(super) async fn first_stake_wallet(
     let base_path = tmp.path().join("wallet");
     engine.close(&creds).await.expect("close created wallet");
 
-    let opened = super::Engine::<super::SoloSigner>::open_full_with_first_stake_intent(
+    let opened = super::Engine::<super::SoloSigner>::open_full_with_stake_intent(
         &base_path,
         &creds,
         shekyl_address::Network::Regtest,
@@ -4947,14 +4947,14 @@ enum PersonaFunding {
 
 /// How the confirmed-bond fixture enters the stake.
 enum FixtureStake {
-    /// The production [`Engine::first_stake`] entry (SP-R0 arm-#1
+    /// The production [`Engine::stake_entry`] entry (SP-R0 arm-#1
     /// production discharge) — the SA-R1 genesis posture: JoinMarket
     /// **CompleteTree** holdings. A complete-tree bond is foundation-shaped
     /// and market-EXCLUDED (`ARCHIVAL_CONSENSUS_STATE.md` §3.3 E-2;
     /// `market_member_at_epoch` returns false), so this arm's bond can
     /// never carry Σwork — it exercises the stake entry, not the reward
     /// market.
-    FirstStake,
+    Stake,
     /// The composed production steps — the fill, the funding to the
     /// persona, `mint_handle` → `persist_bond_record` →
     /// [`Engine::seal_bond_plan`] (which seals the plan exactly as
@@ -5099,7 +5099,7 @@ async fn plan_persona_stake(
     stake_entry: FixtureStake,
     wallet: Option<StakerWallet>,
 ) -> PlannedPersonaStake {
-    use super::bond_orchestrator::FirstStakeError;
+    use super::bond_orchestrator::StakeError;
     use super::holdings_fill::{CompleteTreeFillError, MarketFillError};
     use super::pscan::start::pending_post_store_for_engine;
     use super::stake_engine::PSlot;
@@ -5115,8 +5115,8 @@ async fn plan_persona_stake(
     // write theirs after discovery, on a wallet that already stakes.
     let (arc, tmp, principal) = match (wallet, &stake_entry, &funding) {
         (Some(opened), ..) => opened,
-        (None, FixtureStake::FirstStake, PersonaFunding::Live { .. }) => {
-            first_stake_wallet(daemon.wallet_rpc(), seed, slot).await
+        (None, FixtureStake::Stake, PersonaFunding::Live { .. }) => {
+            stake_wallet(daemon.wallet_rpc(), seed, slot).await
         }
         (None, ..) => staker_wallet(daemon.wallet_rpc(), seed, slot).await,
     };
@@ -5140,7 +5140,7 @@ async fn plan_persona_stake(
     eprintln!("bond fee from daemon estimate: {bond_fee}");
 
     let holdings = match &stake_entry {
-        FixtureStake::FirstStake => HoldingsDescriptor {
+        FixtureStake::Stake => HoldingsDescriptor {
             kind: HoldingsKind::CompleteTree,
             shard_ids: ShardSet::empty(),
         },
@@ -5178,12 +5178,12 @@ async fn plan_persona_stake(
         // the plan's seal and the submit, in one call. The posture is
         // stated explicitly (D-3); the acknowledgment D-4 requires is an
         // RPC-layer fact and has no engine parameter.
-        (FixtureStake::FirstStake, Some(amount)) => {
+        (FixtureStake::Stake, Some(amount)) => {
             // The bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7): an amount
             // that cannot bond is refused before anything is built, naming
             // what a bond and its fees need, and the fixture's amount
             // clears it.
-            match super::Engine::first_stake(
+            match super::Engine::stake_entry(
                 arc.clone(),
                 slot_raw,
                 AtomicUnits::from_raw(1),
@@ -5191,7 +5191,7 @@ async fn plan_persona_stake(
             )
             .await
             {
-                Err(FirstStakeError::AmountCannotBond {
+                Err(StakeError::AmountCannotBond {
                     amount: refused_amount,
                     required,
                 }) => {
@@ -5212,7 +5212,7 @@ async fn plan_persona_stake(
             }
             let mut outcome = None;
             for _ in 0..MAX_MINE_BATCHES {
-                match super::Engine::first_stake(
+                match super::Engine::stake_entry(
                     arc.clone(),
                     slot_raw,
                     amount,
@@ -5227,10 +5227,7 @@ async fn plan_persona_stake(
                     // Fill first (WSS-Q4): the bond owes every final shard, and
                     // which shards are final is the persona scan's to know.
                     // Run it to the horizon the fill named, then retry.
-                    Err(FirstStakeError::Fill(CompleteTreeFillError::ScanBehind {
-                        needed,
-                        ..
-                    })) => {
+                    Err(StakeError::Fill(CompleteTreeFillError::ScanBehind { needed, .. })) => {
                         eprintln!("persona scan behind the finality horizon {needed}; scanning");
                         pscan_until(&arc, &pscan_seal, "the finality horizon", |s| {
                             s.synced_height() >= needed
@@ -5239,7 +5236,7 @@ async fn plan_persona_stake(
                     }
                     // The principal's funds are not yet spendable at the
                     // reference block; nothing durable was written.
-                    Err(FirstStakeError::FundingBuild(
+                    Err(StakeError::FundingBuild(
                         super::error::SendError::OutputNotYetSpendable { .. },
                     )) => {
                         eprintln!("the stake's funding is not yet spendable; mining more");
@@ -5266,7 +5263,7 @@ async fn plan_persona_stake(
         // plan's seal naming the funding come after discovery.
         (entry, amount) => {
             match entry {
-                FixtureStake::FirstStake => {
+                FixtureStake::Stake => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
                         match super::Engine::fill_complete_tree(arc.clone(), holdings.clone()).await
@@ -5333,9 +5330,7 @@ async fn plan_persona_stake(
                 None => None,
             };
             let posture = match entry {
-                FixtureStake::FirstStake => {
-                    shekyl_engine_state::PlannedPosture::SupportCompleteTree
-                }
+                FixtureStake::Stake => shekyl_engine_state::PlannedPosture::SupportCompleteTree,
                 FixtureStake::MarketBond(h) => shekyl_engine_state::PlannedPosture::Market {
                     shard_ids: h.shard_ids.as_slice().to_vec(),
                 },
@@ -5655,7 +5650,7 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
         PersonaFunding::Live {
             cushion: FUNDING_CUSHION,
         },
-        FixtureStake::FirstStake,
+        FixtureStake::Stake,
         None,
     )
     .await;
@@ -5903,7 +5898,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         PersonaFunding::Live {
             cushion: FUNDING_CUSHION,
         },
-        FixtureStake::FirstStake,
+        FixtureStake::Stake,
         None,
     )
     .await;
@@ -5978,7 +5973,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         staking.monotone_current_slot_from_record()
     };
     assert!(next > SLOT, "the cursor is past the retired slot");
-    match super::Engine::first_stake(
+    match super::Engine::stake_entry(
         arc.clone(),
         next,
         shekyl_units::AtomicUnits::from_raw(1),
@@ -5986,7 +5981,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
     )
     .await
     {
-        Err(super::bond_orchestrator::FirstStakeError::AmountCannotBond { .. }) => {}
+        Err(super::bond_orchestrator::StakeError::AmountCannotBond { .. }) => {}
         other => panic!("a new stake in this session refuses only at the bond gate, got {other:?}"),
     }
     // Retiring the last bonded slot made the wallet a non-staker: a plain
@@ -6001,7 +5996,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         );
     }
     let arc = reopen_staker(arc, &daemon, Some(next)).await;
-    match super::Engine::first_stake(
+    match super::Engine::stake_entry(
         arc.clone(),
         next,
         shekyl_units::AtomicUnits::from_raw(1),
@@ -6009,7 +6004,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
     )
     .await
     {
-        Err(super::bond_orchestrator::FirstStakeError::AmountCannotBond { .. }) => {}
+        Err(super::bond_orchestrator::StakeError::AmountCannotBond { .. }) => {}
         other => panic!("a new stake after a reopen refuses only at the bond gate, got {other:?}"),
     }
 }
@@ -6025,7 +6020,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a stake refused after its funding is built"]
 async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
-    use super::bond_orchestrator::FirstStakeError;
+    use super::bond_orchestrator::StakeError;
     use super::holdings_fill::CompleteTreeFillError;
     use super::stake_engine::PSlot;
     use shekyl_units::AtomicUnits;
@@ -6036,7 +6031,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
     let seed = [0x4bu8; shekyl_crypto_pq::account::SEED_BYTES];
     let daemon = RegtestDaemon::start_for_seed(&seed).await;
     let (arc, tmp, _principal) =
-        first_stake_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(SLOT)).await;
+        stake_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(SLOT)).await;
     let base_path = tmp.path().join("wallet");
     let pscan_seal = shekyl_engine_file::paths::pscan_state_path_from(&base_path);
 
@@ -6050,7 +6045,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
         MAX_MINE_BATCHES,
     )
     .await;
-    let required = match super::Engine::first_stake(
+    let required = match super::Engine::stake_entry(
         arc.clone(),
         SLOT,
         AtomicUnits::from_raw(1),
@@ -6058,7 +6053,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
     )
     .await
     {
-        Err(FirstStakeError::AmountCannotBond { required, .. }) => required,
+        Err(StakeError::AmountCannotBond { required, .. }) => required,
         other => daemon.panic_with_log(
             "the bond gate refuses one atomic unit",
             format!("{other:?}"),
@@ -6077,7 +6072,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
     let mut refused = None;
     for _ in 0..MAX_MINE_BATCHES {
         let blocked = super::test_support::BlockedStateSave::block(&base_path);
-        let outcome = super::Engine::first_stake(
+        let outcome = super::Engine::stake_entry(
             arc.clone(),
             SLOT,
             amount,
@@ -6086,20 +6081,20 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
         .await;
         drop(blocked);
         match outcome {
-            Err(FirstStakeError::Persist(e)) => {
+            Err(StakeError::Persist(e)) => {
                 refused = Some(e);
                 break;
             }
-            Err(FirstStakeError::Fill(CompleteTreeFillError::ScanBehind { needed, .. })) => {
+            Err(StakeError::Fill(CompleteTreeFillError::ScanBehind { needed, .. })) => {
                 eprintln!("persona scan behind the finality horizon {needed}; scanning");
                 pscan_until(&arc, &pscan_seal, "the finality horizon", |s| {
                     s.synced_height() >= needed
                 })
                 .await;
             }
-            Err(FirstStakeError::FundingBuild(
-                super::error::SendError::OutputNotYetSpendable { .. },
-            )) => {
+            Err(StakeError::FundingBuild(super::error::SendError::OutputNotYetSpendable {
+                ..
+            })) => {
                 daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
                 refresh(&arc).await;
             }
@@ -6133,7 +6128,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
         "no plan was sealed"
     );
 
-    let outcome = match super::Engine::first_stake(
+    let outcome = match super::Engine::stake_entry(
         arc.clone(),
         SLOT,
         amount,
@@ -6151,7 +6146,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
 /// Close a staker wallet the harness opened and open it again, as
 /// `staker_wallet` does: a staker's reopen spawns its stake engine and runs
 /// the open-time staking reconcile. `intent` is the `stake` RPC's
-/// first-stake-intent reopen (`open_full_with_first_stake_intent`), the only
+/// first-stake-intent reopen (`open_full_with_stake_intent`), the only
 /// way a non-staker gets a stake engine.
 async fn reopen_staker(
     arc: Arc<RwLock<super::Engine<super::SoloSigner>>>,
@@ -6177,7 +6172,7 @@ async fn reopen_staker(
             daemon_client,
             overrides,
         ),
-        Some(slot) => super::Engine::<super::SoloSigner>::open_full_with_first_stake_intent(
+        Some(slot) => super::Engine::<super::SoloSigner>::open_full_with_stake_intent(
             &base_path,
             &creds,
             network,
@@ -6925,7 +6920,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
         PersonaFunding::Live {
             cushion: FUNDING_CUSHION,
         },
-        FixtureStake::FirstStake,
+        FixtureStake::Stake,
         None,
     )
     .await;

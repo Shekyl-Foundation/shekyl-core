@@ -22,18 +22,18 @@ pub use engine::{
     AcknowledgeOutcomeError, Capability, CapabilityInput, CollectOutcome, CollectUnstakedError,
     CompleteTreeFillError, Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation,
     DaemonOp, DiagnosticSink, DrainBalanceReadError, DrainOutcome, DrainToPrincipalError, Engine,
-    EngineCreateParams, EngineSignerKind, FeePriority, FeeTierQuote, FillFailure, FirstStakeError,
-    FirstStakeOutcome, GroupDestination, InFlightRecord, InFlightState, InputCount, IoError,
-    KeyError, LocalRefresh, MalformedKind, Network, NoopDiagnosticSink, OpenError, OpenedEngine,
-    OutputCount, OutstandingReservations, PScanHandle, PScanStartError, PendingTx, PendingTxError,
-    PersistenceError, ProtocolErrorKind, RefreshDiagnostic, RefreshError, RefreshHandle,
-    RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent, RefreshSummary,
-    ReportedOutcome, ReservationId, ScannableBlock, SendError, ShardAlarm, ShardAlarmCause,
-    ShardAlarmReport, ShardCheck, ShardRefill, SignerFault, SoloSigner, StakePosture,
-    StakedBalance, StakedOutput, StakingLedgerSnapshot, StakingReadError, StakingReadView,
-    StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, TracingDiagnosticSink,
-    TxDestination, TxHash, TxRecipient, TxRecipientSummary, TxRequest, TxShapeEstimate,
-    UnstakeError, UnstakeOutcome, ViewMaterial, DAEMON_METHODS,
+    EngineCreateParams, EngineSignerKind, FeePriority, FeeTierQuote, FillFailure, GroupDestination,
+    InFlightRecord, InFlightState, InputCount, IoError, KeyError, LocalRefresh, MalformedKind,
+    Network, NoopDiagnosticSink, OpenError, OpenedEngine, OutputCount, OutstandingReservations,
+    PScanHandle, PScanStartError, PendingTx, PendingTxError, PersistenceError, ProtocolErrorKind,
+    RefreshDiagnostic, RefreshError, RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress,
+    RefreshReorgEvent, RefreshSummary, ReportedOutcome, ReservationId, ScannableBlock, SendError,
+    ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill, SignerFault,
+    SoloSigner, StakeError, StakeOutcome, StakePosture, StakedBalance, StakedOutput,
+    StakingLedgerSnapshot, StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome,
+    SubmitReceipt, SuppressedClass, TracingDiagnosticSink, TxDestination, TxHash, TxRecipient,
+    TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial,
+    DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]
@@ -46,7 +46,7 @@ pub use shekyl_tx_builder::{InternalSignFault, SignFault, MAX_INPUTS, MAX_OUTPUT
 // name it without depending on `shekyl-curve-tree`.
 pub use shekyl_curve_tree::StoreOpenFault;
 // The archival parameter set. Its `bond_floor_atomic` is the exclusive
-// upper bound of a stake's system-drawn cover (`first_stake` funds the
+// upper bound of a stake's system-drawn cover (`stake` funds the
 // persona with `amount + cover`, `cover ~ U[1, bound)`). Re-exported so the RPC/CLI
 // disclosure copy renders the bound from the enforcing value — a hardcoded
 // "0.75 SKL" twin would silently lie the day the rung moves. The exact per-draw figure is deliberately never

@@ -426,6 +426,19 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
         return Ok(UnstakeTarget::Stop(*first));
     }
 
+    // An unsigned plan is withdrawn even while another persona's exit is
+    // in progress (SV-Q6: B may be a plan while A cools down). A plan whose
+    // persona is already exiting is not a second target.
+    if let Some(pending) = evidence.pending.as_ref() {
+        if let Some(plan) = pending
+            .plans()
+            .iter()
+            .find(|plan| !exiting.contains(&plan.persona))
+        {
+            return Ok(UnstakeTarget::Withdraw(plan.persona));
+        }
+    }
+
     // Nothing left to stop. Name the in-progress states before concluding
     // "nothing staked": a live bond mid-exit (stopped or its exit sealed),
     // an observed exit (awaiting collection), then an in-flight bond post.
@@ -627,7 +640,17 @@ where
                 UnstakeTarget::Withdraw(persona) => {
                     return super::plan_withdraw::withdraw_plan(engine, gate, persona).await;
                 }
-                UnstakeTarget::ExitInProgress => return Err(UnstakeError::ExitInProgress),
+                UnstakeTarget::ExitInProgress => {
+                    // A stop that was saved but whose host is still the one
+                    // serving did not finish (an unconfirmed save returns
+                    // before `end_serving`). Finish it instead of answering
+                    // that the exit is already underway.
+                    if let Some(slot) = Self::unfinished_stop(&engine).await {
+                        let onion_down = Self::stop_serving_persona(&engine, slot).await?;
+                        return Ok(UnstakeOutcome::Stopped { onion_down });
+                    }
+                    return Err(UnstakeError::ExitInProgress);
+                }
                 UnstakeTarget::BondConfirming => return Err(UnstakeError::BondConfirming),
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
@@ -671,6 +694,33 @@ where
             );
         }
         Ok(onion_down)
+    }
+
+    /// A stopped persona whose host still holds the lane: the stop was saved
+    /// and the shutdown did not finish (an unconfirmed save returns before
+    /// the host is taken down). The lane is the evidence, not which persona
+    /// the actor calls serving. `None` when the lane is down.
+    async fn unfinished_stop(
+        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+    ) -> Option<PSlot> {
+        let (lane, stopped) = {
+            let guard = engine.read().await;
+            (
+                guard.open_slots.serving.clone(),
+                guard.ledger.stopped_slots(),
+            )
+        };
+        if lane.is_down() {
+            return None;
+        }
+        for raw in stopped {
+            let slot = PSlot::from_raw(raw);
+            // False while this slot holds the lane, or the lane is poisoned.
+            if !lane.wait_down(slot, Duration::ZERO).await {
+                return Some(slot);
+            }
+        }
+        None
     }
 
     /// Sweep one pass of an exited persona's released collateral to this

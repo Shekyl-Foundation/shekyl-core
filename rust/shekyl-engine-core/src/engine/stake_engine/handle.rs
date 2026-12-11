@@ -26,9 +26,9 @@ use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::persona::{
-    ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, PersonaIdentityOf,
-    PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost, SignReceiptTranscript,
-    SubscribeServing,
+    ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, NotePersistedBond,
+    PersonaIdentityOf, PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost,
+    SignReceiptTranscript, SubscribeServing,
 };
 use super::release::{AssembleRelease, AssembledReleasePost};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
@@ -81,6 +81,17 @@ impl WeakStakeEngineHandle {
             .is_alive()
             .then_some(StakeEngineHandle { actor, bodies })
     }
+}
+
+/// Ids the actor gave for a set of slots, and the slots it did not.
+///
+/// `ids` holds only the slots that were read. `unread` is in ascending slot
+/// order, the order of the `BTreeSet` the read walked.
+pub(crate) struct CanonicalIdRead {
+    /// Slots whose canonical id was read.
+    pub(crate) ids: BTreeMap<PSlot, PCanonicalId>,
+    /// Slots whose id could not be read, with the actor's error.
+    pub(crate) unread: Vec<(PSlot, StakeEngineError)>,
 }
 
 impl StakeEngineHandle {
@@ -199,14 +210,46 @@ impl StakeEngineHandle {
     }
 
     /// Project the public canonical id of held slot `p_slot` (no side
-    /// effects — an identity read for the first-stake
-    /// W2/confirmed split and reconcile lookups).
+    /// effects — an identity read for the stake entry's W2/confirmed split
+    /// and reconcile lookups).
     pub(crate) async fn persona_canonical_id(
         &self,
         p_slot: PSlot,
     ) -> Result<PCanonicalId, StakeEngineError> {
         self.actor
             .ask(ProjectPersonaCanonicalId { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// The canonical id of each slot in `slots`, and the slots whose id the
+    /// actor did not give.
+    ///
+    /// An unread slot is absent from [`CanonicalIdRead::ids`]. A caller that
+    /// treats absence as "not this persona" refuses when [`CanonicalIdRead::unread`]
+    /// is non-empty: the claim leg faults, the release leg will not go quiet,
+    /// and a new stake refuses. The three policies stay at those callers; the
+    /// walk lives here because the actor is the only place a slot's id is derived.
+    pub(crate) async fn read_canonical_ids(&self, slots: &BTreeSet<u32>) -> CanonicalIdRead {
+        let mut ids = BTreeMap::new();
+        let mut unread = Vec::new();
+        for &raw in slots {
+            let slot = PSlot::from_raw(raw);
+            match self.persona_canonical_id(slot).await {
+                Ok(id) => {
+                    ids.insert(slot, id);
+                }
+                Err(error) => unread.push((slot, error)),
+            }
+        }
+        CanonicalIdRead { ids, unread }
+    }
+
+    /// Promote `p_slot` to bonded after its bond record was saved
+    /// ([`NotePersistedBond`]).
+    pub(crate) async fn note_persisted_bond(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
+        self.actor
+            .ask(NotePersistedBond { p_slot })
             .await
             .map_err(collapse_send_error)
     }

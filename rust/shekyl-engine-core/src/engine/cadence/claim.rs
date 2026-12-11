@@ -372,16 +372,13 @@ where
                 None | Some(Ok((None, _))) => {}
                 Some(Ok((Some(pscan), _))) => {
                     let live = live_bonded_personas(&pscan);
-                    for raw in stopped {
-                        let slot = PSlot::from_raw(raw);
-                        match stake.persona_canonical_id(slot).await {
-                            Ok(id) if live.contains(&id) => {
-                                claimants.insert(slot);
-                            }
-                            Ok(_) => {}
-                            Err(e) => {
-                                return claim_fault(&state, &alarms, settled, Some(slot), &e);
-                            }
+                    let read = stake.read_canonical_ids(&stopped).await;
+                    if let Some((slot, error)) = read.unread.first() {
+                        return claim_fault(&state, &alarms, settled, Some(*slot), error);
+                    }
+                    for (slot, id) in read.ids {
+                        if live.contains(&id) {
+                            claimants.insert(slot);
                         }
                     }
                 }
@@ -491,3 +488,7 @@ where
         })
     }
 }
+
+#[cfg(test)]
+#[path = "claim_tests.rs"]
+mod claim_tests;

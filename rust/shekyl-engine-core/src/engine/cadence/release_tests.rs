@@ -263,7 +263,7 @@ fn a_stopped_drain_is_owed_until_it_is_swept() {
 /// `first_stake`, and the first stake is refused for its slot instead.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
-    use super::super::super::{FirstStakeError, StakePosture};
+    use super::super::super::{StakeError, StakePosture};
     const AMOUNT: AtomicUnits = AtomicUnits::from_raw(1_000_000_000);
 
     let (_tmp, arc, _leg, _state) = sealed_staker(3, 61, |id| pooled(&[], &[id], &[3])).await;
@@ -271,11 +271,11 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
         .await
         .persist_stop(PSlot::from_raw(3))
         .expect("save the stop");
-    let err = Engine::first_stake(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("the stopped persona's funds are returning");
     assert!(
-        matches!(err, FirstStakeError::EndedStakeReturning),
+        matches!(err, StakeError::EndedStakeReturning),
         "got {err:?}"
     );
 
@@ -284,11 +284,11 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
         .await
         .persist_stop(PSlot::from_raw(3))
         .expect("save the stop");
-    let err = Engine::first_stake(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("slot 0 is behind the cursor");
     assert!(
-        matches!(err, FirstStakeError::WrongSlot { requested: 0, .. }),
+        matches!(err, StakeError::WrongSlot { requested: 0, .. }),
         "a persona in its cooldown does not refuse the stake: got {err:?}"
     );
 }

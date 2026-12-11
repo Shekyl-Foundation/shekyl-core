@@ -24,7 +24,7 @@ use super::support::{
     check_address_derivation, check_spend_key, is_default_overrides, map_wallet_file_error,
     rederivation_failure_detail,
 };
-use super::{CapabilityInput, Credentials, EngineCreateParams, FirstStakeIntent, OpenedEngine};
+use super::{CapabilityInput, Credentials, EngineCreateParams, OpenedEngine, StakeIntent};
 
 impl Engine<SoloSigner> {
     /// Create a fresh V3.0 wallet pair on disk and return the open
@@ -175,16 +175,16 @@ impl Engine<SoloSigner> {
         Self::open_full_inner(base_path, credentials, network, daemon, overrides, None)
     }
 
-    /// [`Self::open_full`] carrying a **transient first-stake intent**
+    /// [`Self::open_full`] carrying a transient [`StakeIntent`]
     /// (SA-R1-a, `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` §5.6/§5.7): the
     /// StakeEngine spawns for `{slot} ∪ lookahead` even though
-    /// `staking_enabled` is still false, so the first-stake bootstrap has an
-    /// actor to derive/scan/assemble against. The intent exists only as this
+    /// `staking_enabled` is still false, so `stake` has an
+    /// actor to derive, scan and assemble against. The intent exists only as this
     /// call parameter — it is never persisted, and the sole production
     /// caller is the credentialed `stake` RPC's open-with-intent (the
     /// firewall pin: a sticky intent would derive personas for a
     /// non-staker).
-    pub fn open_full_with_first_stake_intent(
+    pub fn open_full_with_stake_intent(
         base_path: &Path,
         credentials: &Credentials<'_>,
         network: Network,
@@ -198,7 +198,7 @@ impl Engine<SoloSigner> {
             network,
             daemon,
             overrides,
-            Some(FirstStakeIntent::for_slot(PSlot::from_raw(intent_slot))),
+            Some(StakeIntent::for_slot(PSlot::from_raw(intent_slot))),
         )
     }
 
@@ -208,7 +208,7 @@ impl Engine<SoloSigner> {
         network: Network,
         daemon: DaemonClient,
         overrides: SafetyOverrides,
-        first_stake_intent: Option<FirstStakeIntent>,
+        stake_intent: Option<StakeIntent>,
     ) -> Result<OpenedEngine<SoloSigner>, OpenError> {
         check_address_derivation()?;
 
@@ -265,7 +265,7 @@ impl Engine<SoloSigner> {
             daemon,
             network,
             capability,
-            first_stake_intent,
+            stake_intent,
         )?;
 
         Ok(match restored_from {

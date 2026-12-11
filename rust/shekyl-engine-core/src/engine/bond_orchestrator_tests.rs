@@ -128,7 +128,7 @@ use shekyl_types::BlockHeight;
 fn market_posture_has_no_holdings_until_assignment_exists() {
     assert!(matches!(
         StakePosture::Market.planned(),
-        Err(FirstStakeError::NoShardsAvailable)
+        Err(StakeError::NoShardsAvailable)
     ));
 }
 
@@ -273,7 +273,7 @@ async fn first_stake_refuses_a_fresh_slot_off_the_cursor() {
         .await
         .expect("close");
 
-    let engine = Engine::<SoloSigner>::open_full_with_first_stake_intent(
+    let engine = Engine::<SoloSigner>::open_full_with_stake_intent(
         &base_path,
         &creds,
         network,
@@ -285,13 +285,13 @@ async fn first_stake_refuses_a_fresh_slot_off_the_cursor() {
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    let err = Engine::first_stake(arc, 7, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 7, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("off-cursor");
     assert!(
         matches!(
             err,
-            FirstStakeError::WrongSlot {
+            StakeError::WrongSlot {
                 requested: 7,
                 expected: 0
             }
@@ -327,7 +327,7 @@ async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
         .await
         .expect("close");
 
-    let engine = Engine::<SoloSigner>::open_full_with_first_stake_intent(
+    let engine = Engine::<SoloSigner>::open_full_with_stake_intent(
         &base_path,
         &creds,
         network,
@@ -339,13 +339,10 @@ async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    let err = Engine::first_stake(arc.clone(), 0, AMOUNT, StakePosture::Market)
+    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::Market)
         .await
         .expect_err("market staking has no shard to bond over yet");
-    assert!(
-        matches!(err, FirstStakeError::NoShardsAvailable),
-        "got {err:?}"
-    );
+    assert!(matches!(err, StakeError::NoShardsAvailable), "got {err:?}");
 
     // W1-clean: the wallet is not a staker, no slot was recorded, and the
     // monotone cursor did not move. A refusal that had written any of
@@ -400,13 +397,13 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
         .await
         .expect("bonded persona id");
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::first_stake(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("a bonded slot on a staker");
     assert!(
         matches!(
             err,
-            FirstStakeError::WrongSlot {
+            StakeError::WrongSlot {
                 requested: 3,
                 expected: 4
             }
@@ -458,24 +455,24 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
     .expect("reopen with evidence")
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::first_stake(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("the serving persona's slot");
     assert!(
         matches!(
             err,
-            FirstStakeError::WrongSlot {
+            StakeError::WrongSlot {
                 requested: 3,
                 expected: 4
             }
         ),
         "got {err:?}"
     );
-    let err = Engine::first_stake(arc.clone(), 4, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 4, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("the dummy daemon answers nothing");
     assert!(
-        matches!(err, FirstStakeError::FeeEstimate(_)),
+        matches!(err, StakeError::FeeEstimate(_)),
         "a confirmed persona must not refuse the next stake: got {err:?}"
     );
 }
@@ -527,13 +524,13 @@ async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
         "the sighting bridge survives the reopen (no seal to refute it)"
     );
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::first_stake(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("a sighted slot is never funded again");
     assert!(
         matches!(
             err,
-            FirstStakeError::WrongSlot {
+            StakeError::WrongSlot {
                 requested: 0,
                 expected: 1
             }
@@ -664,11 +661,11 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
     );
 
     let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    let err = Engine::first_stake(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("no actor is resident this session");
     assert!(
-        matches!(err, FirstStakeError::RecoveredPendingReopen),
+        matches!(err, StakeError::RecoveredPendingReopen),
         "got {err:?}"
     );
 }
@@ -852,7 +849,7 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
 /// is `fee_policy::tests`).
 #[test]
 fn bond_fee_refuses_what_the_send_path_refuses() {
-    use super::{bond_fee_estimates, FirstStakeError};
+    use super::{bond_fee_estimates, StakeError};
     use crate::engine::fee_policy::{CeilingViolation, ValidatedFeeEstimates};
     use crate::engine::traits::FeeEstimates;
     use shekyl_rpc_client::FeeRate;
@@ -879,7 +876,7 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
     let cap = crate::engine::fee_policy::absolute_fee_rate_cap();
     let gouging = snapshot(cap + 1, cap + 1, cap + 1);
     match bond_fee_estimates(gouging) {
-        Err(FirstStakeError::FeeUnreasonable(CeilingViolation::AboveAbsoluteCap { rate })) => {
+        Err(StakeError::FeeUnreasonable(CeilingViolation::AboveAbsoluteCap { rate })) => {
             assert_eq!(rate, cap + 1);
         }
         other => panic!("a gouging economy tier must be refused by class, got: {other:?}"),
@@ -888,7 +885,7 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
     // An inverted band is refused here for the same reason it is on the
     // send path, even though only `economy` is read.
     match bond_fee_estimates(snapshot(50, 20, 100)) {
-        Err(FirstStakeError::FeeUnreasonable(CeilingViolation::NonMonotonic { .. })) => {}
+        Err(StakeError::FeeUnreasonable(CeilingViolation::NonMonotonic { .. })) => {}
         other => panic!("bond must not be more permissive than send: {other:?}"),
     }
 

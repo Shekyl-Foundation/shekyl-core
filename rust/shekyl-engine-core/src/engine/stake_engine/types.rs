@@ -100,12 +100,15 @@ const _: () = assert!(
 /// wallet's life. Nothing wipes a held persona mid-session except
 /// [`wipe_bonded`], which takes a [`BondedPersona`] by value and is reached
 /// only through the witness-gated retire. Changing which persona serves
-/// wipes nothing (`SINGLE_STAKE_ENTRY.md` SV-Q4), so a persona funded during
-/// the session, still tagged ephemeral, keeps its keys.
+/// wipes nothing (`SINGLE_STAKE_ENTRY.md` SV-Q4). A persona whose bond
+/// record is persisted during the session is promoted to bonded
+/// ([`HeldPersona::note_persisted_bond`]) so the scan finds its funding
+/// without a reopen; until that persist it stays ephemeral and keeps its keys.
 ///
-/// The bonded/ephemeral tag is assigned once at construction from the persisted
-/// `bonded_slots` hint (see [`StakeEngineArgs::bonded`]); it is a reconcilable
-/// hint, not consensus truth (2d reconciles it against actual bond state).
+/// The bonded/ephemeral tag starts from the persisted `bonded_slots` hint
+/// (see [`StakeEngineArgs::bonded`]) and is promoted when this session
+/// persists a bond record for the slot. It is a reconcilable hint, not
+/// consensus truth (2d reconciles it against actual bond state).
 ///
 /// [`ARCHIVAL_BOND_CONSTRUCTION.md`]: ../../../../../docs/design/ARCHIVAL_BOND_CONSTRUCTION.md
 pub(crate) enum HeldPersona {
@@ -136,6 +139,18 @@ impl HeldPersona {
         match self {
             HeldPersona::Bonded(b) => &b.0,
             HeldPersona::Ephemeral(e) => &e.0,
+        }
+    }
+
+    /// The ledger now has a bond record for this slot. An ephemeral hold
+    /// becomes bonded so [`StakeEngine::bonded_scan_inputs`] scans its
+    /// funding; a bonded hold is unchanged.
+    pub(crate) fn note_persisted_bond(self) -> Self {
+        match self {
+            Self::Ephemeral(EphemeralPersona(keys, receipt)) => {
+                Self::Bonded(BondedPersona(keys, receipt))
+            }
+            bonded @ Self::Bonded(_) => bonded,
         }
     }
 

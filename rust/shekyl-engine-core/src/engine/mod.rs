@@ -503,15 +503,15 @@ pub use submit::SubmitReceipt;
 // handle embedder-held, not engine-held — see `pscan::start`'s docs) can name
 // the types without reaching into the `pub(crate)` pscan internals.
 pub use body_reconcile::{ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill};
-pub use bond_orchestrator::{FirstStakeError, FirstStakeOutcome, StakePosture};
+pub use bond_orchestrator::{StakeError, StakeOutcome, StakePosture};
 pub use holdings_fill::{CompleteTreeFillError, FillFailure};
 // F-D2 aggregate drain-balance read error: two-armed (transient "syncing" vs.
 // non-transient state fault), re-exported flat so the wallet/GUI can match on
 // the arm across the command boundary without reaching into the `pub(crate)`
-// drain-read module (mirrors the `FirstStakeError` re-export just above).
+// drain-read module (mirrors the `StakeError` re-export just above).
 pub use drain_read::DrainBalanceReadError;
 // WI-RPC-5 archival principal staking actions, re-exported flat for the
-// wallet-RPC layer (the same shape as `FirstStakeError` above): the public
+// wallet-RPC layer (the same shape as `StakeError` above): the public
 // drain façade's outcome/error pair.
 pub use drain_facade::{DrainOutcome, DrainToPrincipalError};
 /// A group wallet's files and member file (R-30) — only under

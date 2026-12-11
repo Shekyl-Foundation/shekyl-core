@@ -47,7 +47,7 @@ fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
     seal(&mut block, 1);
     assert!(matches!(
         super::in_flight_refusal(&block),
-        Some(FirstStakeError::BondInFlight)
+        Some(StakeError::BondInFlight)
     ));
 
     let ended = block.end_plan(
@@ -58,14 +58,14 @@ fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
     assert!(ended.is_some(), "the plan ended");
     assert!(matches!(
         super::in_flight_refusal(&block),
-        Some(FirstStakeError::EndedStakeReturning)
+        Some(StakeError::EndedStakeReturning)
     ));
 
     seal(&mut block, 2);
     assert!(
         matches!(
             super::in_flight_refusal(&block),
-            Some(FirstStakeError::BondInFlight)
+            Some(StakeError::BondInFlight)
         ),
         "a stake in flight is the first reason"
     );

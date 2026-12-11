@@ -386,7 +386,7 @@ async fn open_full_with_wrong_password_returns_incorrect_password() {
 /// The intent is transient by construction (a call parameter, never
 /// persisted): this test is the pin's executable form.
 #[tokio::test(flavor = "multi_thread")]
-async fn first_stake_intent_spawns_transiently_and_aborts_clean() {
+async fn stake_intent_spawns_transiently_and_aborts_clean() {
     let fix = make_create_fixture();
     let creds = Credentials::password_only(b"correct horse");
     let seed = fixed_seed();
@@ -415,7 +415,7 @@ async fn first_stake_intent_spawns_transiently_and_aborts_clean() {
 
     // Intent open: the actor spawns pre-persist (SA-R1-a), while the
     // durable staking state is untouched.
-    let intent = Engine::<SoloSigner>::open_full_with_first_stake_intent(
+    let intent = Engine::<SoloSigner>::open_full_with_stake_intent(
         &fix.base_path,
         &creds,
         network,
@@ -454,12 +454,12 @@ async fn first_stake_intent_spawns_transiently_and_aborts_clean() {
     assert!(after.ledger().staking.bonded_slots.is_empty());
 }
 
-/// Integrated refusal paths of `Engine::first_stake` (rule 82 taxonomy),
+/// Integrated refusal paths of `Engine::stake_entry` (rule 82 taxonomy),
 /// and the W1 invariant: a refusal writes **nothing durable** — the
 /// wallet remains a clean non-staker after any pre-persist failure.
 #[tokio::test(flavor = "multi_thread")]
 async fn first_stake_refuses_cleanly_before_the_durable_point() {
-    use crate::engine::{FirstStakeError, StakePosture};
+    use crate::engine::{StakeError, StakePosture};
     use tokio::sync::RwLock;
 
     let fix = make_create_fixture();
@@ -485,7 +485,7 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("plain open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(plain));
-    let err = Engine::first_stake(
+    let err = Engine::stake_entry(
         arc.clone(),
         0,
         shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
@@ -493,7 +493,7 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     )
     .await
     .expect_err("no stake engine must refuse");
-    assert!(matches!(err, FirstStakeError::NoStakeEngine), "got {err:?}");
+    assert!(matches!(err, StakeError::NoStakeEngine), "got {err:?}");
     {
         let g = arc.read().await;
         assert!(!g.ledger().staking.staking_enabled);
@@ -510,7 +510,7 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     // "fund and retry" misdiagnosis — rule 82), and — the W1
     // pin — nothing durable was written: the wallet reopens as a plain
     // non-staker.
-    let intent = Engine::<SoloSigner>::open_full_with_first_stake_intent(
+    let intent = Engine::<SoloSigner>::open_full_with_stake_intent(
         &fix.base_path,
         &creds,
         network,
@@ -521,7 +521,7 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("intent open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(intent));
-    let err = Engine::first_stake(
+    let err = Engine::stake_entry(
         arc.clone(),
         0,
         shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
@@ -529,10 +529,7 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     )
     .await
     .expect_err("unreachable daemon must refuse pre-persist");
-    assert!(
-        matches!(err, FirstStakeError::FeeEstimate(_)),
-        "got {err:?}"
-    );
+    assert!(matches!(err, StakeError::FeeEstimate(_)), "got {err:?}");
     {
         let g = arc.read().await;
         assert!(

@@ -756,7 +756,7 @@ enum StakePostureParam {
 ///    close → reopen **with the transient first-stake intent** (SA-R1-a) so
 ///    the actor spawns before the record exists, and the P-scan starts (the
 ///    funding must be scan-discovered before the plan can sign).
-/// 2. The engine (`StakeFacade::first_stake`): the gates (a stake in
+/// 2. The engine (`StakeFacade::stake`): the gates (a stake in
 ///    flight, an ended stake's returning funds, the amount, the fill), the
 ///    funding built to the cursor persona, the record and the plan
 ///    persisted, then the funding sent. The bond post is signed and sent
@@ -835,7 +835,7 @@ pub(crate) async fn stake(
         // Sole-ownership: this clone must drop before the close inside the
         // reopen reclaims the arc.
         drop(shared);
-        reopen_with_first_stake_intent(tenants, &name, password, slot).await?
+        reopen_with_stake_intent(tenants, &name, password, slot).await?
     } else {
         drop(password); // unused on the continue path — zeroizes here
         shared
@@ -845,7 +845,7 @@ pub(crate) async fn stake(
     // the assignment round builds the arm it needs.
     // The fill reads the bond's shards from the wallet's own node, the
     // tenant's daemon target (`WSS-Q4`).
-    let outcome = StakeFacade::first_stake(shared, slot, p.amount.to_atomic_units(), posture)
+    let outcome = StakeFacade::stake(shared, slot, p.amount.to_atomic_units(), posture)
         .await
         .map_err(WalletRpcError::from)?;
 
@@ -872,7 +872,7 @@ pub(crate) async fn stake(
 /// the only reopen failures left are real file/system faults; those attempt
 /// a best-effort plain reopen (same verified credentials) before giving up,
 /// so even that residue usually restores the session.
-async fn reopen_with_first_stake_intent(
+async fn reopen_with_stake_intent(
     tenants: &tokio::sync::Mutex<TenantState>,
     expected_name: &str,
     password: Zeroizing<Vec<u8>>,
@@ -946,7 +946,7 @@ async fn reopen_with_first_stake_intent(
     // only on this call path and is `None` in every other open).
     let reopened = tokio::task::block_in_place(|| {
         let creds = Credentials::password_only(password.as_slice());
-        Engine::<SoloSigner>::open_full_with_first_stake_intent(
+        Engine::<SoloSigner>::open_full_with_stake_intent(
             &base,
             &creds,
             network,
@@ -1382,7 +1382,7 @@ mod tests {
     /// fault itself still has coverage one layer down —
     /// `lifecycle_tests::first_stake_refuses_cleanly_before_the_durable_point`
     /// drives `first_stake` with `SupportCompleteTree` against the same
-    /// dead daemon and asserts `FirstStakeError::FeeEstimate`.
+    /// dead daemon and asserts `StakeError::FeeEstimate`.
     #[tokio::test(flavor = "multi_thread")]
     async fn stake_runs_the_intent_dance_and_refuses_w1_clean_without_shard_assignment() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1835,10 +1835,10 @@ mod tests {
     /// for it. Red edit: answer the shortfall as `required`.
     #[test]
     fn a_stake_too_small_to_bond_names_the_shortfall() {
-        use shekyl_engine_core::FirstStakeError;
+        use shekyl_engine_core::StakeError;
         use shekyl_wallet_contract::error::WalletRpcErrorCode;
 
-        let err = crate::error::WalletRpcError::from(FirstStakeError::AmountCannotBond {
+        let err = crate::error::WalletRpcError::from(StakeError::AmountCannotBond {
             amount: 300,
             required: 1_000,
         });
@@ -1861,10 +1861,10 @@ mod tests {
     /// `InternalError`.
     #[test]
     fn a_cover_overflow_keeps_the_amounts_off_the_wire() {
-        use shekyl_engine_core::FirstStakeError;
+        use shekyl_engine_core::StakeError;
         use shekyl_wallet_contract::error::WalletRpcErrorCode;
 
-        let err = crate::error::WalletRpcError::from(FirstStakeError::CoverOverflow {
+        let err = crate::error::WalletRpcError::from(StakeError::CoverOverflow {
             stake: 7_000_001,
             cover: 3_000_003,
         });

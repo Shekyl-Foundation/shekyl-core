@@ -12,9 +12,9 @@ use shekyl_engine_core::engine::error::{
 };
 use shekyl_engine_core::engine::{ResendError, SubmitError};
 use shekyl_engine_core::{
-    CompleteTreeFillError, CurveTreeIngestFault, DrainToPrincipalError, FirstStakeError, IoError,
-    KeyError, OpenError, PScanStartError, PendingTxError, PersistenceError, RefreshError,
-    SendError, ServingStartError, SetTxNoteError, SignFault, StoreOpenFault, MAX_OUTPUTS,
+    CompleteTreeFillError, CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError,
+    OpenError, PScanStartError, PendingTxError, PersistenceError, RefreshError, SendError,
+    ServingStartError, SetTxNoteError, SignFault, StakeError, StoreOpenFault, MAX_OUTPUTS,
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
 use shekyl_engine_state::WalletLedgerError;
@@ -3099,9 +3099,9 @@ impl From<PendingTxError> for WalletRpcError {
 /// The answer for a refused `stake`, the one mapping every front end uses
 /// (the wallet RPC and the desktop wallet), so each refusal answers the
 /// same code wherever it is made.
-impl From<FirstStakeError> for WalletRpcError {
-    fn from(error: FirstStakeError) -> Self {
-        use FirstStakeError as E;
+impl From<StakeError> for WalletRpcError {
+    fn from(error: StakeError) -> Self {
+        use StakeError as E;
         match error {
             E::BondInFlight => WalletRpcError::StakeInFlight,
             E::EndedStakeReturning => WalletRpcError::StakeFundsReturning,
@@ -4968,7 +4968,7 @@ mod tests {
     /// staking lane that quotes a fee.
     #[test]
     fn a_failed_fee_query_names_its_cause() {
-        use shekyl_engine_core::{CollectUnstakedError, DrainToPrincipalError, FirstStakeError};
+        use shekyl_engine_core::{CollectUnstakedError, DrainToPrincipalError, StakeError};
         let wrong_network = DaemonFault::Identity(IdentityMismatch::Network {
             ours: Network::Mainnet,
             theirs: Network::Testnet,
@@ -5000,8 +5000,8 @@ mod tests {
             // First-stake maps inside its handler; its payload is the same
             // typed error the lanes above carry.
             assert!(matches!(
-                FirstStakeError::FeeEstimate(fee),
-                FirstStakeError::FeeEstimate(FeeEstimatorError::Daemon(f)) if f == fault
+                StakeError::FeeEstimate(fee),
+                StakeError::FeeEstimate(FeeEstimatorError::Daemon(f)) if f == fault
             ));
         }
     }
