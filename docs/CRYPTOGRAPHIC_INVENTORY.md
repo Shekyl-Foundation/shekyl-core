@@ -30,6 +30,14 @@ transcribed and **re-verified at source 2026-08-14** (crate manifests +
 2026-12-10. The workspace toolchain is pinned at **Rust 1.97.1** (`rust-toolchain.toml`; version pins
 in the workspace `Cargo.toml` carry their own rationale comments).
 
+The FIPS crates' releases are watched (`rust/UPSTREAM_WATCH.toml`, `[[dependency]]`; fips204 by
+upstream's crates.io releases, which the fork is rebased on). A release after the one read fails
+the weekly upstream watch until it is read and recorded here, and the lock may not hold a version
+newer than the one read. Moving a pin re-runs that crate's registered timing and the branch gate
+([`design/CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md), the standing checks). Read: fips203, fips204
+and fips205 0.5.0 (#1494, merged 2026-11-22). fn-dsa's record is
+[`design/FN_DSA_HYBRID.md`](design/FN_DSA_HYBRID.md) §2.
+
 | Primitive | Crate / pin | Role | Audit status |
 |---|---|---|---|
 | ML-KEM-768 | `fips203 =0.5.0` (**exact**) | Output encryption / address `ek` (hybrid KEM with X25519) | No external audit. Exact-pinned: the crate's internal `DummyRng { fill_bytes = unimplemented!() }` pattern makes silent minor-version drift a panic hazard (rationale at the pin) |

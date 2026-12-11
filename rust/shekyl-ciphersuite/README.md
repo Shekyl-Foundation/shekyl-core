@@ -31,7 +31,7 @@ no Shekyl crate used them, and they carried `crypto-bigint` 0.5 into the build
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-ciphersuite` as the workspace crate `shekyl-ciphersuite`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/ciphersuite` to this crate. Every commit on serai's `next` from `900a6612d7` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/ciphersuite` to this crate. Every commit on serai's `next` from `900a6612d7` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit

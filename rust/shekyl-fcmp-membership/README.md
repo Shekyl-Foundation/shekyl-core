@@ -53,6 +53,10 @@ as its documentation says) and the `UnusableDivisor` plumbing.
 
 Since `6dc3332b`, newest first. The full list is in git; this is every change by origin.
 
+- **2026-12-11, first-party:** `incomplete_add_pub`'s inherited `// TODO: Do we need to constrain c
+  on-curve? That may be redundant` (`src/gadgets/mod.rs`) becomes a doc comment giving the answer, no:
+  `c` is an `OnCurve`, and the addition's constraints make it `a + b` (`shekyl-ec-gadgets`' README,
+  "Why the added point is not constrained again"). A comment only; no constraint changes.
 - **2026-12-04, upstream `676a83a` (their #208), ported:** with the EC gadgets' arrays boxed, the
   tape's `append_dlog` returns the discrete logarithm's variables boxed, and `append_divisor` builds the
   divisor's boxed arrays from the variables (`src/tape.rs`, audited). Types only; the pinned proof is

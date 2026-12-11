@@ -1859,7 +1859,8 @@ The sibling-points question is answered on the layer-0 row in §11.8: the
 path types take points, and the circuit tape does not.
 
 *The sibling-points read (rule 30) — ANSWERED 2026-10-06, off
-`rust/shekyl-oxide/crypto/fcmps`.* The pins:
+`rust/shekyl-oxide/crypto/fcmps` at `e35b6383ac` (now `rust/shekyl-fcmp-membership`).*
+The pins:
 
 - `Circuit::first_layer` opens the *spent* output's `O`, `I`, `C` and `CM`
   as full points, then `tuple_member_of_list` over `{O.x, I.x, C.x, CM.x}`

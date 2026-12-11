@@ -183,8 +183,8 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: [`FN_DSA_HYBRID.md`](design/FN_DSA_HYBRID.md)
   - Target: pre-genesis
 
-- **Move `fn-dsa` to its FIPS 206 release and regenerate every scheme-3 vector.** The pinned crate (`=0.4.0`, with its four sub-crates) is pre-standard, and its keys and signatures will change when FIPS 206 is final. Blocked on NIST publishing FIPS 206 and the crate reaching 1.0. Until then a genesis-tagged build is refused by `scripts/ci/check_fn_dsa_genesis_gate.py` (`FN_DSA_HYBRID.md` §4). If the final standard defines key generation from a seed, use it, and delete the ChaCha20 step in `HybridEd25519FnDsa::keypair_from_seeds` that today turns the 32-byte seed into the stream the crate's key generator draws from: that expansion is ours, not the standard's, and a receipt key derived through it is reproducible only by this code. Falsify by the five packages locked at 1.0 or later, `FN_DSA_HYBRID_V1_KAT.json` regenerated and re-pinned on x86_64 and aarch64, `keypair_from_seeds` either calling the standard's seeded key generation or recording that the standard defines none, and that gate passing on a genesis tag.
-  - Owner: [`FN_DSA_HYBRID.md`](design/FN_DSA_HYBRID.md)
+- **Move `fn-dsa` to its FIPS 206 release and regenerate every scheme-3 vector.** The pinned crate (`=0.4.0`, with its four sub-crates) is pre-standard, and its keys and signatures will change when FIPS 206 is final. Blocked on NIST publishing FIPS 206 and the crate reaching 1.0. Until then a genesis-tagged build is refused by `scripts/ci/check_fn_dsa_genesis_gate.py` (`FN_DSA_HYBRID.md` §4). If the final standard defines key generation from a seed, use it, and delete the ChaCha20 step in `HybridEd25519FnDsa::keypair_from_seeds` that today turns the 32-byte seed into the stream the crate's key generator draws from: that expansion is ours, not the standard's, and a receipt key derived through it is reproducible only by this code. The upstream watch's five `fn-dsa` entries (`rust/UPSTREAM_WATCH.toml`, `[[dependency]]`) fail the weekly run on that release. Falsify by the five packages locked at 1.0 or later, `FN_DSA_HYBRID_V1_KAT.json` regenerated and re-pinned on x86_64 and aarch64, `keypair_from_seeds` either calling the standard's seeded key generation or recording that the standard defines none, `CA-3` §3.1's registered signing-time run passing at the new version on the floor device and on x86 (`CRYPTO_AUDIT.md`), and that gate passing on a genesis tag.
+  - Owner: the structural lane (Rick, 2026-12-11) — [`FN_DSA_HYBRID.md`](design/FN_DSA_HYBRID.md) §4 (the genesis gate; the watched releases are §2)
   - Target: pre-genesis
 
 - **The wallet RPC shows a staker no terminal bond rejection and no stalled reservation, and gives no way to release one (rule 82).** A terminal rejection of a bond post, `ConsensusRule` (a chain row such as CEN-J15) included, reaches the user only as a wallet log line and as `staking_info`'s pending amount dropping to zero. A post whose submission keeps faulting is resubmitted until `DISPATCH_ALARM_HORIZON_BLOCKS` (900 blocks) and then held, with its funding reservation, past the horizon; nothing releases it while the outcome stays ambiguous, and no RPC lets the user see or release it (`rust/shekyl-engine-core/src/engine/pscan/dispatch.rs`). The operator alarm board (`OA-1`) has its reader, `operator_alarm` (and `operator alarm` in the CLI), but no condition on it carries a terminal rejection or a held post yet, and nothing releases one. Ruled 2026-10-14 on PR #1075.
@@ -539,9 +539,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Emission leg: verify reward→identity binding is structural, not [`design/ARCHIVAL_FIREWALL_GATE6.md`](./design/ARCHIVAL_FIREWALL_GATE6.md)**
-  - Target: pre-genesis
-
-- **FCMP++ circuit: confirm `incomplete_add_pub` need not constrain `c` [`completed/SHEKYL_OXIDE_UNVENDOR.md`](./completed/SHEKYL_OXIDE_UNVENDOR.md)**
   - Target: pre-genesis
 
 - **Corpus-freeze guards: align `address_derivation_freeze` error message [`rust/shekyl-crypto-pq/src/archival_p_freeze.rs`](../rust/shekyl-crypto-pq/src/archival_p_freeze.rs)**
@@ -1309,12 +1306,16 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`P2P_3_IMPLEMENTATION_ROUND.md`](design/P2P_3_IMPLEMENTATION_ROUND.md) — fleet reachability is the round's operational surface
 
-- **One decision of the first-party round: the fork repository's fate (`Shekyl-Foundation/monero-oxide`, which no gate reads now).** The crates themselves, serai's included, are first-party and an upstream watch reads both upstreams (2026-12-04); CA-1's removal landed with #1632 (`CRYPTO_AUDIT.md` §1.1).
-  - Owner: [`FIRST_PARTY_ROUND.md`](design/FIRST_PARTY_ROUND.md)
-  - Target: pre-genesis
-
 - **curve25519-dalek moves to 5.x when the stack can take it; until then RUSTSEC-2026-0620 is ignored (`CA-6`).** No shipped build compiles the advisory's AVX-512 backend in. The blocker (2026-12-08): 5.x's `Scalar` does not implement `PrimeFieldBits`, which `Ciphersuite::F` and multiexp need on the Ed25519 scalar, and the ecosystem's replacement is unsettled (upstream monero-oxide issue 219; curve25519-dalek issue 937).
   - Owner: the structural lane (from the crypto-audit lane, 2026-12-08) — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §6 (exposure, the four reopen triggers; the ignores are in `rust/.cargo/audit.toml` and the fork's `deny.toml`)
+  - Target: pre-genesis
+
+- **The GUI wallet's release job refuses to run unless its core pin contains `a7a45540c0`, so the spend path is gated from the next GUI release on.** #1728 (merged as `a7a45540c0`) made the branch gate's spend subject, `ca7-spend`, required in the GUI wallet's executable (`CRYPTO_AUDIT.md` §2.2). The GUI's release job runs core's gate from its pinned core, so a pin before that merge builds a release whose spend path the gate does not require. The job checks `git merge-base --is-ancestor a7a45540c0 <pin>` before it builds and refuses otherwise. Falsify by the GUI release job carrying that check and refusing a core pin that does not contain `a7a45540c0`.
+  - Owner: the GUI sync lane, in `shekyl-gui-wallet` (Rick, 2026-12-11) — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) §7 (`CA-7`: the spend path's branches, gated in every binary that holds them)
+  - Target: pre-genesis
+
+- **Retire `HybridX25519MlKem`'s public `KeyEncapsulation` impl (`rust/shekyl-crypto-pq/src/kem.rs`), a test fixture no production path calls (Rick, 2026-12-11).** Its `keypair_generate` and `encapsulate` draw an `OsRng` scalar that is not wiped, and its comment names the deleted C++ `generate_pqc_key_material`. The production DH is `output.rs`: `construct_output` (the ephemeral DH in `encapsulate_from`) and `x25519_shared_secret`, which the scan's decapsulation runs (`AUDIT_SCOPE.md`'s DH review). Its users today: the tests of `shekyl-crypto-pq` and `shekyl-block-template`, which move to a test-support fixture; `shekyl-crypto-pq`'s `pqc_rederivation` bench and `shekyl-chain-ingest`'s `block_template_iai` bench; and the fuzz targets `fuzz_kem_decapsulate`, `fuzz_construct_output` and `fuzz_scan_malformed_ct`. The benches and the fuzz targets run the production functions (`construct_output`, the scan's decapsulation and `x25519_shared_secret`). Its own pull request. Falsify by no non-test caller of `KeyEncapsulation` remaining, and the fuzz targets calling the production path.
+  - Owner: the structural lane (Rick, 2026-12-11) — [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) (the crypto audit's follow-up; the production DH path is [`AUDIT_SCOPE.md`](AUDIT_SCOPE.md)'s)
   - Target: pre-genesis
 
 - **Constant-rate ownership work in sync, so T8's attacker cannot time which blocks pay the wallet (`CA-8a`, `CA-8b`, `CA-8d`; Rick, 2026-12-08).** The scan only queues a recognised output. Every block runs a fixed number of slots doing the full owned-output work on a queued output or on random inputs. The curve tree's writes for owned outputs, the final-spend commit and the held set's publish go out on the same cadence in a fixed shape. Catch-up sync runs the slots per scanned block, then drains at the fixed rate. The slot count is sized, and its CPU measured, on the floor device. The design states the queue's bound, the drain's stop rule, and when recovered funds become visible. Falsify by (Rick, 2026-12-10): equal public histories run through wallets with different ownership, over an empty queue, a backlog, catch-up, a restart and a reorg, measured through the last write and the readiness publish, read flat in registered sessions on the floor device and the x86 host.
@@ -1353,9 +1354,6 @@ Exceptional deferral with a named blocker. This list stays tiny.
   - Target: post-genesis
 
 - **PQC multisig hardware-wallet integration / BIP-39 derivation parity.** Named blocker: vendor SDK availability and outreach; `HARDWARE_WALLETS.md` authoring is the prerequisite.
-  - Target: post-genesis
-
-- **`monero-oxide` un-pin / 40-commit upstream merge.** Named blocker: the vendored pin is intentional at genesis; Operation B is not a launch dependency (`MONERO_OXIDE_VENDOR_STATUS.md`).
   - Target: post-genesis
 
 - **Offline schema-aware prune/copy tooling (rule-21 reversion clause).** `shekyl-blockchain-prune` retired (inert since LMDB v6: version guard pinned at 5; copy list held 16 of 49 tables), and `shekyl-mdb-copy` went with LMDB. Reopen on post-genesis operator demand for an offline compact the daemon's own discard cannot serve, or when S-PRUNE reaches execution in [`DAEMON_REDB_STORE.md`](design/DAEMON_REDB_STORE.md) — then rebuild in Rust with the table set derived from the schema source of truth, never hand-maintained (precedent: the `SHEKYL_LMDB_TABLES` X-macro, rule 47).

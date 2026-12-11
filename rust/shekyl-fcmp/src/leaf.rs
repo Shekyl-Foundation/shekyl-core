@@ -87,8 +87,8 @@ impl PqcKeyScalar {
     /// the whole key for a solo slot, the committed form (never the
     /// revealed signer keys) for a multisig one. `None` when the slot's
     /// key blob is not well formed for its scheme; the slot is refused.
-    /// Both consensus verifiers (CEN-I15 and the submit verifier's K12)
-    /// call this.
+    /// CEN-I15 calls this, on the block path and at the pool's door
+    /// (daemon-rpc's K12 runs CEN-I15's body).
     #[must_use]
     pub fn from_pqc_auth(scheme_id: u8, key_blob: &[u8]) -> Option<Self> {
         shekyl_crypto_pq::signature::pqc_leaf_key_bytes(scheme_id, key_blob)

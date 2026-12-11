@@ -1341,7 +1341,7 @@ audit signoff:
 | FCMP\_PARAMS safe API | `fcmp/fcmp++/src/lib.rs` | API quality |
 | Generated constant visibility | `fcmp/fcmp++/build.rs` | Encapsulation |
 | DKG offset introspection | Removed (`legacy_multisig.rs` deleted) | Resolved — legacy multisig removed; modern SAL in `sal/multisig.rs` |
-| On-curve constraint for `c` | `crypto/fcmps/src/gadgets/mod.rs` | Correctness |
+| On-curve constraint for `c` | `crypto/fcmps/src/gadgets/mod.rs` (now `rust/shekyl-fcmp-membership/src/gadgets/mod.rs`) | Correctness — answered 2026-12-11, not needed: `c` is an `OnCurve`, and the addition's constraints make it `a + b` (`rust/shekyl-ec-gadgets/README.md`) |
 | Bulk block fetch | `rpc/src/lib.rs` | Sync performance |
 | Bulk height-based fetch | `rpc/src/lib.rs` | Sync performance |
 | Decoy validation | `rpc/src/lib.rs` | Consensus safety |

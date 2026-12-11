@@ -15,8 +15,9 @@
 //! oracle — building the house in order to draw the blueprint.
 //!
 //! The authoritative consensus rule for an FCMP++ spend is
-//! [`shekyl_fcmp::proof::verify`] itself: it is the exact function the daemon's
-//! `shekyl_fcmp_verify` FFI dispatches to. So the correct oracle is a spend
+//! [`shekyl_fcmp::proof::verify`] itself: it is the function the consensus
+//! rule CEN-I15 calls (`I15::verify` in `shekyl-chain-rules`, which the
+//! daemon's block path and its pool both run). So the correct oracle is a spend
 //! that is **built in Rust and self-validates against that verifier**.
 //!
 //! # What Stage 1 covers
