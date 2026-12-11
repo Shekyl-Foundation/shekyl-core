@@ -296,7 +296,6 @@ mod tests {
                 &Instance::Default,
             ),
             shekyl_rpc_rendezvous::ServiceRecord {
-                console_dir: service.path().to_path_buf(),
                 channel: None,
                 view: None,
             }

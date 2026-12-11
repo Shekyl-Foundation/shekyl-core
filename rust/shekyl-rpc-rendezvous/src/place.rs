@@ -43,11 +43,10 @@ pub const PIPE_PREFIX: &str = r"\\.\pipe\shekyl-owner-";
 /// read it.
 pub const CONSOLE_PIPE_PREFIX: &str = r"\\.\pipe\shekyl-console-";
 
-/// A service's record's first line: its format and version. Version 3: the
-/// record is always published (Rick, 2026-11-17), it names the directory of
-/// the service's console leg and key, and its channel and view lines are
-/// each present only when that listener is on.
-pub const SERVICE_RECORD_FORMAT: &str = "shekyl-service-rendezvous 3";
+/// A service's record's first line: its format and version. Version 2
+/// (Rick, 2026-11-17): the record is always published, and its channel and
+/// view lines are each present only when that listener is on.
+pub const SERVICE_RECORD_FORMAT: &str = "shekyl-service-rendezvous 2";
 
 /// The rendezvous directory's name inside a Windows data home: the
 /// account's (`Shekyl\rendezvous`, [`account_dir`]) and the service's
@@ -325,14 +324,10 @@ pub struct ServiceChannel {
 /// A service's record (`RPC_CHANNEL.md` §7.1, as amended 2026-11-17). A
 /// service always publishes one, so a client on this machine can tell that
 /// "this computer"'s node is a service; what the record names is what the
-/// service serves: its console leg's directory always, its channel when
-/// `rpc-listen` is on, its view listener when `rpc-view-listen` is on.
+/// service serves: its channel when `rpc-listen` is on, its view listener
+/// when `rpc-view-listen` is on, either, both or neither.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceRecord {
-    /// The service's data directory, where its console leg and console key
-    /// are (RT-O37): the default one or the one its `data-dir` names, as
-    /// the running service took it.
-    pub console_dir: PathBuf,
     /// The channel, when the service listens on it.
     pub channel: Option<ServiceChannel>,
     /// The plaintext view listener a wallet on this machine is told to name
@@ -342,21 +337,18 @@ pub struct ServiceRecord {
 
 impl ServiceRecord {
     /// The record's bytes, as the service publishes them: the format line,
-    /// then `console` (the directory's bytes in hex, [`path_bytes`]), then
-    /// `channel` and `bundle` together when the channel is on, then `view`
-    /// when the view listener is on.
+    /// then `channel` and `bundle` together when the channel is on, then
+    /// `view` when the view listener is on.
     #[must_use]
     pub fn bytes(&self) -> Vec<u8> {
-        let mut text = format!(
-            "{SERVICE_RECORD_FORMAT}\nconsole {}\n",
-            hex(&path_bytes(&self.console_dir))
-        );
+        let mut text = format!("{SERVICE_RECORD_FORMAT}\n");
         if let Some(channel) = &self.channel {
-            text.push_str(&format!(
-                "channel {}\nbundle {}\n",
-                channel.address,
-                hex(&channel.bundle)
-            ));
+            text.push_str(&format!("channel {}\nbundle ", channel.address));
+            for byte in &channel.bundle {
+                text.push(hex_digit(byte >> 4));
+                text.push(hex_digit(byte & 0x0f));
+            }
+            text.push('\n');
         }
         if let Some(view) = self.view {
             text.push_str(&format!("view {view}\n"));
@@ -365,9 +357,9 @@ impl ServiceRecord {
     }
 
     /// Read a record. `None` for anything that is not one: another format or
-    /// version, a missing or empty console directory, a line out of order
-    /// or malformed, a channel without its bundle, an empty bundle, a view
-    /// address that is not loopback, or anything after the last line.
+    /// version, a line out of order or malformed, a channel without its
+    /// bundle, an empty bundle, a view address that is not loopback, or
+    /// anything after the last line.
     #[must_use]
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let text = std::str::from_utf8(bytes).ok()?;
@@ -375,12 +367,18 @@ impl ServiceRecord {
         if lines.next()? != SERVICE_RECORD_FORMAT {
             return None;
         }
-        let console_dir = path_from_bytes(&unhex(lines.next()?.strip_prefix("console ")?)?)?;
         let channel = match lines.peek().and_then(|l| l.strip_prefix("channel ")) {
             Some(address) => {
                 let address = address.parse().ok()?;
                 lines.next();
-                let bundle = unhex(lines.next()?.strip_prefix("bundle ")?)?;
+                let hex = lines.next()?.strip_prefix("bundle ")?.as_bytes();
+                if hex.is_empty() || hex.len() % 2 != 0 {
+                    return None;
+                }
+                let bundle = hex
+                    .chunks_exact(2)
+                    .map(|pair| Some(hex_value(pair[0])? << 4 | hex_value(pair[1])?))
+                    .collect::<Option<Vec<u8>>>()?;
                 Some(ServiceChannel { address, bundle })
             }
             None => None,
@@ -398,77 +396,8 @@ impl ServiceRecord {
         if lines.next().is_some() {
             return None;
         }
-        Some(Self {
-            console_dir,
-            channel,
-            view,
-        })
+        Some(Self { channel, view })
     }
-}
-
-/// A path's bytes as a service record carries them: the system's own bytes
-/// on Unix, UTF-16 code units little-endian on Windows. A record is read
-/// only on the machine that wrote it, so any directory the service can open
-/// is one the record can name.
-fn path_bytes(path: &Path) -> Vec<u8> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes().to_vec()
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        path.as_os_str()
-            .encode_wide()
-            .flat_map(u16::to_le_bytes)
-            .collect()
-    }
-}
-
-/// [`path_bytes`] read back; `None` for no bytes, or on Windows an odd count.
-fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
-    if bytes.is_empty() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStringExt;
-        if !bytes.len().is_multiple_of(2) {
-            return None;
-        }
-        let wide: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        Some(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
-    }
-}
-
-/// `bytes` as lowercase hex.
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        text.push(hex_digit(byte >> 4));
-        text.push(hex_digit(byte & 0x0f));
-    }
-    text
-}
-
-/// Lowercase hex read back; `None` for an empty, odd or non-lowercase run.
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    let text = text.as_bytes();
-    if text.is_empty() || !text.len().is_multiple_of(2) {
-        return None;
-    }
-    text.chunks_exact(2)
-        .map(|pair| Some(hex_value(pair[0])? << 4 | hex_value(pair[1])?))
-        .collect()
 }
 
 /// The lowercase hex digit for `nibble` (below 16).
@@ -526,92 +455,53 @@ mod tests {
         }
     }
 
-    /// The console directory every test record names, and its line.
-    fn console_dir() -> (PathBuf, String) {
-        let dir = PathBuf::from("/srv/sk");
-        let line = if cfg!(windows) {
-            "console 2f007300720076002f0073006b00".to_owned()
-        } else {
-            "console 2f7372762f736b".to_owned()
-        };
-        (dir, line)
-    }
-
     /// A service's record has a fixed form: the bytes below are the ones a
-    /// client reads, the console directory always and each listener's part
-    /// only when that listener is on.
+    /// client reads, with each part present only when its listener is on.
     #[test]
     fn a_service_record_reads_back_as_written() {
-        let (dir, console) = console_dir();
-        for (record, text) in [
+        for (record, bytes) in [
             (
                 ServiceRecord {
-                    console_dir: dir.clone(),
                     channel: Some(channel()),
                     view: Some("127.0.0.1:11030".parse().unwrap()),
                 },
-                format!("shekyl-service-rendezvous 3\n{console}\nchannel 127.0.0.1:28100\nbundle ab01f0\nview 127.0.0.1:11030\n"),
+                &b"shekyl-service-rendezvous 2\nchannel 127.0.0.1:28100\nbundle ab01f0\nview 127.0.0.1:11030\n"[..],
             ),
             (
                 ServiceRecord {
-                    console_dir: dir.clone(),
                     channel: Some(channel()),
                     view: None,
                 },
-                format!("shekyl-service-rendezvous 3\n{console}\nchannel 127.0.0.1:28100\nbundle ab01f0\n"),
+                &b"shekyl-service-rendezvous 2\nchannel 127.0.0.1:28100\nbundle ab01f0\n"[..],
             ),
             (
                 ServiceRecord {
-                    console_dir: dir.clone(),
                     channel: None,
                     view: Some("[::1]:11030".parse().unwrap()),
                 },
-                format!("shekyl-service-rendezvous 3\n{console}\nview [::1]:11030\n"),
+                &b"shekyl-service-rendezvous 2\nview [::1]:11030\n"[..],
             ),
             (
                 ServiceRecord {
-                    console_dir: dir.clone(),
                     channel: None,
                     view: None,
                 },
-                format!("shekyl-service-rendezvous 3\n{console}\n"),
+                &b"shekyl-service-rendezvous 2\n"[..],
             ),
         ] {
-            assert_eq!(record.bytes(), text.as_bytes());
-            assert_eq!(ServiceRecord::parse(text.as_bytes()), Some(record));
+            assert_eq!(record.bytes(), bytes);
+            assert_eq!(ServiceRecord::parse(bytes), Some(record));
         }
-    }
-
-    /// Any directory a service can open is one its record names: a path
-    /// that is not UTF-8, or holds a line break, reads back as itself.
-    /// Red edit: write the console line with `to_string_lossy`, and the
-    /// path below does not read back.
-    #[cfg(unix)]
-    #[test]
-    fn a_console_directory_reads_back_whatever_its_bytes() {
-        use std::os::unix::ffi::OsStringExt;
-        let dir = PathBuf::from(std::ffi::OsString::from_vec(b"/srv/a\nb\xff".to_vec()));
-        let record = ServiceRecord {
-            console_dir: dir,
-            channel: None,
-            view: None,
-        };
-        assert_eq!(ServiceRecord::parse(&record.bytes()), Some(record));
     }
 
     /// Red edit: let `parse` accept a trailing line, and the record with
     /// one more line is read.
     #[test]
     fn anything_but_a_service_record_is_none() {
-        let good = "shekyl-service-rendezvous 3\nconsole 2f73\nchannel 127.0.0.1:28100\nbundle ab01\nview 127.0.0.1:11030\n";
+        let good = "shekyl-service-rendezvous 2\nchannel 127.0.0.1:28100\nbundle ab01\nview 127.0.0.1:11030\n";
         assert!(ServiceRecord::parse(good.as_bytes()).is_some());
         for bad in [
-            good.replace("rendezvous 3", "rendezvous 2"),
-            good.replace("console 2f73\n", ""),
-            good.replace("console 2f73", "console "),
-            good.replace("console 2f73", "console 2f7"),
-            good.replace("console 2f73", "console 2F73"),
-            good.replace("console ", "consol "),
+            good.replace("rendezvous 2", "rendezvous 1"),
             good.replace("channel ", "chanel "),
             good.replace("127.0.0.1:28100", "localhost:28100"),
             good.replace("bundle ab01", "bundle ab0"),
@@ -620,9 +510,8 @@ mod tests {
             good.replace("bundle ab01", "bundle "),
             good.replace("view 127.0.0.1:11030", "view 192.0.2.1:11030"),
             good.replace("view ", "veiw "),
-            "shekyl-service-rendezvous 3\nconsole 2f73\nview 127.0.0.1:11030\nchannel 127.0.0.1:28100\nbundle ab01\n".to_owned(),
-            "shekyl-service-rendezvous 3\nconsole 2f73\nchannel 127.0.0.1:28100\n".to_owned(),
-            "shekyl-service-rendezvous 3\nchannel 127.0.0.1:28100\nbundle ab01\nconsole 2f73\n".to_owned(),
+            "shekyl-service-rendezvous 2\nview 127.0.0.1:11030\nchannel 127.0.0.1:28100\nbundle ab01\n".to_owned(),
+            "shekyl-service-rendezvous 2\nchannel 127.0.0.1:28100\n".to_owned(),
             format!("{good}extra\n"),
             String::new(),
         ] {
