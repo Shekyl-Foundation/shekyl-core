@@ -35,8 +35,11 @@ CAPACITY_MARGIN = 0.10
 SATURATION_PERMILLE = 800
 # Line 3: a churn cycle's reopen cost, as a share of one daemon core.
 CHURN_COST_SHARE = 0.01
-# Line 3: gaps shorter than this reopen nothing (EXTRA_SESSION_IDLE).
+# Line 3: the pool closes an extra session idle this long
+# (`shekyl_rpc_transport::channel::EXTRA_SESSION_IDLE`), at its upkeep's
+# next round, which comes every sweep (the pool's `KEEPER_TICK`).
 EXTRA_SESSION_IDLE_S = 30
+SWEEP_S = 1
 CHURN_BURST_S = 30
 # Line 5: bursts of at least this many connections show no reset or eof.
 BURST_FLOOR = 5
@@ -208,19 +211,48 @@ def load_client(path):
     return sampler
 
 
-def load_opens(path):
-    """The forwarder's `open` events: (epoch_ns, upstream connect ns)."""
-    _, rows = read_tsv(path, ("event", "connection", "epoch_ns", "upstream_connect_ns"),
-                       header=False)
-    opens = []
+FORWARD_COLUMNS = ("event", "connection", "epoch_ns", "upstream_connect_ns", "from_ns")
+
+
+@dataclass
+class Forwarder:
+    """One forwarder's rows. Each connection is one session its tunnel
+    opened; every time is on the epoch."""
+    opens: list = field(default_factory=list)  # (epoch_ns, upstream connect ns)
+    opened: dict = field(default_factory=dict)  # connection -> its open
+    closes: list = field(default_factory=list)  # (connection, closing, last byte before)
+    # (connection, from, to): each `idle` row's silence, and each close's own idle.
+    silences: list = field(default_factory=list)
+
+    def closed_at(self):
+        return {connection: closing for connection, closing, _ in self.closes}
+
+
+def load_forward(path):
+    _, rows = read_tsv(path, FORWARD_COLUMNS, header=False)
+    forwarder = Forwarder()
     for number, row in enumerate(rows, 1):
         where = f"{path}: row {number}"
-        if row["event"] not in ("open", "close"):
-            refuse(f"{where}: event {row['event']!r} (a failed upstream connect voids the run)")
-        if row["event"] == "open":
-            opens.append((parse_int(row["epoch_ns"], where),
-                          parse_int(row["upstream_connect_ns"], where)))
-    return opens
+        event = row["event"]
+        if event not in ("open", "idle", "close"):
+            refuse(f"{where}: event {event!r} (a failed upstream connect voids the run)")
+        connection = parse_int(row["connection"], where)
+        at = parse_int(row["epoch_ns"], where)
+        if event == "open":
+            if row["from_ns"]:
+                refuse(f"{where}: an open has no from_ns")
+            forwarder.opens.append((at, parse_int(row["upstream_connect_ns"], where)))
+            forwarder.opened[connection] = at
+            continue
+        if row["upstream_connect_ns"]:
+            refuse(f"{where}: an {event} has no upstream_connect_ns")
+        since = parse_int(row["from_ns"], where)
+        if since > at:
+            refuse(f"{where}: from_ns is after epoch_ns")
+        if event == "close":
+            forwarder.closes.append((connection, at, since))
+        forwarder.silences.append((connection, since, at))
+    return forwarder
 
 
 @dataclass
@@ -262,7 +294,7 @@ class Run:
     clk_tck: int
     floor: Sampler
     client: Sampler
-    opens: list  # per forwarder
+    forwarders: list  # Forwarder per tunnel
     arms: dict  # arm -> {rate: Step}, the one-key series
     two_key: dict  # arm -> {rate: Step}
     churn: list  # (gap_s, k, Step)
@@ -307,8 +339,8 @@ def load(run_dir, shape=REGISTERED):
         clk_tck=read_one(os.path.join(run_dir, "clk_tck")),
         floor=load_floor(os.path.join(run_dir, "floor.tsv")),
         client=load_client(os.path.join(run_dir, "client.tsv")),
-        opens=[load_opens(os.path.join(run_dir, "forward_0.tsv")),
-               [] if dry else load_opens(os.path.join(run_dir, "forward_1.tsv"))],
+        forwarders=[load_forward(os.path.join(run_dir, "forward_0.tsv")),
+                    Forwarder() if dry else load_forward(os.path.join(run_dir, "forward_1.tsv"))],
         arms={}, two_key={}, churn=[], bursts=[], strangers=[],
     )
     for arm in ("S",) if dry else ARMS:
@@ -347,7 +379,7 @@ def load(run_dir, shape=REGISTERED):
 
 def step_opens(run, step):
     first, length = step.window()
-    return sum(opens_between(run.opens[i], first, first + length * NS_PER_S)
+    return sum(opens_between(run.forwarders[i].opens, first, first + length * NS_PER_S)
                for i in range(step.tunnels))
 
 
@@ -381,7 +413,7 @@ def gate(run, step):
         void.append("a request at 1/s did not end ok")
     end = step.start + (step.shape.warmup_s + step.shape.read_s) * NS_PER_S
     for tunnel in sorted({r.tunnel for r in step.requests if r.outcome == "ok"}):
-        if not opens_between(run.opens[tunnel], 0, end):
+        if not opens_between(run.forwarders[tunnel].opens, 0, end):
             void.append(f"tunnel {tunnel}'s forwarder saw no connection where its "
                         "requests ended ok")
     return void
@@ -440,6 +472,76 @@ def churn_idle(run):
     return idles
 
 
+def idle_limit(slack_ns):
+    """Line 3 (b)'s limit on an extra session's own idle: EXTRA_SESSION_IDLE,
+    one sweep, and `slack_ns`. The forwarder's last byte comes before the
+    pool parks the session, and a round of the upkeep that opens the kept
+    session is bounded by one session open."""
+    return (EXTRA_SESSION_IDLE_S + SWEEP_S) * NS_PER_S + slack_ns
+
+
+def churn_window(run):
+    """The churn series on forwarder 0: from the fill's last answer (the first
+    cycle's first `connect` less its registered gap) to the first idle
+    burst's first `connect`, which follows the last cycle."""
+    gap, _, step = run.churn[0]
+    last = run.churn[-1][2].last_answer()
+    after = [b[3].first_connect() for b in run.bursts
+             if b[0] == "idle" and b[3].first_connect() > last]
+    if not after:
+        refuse("no idle burst follows the churn series")
+    return step.first_connect() - gap * NS_PER_S, min(after)
+
+
+def most_at_once(intervals):
+    """The most of `intervals`, each [start, end), that cover one instant."""
+    events = sorted([(end, -1) for _, end in intervals] + [(start, 1) for start, _ in intervals])
+    most = count = 0
+    for _, step in events:
+        count += step
+        most = max(most, count)
+    return most
+
+
+def extra_session_lines(forwarder, first, last, checks, limit, name):
+    """Line 3's two halves on one forwarder over [first, last). The kept
+    session never closes for idle and the role moves, so the kept session is
+    excluded by what the rows can show:
+
+    (a) every close in the window came after at least EXTRA_SESSION_IDLE of
+        its own idle, from its last byte;
+    (b) no close came after more than `limit` of its own idle; at no instant
+        were two sessions silent past `limit`; and at each of `checks`, an
+        instant after a gap longer than `limit`, at most one session was open.
+
+    A window in which no session closed has no extra to judge: both halves
+    are NOT COUNTED unless (b) fails."""
+    floor = EXTRA_SESSION_IDLE_S * NS_PER_S
+    closes = [(c, closing, since) for c, closing, since in forwarder.closes
+              if first <= closing < last]
+    idles = sorted(closing - since for _, closing, since in closes)
+    early = [i for i in idles if i < floor]
+    late = [i for i in idles if i > limit]
+    past = [(max(since + limit, first), min(to, last)) for _, since, to in forwarder.silences
+            if since + limit < to]
+    at_once = most_at_once([(start, end) for start, end in past if start < end])
+    closed_at = forwarder.closed_at()
+    open_at = [sum(1 for c, opened in forwarder.opened.items()
+                   if opened < at and closed_at.get(c, math.inf) > at) for at in checks]
+    judged = (f"{len(closes)} closes, own idle "
+              + (f"{idles[0] / NS_PER_S:.3f} to {idles[-1] / NS_PER_S:.3f} s" if idles else "-"))
+    a_bad = bool(early)
+    b_bad = bool(late) or at_once > 1 or any(n > 1 for n in open_at)
+    return [
+        (3, f"{name} a", "FAIL" if a_bad else "PASS" if closes else "NOT COUNTED",
+         f"{judged}; {len(early)} under {EXTRA_SESSION_IDLE_S} s"),
+        (3, f"{name} b", "FAIL" if b_bad else "PASS" if closes else "NOT COUNTED",
+         f"{judged}; {len(late)} over {limit / NS_PER_S:.3f} s; at most {at_once} silent "
+         f"past it at once; open at the {len(checks)} checks: "
+         + ", ".join(str(n) for n in open_at)),
+    ]
+
+
 def judge(run):
     """(void reasons, line verdicts, tables)."""
     void = []
@@ -455,7 +557,7 @@ def judge(run):
         return void, [], {}
     lines = []
     knees = {arm: knee(run.arms[arm]) for arm in ARMS}
-    round_trip = percentile(sorted(c for opens in run.opens for _, c in opens), 50)
+    round_trip = percentile(sorted(c for f in run.forwarders for _, c in f.opens), 50)
     open_ns = run.handshake_p99_ns + 2 * round_trip
     for arm in ARMS:
         steps, at = run.arms[arm], knees[arm] or 500
@@ -491,16 +593,20 @@ def judge(run):
         lines.append((4, arm, "PASS" if not any(failed.values()) else "FAIL",
                       "requests not ok at or below the knee: "
                       + ", ".join(f"{n} {c}" for n, c in failed.items())))
-    churn_ok, churn_notes = True, []
+    limit = idle_limit(open_ns)
+    first, last = churn_window(run)
+    checks = [step.first_connect() for (_, _, step), idle in zip(run.churn, churn_idle(run))
+              if idle > limit] + [last]
+    lines += extra_session_lines(run.forwarders[0], first, last, checks, limit, "churn")
+    cost_ok, cost_notes = True, []
     for (gap, k, step), idle in zip(run.churn, churn_idle(run)):
         burst_end = step.start + CHURN_BURST_S * NS_PER_S
-        opened = sum(opens_between(o, step.start, burst_end) for o in run.opens)
+        opened = sum(opens_between(f.opens, step.start, burst_end) for f in run.forwarders)
         cost = opened * run.handshake_p99_ns / (CHURN_BURST_S * NS_PER_S + idle)
-        bad = (idle < EXTRA_SESSION_IDLE_S * NS_PER_S and opened) or cost > CHURN_COST_SHARE
-        churn_ok &= not bad
-        churn_notes.append(f"gap {gap} s #{k}: idle {idle / NS_PER_S:.3f} s, {opened} "
-                           f"opened, {cost:.4%} of a core")
-    lines.append((3, "churn", "PASS" if churn_ok else "FAIL", "; ".join(churn_notes)))
+        cost_ok &= cost <= CHURN_COST_SHARE
+        cost_notes.append(f"gap {gap} s #{k}: idle {idle / NS_PER_S:.3f} s, {opened} "
+                          f"opened, {cost:.4%} of a core")
+    lines.append((3, "churn cost", "PASS" if cost_ok else "FAIL", "; ".join(cost_notes)))
     lines += caps_and_resets(run, every_step)
     return void, lines, {"knees": knees, "open_ns": open_ns, "round_trip": round_trip}
 
@@ -528,7 +634,17 @@ def judge_dry(run):
              for b in run.bursts if out_of_descriptors(b[3])]
     if void:
         return void, [], {}
-    return void, caps_and_resets(run, steps), {}
+    lines = caps_and_resets(run, steps)
+    # The idle burst's extras close in the wait before the strangers. The dry
+    # run has no handshake cell: its slack is two round trips.
+    burst = run.bursts[0][3]
+    strangers = run.strangers[0][2]
+    round_trip = percentile(sorted(c for _, c in run.forwarders[0].opens), 50)
+    limit = idle_limit(2 * round_trip)
+    checks = [strangers] if strangers - burst.last_answer() > limit else []
+    lines += extra_session_lines(run.forwarders[0], burst.first_connect(), strangers,
+                                 checks, limit, "extras")
+    return void, lines, {}
 
 
 def stranger_rows(run):
@@ -539,7 +655,9 @@ def stranger_rows(run):
         fds = [s["fds"] for s in floor if s["fds"] is not None]
         held = sorted(parse_int(r["held"], "held") for r in rows)
         served = sum(1 for r in rows if r["probe_outcome"] == "ok")
+        before = run.floor.seconds.get(start // NS_PER_S - 1)
         out.append(f"| {cap} | {n} | {held[0]} | {percentile(held, 50)} | "
+                   f"{before['rss_kb'] if before else '-'} | "
                    f"{max(rss) if rss else '-'} | {max(fds) if fds else '-'} | "
                    f"{len(fds)} of {len(rows)} | {served} of {len(rows)} |")
     return out
@@ -568,8 +686,9 @@ def render(run, void, lines, figures):
                            f"{'-' if tunnels is None else ' / '.join(map(str, tunnels))} | "
                            f"{busy} |")
     out += ["", "## Strangers", "",
-            "| Cap | N | Held min | Held median | RSS max kB | Descriptors max | "
-            "Descriptors read | Probe ok |", "|---|---:|---:|---:|---:|---:|---|---|"]
+            "| Cap | N | Held min | Held median | RSS before kB | RSS max kB | "
+            "Descriptors max | Descriptors read | Probe ok |",
+            "|---|---:|---:|---:|---:|---:|---:|---|---|"]
     out += stranger_rows(run)
     out.append("")
     if void:

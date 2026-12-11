@@ -46,7 +46,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use shekyl_daemon_config::Network;
 use shekyl_rpc_channel::handshake::MESSAGE1_WIRE_LEN;
 use shekyl_rpc_rendezvous::Instance;
-use shekyl_rpc_transport::channel::{bundle_text, ChannelFault};
+use shekyl_rpc_transport::channel::{bundle_text, ChannelFault, EXTRA_SESSION_IDLE};
 use shekyl_rpc_transport::local::LocalTarget;
 use shekyl_rpc_types::hash::HashHex;
 use shekyl_rpc_types::kinds::{Count, Height, NoParams};
@@ -328,8 +328,24 @@ fn enroll(options: &Options) -> Result<String, String> {
 
 // ---------------------------------------------------------------- forward
 
-/// Forward each connection on `--listen` to `--to`, writing an `open` row
-/// as the upstream connect returns and a `close` row when either side ends.
+/// Forward each connection on `--listen` to `--to`. Every row is
+/// `event, connection, epoch_ns, upstream_connect_ns, from_ns`:
+///
+/// - `open` as the upstream connect returns, with that connect's time;
+/// - `failed` when it does not, with the error in the last column;
+/// - `idle` when the client writes after a silence, both ways, of at least
+///   [`EXTRA_SESSION_IDLE`]: `epoch_ns` is that write and `from_ns` the
+///   last byte before it;
+/// - `close` when both sides have ended: `epoch_ns` is the client's last
+///   write, which for a session the pool closes is its close record, and
+///   `from_ns` the last byte, either way, before that write. Their
+///   difference is the session's own idle when it closed. The node's close
+///   record answers the client's and comes after it, so neither counts as
+///   the session's use.
+///
+/// The silence that a session's close ends is in its `close` row and in no
+/// `idle` row. Times within a connection are read on the monotonic clock
+/// and written on the epoch.
 async fn forward(options: &Options) -> Result<(), String> {
     let listen = options.text("listen")?;
     let to: SocketAddr = options
@@ -340,34 +356,163 @@ async fn forward(options: &Options) -> Result<(), String> {
     let listener = TcpListener::bind(listen)
         .await
         .map_err(|e| format!("--listen {listen}: {e}"))?;
-    rows.line("# event\tconnection\tepoch_ns\tupstream_connect_ns")?;
+    rows.line("# event\tconnection\tepoch_ns\tupstream_connect_ns\tfrom_ns")?;
     let mut next = 0_u64;
     loop {
-        let (mut inbound, _) = listener
+        let (inbound, _) = listener
             .accept()
             .await
             .map_err(|e| format!("accept: {e}"))?;
         next += 1;
-        let connection = next;
-        let rows = rows.clone();
-        tokio::spawn(async move {
-            let dialing = Instant::now();
-            let upstream = TcpStream::connect(to).await;
-            let connect_ns = dialing.elapsed().as_nanos();
-            let mut upstream = match upstream {
-                Ok(upstream) => upstream,
-                Err(e) => {
-                    drop(rows.line(&format!(
-                        "failed\t{connection}\t{}\t{connect_ns}\t{e}",
-                        epoch_ns()
-                    )));
-                    return;
+        tokio::spawn(forward_one(inbound, to, next, rows.clone()));
+    }
+}
+
+/// One forwarded connection, numbered `connection`.
+async fn forward_one(mut inbound: TcpStream, to: SocketAddr, connection: u64, rows: Rows) {
+    let dialing = Instant::now();
+    let upstream = TcpStream::connect(to).await;
+    let connect_ns = dialing.elapsed().as_nanos();
+    let mut upstream = match upstream {
+        Ok(upstream) => upstream,
+        Err(e) => {
+            drop(rows.line(&format!(
+                "failed\t{connection}\t{}\t{connect_ns}\t{e}",
+                epoch_ns()
+            )));
+            return;
+        }
+    };
+    let opened = Instant::now();
+    drop(rows.line(&format!(
+        "open\t{connection}\t{}\t{connect_ns}\t",
+        epoch_ns()
+    )));
+    let carried = Mutex::new(Carried {
+        latest: opened,
+        client_write: None,
+        pending: None,
+    });
+    let (from_client, to_client) = inbound.split();
+    let (from_node, to_node) = upstream.split();
+    let link = Link {
+        carried: &carried,
+        rows: &rows,
+        connection,
+    };
+    drop(tokio::try_join!(
+        link.carry(from_client, to_node, Side::Client),
+        link.carry(from_node, to_client, Side::Node),
+    ));
+    let (closing, from) = match carried.lock() {
+        Ok(carried) => carried.client_write.unwrap_or((Instant::now(), opened)),
+        Err(_) => return,
+    };
+    let clock = Clock::now();
+    drop(rows.line(&format!(
+        "close\t{connection}\t{}\t\t{}",
+        clock.epoch(closing),
+        clock.epoch(from)
+    )));
+}
+
+/// Which side of a forwarded connection wrote the bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// The tunnel.
+    Client,
+    /// The daemon.
+    Node,
+}
+
+/// What one forwarded connection has carried, on the monotonic clock.
+struct Carried {
+    /// The latest byte either way, or the open.
+    latest: Instant,
+    /// The client's latest write, and the latest byte either way before it.
+    client_write: Option<(Instant, Instant)>,
+    /// A silence of at least [`EXTRA_SESSION_IDLE`] the client's latest
+    /// write ended, as (last byte before, that write). It is written as an
+    /// `idle` row once a later client write shows it was not the close.
+    pending: Option<(Instant, Instant)>,
+}
+
+/// One forwarded connection's shared state, for its two directions.
+#[derive(Clone, Copy)]
+struct Link<'a> {
+    carried: &'a Mutex<Carried>,
+    rows: &'a Rows,
+    connection: u64,
+}
+
+/// Each direction's read size.
+const CARRY_BUFFER: usize = 16 * 1024;
+
+impl Link<'_> {
+    /// Copy `from` to `to` until `from` ends, then end `to`'s writing side,
+    /// stamping each read as `side`'s.
+    async fn carry<R, W>(self, mut from: R, mut to: W, side: Side) -> std::io::Result<()>
+    where
+        R: tokio::io::AsyncRead + Unpin,
+        W: tokio::io::AsyncWrite + Unpin,
+    {
+        let mut buffer = vec![0_u8; CARRY_BUFFER];
+        loop {
+            let read = from.read(&mut buffer).await?;
+            if read == 0 {
+                return to.shutdown().await;
+            }
+            let at = Instant::now();
+            let ended = {
+                let mut carried = self
+                    .carried
+                    .lock()
+                    .map_err(|_| std::io::Error::other("a direction panicked"))?;
+                let before = carried.latest;
+                carried.latest = at;
+                if side == Side::Client {
+                    let ended = carried.pending.take();
+                    carried.pending =
+                        (at.duration_since(before) >= EXTRA_SESSION_IDLE).then_some((before, at));
+                    carried.client_write = Some((at, before));
+                    ended
+                } else {
+                    None
                 }
             };
-            drop(rows.line(&format!("open\t{connection}\t{}\t{connect_ns}", epoch_ns())));
-            drop(tokio::io::copy_bidirectional(&mut inbound, &mut upstream).await);
-            drop(rows.line(&format!("close\t{connection}\t{}\t", epoch_ns())));
-        });
+            if let Some((from_byte, to_byte)) = ended {
+                let clock = Clock::now();
+                drop(self.rows.line(&format!(
+                    "idle\t{}\t{}\t\t{}",
+                    self.connection,
+                    clock.epoch(to_byte),
+                    clock.epoch(from_byte)
+                )));
+            }
+            to.write_all(&buffer[..read]).await?;
+        }
+    }
+}
+
+/// The monotonic clock and the epoch read together, to write a monotonic
+/// time on the epoch.
+struct Clock {
+    now: Instant,
+    epoch: u128,
+}
+
+impl Clock {
+    fn now() -> Self {
+        Self {
+            now: Instant::now(),
+            epoch: epoch_ns(),
+        }
+    }
+
+    /// `at`, an earlier monotonic time, on the epoch.
+    fn epoch(&self, at: Instant) -> u128 {
+        self.epoch
+            .saturating_sub(self.now.saturating_duration_since(at).as_nanos())
     }
 }
 

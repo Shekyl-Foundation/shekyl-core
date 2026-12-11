@@ -104,10 +104,17 @@ Four more measure:
 - **`forward`** sits between one tunnel and the daemon: a TCP forwarder on
   the client host's loopback, configured as that tunnel's daemon address.
   Each connection it accepts is one session opened, and so one daemon
-  handshake. It writes one row per connection with the opened and closed
-  times, so a session opened between two samples is still counted. A
-  forwarder serves one tunnel, so the two-key arm's opens are counted per
-  key. The hop adds a loopback copy each way; both arms carry it.
+  handshake. It writes a row when each connection opens and when it
+  closes, so a session opened between two samples is still counted. The
+  close row carries the session's last byte, either way, before the
+  tunnel's last write: a session the pool closes ends with the tunnel's
+  close record and the node's answering one, and neither is the session's
+  use. A silence inside a connection of at least `EXTRA_SESSION_IDLE`
+  that the tunnel's next write ends is an `idle` row, with its first and
+  last times. Both are read on the monotonic clock and written on the
+  epoch. A forwarder serves one tunnel, so the two-key arm's opens are
+  counted per key. The hop adds a loopback copy each way; both arms carry
+  it.
 - **`load`** offers open-loop, fixed-rate arrivals. Each request is a new
   loopback TCP connection to a tunnel, with `Connection: close`, carrying
   one JSON-RPC call. Each request is stamped, in nanoseconds from the
@@ -279,8 +286,25 @@ toolchain moved to rustc 1.97.1 (`71b51abfaa`). Its capture is
 3. **Churn, `EXTRA_SESSION_IDLE`.**
    - After the warm-up, the steady steps open no session beyond the pool's
      first fill: the forwarder counts nothing new.
-   - In the churn series, a cycle whose gap as run is shorter than 30 s
-     reopens nothing.
+   - In the churn series, the pool's extra sessions close on their own
+     idle, measured from each session's last byte (Rick, 2026-12-11). The
+     series runs on tunnel 0, from the fill's last answer to the first
+     idle burst's first `connect`. The kept session never closes for
+     idle and the role moves between sessions, so each half excludes it
+     by what the forwarder's rows show:
+     - **(a)** no session closes before 30 s of its own idle;
+     - **(b)** every extra idle for 30 s plus one sweep has closed. No
+       close comes after more than that limit of its own idle; no two
+       sessions are silent past it at once; and after each gap as run
+       longer than it, at most one session is open when the next burst
+       begins, and again at the first idle burst. The limit is
+       `EXTRA_SESSION_IDLE`, plus the pool upkeep's tick (1 s), plus one
+       session open. The open is there because the forwarder sees the last
+       byte before the pool parks the session, and an upkeep round that
+       reopens the kept session takes one open.
+
+     A series in which no session closed has no extra session to judge:
+     both halves read NOT COUNTED unless (b) fails.
    - In each gap-and-burst cycle, the reopen cost is at most 1 % of one
      daemon core. The cost is the sessions opened in the cycle's burst
      times the handshake cell's daemon 99th percentile, over the cycle's
@@ -294,7 +318,8 @@ toolchain moved to rustc 1.97.1 (`71b51abfaa`). Its capture is
    connections shows zero `reset` and zero `eof`.
 
 The stranger step has no pass line. It records memory, descriptors and
-the enrolled probe at each N, and the memory share is ruled from those
+the enrolled probe at each N, beside the daemon's memory in the second
+before that N's strangers arrive. The memory share is ruled from those
 results (Rick, 2026-12-10).
 
 **Statistics.** Nearest-rank median, 90th and 99th percentiles and maximum
@@ -335,7 +360,9 @@ reads and refuses in any other shape:
 - `churn/gap<g>_<k>.tsv`, `burst/<idle|warm>_<n>_<k>.tsv` and
   `strangers/<raised|default>_<n>.tsv`;
 - `forward_0.tsv` and `forward_1.tsv`: the two forwarders' rows for the
-  whole series;
+  whole series, each the event (`open`, `idle` or `close`), the
+  connection, the epoch time, the upstream connect's time on an `open`,
+  and on an `idle` or a `close` the last byte before it;
 - `floor.tsv`: the floor device's sampler, each second the epoch time,
   CPU ticks, `VmRSS` in kB, descriptors or `unread`, and
   `vcgencmd get_throttled`;
@@ -363,12 +390,15 @@ host").
 
 **Dry run, then the registered run.** The dry run is arm S at 1 and
 2 requests per second, each a 5 s warm-up and a 15 s read; one burst of 5
-on an idle pool; and the stranger step at N = 25 under the default cap
+on an idle pool; 60 s with no request, in which the burst's extra
+sessions close; and the stranger step at N = 25 under the default cap
 for 15 s, after a 5 s ramp. Its capture has the layout's `S/`, `burst/`
 and `strangers/` entries for those steps, `forward_0.tsv`, `floor.tsv`,
 `client.tsv` and `clk_tck`. It runs through the same commands, and the
-summary reads it with `--dry`: the gates, any `session_cap`, and line 5.
-It reads no other line. The dry run is recorded here. The registered run follows under the
+summary reads it with `--dry`: the gates, any `session_cap`, line 5, and
+line 3's two halves on the burst's extra sessions, from the burst's first
+`connect` to the strangers' start. The dry run has no handshake cell, so
+its limit's open is two round trips. It reads no other line. The dry run is recorded here. The registered run follows under the
 claim, with fresh output directories and a fresh daemon data directory.
 At most two registered attempts are made. A void attempt is recorded with
 its cause, the cause is fixed, and the second runs under the same lines.
