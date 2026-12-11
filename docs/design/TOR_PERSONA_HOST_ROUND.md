@@ -289,10 +289,10 @@ As the lift round's §3.2 lists them, with nothing added:
 | `pin` | `PinSource::Discover` with the wallet's `tor-file` |
 | `ports` | `SERVING_VIRTUAL_PORT` and `SERVING_MAX_STREAMS` |
 | `socks_timeout` | `SocksTimeout::TorDefault`: the persona's probe dial has the core's bound and no dialer deadline of its own |
-| `engine` | the wallet process's one `EngineService` |
-| `draws` | the persona's own `SecureRelayRng` |
+| `engine` | an `EngineService` the serving task starts for its host and drops after the host's shutdown; a wallet process has no other. Every `MonotonicClock` in a process reads one origin, so its stamps and the endpoint's are on one timeline |
+| `draws` | the persona's own, from the operating system's random source |
 | `free_space` | the serving store's probe |
-| `policy` | `Policy::default()`, the daemon's |
+| `policy` | `Policy::provisional()`, the daemon's |
 
 **One thing to check in the build, named now.** The old supervisor keeps
 Tor's files directly in `<wallet>.tor`; `Durable` keeps them in

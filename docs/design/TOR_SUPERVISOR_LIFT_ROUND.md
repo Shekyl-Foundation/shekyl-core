@@ -380,8 +380,8 @@ the answer.
 | `ports: OnionPorts { virtual_port, max_streams }` | The configured port and `MAX_STREAMS = 8` (`mod.rs:81–82`) | `SERVING_VIRTUAL_PORT`, and the spec's `max_streams` (`onion_service.rs:128–139`) |
 | PoW | On (`requests.rs` publish, `OnionPow`) | On by default (`onion_service.rs:137–150`) |
 | `dirs: DataDirs` (§6) | `PerBoot` | `Durable` |
-| `engine: Handle<MonotonicClock>` | `network.engine()` | The wallet process's one `EngineService` (§8) |
-| `draws: Box<dyn RelayRng + Send>` (§5.3) | `SecureRelayRng` | `SecureRelayRng`, its own instance |
+| `engine: Handle<MonotonicClock>` | `network.engine()` | An `EngineService` the serving task starts for its host (§8) |
+| `draws: Box<dyn RelayRng + Send>` (§5.3) | `SecureRelayRng` | Its own draws from the operating system's random source |
 | `free_space: FreeSpace` (§2's audit, found at L2) | `shekyl_node::free_bytes` | `shekyl-engine-core`'s serving-store probe |
 | `policy: Policy` | `Policy::provisional()` (`mod.rs:78–80`) | The same |
 
