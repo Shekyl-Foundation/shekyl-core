@@ -22,6 +22,18 @@
 #            their own before the connect: the section's share as its two
 #            calls take it (Rick, 2026-12-06)
 #
+# Before the first pass, each measured block's snapshot is made ready in its
+# own process (the bench's `snapshot <eve>` step), untimed, and the capture
+# records each build's time and peak memory. A pass that built its own four
+# snapshots held every build's residue in one process and ran out of memory
+# on a 4 GB Pi 4 building the second.
+#
+# Every timed pass runs under a 4 GiB memory cap (MEMORY_CAP, a user scope,
+# `systemd-run --user --scope -p MemoryMax=4G`), with its peak recorded: the
+# floor's memory is part of the floor (rule 176 §5), and a board with more
+# than 4 GB run without the cap is not the floor. A host that cannot apply
+# the cap is refused before anything runs.
+#
 # The probe is the control channel, and it reads a result, never voids one:
 # a stall inside a block's window is written beside that block, so a block
 # over budget whose window held a stall is read with it. A block too short
@@ -49,6 +61,9 @@
 # EXIT CODES: 0 the capture was written (a block over the budget is a finding,
 # reported, not a failure of the capture); 1 no capture (the bench failed, or
 # a pass measured no block); 2 a usage error or a refused work directory.
+#
+# A peak is the kernel's maximum resident set over the process and its
+# children (wait4's ru_maxrss), in kB.
 #
 # Python under scripts/bench/, beside fsync_probe.py, which it reads.
 
@@ -82,14 +97,55 @@ PASSES = ("whole", "section")
 FEATURES = "bench-internals,harness,forged-snapshot"
 # File systems a store's flush costs nothing on.
 MEMORY_FS = ("tmpfs", "ramfs")
+# The floor's memory (rule 176): every timed pass runs under it.
+MEMORY_CAP = "4G"
+MEMORY_CAP_BYTES = 4 * 1024 ** 3
 
 
-def bench_command(pass_name=None, bench_bin=None):
+def bench_command(step=None, bench_bin=None):
+    """The bench run for `step`, its arguments (a list), or the build when
+    `step` is None."""
     if bench_bin:
-        return [bench_bin, pass_name]
+        return [bench_bin, *step]
     cmd = ["cargo", "bench", "-p", "shekyl-chain-ingest", "--features", FEATURES,
            "--bench", "pb_d1"]
-    return cmd + (["--", pass_name] if pass_name else ["--no-run"])
+    return cmd + (["--", *step] if step else ["--no-run"])
+
+
+def capped(cmd):
+    """`cmd` in a user scope held to the floor's memory."""
+    return ["systemd-run", "--user", "--scope", "--quiet", "-p",
+            f"MemoryMax={MEMORY_CAP}", "--", *cmd]
+
+
+# Run inside the scope: the memory limit of the cgroup the process sits in.
+_READ_CAP = ("import sys\n"
+             "path = open('/proc/self/cgroup').read().strip().split('::', 1)[1]\n"
+             "sys.stdout.write(open('/sys/fs/cgroup' + path + '/memory.max').read())")
+
+
+def cap_refusal(read=None):
+    """Why the cap does not hold on this host, or None when a capped
+    process reads MEMORY_CAP_BYTES as its cgroup's memory.max."""
+    got = (read or _sh)(capped([sys.executable, "-c", _READ_CAP]))
+    if got is None:
+        return f"a capped process did not run (`{' '.join(capped(['...']))}`)"
+    if got.strip() != str(MEMORY_CAP_BYTES):
+        return f"a capped process reads memory.max {got.strip()!r}, not {MEMORY_CAP_BYTES}"
+    return None
+
+
+def measured(cmd, cwd, env, err):
+    """Run `cmd`, stdout captured, stderr to `err`: its exit code, its
+    stdout and its peak resident set in kB (wait4's ru_maxrss, which counts
+    its children)."""
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=err,
+                            text=True)
+    out = proc.stdout.read()
+    proc.stdout.close()
+    _, status, usage = os.wait4(proc.pid, 0)
+    proc.returncode = os.waitstatus_to_exitcode(status)
+    return proc.returncode, out, usage.ru_maxrss
 
 
 def file_sha256(path):
@@ -216,8 +272,8 @@ def run_pass(pass_name, work, run, log, bench_bin):
     started = time.time()
     try:
         with open(log, "a", encoding="utf-8") as err:
-            done = subprocess.run(bench_command(pass_name, bench_bin), cwd=RUST, env=env,
-                                  stdout=subprocess.PIPE, stderr=err, text=True, check=False)
+            code, stdout, peak = measured(capped(bench_command([pass_name], bench_bin)),
+                                          RUST, env, err)
     finally:
         probe.terminate()
         try:
@@ -226,11 +282,11 @@ def run_pass(pass_name, work, run, log, bench_bin):
             probe.kill()
             probe.wait()
     ended = time.time()
-    if done.returncode != 0:
-        print(f"pb_d1_floor: the {pass_name} pass, run {run}, exited {done.returncode}; "
-              f"see {log}", file=sys.stderr)
+    if code != 0:
+        print(f"pb_d1_floor: the {pass_name} pass, run {run}, exited {code} (peak "
+              f"{peak} kB under the {MEMORY_CAP} cap); see {log}", file=sys.stderr)
         return None
-    rows = rows_of(done.stdout)
+    rows = rows_of(stdout)
     if not rows:
         print(f"pb_d1_floor: the {pass_name} pass, run {run}, measured no block",
               file=sys.stderr)
@@ -241,7 +297,34 @@ def run_pass(pass_name, work, run, log, bench_bin):
         return None
     return {"rows": [probed(row, samples) for row in rows],
             "probe": fsync_probe.summary(fsync_probe.window(samples, started, ended)),
-            "seconds": round(ended - started, 3)}
+            "seconds": round(ended - started, 3),
+            "peak_rss_kB": peak}
+
+
+def build_snapshots(bench_bin, log):
+    """Each measured block's snapshot made ready in its own process,
+    untimed by the passes: one record each, or None when a step failed."""
+    with open(log, "a", encoding="utf-8") as err:
+        code, stdout, _ = measured(bench_command(["eves"], bench_bin), RUST, None, err)
+    eves = [line.strip() for line in stdout.splitlines() if line.strip()]
+    if code != 0 or not eves:
+        print(f"pb_d1_floor: the bench listed no snapshot (exit {code}); see {log}",
+              file=sys.stderr)
+        return None
+    builds = []
+    for eve in eves:
+        started = time.time()
+        with open(log, "a", encoding="utf-8") as err:
+            code, stdout, peak = measured(bench_command(["snapshot", eve], bench_bin), RUST,
+                                          None, err)
+        rows = rows_of(stdout)
+        if code != 0 or len(rows) != 1 or rows[0].get("snapshot") != eve:
+            print(f"pb_d1_floor: the snapshot `{eve}` did not build (exit {code}); "
+                  f"see {log}", file=sys.stderr)
+            return None
+        builds.append(dict(rows[0], wall_s=round(time.time() - started, 3),
+                           peak_rss_kB=peak))
+    return builds
 
 
 def probe_refusal(samples):
@@ -280,6 +363,11 @@ def run(args):
         print(f"pb_d1_floor: {work} is refused ({refusal}): the commit's flush has to "
               "cost what the device's storage costs", file=sys.stderr)
         return 2
+    refusal = cap_refusal()
+    if refusal:
+        print(f"pb_d1_floor: the {MEMORY_CAP} memory cap does not hold here ({refusal}): "
+              "the floor's memory is part of the floor", file=sys.stderr)
+        return 2
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     log = os.path.join(work, f"pb_d1_{stamp}.log")
     capture = {
@@ -298,6 +386,7 @@ def run(args):
         "pin": pin(),
         "snapshots": os.environ.get("SHEKYL_CHAIN_SNAPSHOTS"),
         "floor_budget_s": FLOOR_BUDGET_S,
+        "memory_cap": MEMORY_CAP,
         "thermal_start": thermal(),
         "runs": [],
     }
@@ -308,6 +397,10 @@ def run(args):
         if built.returncode != 0:
             print(f"pb_d1_floor: the bench did not build; see {log}", file=sys.stderr)
             return 1
+    builds = build_snapshots(args.bench_bin, log)
+    if builds is None:
+        return 1
+    capture["snapshot_builds"] = builds
     for i in range(1, args.runs + 1):
         one = {}
         for pass_name in PASSES:
@@ -325,6 +418,13 @@ def run(args):
         json.dump(capture, fh, indent=2, sort_keys=True)
         fh.write("\n")
     print(text(events))
+    for build in builds:
+        print(f"snapshot {build['snapshot']}: {'built' if build['built'] else 'cached'}, "
+              f"{build['seconds']:.1f} s, peak {build['peak_rss_kB']} kB")
+    for i, run_ in enumerate(capture["runs"], 1):
+        for pass_name in PASSES:
+            print(f"{pass_name} pass, run {i}: peak {run_[pass_name]['peak_rss_kB']} kB "
+                  f"under the {MEMORY_CAP} cap")
     for run_ in capture["runs"]:
         for pass_name in PASSES:
             for row in run_[pass_name]["rows"]:
@@ -370,9 +470,27 @@ def _selftest():
     row = probed({"event": "e", "from": 102.0, "to": 103.5}, samples)
     check("a clean window carries no note", row["probe_note"], None)
     check("the build command", bench_command()[-1], "--no-run")
-    check("a pass command", bench_command("whole")[-2:], ["--", "whole"])
-    check("a prebuilt binary's command", bench_command("section", "/b/pb_d1"),
+    check("a pass command", bench_command(["whole"])[-2:], ["--", "whole"])
+    check("a prebuilt binary's command", bench_command(["section"], "/b/pb_d1"),
           ["/b/pb_d1", "section"])
+    check("a snapshot step's command", bench_command(["snapshot", "e"], "/b/pb_d1"),
+          ["/b/pb_d1", "snapshot", "e"])
+    check("a capped command ends in the command", capped(["/b/pb_d1", "whole"])[-3:],
+          ["--", "/b/pb_d1", "whole"])
+    check("the cap is the floor's memory", f"MemoryMax={MEMORY_CAP}" in capped(["x"]), True)
+    check("the cap's bytes", MEMORY_CAP_BYTES, 4294967296)
+    check("a capped process that reads the cap holds",
+          cap_refusal(lambda cmd: f"{MEMORY_CAP_BYTES}\n"), None)
+    check("an uncapped scope is refused", cap_refusal(lambda cmd: "max\n") is not None, True)
+    check("a scope that did not run is refused", cap_refusal(lambda cmd: None) is not None,
+          True)
+    code, out, peak = measured([sys.executable, "-c", "print('{\"a\":1}')"], None, None,
+                               subprocess.DEVNULL)
+    check("measured keeps the exit code and stdout", (code, rows_of(out)), (0, [{"a": 1}]))
+    check("measured reads a peak", peak > 0, True)
+    code, _, _ = measured([sys.executable, "-c", "raise SystemExit(3)"], None, None,
+                          subprocess.DEVNULL)
+    check("measured keeps a failing exit code", code, 3)
     check("output from a failed probe is refused",
           _sh([sys.executable, "-c", "print('ext4'); raise SystemExit(1)"]), None)
     check("an unknown file system is refused", storage_refusal(None),

@@ -11,7 +11,8 @@
 //! Not an instruction count: a wall-clock row, read on the floor device
 //! (rule 176) by `scripts/bench/pb_d1_floor.py`, which runs each pass
 //! twice with the fsync probe beside it, and reads the probe's samples
-//! over each timed block's wall-clock window (`from`, `to`). The pass is the one argument:
+//! over each timed block's wall-clock window (`from`, `to`). A run takes one
+//! step, named by its argument. The two timed passes:
 //!
 //! - `whole`: each measured block's `form`, then its `validate_with_memo`,
 //!   `WriteBatch::connect` and commit (`BlockPath::form`,
@@ -22,6 +23,19 @@
 //! - `section`: each measured block, with its section judged on its own
 //!   before the connect (`BlockPath::connect_judging_section`): the
 //!   section's share as its two calls take it (Rick, 2026-12-06).
+//!
+//! Two untimed steps make the snapshots ready before either pass:
+//!
+//! - `eves`: the measured set's snapshot events, one a line, checked as
+//!   the passes check them.
+//! - `snapshot <eve>...`: each named snapshot made ready in the cache,
+//!   built by its production replay when the cache lacks it, and one JSON
+//!   row each. The script runs it once per snapshot, each in its own
+//!   process, and records each build's time and peak memory: a pass that
+//!   built its own snapshots held every build's residue in one process,
+//!   and on a 4 GB Pi 4 it ran out of memory building the second (shekyl-dev
+//!   `claude/chain-forge-logs-20261210/pb-d1-memory/`). Naming several in
+//!   one process is how that residue is profiled.
 //!
 //! # The walk
 //!
@@ -93,16 +107,36 @@ fn wall() -> f64 {
         .as_secs_f64()
 }
 
-fn pass() -> Pass {
-    // `cargo bench` passes `--bench`; the pass is the one other argument.
+/// What one run of the bench does.
+enum Step {
+    /// A timed pass over every measured block.
+    Pass(Pass),
+    /// The measured set's snapshot events, printed.
+    Eves,
+    /// The named snapshots made ready, untimed.
+    Snapshot(Vec<String>),
+}
+
+const EVES: &str = "eves";
+const SNAPSHOT: &str = "snapshot";
+
+fn step() -> Step {
+    // `cargo bench` passes `--bench`; the step is every other argument.
     let named: Vec<String> = std::env::args()
         .skip(1)
         .filter(|arg| !arg.starts_with("--"))
         .collect();
     match named.as_slice() {
-        [one] if one == Pass::Whole.name() => Pass::Whole,
-        [one] if one == Pass::Section.name() => Pass::Section,
-        _ => panic!("pb_d1 takes one pass: `whole` or `section`, got {named:?}"),
+        [one] if one == Pass::Whole.name() => Step::Pass(Pass::Whole),
+        [one] if one == Pass::Section.name() => Step::Pass(Pass::Section),
+        [one] if one == EVES => Step::Eves,
+        [first, eves @ ..] if first == SNAPSHOT && !eves.is_empty() => {
+            Step::Snapshot(eves.to_vec())
+        }
+        _ => panic!(
+            "pb_d1 takes `whole`, `section`, `{EVES}`, or `{SNAPSHOT}` and one or more \
+             snapshot events, got {named:?}"
+        ),
     }
 }
 
@@ -193,12 +227,54 @@ fn measured_on_main() -> Vec<(String, String)> {
     blocks
 }
 
-fn main() {
-    let pass = pass();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+/// Each of `names` made ready in the snapshot cache, in order, with one
+/// row each: what the runner records beside the build's peak memory.
+fn snapshots(names: &[String]) {
+    let eves: BTreeSet<String> = measured_on_main().into_iter().map(|(_, eve)| eve).collect();
+    for name in names {
+        assert!(
+            eves.contains(name),
+            "`{name}` is not one of Chain M's measured snapshots: {eves:?}"
+        );
+    }
+    let runtime = runtime();
+    for name in names {
+        let at = forged_snapshot::event(CHAIN_M, name);
+        let started = Instant::now();
+        let ensured = runtime.block_on(at.ensure());
+        let elapsed = started.elapsed();
+        eprintln!("{}", ensured.readiness(name, elapsed));
+        println!(
+            "{{\"snapshot\":\"{name}\",\"built\":{},\"seconds\":{:.3},\"lock_wait_s\":{:.3}}}",
+            ensured.built(),
+            elapsed.as_secs_f64(),
+            ensured.waited().as_secs_f64(),
+        );
+    }
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .expect("a runtime for the snapshots' replays");
+        .expect("a runtime for the snapshots' replays")
+}
+
+fn main() {
+    let pass = match step() {
+        Step::Pass(pass) => pass,
+        Step::Eves => {
+            for (_, eve) in measured_on_main() {
+                println!("{eve}");
+            }
+            return;
+        }
+        Step::Snapshot(names) => {
+            snapshots(&names);
+            return;
+        }
+    };
+    let runtime = runtime();
     // The measured blocks' own hashes, worked out before each timed call
     // (module docs): one hasher, the production one.
     let (hasher, owner) = Hasher::start(Budget::new(NonZeroUsize::MIN)).expect("the hasher starts");
