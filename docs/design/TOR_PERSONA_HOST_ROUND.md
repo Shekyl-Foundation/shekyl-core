@@ -403,11 +403,12 @@ Two axes, blocks and awake seconds. They are not added.
    same boot and stop at the same shutdown or link loss. The persona's
    standoff spreads its start from the daemon's by a draw; nothing
    spreads the stop. What an observer can do with that is small:
-   - A crawler cannot time an onion's drop to minutes. Rick's reading
-     cites the floor-device run on #1615, where our own answer key
-     reached the onion on 28 of 62 dials. A failed dial is therefore weak
-     evidence that an onion has gone, so only long outages correlate
-     between two addresses, and slowly.
+   - A crawler cannot time an onion's drop to minutes. In the
+     floor-device run on #1615 our own answer key, dialing a node on a
+     48 kbit link whose onion was up, reached it on 28 of 62 dials before
+     the node's verdict. A failed dial is therefore weak evidence that an
+     onion has gone, so only long outages correlate between two
+     addresses, and slowly.
    - The exact time of a publish is visible only to a directory that
      holds both descriptors.
 
