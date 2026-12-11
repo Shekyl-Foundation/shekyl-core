@@ -206,6 +206,18 @@ keywords! {
 }
 
 keywords! {
+    /// How the directories answered in the check that found the onion
+    /// reachable (`TSR-Q24`).
+    OnionDirectory {
+        /// More than half of the directories the check counted hold the
+        /// descriptor this node published.
+        Held = "held",
+        /// The check counted no directory, so the probe alone decided.
+        Unmatched = "unmatched",
+    }
+}
+
+keywords! {
     /// How a bootstrap is going, as the supervisor reads it (IG-Q98).
     Pace {
         /// The percent moved within the window.
@@ -684,6 +696,10 @@ pub struct Onion {
     pub age: u64,
     /// Why it is unreachable; `None` unless `unreachable`.
     pub cause: Option<OnionCause>,
+    /// How the directories answered in the check the last probe settled;
+    /// `None` unless `reachable`. A `reachable` that stands on the probe
+    /// alone says `unmatched` here.
+    pub directory: Option<OnionDirectory>,
 }
 
 /// How a bootstrap is going (IG-Q98).
@@ -742,6 +758,7 @@ impl ManagedTor {
         let onion = self.onion.as_ref().is_some_and(|onion| {
             matches!(onion.state, OnionState::Unknown { .. })
                 || matches!(onion.cause, Some(OnionCause::Unknown { .. }))
+                || matches!(onion.directory, Some(OnionDirectory::Unknown { .. }))
         });
         cause
             || onion

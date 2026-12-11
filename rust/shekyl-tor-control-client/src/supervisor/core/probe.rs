@@ -45,7 +45,7 @@
 //! cause, and a probe that cannot be judged (outbound left usable while it
 //! was in flight) is dropped without a verdict.
 
-use super::super::posture::{Cause, Inbound, InboundCause};
+use super::super::posture::{Cause, Directories, Inbound, InboundCause};
 use super::announce::Cadence;
 use super::directories::{
     Counted, DirectoryAnswer, DirectoryCheck, DirectoryFetch, DirectoryHalf, DirectoryRow,
@@ -755,11 +755,16 @@ impl Core {
             return items;
         }
         match (arrived, verdict) {
-            (Some(taken), DirectoryVerdict::Held | DirectoryVerdict::Unmatched) => {
+            (Some(taken), answer @ (DirectoryVerdict::Held | DirectoryVerdict::Unmatched)) => {
                 let recovered = matches!(self.inbound, Inbound::Unreachable { .. });
                 self.inbound = Inbound::Reachable {
                     evidence_at: taken.at,
                     asleep: taken.asleep,
+                    directories: if answer == DirectoryVerdict::Held {
+                        Directories::Held
+                    } else {
+                        Directories::Unmatched
+                    },
                 };
                 // A Reachable while nothing is waiting on a round resets the
                 // backoff. While a republish is waiting, only the probe its

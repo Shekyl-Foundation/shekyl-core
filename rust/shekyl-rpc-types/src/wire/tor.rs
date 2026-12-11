@@ -13,8 +13,9 @@
 //! lists it.
 
 use shekyl_tor_status::{
-    Bootstrap, Carriage, Clearnet, Connector, Fix, ManagedTor, Onion, OnionCause, OnionState,
-    Origination, Pace, Posture, Skew, TorCause, TorQuiet, TorSetting, TorState, Unusable,
+    Bootstrap, Carriage, Clearnet, Connector, Fix, ManagedTor, Onion, OnionCause, OnionDirectory,
+    OnionState, Origination, Pace, Posture, Skew, TorCause, TorQuiet, TorSetting, TorState,
+    Unusable,
 };
 
 use crate::kinds::{Count, Duration, Integer, Signed, Size};
@@ -59,6 +60,7 @@ one_of!(
     TorState,
     Fix,
     OnionState,
+    OnionDirectory,
     Pace,
     Carriage,
 );
@@ -150,6 +152,7 @@ impl Schema for Onion {
                 field("state", OnionState::shape()),
                 field("age", Duration::shape()),
                 field("cause", nullable(OnionCause::shape())),
+                field("directory", nullable(OnionDirectory::shape())),
             ],
         )
     }

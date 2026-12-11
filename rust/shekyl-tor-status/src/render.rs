@@ -12,8 +12,9 @@
 //! and, once, that the node reported something this version does not know.
 
 use crate::{
-    Bootstrap, Carriage, Clearnet, Connector, Fix, ManagedTor, OnionCause, OnionState, Origination,
-    OwnTxFate, Pace, Skew, TorCause, TorQuiet, TorSetting, TorStatus, Unusable,
+    Bootstrap, Carriage, Clearnet, Connector, Fix, ManagedTor, OnionCause, OnionDirectory,
+    OnionState, Origination, OwnTxFate, Pace, Skew, TorCause, TorQuiet, TorSetting, TorStatus,
+    Unusable,
 };
 
 /// Said once when the reply carries a keyword this build does not know
@@ -361,6 +362,9 @@ fn lower_bound(behind: u64) -> String {
 /// The onion's clause, when it is down. The clock's is the clock clause.
 fn onion_sentence(tor: &ManagedTor, unknown: &mut bool) -> Option<String> {
     let onion = tor.onion.as_ref()?;
+    if matches!(onion.directory, Some(OnionDirectory::Unknown { .. })) {
+        *unknown = true;
+    }
     match (&onion.state, &onion.cause) {
         (OnionState::Unreachable, Some(OnionCause::ProbeMissed | OnionCause::DescriptorMissing)) => Some(
             "Peers cannot reach this node through Tor right now. Its address is being published again."

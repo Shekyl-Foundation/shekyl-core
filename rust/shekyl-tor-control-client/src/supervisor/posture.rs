@@ -68,6 +68,21 @@ pub enum InboundCause {
     GuardsUnfilled,
 }
 
+/// How the directories answered in the check that found the onion
+/// reachable (`TOR_PERSONA_HOST_ROUND.md` §1.1, `TSR-Q24`). The probe came
+/// back in both; they differ in what stands beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Directories {
+    /// More than half of the directories the check counted hold the
+    /// descriptor this node published.
+    Held,
+    /// The check counted no directory: none the round reached holds the
+    /// descriptor Tor's client asks for, or none answered about it. The
+    /// probe alone decided, and Tor answers that from its own cached
+    /// descriptor, so this is no fact about the directories.
+    Unmatched,
+}
+
 /// Can peers reach this node's onion (`TOR_SUPERVISOR.md` §4.1), in the
 /// caller's clock. Beside the outbound projection, never folded into
 /// [`Cause`]: a blocked link and an unreachable onion can stand together.
@@ -90,6 +105,8 @@ pub enum Inbound {
         /// made it: its age adds the sleep since
         /// ([`crate::supervisor::view::evidence_age`]).
         asleep: Asleep,
+        /// How the directories answered in the check that probe settled.
+        directories: Directories,
     },
     /// Not reachable since `since`, for `cause`. The onion is being
     /// published again.

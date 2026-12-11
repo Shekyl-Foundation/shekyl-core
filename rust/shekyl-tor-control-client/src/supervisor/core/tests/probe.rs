@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use super::super::super::posture::{Carriage, Cause, Inbound, InboundCause, Shown};
+use super::super::super::posture::{Carriage, Cause, Directories, Inbound, InboundCause, Shown};
 use super::super::{duration_ns, Action, Core, Input, RoundTally, Step};
 use super::{
     announces, bring_up, policy, reach_usable, replied, socks, takes_down, verdict_lost,
@@ -295,6 +295,7 @@ fn an_arrival_is_reachable_a_miss_republishes_and_a_refusal_respawns() {
     let reachable = Inbound::Reachable {
         evidence_at: secs(20),
         asleep: shekyl_timing_engine::Asleep::NONE,
+        directories: Directories::Unmatched,
     };
     assert_eq!(core.status().inbound, reachable);
     assert_eq!(publishes_inbound(&arrived), [reachable]);
@@ -316,7 +317,8 @@ fn an_arrival_is_reachable_a_miss_republishes_and_a_refusal_respawns() {
         before,
         Inbound::Reachable {
             evidence_at: secs(20),
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Unmatched,
         }
     );
     assert_eq!(verdict_at, secs(250));
@@ -410,7 +412,8 @@ fn a_round_with_every_upload_failed_republishes_nothing() {
         publishes_inbound(&landed),
         [Inbound::Reachable {
             evidence_at: secs(17),
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Unmatched,
         }],
         "the probe still judges"
     );
@@ -435,7 +438,8 @@ fn a_timely_arrival_folded_late_is_reachable_and_a_late_one_still_misses() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: taken,
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Unmatched,
         }
     );
     assert_eq!(publishes_inbound(&arrived).len(), 1);
@@ -559,7 +563,8 @@ fn a_respawn_resets_inbound_and_a_stale_arrival_is_ignored() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: at + 2,
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Unmatched,
         }
     );
 }
@@ -658,7 +663,8 @@ fn a_single_miss_refetches_and_an_arrival_after_it_is_reachable() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: probe_at + 1,
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Unmatched,
         }
     );
     // The next round's probe is a first attempt again.

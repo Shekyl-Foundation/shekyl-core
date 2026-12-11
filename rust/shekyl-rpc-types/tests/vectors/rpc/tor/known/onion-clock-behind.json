@@ -19,7 +19,8 @@
       "age": 30,
       "cause": {
         "clock-behind": 600
-      }
+      },
+      "directory": null
     },
     "bootstrap": null,
     "carriage": "carries"

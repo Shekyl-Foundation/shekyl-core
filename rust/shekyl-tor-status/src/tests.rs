@@ -247,6 +247,22 @@ fn table() -> Vec<TorStatus> {
                 state,
                 age: 40,
                 cause: None,
+                directory: None,
+            });
+        }));
+    }
+    for directory in with_unknown(
+        OnionDirectory::known(),
+        OnionDirectory::Unknown {
+            tag: unknown("split"),
+        },
+    ) {
+        table.push(with_tor(|tor| {
+            tor.onion = Some(Onion {
+                state: OnionState::Reachable,
+                age: 40,
+                cause: None,
+                directory: Some(directory),
             });
         }));
     }
@@ -256,6 +272,7 @@ fn table() -> Vec<TorStatus> {
                 state: OnionState::Unreachable,
                 age: 40,
                 cause: Some(cause),
+                directory: None,
             });
         }));
     }
@@ -360,6 +377,7 @@ fn the_wire_is_the_ruled_shape() {
             state: OnionState::Unreachable,
             age: 40,
             cause: Some(OnionCause::ClockBehind(3_600)),
+            directory: None,
         });
     });
     let value = serde_json::to_value(&status).expect("encodes");

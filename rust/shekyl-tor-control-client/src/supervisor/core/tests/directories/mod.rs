@@ -10,7 +10,7 @@
 //! waits until the driver's list is folded. What an upload's end counts
 //! for, and the captured rounds, are [`super::directory_uploads`].
 
-use super::super::super::posture::{Cause, Inbound, InboundCause};
+use super::super::super::posture::{Cause, Directories, Inbound, InboundCause};
 use super::super::{
     Action, Core, DirectoryAnswer, DirectoryFetch, Input, OnionPath, OpenUploads, PathReading,
     Report, Step,
@@ -224,8 +224,10 @@ pub(super) fn checking_with(
 
 /// **Found at every directory, the probe arrives: Reachable.** The verdict
 /// waits for both halves: an arrival before the answers leaves the facet
-/// where it was. Fails if `probe_arrived` judges at once (Reachable before
-/// the answers), or if `judge` ignores a complete check.
+/// where it was. The verdict and the status both say the directories held
+/// it (`TSR-Q24`), and the status says nothing of them while publishing.
+/// Fails if `probe_arrived` judges at once (Reachable before the answers),
+/// if `judge` ignores a complete check, or if the verdict says `Unmatched`.
 #[test]
 fn found_at_every_directory_and_the_probe_arrives_is_reachable() {
     let (mut core, asked) = checking(sent(1..=8, "cur", 0));
@@ -235,6 +237,7 @@ fn found_at_every_directory_and_the_probe_arrives_is_reachable() {
         matches!(core.status().inbound, Inbound::Publishing { .. }),
         "the directories are still out"
     );
+    assert_eq!(wire_directory(&core, secs(18)), None);
     core.on(
         Input::DirectoryAsked {
             hsdir: hsdir(1),
@@ -272,9 +275,15 @@ fn found_at_every_directory_and_the_probe_arrives_is_reachable() {
     let reachable = Inbound::Reachable {
         evidence_at: secs(18),
         asleep: shekyl_timing_engine::Asleep::NONE,
+        directories: Directories::Held,
     };
     assert_eq!(core.status().inbound, reachable);
     assert_eq!(publishes_inbound(&last), [reachable]);
+    assert_eq!(
+        wire_directory(&core, secs(21)),
+        Some(shekyl_tor_status::OnionDirectory::Held),
+        "the status says the directories agreed"
+    );
     // The probe came back and the directory check passed in the same
     // check: the onion path worked, learned at the verdict (§4.5a).
     assert_eq!(
@@ -284,6 +293,14 @@ fn found_at_every_directory_and_the_probe_arrives_is_reachable() {
             at: secs(21),
         }]
     );
+}
+
+/// What the status on the wire says of the directories at `now`.
+fn wire_directory(core: &Core, now: u64) -> Option<shekyl_tor_status::OnionDirectory> {
+    core.view(now, shekyl_timing_engine::Asleep::NONE)
+        .onion
+        .expect("an onion is offered")
+        .directory
 }
 
 /// The onion-path facts a step's checks report to the host.
@@ -378,6 +395,7 @@ fn one_directory_withholding_is_still_reachable() {
     let reachable = Inbound::Reachable {
         evidence_at: secs(18),
         asleep: shekyl_timing_engine::Asleep::NONE,
+        directories: Directories::Held,
     };
     assert_eq!(core.status().inbound, reachable);
     assert_eq!(publishes_inbound(&bound), [reachable]);
@@ -508,7 +526,8 @@ fn a_requested_this_check_did_not_send_chooses_nothing() {
 /// the descriptor Tor asks for) is decided by the probe alone, and says so
 /// once, and is no onion-path fact. Fails if `Unmatched` is a miss (a node
 /// whose uploads land under the wrong key would republish in a loop), if it
-/// is not said, or if it reads as working.
+/// is not said, if it reads as working, or if the verdict or the status
+/// says the directories held it.
 #[test]
 fn a_check_that_counts_no_directory_is_decided_by_the_probe() {
     let (mut core, _) = checking(sent(1..=4, "next", 0));
@@ -527,7 +546,19 @@ fn a_check_that_counts_no_directory_is_decided_by_the_probe() {
         )),
         1
     );
-    assert!(matches!(core.status().inbound, Inbound::Reachable { .. }));
+    // Reachable, and told apart from one the directories agreed with
+    // (`TSR-Q24`): in the verdict the host is handed, and on the wire.
+    let reachable = Inbound::Reachable {
+        evidence_at: secs(18),
+        asleep: shekyl_timing_engine::Asleep::NONE,
+        directories: Directories::Unmatched,
+    };
+    assert_eq!(core.status().inbound, reachable);
+    assert_eq!(publishes_inbound(&step), [reachable]);
+    assert_eq!(
+        wire_directory(&core, secs(18)),
+        Some(shekyl_tor_status::OnionDirectory::Unmatched)
+    );
     // The probe alone is answered from Tor's own cached descriptor: it is
     // no fact about the onion path (§4.5a). Reading it as working fails
     // this.
@@ -827,7 +858,8 @@ fn a_stale_directory_copy_is_a_miss() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: secs(18),
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Held,
         }
     );
 }
@@ -879,7 +911,8 @@ fn a_copy_of_a_descriptor_ours_does_not_name_counts_by_being_there() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: secs(18),
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Held,
         }
     );
 }

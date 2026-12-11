@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use shekyl_timing_engine::{Asleep, Clock, ManualClock, Tick};
 
-use super::super::super::posture::Inbound;
+use super::super::super::posture::{Directories, Inbound};
 use super::super::{Core, Input, Step};
 use super::overdue::{jump_probes, lifetime, reached, served_to};
 use super::probe::{probes, published, run_timed, secs, uploaded};
@@ -104,7 +104,8 @@ fn a_reachable_is_as_old_as_the_sleep_made_it() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at,
-            asleep: Asleep::NONE
+            asleep: Asleep::NONE,
+            directories: Directories::Unmatched,
         },
         "the evidence stays where it was taken"
     );
@@ -144,7 +145,8 @@ fn a_take_from_before_the_sleep_is_dated_before_it() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: at,
-            asleep: Asleep::NONE
+            asleep: Asleep::NONE,
+            directories: Directories::Unmatched,
         }
     );
     assert_eq!(onion_age(&core, woke, more), 2 + hour);
@@ -159,7 +161,8 @@ fn a_take_from_before_the_sleep_is_dated_before_it() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: at,
-            asleep: total
+            asleep: total,
+            directories: Directories::Unmatched,
         }
     );
     assert_eq!(onion_age(&core, at + secs(2), total), 2);

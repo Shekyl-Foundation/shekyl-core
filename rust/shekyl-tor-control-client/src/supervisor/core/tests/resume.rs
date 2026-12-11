@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use super::super::super::posture::{Cause, Inbound};
+use super::super::super::posture::{Cause, Directories, Inbound};
 use super::super::{duration_ns, Action, Core, Input, Step};
 use super::{policy, reach_usable, replied};
 
@@ -217,7 +217,8 @@ fn a_probe_in_flight_through_a_sleep_keeps_a_whole_bound() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: taken,
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Unmatched,
         }
     );
 }
