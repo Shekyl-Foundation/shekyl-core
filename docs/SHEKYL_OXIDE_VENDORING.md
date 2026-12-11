@@ -89,7 +89,9 @@ and every serai commit to its path since the audit.
   and `--stamps` checks that every stamped crate is mapped, both with the bundled grep gates.
   `--stamps` also refuses a pinned dependency the lock does not hold, or holds at a version newer
   than the one read: a pin moves only to a release that was read.
-- **`.github/workflows/upstream-watch.yml`** runs it weekly (Monday 04:41 UTC) and on dispatch.
+- **`.github/workflows/upstream-watch.yml`** runs it weekly (Monday 04:41 UTC) and on dispatch,
+  over `dev`'s tree, where pins move and reviews are recorded. The schedule runs `main`'s copy of
+  the workflow, so its checkout names `dev`: `main`'s `rust/UPSTREAM_WATCH.toml` lags.
 
 ### Closing a red run
 

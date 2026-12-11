@@ -34,6 +34,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10  # two ls-remotes, two blobless fetches and ten index reads; the floor
     steps:
+      # The watch reads dev, where pins move and reviews are recorded. The
+      # schedule runs main's copy of this file, and an unnamed ref would check
+      # out main, whose UPSTREAM_WATCH.toml lags dev's: entries missing, and
+      # `reviewed` points dev has already moved past.
       - uses: actions/checkout@v5
+        with:
+          ref: dev
       - name: list unread upstream commits
         run: python3 scripts/ci/upstream_watch.py
