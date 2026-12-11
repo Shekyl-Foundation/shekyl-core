@@ -3,8 +3,8 @@
 **Status:** OPEN, Round 0 (rule 126), 2026-12-10. Rick read it on
 2026-12-10 and ruled `TSR-Q24` (§1.1) and `TSR-Q25` (§1.2). `TSR-Q29`
 (§6) is written as his reading states it and awaits his word. `TSR-Q26`,
-`TSR-Q27`, `TSR-Q28` and `TSR-Q30` are proposed. `TSR-F30` is a question
-to the wallet lane on #1790. Bound, not reopened:
+`TSR-Q27`, `TSR-Q28` and `TSR-Q30` are proposed. The wallet lane answered
+`TSR-F30` on #1790 (§6.2). Bound, not reopened:
 [`TOR_SUPERVISOR_LIFT_ROUND.md`](TOR_SUPERVISOR_LIFT_ROUND.md) §0.2 and
 §0.3.
 
@@ -43,7 +43,7 @@ minted here.
 | `TSR-Q30` | The deletion list and the teardown order | §7, §8 |
 | `TSR-F28` | `Reachable` alone is not the brief's "confirmed" | §1.1 |
 | `TSR-F29` | Nothing sends `DEL_ONION` at a stop, in either supervisor | §1.2 |
-| `TSR-F30` | "The persona's challenge window" has no source | §6.2 |
+| `TSR-F30` | "The persona's challenge window" is the producer's read schedule; the standoff fits it | §6.2 |
 | `TSR-F31` | A shared shutdown links what a spread boot does not | §6.4 |
 
 ### 0.2 What was read and found empty
@@ -415,17 +415,36 @@ Two axes, blocks and awake seconds. They are not added.
    **Reopening criterion:** evidence that an onion's liveness can be
    polled reliably at minute resolution.
 
-**`TSR-F30`: "the persona's challenge window" has no source.** The lift
-round sizes the persona's share against it and says "the persona cannot
-afford minutes". No document or constant defines it. The nearest constant
-is the response window W₂, 500 blocks
-(`shekyl-archival-retention/src/constants.rs`), and nothing read here
-says whether a challenger dials once or retries inside it. The code
-already makes the persona wait up to ten minutes at every start. This
-round therefore sizes nothing against a challenge window and keeps the
-ten minutes, whose own reopening criterion stands. Rick's reading
-(2026-12-10) sends the question to the wallet lane on #1790 and keeps the
-ten minutes until it is answered; the answer replaces this paragraph.
+**`TSR-F30`: "the persona's challenge window", answered by the wallet
+lane (2026-12-11, on #1790).** The lift round sizes the persona's share
+against it and says "the persona cannot afford minutes". No document
+defines a window by that name. What exists is the honest producer's read
+schedule (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §5.3 and §9.2 to §9.4;
+`shekyl-bundle-producer/src/plan.rs`, `read.rs`):
+
+- **A challenger retries.** A draw plans up to `CHALLENGE_READS` (3) reads
+  at heights at least `READ_SPACING` (30 blocks) apart, and the next read
+  runs only when the one before ended stall-class, which an unreachable
+  persona is. One read is two dials and is bounded by
+  `READ_CEILING_BLOCKS` (19).
+- **The protocol sets no bound tighter than W₂.** Only the read count is
+  consensus; the spacing and the margin are the producer's own and
+  provisional. Under that schedule an outage on its own loses a draw only
+  if it spans `2 × READ_SPACING − READ_CEILING_BLOCKS` blocks, 41 as the
+  constants stand. The bound is the expression, not the number.
+- **A completed exchange is final.** A persona that is reachable and
+  answers with anything other than a good read loses that draw on that
+  read. So what a restart has to meet is "unreachable, or serving"; how
+  long the outage lasts comes second.
+- **The ten-minute standoff fits** at the target block interval: at most 5
+  blocks of the 41. On a chain running far above its target rate the
+  conversion from minutes to blocks fails and nothing is claimed.
+- **Not covered:** the rest of a restart's outage, which is Tor's
+  bootstrap and the descriptor's publish and propagation. Neither has a
+  measured figure.
+
+The challenge schedule gives no reason to shorten the ten minutes, so
+they stay, and the standoff's own reopening criterion still governs it.
 
 ### 6.3 The wargame
 
