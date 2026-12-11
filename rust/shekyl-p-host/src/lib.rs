@@ -108,7 +108,7 @@ pub use shekyl_tor_control_client::control::ServiceId;
 pub use shekyl_tor_control_client::onion_identity::OnionIdentity;
 pub use shekyl_tor_supervisor::PinSource;
 pub use tor::{
-    persona_line, tor_log_path, Confirmations, FirstInProcess, LineKind, LineLevel, NoLines,
-    OnionConfirmed, OnionDropped, OnionReading, OnionReadings, PersonaLine, PersonaLines,
+    persona_line, tor_log_path, Confirmations, FirstInProcess, InstanceFault, LineKind, LineLevel,
+    NoLines, OnionConfirmed, OnionDropped, OnionReading, OnionReadings, PersonaLine, PersonaLines,
     PersonaTor, Predecessor, StillUp, TorPosture, TransportFault,
 };

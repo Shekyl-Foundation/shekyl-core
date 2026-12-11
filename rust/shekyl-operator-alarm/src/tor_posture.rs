@@ -129,9 +129,9 @@ fn apply(alarms: &OperatorAlarms, posture: &TorPosture) {
                 DisarmedReason::TransportNotReady,
             );
         }
-        TorPosture::Ended => {
+        TorPosture::Ended { fault } => {
             alarms.raise(OperatorAlarm::TransportDegraded {
-                cause: Some(DegradedCause::Ended),
+                cause: Some(DegradedCause::Ended(*fault)),
             });
             alarms.disarm(
                 AlarmCondition::VanguardIntegrity,
@@ -278,26 +278,38 @@ mod tests {
         );
     }
 
-    /// **An instance that ended by itself is an alarm with its own cause.**
+    /// **An instance that ended by itself is an alarm that keeps why.**
     /// Nothing in the process starts the instance again. Fails if the row
-    /// reads as a Tor that is merely starting.
+    /// reads as a Tor that is merely starting, or if a directory another
+    /// program holds reaches the operator as a fault in the wallet.
     #[test]
     fn an_instance_that_ended_is_an_alarm() {
-        let alarms = OperatorAlarms::new();
-        apply(&alarms, &ready(None));
-        apply(&alarms, &TorPosture::Ended);
-        assert_eq!(
-            live(&alarms, AlarmCondition::TransportLiveness).map(RaisedAlarm::alarm),
-            Some(OperatorAlarm::TransportDegraded {
-                cause: Some(DegradedCause::Ended)
-            }),
-        );
+        use shekyl_p_host::InstanceFault;
+        for fault in [
+            InstanceFault::RootHeld,
+            InstanceFault::RootExposed,
+            InstanceFault::RootUnusable,
+            InstanceFault::Internal,
+        ] {
+            let alarms = OperatorAlarms::new();
+            apply(&alarms, &ready(None));
+            apply(&alarms, &TorPosture::Ended { fault });
+            assert_eq!(
+                live(&alarms, AlarmCondition::TransportLiveness).map(RaisedAlarm::alarm),
+                Some(OperatorAlarm::TransportDegraded {
+                    cause: Some(DegradedCause::Ended(fault))
+                }),
+            );
+        }
     }
 
     #[test]
     fn vanguard_integrity_is_disarmed_whenever_the_transport_is_not_ready() {
         let alarms = OperatorAlarms::new();
-        for posture in [TorPosture::Starting, degraded(), TorPosture::Ended] {
+        let ended = TorPosture::Ended {
+            fault: shekyl_p_host::InstanceFault::Internal,
+        };
+        for posture in [TorPosture::Starting, degraded(), ended] {
             apply(&alarms, &posture);
             assert_eq!(
                 arming(&alarms, AlarmCondition::VanguardIntegrity),

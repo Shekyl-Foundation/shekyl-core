@@ -203,6 +203,34 @@ async fn every_producers_condition_reaches_the_reply() {
         .expect("the translator ends when its posture channel closes");
 }
 
+/// **Each way the persona's Tor can be gone for good has its own key.** A
+/// directory another program holds, one another account can write, one
+/// that cannot be opened, a fault of the wallet's own, and a Tor that
+/// could not be proven gone. Fails if two of them reach a client as one,
+/// since their remedies differ.
+#[test]
+fn a_tor_that_will_not_start_names_why() {
+    use shekyl_operator_alarm::InstanceFault;
+    let alarms = OperatorAlarms::new();
+    for (fault, key) in [
+        (InstanceFault::RootHeld, "held-elsewhere"),
+        (InstanceFault::RootExposed, "exposed"),
+        (InstanceFault::RootUnusable, "unusable"),
+        (InstanceFault::Internal, "internal"),
+    ] {
+        alarms.report_tor_not_started(fault);
+        assert_eq!(
+            row(&wire(&alarms), "transport-liveness")["fault"]["alarm"],
+            json!({"transport-degraded": {"cause": {key: null}}}),
+        );
+    }
+    alarms.report_tor_unproven();
+    assert_eq!(
+        row(&wire(&alarms), "transport-liveness")["fault"]["alarm"],
+        json!({"transport-degraded": {"cause": {"unproven": null}}}),
+    );
+}
+
 /// The rows carry nothing that names the persona's onion or a clock: the
 /// only numbers are counts, heights, epochs, amounts and durations (agreed
 /// with the Tor lane, 2026-11-28). Red edit: add a field the allow-list

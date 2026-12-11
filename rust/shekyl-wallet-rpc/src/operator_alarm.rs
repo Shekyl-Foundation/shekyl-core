@@ -36,8 +36,8 @@
 
 use serde_json::Value;
 use shekyl_engine_core::{
-    AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, IncidentId, OperatorAlarm,
-    RaisedAlarm, TransportFault,
+    AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, IncidentId, InstanceFault,
+    OperatorAlarm, RaisedAlarm, TransportFault,
 };
 use shekyl_rpc_types::Nullable;
 
@@ -166,7 +166,15 @@ fn cause_view(cause: DegradedCause) -> TransportCauseView {
             Fault::OnionRefused => View::OnionRefused(()),
             Fault::Stranded => View::Stranded(()),
         },
-        DegradedCause::Ended => View::Internal(()),
+        DegradedCause::Ended(fault) => match fault {
+            InstanceFault::RootHeld => View::HeldElsewhere(()),
+            InstanceFault::RootExposed => View::Exposed(()),
+            // The same fault as a Tor that cannot use its data directory,
+            // so the same key (IG-5).
+            InstanceFault::RootUnusable => View::Unusable(()),
+            InstanceFault::Internal => View::Internal(()),
+        },
+        DegradedCause::Unproven => View::Unproven(()),
     }
 }
 

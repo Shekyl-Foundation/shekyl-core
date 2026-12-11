@@ -255,7 +255,7 @@ fn transport_alarm(alarms: &OperatorAlarms) -> Option<shekyl_operator_alarm::Ope
 /// What the board says when no host can start in this process again.
 const TOR_UNPROVEN: shekyl_operator_alarm::OperatorAlarm =
     shekyl_operator_alarm::OperatorAlarm::TransportDegraded {
-        cause: Some(shekyl_operator_alarm::DegradedCause::Ended),
+        cause: Some(shekyl_operator_alarm::DegradedCause::Unproven),
     };
 
 fn claim() -> SlotGuard {
@@ -776,4 +776,80 @@ async fn a_start_after_an_abandoned_hold_raises_the_transport_alarm() {
         Arming::Disarmed(DisarmedReason::NotServing),
     );
     handle.shutdown().await;
+}
+
+/// **A Tor directory another account can write is said on the transport
+/// row, as itself.** The instance refuses the directory before any Tor is
+/// launched, the start fails, and the board names that refusal. Fails if
+/// it is told as a failed refresh of the serve set, which sends the
+/// operator to their node, or if the failed start costs the process its
+/// admission.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tmp");
+    let admission = Admission::for_test();
+    // The wallet refuses a loose directory when it names the place. This
+    // one is loosened after that, which is the instance's own check.
+    let tor = churning_tor(&dir);
+    let root = dir.path().join("wallet.tor");
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777))
+        .expect("loosen the directory");
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let handle = spawn_serving_task(
+        tor,
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site_on(store_path(), admission),
+        claim(),
+    );
+    let raised = settle_until(&alarms, |b| {
+        b.condition(AlarmCondition::TransportLiveness)
+            .live()
+            .is_some()
+    })
+    .await;
+    assert!(raised, "a refused Tor directory said nothing");
+    assert_eq!(
+        transport_alarm(&alarms),
+        Some(shekyl_operator_alarm::OperatorAlarm::TransportDegraded {
+            cause: Some(shekyl_operator_alarm::DegradedCause::Ended(
+                shekyl_operator_alarm::InstanceFault::RootExposed
+            )),
+        })
+    );
+    assert!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ServeSetIntegrity)
+            .live()
+            .is_none(),
+        "the serve set did nothing wrong"
+    );
+    handle.shutdown().await;
+
+    // The start handed its admission back: with the directory private
+    // again, the next host starts.
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+        .expect("tighten the directory");
+    let next_alarms = Arc::new(OperatorAlarms::new());
+    let next = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&next_alarms),
+        immediate(),
+        site_on(store_path(), admission),
+        claim(),
+    );
+    assert!(
+        host_is_up(&next_alarms).await,
+        "the next host did not start"
+    );
+    next.shutdown().await;
 }

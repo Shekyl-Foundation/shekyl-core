@@ -786,10 +786,17 @@ where
             );
             None
         }
-        HostError::Pin(_)
-        | HostError::Bind { .. }
-        | HostError::NonLoopbackTarget
-        | HostError::Tor(_) => {
+        HostError::Tor(_) => {
+            // The instance did not start: its directory is held by another
+            // program or open to another account, or the process refused
+            // it. That is the transport's row, with the kind as its cause,
+            // and no fault of the serve set's.
+            if let Some(fault) = error.tor_fault() {
+                alarms.report_tor_not_started(fault);
+            }
+            None
+        }
+        HostError::Pin(_) | HostError::Bind { .. } | HostError::NonLoopbackTarget => {
             // A dead curve-tree actor, an unreachable daemon, a refused
             // loopback bind, a Tor instance that ended at its start. Nothing serves until the operator acts, and the
             // board is where they find out.

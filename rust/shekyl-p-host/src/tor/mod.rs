@@ -44,7 +44,7 @@ mod said;
 mod verdict;
 
 pub use dropped::{FirstInProcess, OnionDropped, Predecessor, StillUp};
-pub use posture::{TorPosture, TransportFault};
+pub use posture::{InstanceFault, TorPosture, TransportFault};
 pub use said::{persona_line, LineKind, LineLevel, NoLines, PersonaLine, PersonaLines};
 pub use verdict::{Confirmations, OnionConfirmed, OnionReading, OnionReadings};
 
@@ -341,13 +341,12 @@ impl PreparedTor {
             // nobody asked for is said on the posture, since nothing in
             // this process starts the instance again.
             ended.verdicts.stopped();
-            let by_itself = end.is_err();
+            let by_itself = end.as_ref().err().map(InstanceFault::of);
             ended.transport(|transport| {
                 transport.routed = false;
-                if by_itself {
-                    transport.ended = true;
-                } else {
-                    transport.stopped = true;
+                match by_itself {
+                    Some(fault) => transport.ended = Some(fault),
+                    None => transport.stopped = true,
                 }
             });
             end
@@ -407,7 +406,7 @@ impl RunningTor {
             Err(_join) => {
                 shared.transport(|transport| {
                     transport.routed = false;
-                    transport.ended = true;
+                    transport.ended = Some(InstanceFault::Internal);
                 });
                 Err(StillUp::unproven())
             }

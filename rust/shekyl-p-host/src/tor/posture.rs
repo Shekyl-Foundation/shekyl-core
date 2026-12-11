@@ -16,6 +16,7 @@
 
 use shekyl_tor_control_client::vanguard_rotation::VanguardsWarning;
 use shekyl_tor_status::{ManagedTor, TorCause, TorState};
+use shekyl_tor_supervisor::{InstanceEnd, RootRefused};
 
 /// The persona's transport.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,7 +41,46 @@ pub enum TorPosture {
     Stopped,
     /// The instance ended by itself. Nothing in this process starts it
     /// again: the persona's Tor is gone until the wallet serves anew.
-    Ended,
+    Ended {
+        /// Why.
+        fault: InstanceFault,
+    },
+}
+
+/// Why the persona's Tor instance ended by itself, or did not start. Each
+/// is its own kind because each has its own remedy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InstanceFault {
+    /// Another process holds the instance's directory: this wallet's Tor
+    /// is running in another program.
+    RootHeld,
+    /// Another account on this machine can write the instance's directory.
+    /// It is refused, never tightened.
+    RootExposed,
+    /// The directory or its lock file could not be made or opened.
+    RootUnusable,
+    /// Anything else: the instance's own task failed, the process's random
+    /// source or timing engine refused it, or the instance broke a promise
+    /// to itself. A fault in the wallet, not in Tor.
+    Internal,
+}
+
+impl InstanceFault {
+    /// The kind of `end`.
+    pub(crate) fn of(end: &InstanceEnd) -> Self {
+        match end {
+            InstanceEnd::TorRoot(RootRefused::Held(_)) => Self::RootHeld,
+            InstanceEnd::TorRoot(RootRefused::Exposed { .. }) => Self::RootExposed,
+            InstanceEnd::TorRoot(RootRefused::Unusable { .. }) => Self::RootUnusable,
+            InstanceEnd::NoScheduler(_)
+            | InstanceEnd::NoOnionKey
+            | InstanceEnd::NoProbeIsolation
+            | InstanceEnd::NoGuardDraw
+            | InstanceEnd::UnpinnedPublish
+            | InstanceEnd::UnroutedPublish
+            | InstanceEnd::NoGuardManager => Self::Internal,
+        }
+    }
 }
 
 /// What a degraded transport's instance names: the kinds of
@@ -111,8 +151,8 @@ pub(crate) struct Transport {
     pub(crate) warning: Option<VanguardsWarning>,
     /// Whether the instance was stopped.
     pub(crate) stopped: bool,
-    /// Whether the instance ended by itself.
-    pub(crate) ended: bool,
+    /// Why the instance ended by itself, when it did.
+    pub(crate) ended: Option<InstanceFault>,
 }
 
 impl Transport {
@@ -131,8 +171,8 @@ impl Transport {
         if self.stopped {
             return TorPosture::Stopped;
         }
-        if self.ended {
-            return TorPosture::Ended;
+        if let Some(fault) = self.ended {
+            return TorPosture::Ended { fault };
         }
         if let Some((TorState::Waiting | TorState::Impaired, cause)) = &self.said {
             return TorPosture::Degraded {
@@ -214,14 +254,50 @@ mod tests {
         ));
         assert_eq!(transport.posture(), TorPosture::Degraded { cause: None });
 
-        transport.ended = true;
+        transport.ended = Some(InstanceFault::Internal);
         assert_eq!(
             transport.posture(),
-            TorPosture::Ended,
+            TorPosture::Ended {
+                fault: InstanceFault::Internal
+            },
             "an instance that ended by itself is not degraded with no cause"
         );
 
         transport.stopped = true;
         assert_eq!(transport.posture(), TorPosture::Stopped);
+    }
+
+    /// **An end keeps the kind its remedy depends on.** A directory another
+    /// process holds, one another account can write, and one that cannot
+    /// be opened are each their own kind; what the process itself refused
+    /// is the wallet's fault. Fails if a refusal the operator can mend is
+    /// told as a fault to report.
+    #[test]
+    fn an_end_keeps_its_kind() {
+        let path = std::path::PathBuf::from("root");
+        for (end, fault) in [
+            (
+                InstanceEnd::TorRoot(RootRefused::Held(path.clone())),
+                InstanceFault::RootHeld,
+            ),
+            (
+                InstanceEnd::TorRoot(RootRefused::Exposed {
+                    path: path.clone(),
+                    mode: 0o777,
+                }),
+                InstanceFault::RootExposed,
+            ),
+            (
+                InstanceEnd::TorRoot(RootRefused::Unusable {
+                    path,
+                    source: std::io::Error::other("refused"),
+                }),
+                InstanceFault::RootUnusable,
+            ),
+            (InstanceEnd::NoProbeIsolation, InstanceFault::Internal),
+            (InstanceEnd::NoGuardDraw, InstanceFault::Internal),
+        ] {
+            assert_eq!(InstanceFault::of(&end), fault, "{end:?}");
+        }
     }
 }

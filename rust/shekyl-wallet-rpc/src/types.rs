@@ -835,6 +835,15 @@ pub enum TransportCauseView {
     /// The persona's Tor manager ended by itself: a fault in the wallet,
     /// not in Tor.
     Internal(()),
+    /// Another program holds the directory the persona's Tor keeps its
+    /// state in: this wallet is serving somewhere else on this computer.
+    HeldElsewhere(()),
+    /// Another account on this computer can write that directory, so the
+    /// wallet will not use it.
+    Exposed(()),
+    /// A serving host stopped and nothing proves its Tor has gone, so the
+    /// wallet starts no other until the program is restarted.
+    Unproven(()),
 }
 
 /// What is wrong (`operator_alarm`): one key, the alarm, its value the

@@ -230,9 +230,22 @@ pub enum HostError {
     /// server on a routable interface.
     NonLoopbackTarget,
     /// The persona's Tor instance ended at its start, before any Tor was
-    /// launched: the timing engine refused it, or the operating system's
-    /// random source refused what its probe dials on.
+    /// launched: its directory was not claimed, the timing engine refused
+    /// it, or the operating system's random source refused what its probe
+    /// dials on. [`Self::tor_fault`] is its kind.
     Tor(InstanceEnd),
+}
+
+impl HostError {
+    /// The kind of a [`Self::Tor`] end, which is what the operator's board
+    /// says of it; `None` for every other error.
+    #[must_use]
+    pub fn tor_fault(&self) -> Option<crate::InstanceFault> {
+        match self {
+            Self::Tor(end) => Some(crate::InstanceFault::of(end)),
+            Self::Pin(_) | Self::Bind { .. } | Self::NonLoopbackTarget => None,
+        }
+    }
 }
 
 /// A start that failed, with what admitted it handed back: no Tor of this

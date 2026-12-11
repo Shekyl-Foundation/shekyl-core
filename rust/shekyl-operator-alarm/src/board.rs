@@ -325,15 +325,26 @@ impl OperatorAlarms {
 
     /// The persona's Tor could not be proven gone when its host stopped, so
     /// no host can start in this process again: the transport row is armed
-    /// and live with [`super::DegradedCause::Ended`], whose remedy is to restart
-    /// the wallet (`TOR_PERSONA_HOST_ROUND.md` §1.2).
+    /// and live with [`super::DegradedCause::Unproven`], whose remedy is to
+    /// restart the program (`TOR_PERSONA_HOST_ROUND.md` §1.2).
     ///
     /// The serving task writes this after [`Self::report_host_down`], and
     /// again at each start that the process does not admit.
     pub fn report_tor_unproven(&self) {
         self.arm(AlarmCondition::TransportLiveness);
         self.raise(OperatorAlarm::TransportDegraded {
-            cause: Some(super::DegradedCause::Ended),
+            cause: Some(super::DegradedCause::Unproven),
+        });
+    }
+
+    /// The persona's Tor instance did not start, for `fault`: the transport
+    /// row is armed and live with [`super::DegradedCause::Ended`]. The
+    /// serving task writes this for a start that failed at the instance,
+    /// after its not-serving report, so the board says why nothing serves.
+    pub fn report_tor_not_started(&self, fault: shekyl_p_host::InstanceFault) {
+        self.arm(AlarmCondition::TransportLiveness);
+        self.raise(OperatorAlarm::TransportDegraded {
+            cause: Some(super::DegradedCause::Ended(fault)),
         });
     }
 

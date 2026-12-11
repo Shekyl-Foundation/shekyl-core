@@ -335,6 +335,21 @@ fn transport_cause(cause: Nullable<TransportCauseView>) -> &'static str {
             ": a fault in the wallet, not in Tor; close this program and \
             start it again, and please report it"
         }
+        Some(TransportCauseView::HeldElsewhere(())) => {
+            ": another program on this computer is already using this \
+            wallet's Tor; close the other copy of this wallet, then reopen \
+            this one"
+        }
+        Some(TransportCauseView::Exposed(())) => {
+            ": another account on this computer can change the folder this \
+            wallet's Tor keeps its files in, so the wallet will not use it; \
+            make that folder private to your account, then reopen the wallet"
+        }
+        Some(TransportCauseView::Unproven(())) => {
+            ": the wallet could not confirm that the Tor it ran before has \
+            stopped, so it will not start another; close this program and \
+            start it again"
+        }
     }
 }
 

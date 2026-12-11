@@ -580,7 +580,8 @@ pub enum OperatorAlarm {
     /// The persona's Tor instance holds Tor, or runs it with a fault named.
     /// **Not terminal** while the instance runs — it keeps working on the
     /// fault — so this is "a human should look", not "the transport is
-    /// finished". The one terminal cause is [`DegradedCause::Ended`].
+    /// finished". The terminal causes are [`DegradedCause::Ended`] and
+    /// [`DegradedCause::Unproven`].
     TransportDegraded {
         /// What the instance names, or `None` for a cause this build does
         /// not know. Reporting the incident without a cause beats reporting
@@ -916,15 +917,23 @@ pub enum DegradedCause {
     /// status, one tag each and deliberately not collapsed — see
     /// [`OperatorAlarm`].
     Named(shekyl_p_host::TransportFault),
-    /// The instance ended by itself. Not a fault of Tor's, and the one
-    /// cause that waiting does not mend: nothing in this process starts
-    /// the instance again.
-    Ended,
+    /// The instance ended by itself, or did not start, for this reason.
+    /// Not a fault of Tor's, and waiting does not mend it: nothing in this
+    /// process starts the instance again.
+    Ended(shekyl_p_host::InstanceFault),
+    /// A serving host stopped and nothing proves its Tor has gone, so no
+    /// host starts in this process again
+    /// (`TOR_PERSONA_HOST_ROUND.md` §1.2). The remedy is to restart the
+    /// program: its Tor ends with the process.
+    Unproven,
 }
 
 mod board;
 
 pub use board::{AlarmBoard, CheckGuard, ConditionState, IncidentId, OperatorAlarms, RaisedAlarm};
+/// Why a persona's Tor instance ended or did not start
+/// ([`DegradedCause::Ended`]).
+pub use shekyl_p_host::InstanceFault;
 /// The fault a degraded transport names ([`DegradedCause::Named`]).
 pub use shekyl_p_host::TransportFault;
 
