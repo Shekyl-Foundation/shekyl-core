@@ -1389,6 +1389,10 @@ Exceptional deferral with a named blocker. This list stays tiny.
   - Target: post-genesis
   - Owner: the Tor cover posture — [`TOR_COVER_POSTURE.md`](design/TOR_COVER_POSTURE.md) (TRC)
 
+- **A channel onion published by the daemon.** DEFERRED (rule 23, Rick 2026-12-10): `shekyld`'s managed Tor publishes an onion for P2P alone, and its channel listener has none. An operator who wants the channel over Tor forwards an onion from their own Tor to the listener and gives wallets `daemon-socks`, the documented path, which stays supported. Named blocker: no demand for it; it reopens only on a real user's request. Zero code exists.
+  - Target: post-genesis
+  - Owner: the RPC channel — [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md) (RT-W12's onion leg)
+
 ## V4
 
 Lattice-only transition, 2–5 years, gated on NIST (or successor) actually

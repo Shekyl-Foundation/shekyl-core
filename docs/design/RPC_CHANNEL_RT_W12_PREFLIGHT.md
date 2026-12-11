@@ -1,6 +1,6 @@
 # RT-W12 client transport pre-flight
 
-**Status: OPEN** — RT-W12. Authorized 2026-11-21. Step 1 (core clients on the channel) merged in #1555; step 2 is the GUI's move (`shekyl-gui-wallet` #110); step 3, the daemon half and the deletions, is in draft review (#1624), paired with step 2. The wallet grammar and RT-W12 steps 1–3 ship together in alpha.13. See the [channel design](RPC_CHANNEL.md) and the [wallet grammar PR](https://github.com/Shekyl-Foundation/shekyl-core/pull/1553).
+**Status: OPEN** — RT-W12. Authorized 2026-11-21. Its three steps are merged: step 1 (core clients on the channel) in #1555, step 2 (the GUI's move) in `shekyl-gui-wallet` #110, and step 3 (the daemon half and the deletions) in #1624. The acceptance record and RT-W13's sweep are [below](#acceptance-and-the-rt-w13-sweep-2026-12-11). The pre-flight stays open while it holds the pool's lifecycle, which `channel/pool.rs` cites, and while RT-P10, which measures that pool under load, is still to run. The wallet grammar and RT-W12 steps 1–3 ship together in alpha.13. See the [channel design](RPC_CHANNEL.md) and the [wallet grammar PR](https://github.com/Shekyl-Foundation/shekyl-core/pull/1553).
 
 ## What landed
 
@@ -58,6 +58,28 @@ Rulings of 2026-12-04 (Rick): step 3 is authorized under the 2026-11-21 slice au
 - **Contracts.** Pending-post files are v17 (`PlanWait::NodeNotLocal` is gone; a v16 file is refused at open). The wallet RPC contract is 0.31.0, with -29528, -29533 and -29541 retired, and 0.32.0 with -29227 `CHANNEL_RUNTIME_GONE`.
 - **A wrong bundle (acceptance 3).** A wallet server holding another real node's bundle is answered `-29217 CHANNEL_NOT_RECOGNISED` with the bundle, network and channel-version advice, and once that refusal is said it does not dial that node again, however often it is asked (a first refresh whose readers' first calls overlap may reach it once per reader before the refusal latches): the live gate `regtest_e2e::channel_identity` (two real nodes, nightly slow lane), with the same key and endpoint holding the node's own bundle as its control. A proof the bundle does not verify is `-29216 CHANNEL_NOT_THE_DAEMON` with its advice, and is not retried either. The wallet server's side of both is held on every run against stand-in responders (`shekyl-wallet-rpc` `tests/http_daemon_identity.rs`).
 - **Release.** A Foundation node drops `rpc-admin-listen` before the first release carrying step 3 reaches it (`RELEASE_CHECKLIST.md`). RT-P10 runs after the crypto-audit lane releases the floor device.
+
+## Acceptance and the RT-W13 sweep, 2026-12-11
+
+The slice's eight acceptance items, each with what holds it at `dev` `aec9011ca3`.
+
+1. **LAN and onion: met 2026-12-08.** A wallet machine on Wi-Fi and a node machine on a wired LAN. Two wallet servers, each with its own key enrolled under `wallet`, and the CLI. On each leg the first wallet synced and sent to the second, which received exactly that amount; the second sent half back, and the first saw it; the CLI read the height over the same channel. The onion leg went through `daemon-socks` to an onion the operator's own Tor forwards to the channel listener: the daemon publishes no onion for its channel ([FOLLOWUPS](../FOLLOWUPS.md), post-genesis).
+2. **Revocation.** `a_revocation_stops_the_pool_and_it_does_not_dial_again` (`shekyl-daemon-rpc`): the next call after a removal is refused as revoked, with no new handshake. The tunnel's `enroll_dial_call_revoke_and_a_refused_call_after`, against a real daemon. The wallet contract answers a revoked key with `ChannelRevoked` and its fingerprint (`every_daemon_fault`). These are component tests: no single run revokes a wallet server's key mid-session.
+3. **Wrong bundle.** `regtest_e2e_channel_identity::another_nodes_bundle_is_not_recognised_and_is_not_retried`, two real nodes in the nightly slow lane, and `shekyl-wallet-rpc`'s `http_daemon_identity.rs` on every run.
+4. **A local service.** `a_listening_service_publishes_its_rendezvous_and_a_client_reaches_it` (`shekyl-daemon`): the record names the loopback channel, and a client is admitted through it. `a_service_listens_on_the_loopback_channel_by_default` (`shekyl-daemon-config`). `an_unenrolled_client_gets_no_message_4` (`shekyl-daemon-rpc`). These are component tests: no run puts a wallet server beside a service node.
+5. **Nothing is plaintext: met 2026-12-08.** Captures on both machines' LAN interfaces, and on the node's loopback for the onion leg, held channel records alone. They were judged without keys: the handshake's framing and record lengths, entropy of at least 7.5 bits a byte, no printable run of 32 bytes, and no HTTP or JSON-RPC marker. A control capture of the wallet servers' own plaintext JSON-RPC was flagged, as it must be. On the onion leg no packet passed between the two machines.
+6. **No TLS.** `cargo tree --locked -e normal -p <package> -i <crate>` finds none of `rustls`, `hyper-rustls`, `rustls-native-certs` and `ureq` in `shekyl-cli`, `shekyl-wallet-rpc`, `shekyl-daemon` or `shekyl-engine-core`. `rustls` and `ureq` are in the lock, in another crate's graph, and the same command finds `tokio` in the CLI's.
+7. **The old listener is gone.** `a_plaintext_request_to_the_channel_port_is_closed_unanswered` (`shekyl-daemon-rpc`): a plaintext request shorter than message 1 is closed at the message-1 deadline, one of message 1's length as soon as its check fails, neither is answered with a byte, and the router is given no request. `the_admin_listener_is_refused_and_names_its_successors` (`shekyl-daemon-config`).
+8. **RT-W13.** §11.2 holds RT-W14's row alone, and the sweep below finds no reader of a deleted name.
+
+**The sweep.** [`scripts/deleted_name_sweep.py`](../../scripts/deleted_name_sweep.py) takes each merge that deleted names, collects every name the merge removed from the tree, and counts each at the tip:
+
+```bash
+python3 -I scripts/deleted_name_sweep.py . origin/dev 3c8560a4ca ddda89621e c75146bedc
+python3 -I scripts/deleted_name_sweep.py ../shekyl-gui-wallet origin/dev d655090d5b 25c8d8164f
+```
+
+The merges are core #1555, #1624 and #1788, and the GUI's #110 and #118. #1789 deleted no name: it moved the transport's file and added the latch. The merges deleted 183 names in core and 42 in the GUI. Two are read at the tip, and neither reads what was deleted. `HTTPError` is Python's `urllib.error.HTTPError` in `scripts/ci/upstream_watch.py`, added since. `LocalRpc` in the GUI is core's client, which #118 took up after #110 removed the GUI's own use of it. The regtest harness still passes `--rpc-admin-listen` to the released alpha.11 peer, whose only door it is; this build's daemon refuses the flag. After RT-W14 the sweep runs again with that slice's merges added.
 
 ### The pool's lifecycle
 
