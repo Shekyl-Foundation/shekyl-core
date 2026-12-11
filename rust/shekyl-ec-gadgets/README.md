@@ -5,6 +5,8 @@ Gadgets for working with an embedded elliptic curve in a Generalized Bulletproof
 
 ## Why the added point is not constrained again
 
+Shekyl's reading (2026-12-11), not part of the Veridise audit below.
+
 `incomplete_add_fixed(a, b, c)` (FCMP++'s `incomplete_add_pub`, in `shekyl-fcmp-membership`'s
 `src/gadgets/mod.rs`) constrains `c = a + b` for a public point `a` and does not constrain `c` on the
 curve itself. It need not, for two reasons:
