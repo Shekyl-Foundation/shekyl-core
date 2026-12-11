@@ -107,8 +107,8 @@ USES = re.compile(r"^" + re.escape(REPOSITORY) + r"/\.github/workflows/([A-Za-z0
 INPUTS = ("branch", "cadence")
 # Each body the schedule runs, and the refs that run calls it at. The set
 # is exact: a missing ref never runs, an extra ref runs a branch this
-# schedule did not name. Five run on main and dev; fuzz, chain-forge and
-# FreeBSD run on dev, which is the tree they test.
+# schedule did not name. Five run on main and dev; fuzz and FreeBSD run on
+# dev, which is the tree they test.
 CALLED_AT = {
     "nightly.yml": frozenset({"main", "dev"}),
     "nightly-live-daemon-slow.yml": frozenset({"main", "dev"}),
@@ -116,7 +116,6 @@ CALLED_AT = {
     "randomx-v2-differential.yml": frozenset({"main", "dev"}),
     "randomx-v2-adversarial-ratio.yml": frozenset({"main", "dev"}),
     "fuzz-nightly.yml": frozenset({"dev"}),
-    "chain-forge.yml": frozenset({"dev"}),
     "freebsd-nightly.yml": frozenset({"dev"}),
 }
 LEVELS = {"none": 0, "read": 1, "write": 2}

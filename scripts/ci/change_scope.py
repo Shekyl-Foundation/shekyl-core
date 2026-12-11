@@ -1349,7 +1349,7 @@ def build_selftest(inputs, trees):
 # The workflows whose scope reads a pull request's base: from `--pr-base`,
 # never the event's `pull_request.base.sha`.
 PR_BASE_WORKFLOWS = tuple(f".github/workflows/{w}.yml" for w in (
-    "benchmarks", "build", "chain-forge", "codeql", "depends", "doc-claims", "fuzz-harness", "rust-audit-test"))
+    "benchmarks", "build", "codeql", "depends", "doc-claims", "fuzz-harness", "rust-audit-test"))
 
 
 def pr_base_selftest():

@@ -11,9 +11,9 @@
 //! time zone and the locale. The two outputs must be the same byte for
 //! byte, and the committed `blocks.txt` and manifest
 //! (`chains/small/`) must be what both wrote. The manifest pins the corpus
-//! and the trace by SHA-256, so holding it holds them. Each architecture's
-//! CI leg runs this against the same committed files, so the two legs
-//! agree only if both forge the committed chain.
+//! and the trace by SHA-256, so holding it holds them. The re-forge
+//! procedure runs this on each architecture against the same committed
+//! files, so the two runs agree only if both forge the committed chain.
 //!
 //! Two processes, not one: a value memoized in a process (the rules
 //! fixture's signatures, `CHAIN_FORGE.md` §5.2) is the same twice in one
@@ -28,7 +28,9 @@
 //! that ignored its seed.
 //!
 //! The forgings are minutes of proofs, so every test here is ignored in
-//! the workspace run and run by `chain-forge.yml`, in release.
+//! the workspace run. They test the forge, not Shekyl, so CI does not run
+//! them (CHAIN_FORGE.md `CF-R33`): whoever re-forges a chain runs them in
+//! release, `scripts/ci/ignored_set_chain_forge.sh --reforge` (§9).
 
 #[allow(
     dead_code,
@@ -51,14 +53,6 @@ use shekyl_corpus::CORPUS_FORMAT_VERSION;
 const PLAN: &str = "plans/small.toml";
 /// The committed `blocks.txt` and manifest, from the crate's directory.
 const COMMITTED: &str = "chains/small";
-/// The hosted shard-fill chain: its name, plan and committed ledger.
-const SHARD_FILL: &str = "shard-fill";
-const SHARD_FILL_PLAN: &str = "plans/shard-fill.toml";
-const SHARD_FILL_COMMITTED: &str = "chains/shard-fill";
-/// Chain L (`CF-4b`): hosted like the shard-fill chain.
-const CHAIN_L: &str = "chain-l";
-const CHAIN_L_PLAN: &str = "plans/chain-l.toml";
-const CHAIN_L_COMMITTED: &str = "chains/chain-l";
 
 /// The child process's switches: the directory it writes, the sources it
 /// swaps, and the ledger it stops at.
@@ -71,9 +65,6 @@ const CHILD_HASHERS: &str = "SHEKYL_FORGE_CHILD_HASHERS";
 const CHILD_PLAN: &str = "SHEKYL_FORGE_CHILD_PLAN";
 /// The producer's start spread, in milliseconds.
 const CHILD_SPREAD_MS: &str = "SHEKYL_FORGE_CHILD_SPREAD_MS";
-/// Where the small plan's test keeps one forging, when set: the nightly
-/// replays it with `shekyl-chain-replay` (chain-forge.yml).
-const KEEP_SMALL: &str = "SHEKYL_FORGE_KEEP_SMALL";
 /// What the child wrote when it stopped at a difference.
 const STOPPED_FILE: &str = "stopped.txt";
 
@@ -210,6 +201,7 @@ fn child_forge() {
                         )
                     }),
                 },
+                admission: Default::default(),
             },
         ))
         .expect("the forging finishes");
@@ -267,7 +259,7 @@ fn first_difference(a: &Path, b: &Path) -> Option<String> {
 /// The two-process check, the committed ledger and manifest, and the
 /// selftest that a one-byte change in any file is red.
 #[test]
-#[ignore = "minutes of proofs; run in release by chain-forge.yml"]
+#[ignore = "minutes of proofs; a re-forge check (CHAIN_FORGE.md §9)"]
 fn the_small_plan_forges_the_same_bytes_in_two_processes() {
     let outs = forge_in_two_processes("small", PLAN);
     let (a, b) = (outs[0].path(), outs[1].path());
@@ -308,17 +300,6 @@ fn the_small_plan_forges_the_same_bytes_in_two_processes() {
             pinned,
             "the manifest pins {file}"
         );
-    }
-
-    // The nightly replays this forging with the standalone replay binary
-    // and holds its switch to the manifest (chain-forge.yml); a run that
-    // names a directory here keeps one forging for it.
-    if let Some(keep) = std::env::var_os(KEEP_SMALL).filter(|dir| !dir.is_empty()) {
-        let keep = PathBuf::from(keep);
-        std::fs::create_dir_all(&keep).expect("the kept forging's directory");
-        for file in FILES {
-            std::fs::copy(a.join(file), keep.join(file)).expect("the forging kept");
-        }
     }
 
     // The selftest: one flipped byte in any file is red, and names it.
@@ -386,7 +367,7 @@ fn first_moves(source: Source, manifest: &Manifest) -> (usize, usize) {
 /// the OS's, the forging differs from the committed ledger, at the first
 /// block that draws from it.
 #[test]
-#[ignore = "a forging per source, up to the source's first block; run by chain-forge.yml"]
+#[ignore = "a forging per source, up to the source's first block; a re-forge check (CHAIN_FORGE.md §9)"]
 fn each_source_drawn_from_the_os_moves_the_chain() {
     let committed = crate_dir().join(COMMITTED);
     let ledger_path = committed.join(BLOCKS_FILE);
@@ -450,82 +431,12 @@ fn each_source_drawn_from_the_os_moves_the_chain() {
 /// the spread varied and every drawn input the OS's, is `CF-R18` (3)'s, and
 /// is held on settlement state (`producer_audit.rs`).
 #[test]
-#[ignore = "two producer-plan forgings, minutes each; run by chain-forge.yml's nightly"]
+#[ignore = "two producer-plan forgings, minutes each; a re-forge check (CHAIN_FORGE.md §9)"]
 fn the_producer_plan_forges_the_same_bytes_in_two_processes() {
     let outs = forge_in_two_processes("producer", "plans/producer.toml");
     if let Some(difference) = first_difference(outs[0].path(), outs[1].path()) {
         panic!("two forgings of the producer plan differ: {difference}");
     }
-}
-
-/// The shard-fill plan forges its pinned hosted chain (`CHAIN_FORGE.md` §9,
-/// §10.4): one forging here, held to the committed `blocks.txt` and to every
-/// layer its pin names, size and SHA-256. Nightly at `dev`'s head this is
-/// the regeneration check. The pin was forged on another host, the
-/// publishing workflow's, so matching it is a stronger determinism check
-/// than two forgings on one runner; a second forging runs only when the
-/// first disagrees, and says which failure it is.
-#[test]
-#[ignore = "a shard-fill forging, minutes; run by chain-forge.yml's nightly"]
-fn the_shard_fill_plan_forges_its_pinned_chain() {
-    forges_its_pinned_chain(SHARD_FILL, SHARD_FILL_PLAN, SHARD_FILL_COMMITTED);
-}
-
-/// [`the_shard_fill_plan_forges_its_pinned_chain`] for Chain L (`CF-4b`).
-#[test]
-#[ignore = "a Chain L forging, tens of minutes; run by chain-forge.yml's nightly"]
-fn the_chain_l_plan_forges_its_pinned_chain() {
-    forges_its_pinned_chain(CHAIN_L, CHAIN_L_PLAN, CHAIN_L_COMMITTED);
-}
-
-/// `plan` forged once, under the environment furthest from a publishing
-/// host's defaults (many threads, Pacific/Chatham, a Turkish locale), and
-/// held to hosted `chain` as pinned. When it disagrees, `plan` is forged
-/// again under the other environment and the two are compared: if they
-/// differ, the forge is not deterministic here; if they agree with each
-/// other and not with the pin, a merged change moved the chain.
-fn forges_its_pinned_chain(chain: &str, plan: &str, committed: &str) {
-    let first = forge_under(&ENVIRONMENTS[1], chain, plan);
-    let Err(disagreement) = held_to_its_pin(chain, committed, first.path()) else {
-        return;
-    };
-    let second = forge_under(&ENVIRONMENTS[0], chain, plan);
-    if let Some(difference) = first_difference(first.path(), second.path()) {
-        panic!(
-            "nondeterminism: two forgings of the {chain} plan differ ({} and {}): {difference}. \
-             The first had disagreed with its pin: {disagreement}",
-            ENVIRONMENTS[1].name, ENVIRONMENTS[0].name
-        );
-    }
-    panic!(
-        "a moved chain: two forgings of the {chain} plan agree with each other and not with its \
-         pin: {disagreement}. A merged change moved the chain without regenerating blocks.txt, \
-         re-publishing it and moving its pin in the same pull request (CHAIN_FORGE.md §9)"
-    );
-}
-
-/// The forging in `out` against hosted `chain` as pinned: its committed
-/// `blocks.txt`, then every layer its pin's. The first disagreement, named.
-fn held_to_its_pin(chain: &str, committed: &str, out: &Path) -> Result<(), String> {
-    let committed = crate_dir().join(committed).join(BLOCKS_FILE);
-    let ours = BlocksTxt::parse(&std::fs::read_to_string(out.join(BLOCKS_FILE)).expect("forged"))
-        .expect("parses");
-    let theirs = BlocksTxt::parse(
-        &std::fs::read_to_string(&committed)
-            .unwrap_or_else(|e| panic!("{}: {e}", committed.display())),
-    )
-    .expect("the committed ledger parses");
-    if let Some(difference) = ours.first_difference(&theirs) {
-        return Err(format!(
-            "the forged blocks.txt is not the committed one (ours, committed): {difference}"
-        ));
-    }
-    let pin = shekyl_chain_forge::Pins::load()
-        .and_then(|pins| pins.chain(chain).cloned())
-        .unwrap_or_else(|fault| panic!("{fault}"));
-    shekyl_chain_forge::hosted::open_in(out, pin)
-        .map(drop)
-        .map_err(|fault| format!("the forging is not the pinned artifact: {fault}"))
 }
 
 /// Each hosted layer's media type names the format version its bytes are

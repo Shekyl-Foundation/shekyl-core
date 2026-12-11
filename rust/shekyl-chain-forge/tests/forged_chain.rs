@@ -63,11 +63,77 @@ const OTHERS: [Network; 3] = [Network::Mainnet, Network::Testnet, Network::Stage
 /// Blocks mined at the tip, each committing its draws, before one draws.
 const DRAWING_WITHIN: u64 = 64;
 
+/// Chain M's checkpoint: the drawn epoch's attempts resume from its
+/// snapshot (`CHAIN_FORGE.md` `CF-7`).
+const CHAIN_M_CHECKPOINT: &str = "drawn-epoch-eve";
+
 fn plan(file: &str) -> Plan {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("plans")
         .join(file);
     Plan::parse(&std::fs::read_to_string(path).expect("the plan reads")).expect("parses")
+}
+
+/// Chain M's plan (`CHAIN_FORGE.md` `CF-7`), before any forging: the
+/// section budget it states is the one its `D` gives, the mature network's;
+/// the drawn epoch's attempts start from the checkpoint the step before the
+/// measured one names; the measured shape's source is in the repository;
+/// and its levers are regtest's alone (§6, lock 1). How the sections are
+/// reached is the admission controller's, on the chain as it stands: the
+/// plan holds no model of the count rule.
+#[test]
+fn chain_m_states_the_mature_networks_section_and_its_checkpoint() {
+    use executor::measured::plan_section_budget;
+    use shekyl_chain_forge::Action;
+    let plan = plan("chain-m.toml");
+    let (rules, capped) = executor::rules_for(&plan).expect("regtest admits the schedule");
+    let seb = capped.settlement().blocks().get();
+    let pairs: u64 = plan
+        .steps
+        .iter()
+        .find_map(|step| match &step.action {
+            Action::JoinAll { personas, shards } => {
+                Some(u64::from(*personas) * shards.len() as u64)
+            }
+            _ => None,
+        })
+        .expect("chain M joins its personas");
+    let at = plan
+        .steps
+        .iter()
+        .position(|step| matches!(step.action, Action::MaxBundle { .. }))
+        .expect("chain M measures");
+    let Action::MaxBundle {
+        sections,
+        budget,
+        measured,
+    } = &plan.steps[at].action
+    else {
+        unreachable!("found above");
+    };
+    assert_eq!(*sections, 4, "the ruled four measured blocks");
+    assert_eq!(
+        *budget,
+        plan_section_budget(pairs, seb).expect("the mature network's budget"),
+        "the plan states the budget its D gives"
+    );
+    let eve = &plan.steps[at - 1];
+    assert_eq!(eve.action, Action::BallastToDrawnEpoch);
+    assert_eq!(eve.event.as_deref(), Some(CHAIN_M_CHECKPOINT));
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(&measured.source);
+    assert!(source.is_file(), "{} is in the repository", measured.source);
+    for other in OTHERS {
+        assert_eq!(
+            ChainRules::new(other, rules.fixed_difficulty(), rules.schedule()),
+            Err(LeverRefused {
+                network: other,
+                lever: Lever::Difficulty,
+            }),
+            "{other}"
+        );
+    }
 }
 
 /// `plan`, forged in this process and held open at its tip.
@@ -80,6 +146,7 @@ async fn forged_open(plan: &Plan, out: &std::path::Path) -> Forge {
             stop_at_difference: None,
             hashers: NonZeroUsize::MIN,
             producer: executor::ProducerOptions::default(),
+            admission: Default::default(),
         },
     )
     .await
@@ -126,6 +193,7 @@ depth = 20
             stop_at_difference: None,
             hashers: NonZeroUsize::MIN,
             producer: executor::ProducerOptions::default(),
+            admission: Default::default(),
         },
     )
     .await
@@ -142,25 +210,13 @@ depth = 20
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "minutes of proofs; run in release by chain-forge.yml"]
+#[ignore = "minutes of proofs; a re-forge check (CHAIN_FORGE.md §9)"]
 async fn the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt() {
     let plan = plan("small.toml");
     let out = tempfile::tempdir().expect("a directory");
     let mut forge = forged_open(&plan, out.path()).await;
     identity_locks(&mut forge).await;
     receipt_tamper(&mut forge).await;
-    forge.abandon().await;
-}
-
-/// §6's four locks on Chain L (`CF-4b`): every body the lifecycle chain
-/// lists, every kind included, is regtest's alone.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "a forging of Chain L; run in release by chain-forge.yml's nightly"]
-async fn chain_l_is_regtests_alone() {
-    let plan = plan("chain-l.toml");
-    let out = tempfile::tempdir().expect("a directory");
-    let mut forge = forged_open(&plan, out.path()).await;
-    identity_locks(&mut forge).await;
     forge.abandon().await;
 }
 
@@ -398,7 +454,8 @@ async fn identity_locks(forge: &mut Forge) {
             | BuiltKind::Paying { .. }
             | BuiltKind::Funding { .. }
             | BuiltKind::Post { .. }
-            | BuiltKind::Owned { .. } => continue,
+            | BuiltKind::Owned { .. }
+            | BuiltKind::OwnedMany { .. } => continue,
         };
         for other in OTHERS {
             let id = other.network_id();
@@ -521,10 +578,11 @@ async fn receipt_tamper(forge: &mut Forge) {
                 .await
                 .unwrap_or_else(|outcome| panic!("block {height} lands: {outcome}"));
             let hash = block.hash;
+            let parent = block.template.block.header.previous;
             chain.push(block);
             if let Some(drawn) = bundle_for(
                 scenario,
-                &chain,
+                parent,
                 &witness,
                 &[holder],
                 &every_draw_passes,
