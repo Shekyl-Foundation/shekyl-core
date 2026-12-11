@@ -273,6 +273,97 @@ pub enum Action {
         /// The discarded shard.
         shard: u64,
     },
+    /// The ballast's first blocks, one coinbase maturity of them: spends
+    /// of kept coinbases, each paying the miner `outputs` equal outputs,
+    /// every one watched, as few a block as feed twice a block of the
+    /// design load once they mature. From then on every block carries
+    /// ballast of that shape at the design load, each spend of a watched
+    /// output keeping its value in one change output, the one watched
+    /// (`CHAIN_FORGE.md` `CF-7`).
+    FanOut {
+        /// Outputs each fan-out and ballast spend pays, up to the wire's
+        /// limit.
+        outputs: u32,
+    },
+    /// Blocks of ballast until `shards` shards are closed: each block lists
+    /// spends of watched outputs weighing the design load, or the limit in
+    /// force while that is lower (`CHAIN_FORGE.md` §4). Names its closes
+    /// itself, `shard-<k>-closed`, as a fill does.
+    Ballast {
+        /// Shards closed when the step ends.
+        shards: u64,
+    },
+    /// Personas `0..personas` join `shards`, each funded by a kept
+    /// coinbase's spend carrying its compact join, from the first height
+    /// every held shard is admissible, packed into as few blocks as the
+    /// limit in force holds, inside one epoch. Ballast fills each block to
+    /// the design load.
+    JoinAll {
+        /// The personas joined.
+        personas: u32,
+        /// The closed shards each holds.
+        shards: Vec<u64>,
+    },
+    /// Ballast blocks until the block before the drawn epoch opens: the
+    /// epoch after the personas' joins, whose blocks draw. Its event is a
+    /// resumed forging's checkpoint (`CHAIN_FORGE.md` `CF-7`): the drawn
+    /// epoch's attempts start from its snapshot.
+    BallastToDrawnEpoch,
+    /// Chain M's measured blocks (`CF-E35`): serve the drawn epoch, every
+    /// draw passing, ballast in every block, until `sections` blocks have
+    /// each admitted a section of `budget` draws. Which bundles a block
+    /// admits is the forge's admission controller's to choose, on the
+    /// chain as it stands (`executor/admission.rs`); the plan states the
+    /// target and nothing about how it is reached. A measured block lists
+    /// the measured shape filled to the design-load limit; beside each,
+    /// the same block without its section is offered as a control. Names
+    /// its blocks itself, `max-bundle-<k>`, and each one's parent,
+    /// `max-bundle-<k>-eve`.
+    MaxBundle {
+        /// Measured blocks.
+        sections: u32,
+        /// The draws each section admits: the section budget at the plan's
+        /// `D`, which the forge derives and holds this to.
+        budget: u64,
+        /// The measured blocks' spends.
+        measured: MeasuredShape,
+    },
+}
+
+/// The shape a measured block's spends take: the costliest to verify per
+/// unit of weight at the tree's layers, read from a floor-device sweep
+/// (`CHAIN_FORGE.md` `CF-7`). The layers are read off the chain when the
+/// block is built.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeasuredShape {
+    /// The sweep the inputs are read from, a path in the repository.
+    pub source: String,
+    /// Outputs each spend pays.
+    pub outputs: u32,
+    /// The inputs at each layer count the sweep measured.
+    pub by_layers: Vec<LayersInputs>,
+}
+
+/// One row of a [`MeasuredShape`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayersInputs {
+    /// The spend's layers.
+    pub layers: u8,
+    /// The inputs the sweep found costliest per unit of weight there.
+    pub inputs: u32,
+}
+
+impl MeasuredShape {
+    /// The inputs at `layers`, `None` when the sweep has no row for them.
+    #[must_use]
+    pub fn inputs_at(&self, layers: u8) -> Option<u32> {
+        self.by_layers
+            .iter()
+            .find(|row| row.layers == layers)
+            .map(|row| row.inputs)
+    }
 }
 
 /// The weight a [`Action::FillBlock`] reaches.
@@ -347,13 +438,17 @@ pub enum PlanFault {
     /// Two steps name one event.
     #[error("plan: the event {0:?} is named twice")]
     DuplicateEvent(String),
-    /// A `fill-shards` step that names an event: a fill names its own, one
-    /// `shard-<k>-closed` per shard it closes.
-    #[error("plan: a fill-shards step names its events itself (shard-<k>-closed), so it takes no `event`")]
+    /// A `fill-shards`, `ballast` or `max-bundle` step that names an event:
+    /// each names its own, one `shard-<k>-closed` per shard it closes or
+    /// one `max-bundle-<k>` per measured block.
+    #[error("plan: a fill-shards, ballast or max-bundle step names its events itself, so it takes no `event`")]
     FillNamesItsEvents,
     /// A step that names an event of the fill's form.
     #[error("plan: the event {0:?} has the form a fill names its closes with (shard-<k>-closed)")]
     FillEventName(String),
+    /// A step that names an event of the measured blocks' form.
+    #[error("plan: the event {0:?} has the form a max-bundle step names its blocks with (max-bundle-<k>, max-bundle-<k>-eve)")]
+    MaxBundleEventName(String),
     /// A plan with nothing to do.
     #[error("plan: no steps")]
     Empty,
@@ -382,9 +477,15 @@ impl Plan {
         }
         for step in &plan.steps {
             match (&step.action, &step.event) {
-                (Action::FillShards { .. }, Some(_)) => return Err(PlanFault::FillNamesItsEvents),
+                (
+                    Action::FillShards { .. } | Action::Ballast { .. } | Action::MaxBundle { .. },
+                    Some(_),
+                ) => return Err(PlanFault::FillNamesItsEvents),
                 (_, Some(name)) if is_close_event(name) => {
                     return Err(PlanFault::FillEventName(name.clone()))
+                }
+                (_, Some(name)) if is_max_bundle_event(name) => {
+                    return Err(PlanFault::MaxBundleEventName(name.clone()))
                 }
                 _ => {}
             }
@@ -428,6 +529,30 @@ pub fn close_shard(name: &str) -> Option<u64> {
     }
     let shard = k.parse::<u64>().ok()?;
     (k == shard.to_string()).then_some(shard)
+}
+
+/// The event a max-bundle step records for its `k`-th measured block,
+/// counted from 1.
+#[must_use]
+pub fn max_bundle_event(k: u32) -> String {
+    format!("max-bundle-{k}")
+}
+
+/// The event a max-bundle step records for its `k`-th measured block's
+/// parent: the store the measured block, and its control, connect onto.
+#[must_use]
+pub fn max_bundle_eve_event(k: u32) -> String {
+    format!("max-bundle-{k}-eve")
+}
+
+/// Whether `name` has a form a max-bundle step reserves,
+/// `max-bundle-<digits>` or `max-bundle-<digits>-eve`, in any spelling of
+/// the digits.
+#[must_use]
+pub fn is_max_bundle_event(name: &str) -> bool {
+    name.strip_prefix("max-bundle-")
+        .map(|rest| rest.strip_suffix("-eve").unwrap_or(rest))
+        .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `name` has the form a fill reserves, `shard-<digits>-closed`,
@@ -609,6 +734,34 @@ start_spread_ms = 50
         for reserved in ["shard-00-closed", "shard-99999999999999999999-closed"] {
             assert!(is_close_event(reserved), "{reserved}");
             assert_eq!(close_shard(reserved), None, "{reserved}");
+        }
+    }
+
+    /// A max-bundle step names each measured block and its parent; no
+    /// plan step takes either form.
+    #[test]
+    fn a_max_bundle_step_names_its_blocks_and_their_eves() {
+        assert_eq!(max_bundle_event(3), "max-bundle-3");
+        assert_eq!(max_bundle_eve_event(3), "max-bundle-3-eve");
+        for reserved in [
+            "max-bundle-3",
+            "max-bundle-3-eve",
+            "max-bundle-03",
+            "max-bundle-03-eve",
+        ] {
+            assert!(is_max_bundle_event(reserved), "{reserved}");
+            assert!(matches!(
+                Plan::parse(&PLAN.replace("first-join", reserved)),
+                Err(PlanFault::MaxBundleEventName(name)) if name == reserved
+            ));
+        }
+        for not in [
+            "max-bundle-",
+            "max-bundle--eve",
+            "max-bundle-x",
+            "max-bundle-3-eves",
+        ] {
+            assert!(!is_max_bundle_event(not), "{not}");
         }
     }
 }

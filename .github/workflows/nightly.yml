@@ -38,6 +38,7 @@ on:
           - trybuild-ignored
           - bench-full
           - producer-gate
+          - hosted-pull
         default: all
       ref:
         description: "Run over this one ref (a branch or a commit) in place of main and dev. For proving a lane on a branch."
@@ -790,6 +791,28 @@ jobs:
           fi
           bash scripts/bench/nightly_drift.sh "$NAME" "${RUNNER_TEMP}/tonight/shekyl_rust_v0.json"
 
+  hosted-pull:
+    if: ${{ !inputs.job || inputs.job == 'all' || inputs.job == 'hosted-pull' }}
+    # Every pinned test chain still pulls from the registry and matches its
+    # pin, layer by layer (CHAIN_FORGE.md §9, `CF-R11`): red means the
+    # hosted cache is gone or damaged, noticed the day after, not at the
+    # next test that needs it. It does not forge. Never skipped by the
+    # planner: its verdict is about an outside host. One leg per branch, as
+    # above, each over that branch's pin file.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15  # the pull check is under a minute (2 s and 3 s in runs 48086160796 and 48359543932)
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(inputs.ref && format('[{0}]', toJSON(inputs.ref)) || inputs.branch && format('[{0}]', toJSON(inputs.branch)) || '["main","dev"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || matrix.branch }}
+          persist-credentials: false
+      - name: pull every pinned digest fresh, and check each layer against its pin
+        run: python3 scripts/ci/fetch_test_chain.py --all --fresh
+
   report-red:
     # A nightly tier without a route to a human "joins a silence"
     # (`run_live_daemon_gates.sh` header, PR #660): these lanes exist
@@ -815,7 +838,7 @@ jobs:
     # by someone who already knows (ruled 2026-11-22). A job timeout leaves
     # `!cancelled()` true here (scratch probe, 2026-11-22). nightly_red.py
     # --check holds `needs` and this condition.
-    needs: [plan, proptest-exhaustive, store-ignored, economics-sim-ignored, staking-sim-ignored, chain-ingest-ignored, hasher-ignored, wire-ignored, trybuild-ignored, bench-full, bench-full-drift, producer-gate]
+    needs: [plan, proptest-exhaustive, store-ignored, economics-sim-ignored, staking-sim-ignored, chain-ingest-ignored, hasher-ignored, wire-ignored, trybuild-ignored, bench-full, bench-full-drift, producer-gate, hosted-pull]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.report) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10  # p90 0.1 min over 22 runs; the floor
@@ -893,6 +916,13 @@ jobs:
                 lines: [
                   'The `producer-gate` job failed. It runs `bundle_producer_gate_tests::a_produced_bundle_is_admitted_and_connects` and its support-stream twin `a_produced_support_bundle_is_admitted_and_connects` in `shekyl-chain-ingest` (SO-D12 increments 4c and 4b item 3): a produced bundle admitted by the queue and by the bundle verifier, and connected, on a driven chain.',
                   'If the job stopped before running anything, the test was renamed or un-ignored: point `scripts/ci/producer_gate.sh` at it.',
+                ],
+              },
+              'hosted-pull': {
+                title: 'nightly hosted test chains RED',
+                lines: [
+                  'The `hosted-pull` job failed. It pulls every digest `rust/shekyl-chain-forge/chains/hosted.toml` pins, fresh, and checks every layer against its pin (the fetch script\'s `--all --fresh`, CHAIN_FORGE.md §10.4).',
+                  'A missing artifact or a mismatched layer means the hosted cache is gone or damaged: the failure names the chain and the forge command that rebuilds it at its pinned commit, and the chain is re-published (CHAIN_FORGE.md §9).',
                 ],
               },
               'wire-ignored': {

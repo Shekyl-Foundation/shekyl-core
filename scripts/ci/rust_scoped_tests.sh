@@ -43,14 +43,17 @@ fi
 
 case "${1:-}" in
   nextest)
-    # The forged shard-fill chain the store's prune and slash tests start
-    # from (CHAIN_FORGE.md CF-4a): an OCI artifact on GHCR, public, pulled
-    # by its pinned digest and checked layer by layer before any test reads
-    # it. A pull needs no credential, so a fork's pull request fetches it
-    # too. Fetched whatever the scope: about 13 MB and a few seconds, and a
-    # failed fetch stops the step here, by name, before a test reports it
-    # as a missing file.
+    # The forged chains the tests read (CHAIN_FORGE.md §10.4): shard-fill,
+    # which the store's prune and slash tests start from (CF-4a), and
+    # Chain L, which the ingest's network-identity test judges
+    # (`chain_l_identity_tests`, CF-R33). Each is an OCI artifact on GHCR,
+    # public, pulled by its pinned digest and checked layer by layer before
+    # any test reads it. A pull needs no credential, so a fork's pull
+    # request fetches them too. Fetched whatever the scope: about 13 MB and
+    # 20 MB, a few seconds each, and a failed fetch stops the step here, by
+    # name, before a test reports it as a missing file.
     python3 ../scripts/ci/fetch_test_chain.py shard-fill
+    python3 ../scripts/ci/fetch_test_chain.py chain-l
     if [ "$RUST_TESTS" = all ]; then
       echo "scope: every workspace test"
       cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential

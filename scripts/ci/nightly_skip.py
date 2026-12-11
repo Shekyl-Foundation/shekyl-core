@@ -99,6 +99,8 @@ SUBJECTS = {
     "nightly.yml": {
         "proptest-exhaustive": "fresh randomness by design: 200,000 property cases a night "
                                "with no fixed seed, so each night tests new cases",
+        "hosted-pull": "a verdict about an outside host: the registry still holds every "
+                       "pinned test chain, byte for byte",
     },
     "nightly-live-daemon-slow.yml": {},
 }
