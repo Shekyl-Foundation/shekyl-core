@@ -31,6 +31,12 @@
 //! spread and sees a warm-up or an order effect as a difference by
 //! position (Rick, 2026-12-11).
 //!
+//! Each row also carries the process's resident set over its timed region
+//! alone (`rss_start_kB`, `rss_peak_kB`): the kernel's high-water mark is
+//! reset as the region begins, so the untimed work around it, the
+//! snapshot's copy and the store's digest after the connect, is not
+//! reported as the connect's memory (Rick, 2026-12-11).
+//!
 //! The passes never build a snapshot: each opens a sealed one from the
 //! cache, held to its seal (the key and the file's SHA-256), and refuses
 //! to run without it. The snapshots are built on a build host or the forge
@@ -193,12 +199,60 @@ struct Timed {
     connect_s: f64,
     from: f64,
     to: f64,
+    resident: Resident,
+}
+
+/// The process's resident set over one timed region, in kB: what it held
+/// when the region began, and its peak inside the region. The peak is the
+/// kernel's high-water mark, reset to the resident set at the region's
+/// start (`/proc/self/clear_refs`, `5`), so the untimed work around the
+/// region (the copy, the store's digest after the connect) is not in it
+/// (Rick, 2026-12-11). Pages the allocator kept from that work are in the
+/// starting figure, which is recorded beside the peak.
+#[derive(Clone, Copy)]
+struct Resident {
+    start_kb: u64,
+    peak_kb: u64,
+}
+
+impl Resident {
+    /// The region begins: the high-water mark reset to the resident set.
+    ///
+    /// # Panics
+    ///
+    /// If the kernel does not take the reset (Linux before 4.0, or no
+    /// `/proc`): a peak that was not reset would carry the untimed work.
+    fn begin() -> u64 {
+        std::fs::write("/proc/self/clear_refs", "5")
+            .expect("the kernel resets the resident high-water mark (Linux 4.0+)");
+        status_kb("VmRSS")
+    }
+
+    /// The region ends: its peak.
+    fn end(start_kb: u64) -> Self {
+        Self {
+            start_kb,
+            peak_kb: status_kb("VmHWM"),
+        }
+    }
+}
+
+/// `field` of `/proc/self/status`, in kB.
+fn status_kb(field: &str) -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status reads");
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))
+        .and_then(|rest| rest.trim().strip_suffix("kB"))
+        .and_then(|kb| kb.trim().parse().ok())
+        .unwrap_or_else(|| panic!("/proc/self/status has no `{field}` in kB"))
 }
 
 fn whole(chain: &mut BlockPath, candidate: Candidate, pow: &ProductionPow) -> Timed {
     let claimed = chain.claims(&candidate);
     chain.remember_window(&claimed);
     let hashed = production_longhash(pow, &candidate, &claimed);
+    let start_kb = Resident::begin();
     let from = wall();
     let started = Instant::now();
     let formed = chain.form_hashed(candidate, &claimed, &hashed);
@@ -206,11 +260,13 @@ fn whole(chain: &mut BlockPath, candidate: Candidate, pow: &ProductionPow) -> Ti
     let started = Instant::now();
     chain.connect(formed, &claimed);
     let connect_s = started.elapsed().as_secs_f64();
+    let to = wall();
     Timed {
         form_s,
         connect_s,
         from,
-        to: wall(),
+        to,
+        resident: Resident::end(start_kb),
     }
 }
 
@@ -426,7 +482,7 @@ fn main() {
                         let (transactions, inputs) = shape(&one);
                         let timed = whole(&mut chain, one, &pow);
                         println!(
-                            "{{\"pass\":\"whole\",\"block\":\"{}\",\"event\":\"{name}\",\"round\":{round},\"position\":{position},\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3}}}",
+                            "{{\"pass\":\"whole\",\"block\":\"{}\",\"event\":\"{name}\",\"round\":{round},\"position\":{position},\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3},\"rss_start_kB\":{},\"rss_peak_kB\":{}}}",
                             block.name(),
                             measured.height.to_raw(),
                             timed.form_s,
@@ -434,6 +490,8 @@ fn main() {
                             timed.form_s + timed.connect_s,
                             timed.from,
                             timed.to,
+                            timed.resident.start_kb,
+                            timed.resident.peak_kb,
                         );
                         if block == Block::Measured {
                             assert_eq!(
@@ -451,17 +509,21 @@ fn main() {
                     chain.remember_window(&claimed);
                     let hashed = production_longhash(&pow, &candidate, &claimed);
                     let formed = chain.form_hashed(candidate, &claimed, &hashed);
+                    let start_kb = Resident::begin();
                     let from = wall();
                     let share = chain.connect_judging_section(formed, &claimed);
                     let to = wall();
+                    let resident = Resident::end(start_kb);
                     let filing_s = share.filing.as_secs_f64();
                     let judging_s = share.judging.as_secs_f64();
                     println!(
-                        "{{\"pass\":\"section\",\"event\":\"{name}\",\"round\":{round},\"height\":{},\"bundles\":{},\"draws\":{},\"filing_s\":{filing_s:.6},\"judging_s\":{judging_s:.6},\"section_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3}}}",
+                        "{{\"pass\":\"section\",\"event\":\"{name}\",\"round\":{round},\"height\":{},\"bundles\":{},\"draws\":{},\"filing_s\":{filing_s:.6},\"judging_s\":{judging_s:.6},\"section_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3},\"rss_start_kB\":{},\"rss_peak_kB\":{}}}",
                         measured.height.to_raw(),
                         share.bundles,
                         share.draws,
                         filing_s + judging_s,
+                        resident.start_kb,
+                        resident.peak_kb,
                     );
                     assert_eq!(
                         chain.tables_digest(),

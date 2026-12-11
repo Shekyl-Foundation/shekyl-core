@@ -81,8 +81,14 @@
 # reported, not a failure of the capture); 1 no capture (the bench failed, or
 # a pass measured no block); 2 a usage error or a refused work directory.
 #
-# A peak is the kernel's maximum resident set over the process and its
-# children (wait4's ru_maxrss), in kB.
+# Two peaks, in kB, kept apart (Rick, 2026-12-11). A pass's
+# `process_peak_rss_kB` is the kernel's maximum resident set over the whole
+# process and its children (wait4's ru_maxrss): the cap's figure, and it
+# includes the untimed trace check, whose tables digest holds the whole
+# store's rows. Each row's `rss_peak_kB` is the process's high-water mark
+# over that block's timed region alone, reset as the region begins (the
+# bench's `Resident`), beside `rss_start_kB`, what it held then. PB-D1's
+# memory is read from the timed regions: `timed_peak_rss_kB`.
 #
 # Python under scripts/bench/, beside fsync_probe.py, which it reads.
 
@@ -223,11 +229,13 @@ def readings(runs):
         for row in run["whole"]:
             event = events.setdefault(row["event"], {"height": row["height"], "measured": [],
                                                      "control": [], "section": [],
-                                                     "position": {}})
+                                                     "position": {}, "resident": []})
             event[row["block"]].append(row["block_s"])
             event["position"].setdefault(str(row["position"]), []).append(row["block_s"])
+            event["resident"].append(row)
         for row in run["section"]:
             events[row["event"]]["section"].append(row["section_s"])
+            events[row["event"]]["resident"].append(row)
     out = {}
     for name, event in events.items():
         measured = stats(event["measured"])
@@ -237,6 +245,8 @@ def readings(runs):
                    "share_by_difference": (measured["median"] - control["median"])
                    / measured["median"],
                    "control_slower": control["median"] > measured["median"],
+                   "timed_peak_rss_kB": max(r["rss_peak_kB"] for r in event["resident"]),
+                   "timed_start_rss_kB": max(r["rss_start_kB"] for r in event["resident"]),
                    "over_floor_budget": measured["median"] > FLOOR_BUDGET_S}
         if event["section"]:
             section = stats(event["section"])
@@ -262,6 +272,8 @@ def text(events):
                          f"{event['section_share']:.1%} of the block")
         lines.append("  by position: " + "; ".join(
             f"{p} {_spread(st)}" for p, st in event["by_position"].items()))
+        lines.append(f"  timed regions' peak resident set {event['timed_peak_rss_kB']} kB "
+                     f"(at most {event['timed_start_rss_kB']} kB held as a region began)")
         if event["control_slower"]:
             lines.append(f"  {name}: the control's median is slower than the measured "
                          "block's: find what is in the timing (warm-up, order) before "
@@ -355,7 +367,8 @@ def run_pass(pass_name, work, run, log, bench_bin):
     return {"rows": [probed(row, samples) for row in rows],
             "probe": fsync_probe.summary(fsync_probe.window(samples, started, ended)),
             "seconds": round(ended - started, 3),
-            "peak_rss_kB": peak}
+            "process_peak_rss_kB": peak,
+            "timed_peak_rss_kB": max(row["rss_peak_kB"] for row in rows)}
 
 
 def eves(bench_bin, log):
@@ -612,8 +625,10 @@ def run(args):
         print(f"snapshot {seal['snapshot']}: held to its seal ({seal['seconds']:.1f} s)")
     for i, run_ in enumerate(capture["runs"], 1):
         for pass_name in PASSES:
-            print(f"{pass_name} pass, run {i}: peak {run_[pass_name]['peak_rss_kB']} kB "
-                  f"under the {MEMORY_CAP} cap")
+            print(f"{pass_name} pass, run {i}: timed regions' peak "
+                  f"{run_[pass_name]['timed_peak_rss_kB']} kB; the whole process's "
+                  f"{run_[pass_name]['process_peak_rss_kB']} kB, the untimed trace check "
+                  f"included, under the {MEMORY_CAP} cap")
     for run_ in capture["runs"]:
         for pass_name in PASSES:
             for row in run_[pass_name]["rows"]:
@@ -634,11 +649,13 @@ def _selftest():
     check("rows_of keeps the JSON lines", rows_of(out), [{"event": "max-bundle-1", "x": 1}])
     def row(block, position, block_s):
         return {"event": "max-bundle-1", "height": 900, "block": block, "position": position,
-                "block_s": block_s, "form_s": block_s - 1.0, "connect_s": 1.0}
+                "block_s": block_s, "form_s": block_s - 1.0, "connect_s": 1.0,
+                "rss_start_kB": 900_000, "rss_peak_kB": 1_200_000}
 
     def section(section_s):
         return {"event": "max-bundle-1", "section_s": section_s, "filing_s": 0.0,
-                "judging_s": section_s, "bundles": 2, "draws": 584}
+                "judging_s": section_s, "bundles": 2, "draws": 584,
+                "rss_start_kB": 950_000, "rss_peak_kB": 1_100_000}
 
     # Three rounds, the order alternating: M C, C M, M C.
     run = {"whole": [row("measured", 1, 6.0), row("control", 2, 4.0),
@@ -658,6 +675,10 @@ def _selftest():
     check("second in a round", one["by_position"]["2"]["median"], 4.25)
     check("a faster control is not flagged", one["control_slower"], False)
     check("one slow round is not over", one["over_floor_budget"], False)
+    check("the timed regions' peak", one["timed_peak_rss_kB"], 1_200_000)
+    check("the most held as a region began", one["timed_start_rss_kB"], 950_000)
+    check("the timed peak is in the summary", "peak resident set 1200000 kB" in text(
+        {"max-bundle-1": one}), True)
     check("an even count's median", stats([1.0, 2.0, 4.0, 5.0])["median"], 3.0)
     slow = dict(run, whole=[dict(r, block_s=r["block_s"] + 20.0) if r["block"] == "control"
                             else r for r in run["whole"]])
