@@ -921,7 +921,7 @@ jobs:
               'hosted-pull': {
                 title: 'nightly hosted test chains RED',
                 lines: [
-                  'The `hosted-pull` job failed. It pulls every digest `rust/shekyl-chain-forge/chains/hosted.toml` pins, fresh, and checks every layer against its pin (the fetch script's `--all --fresh`, CHAIN_FORGE.md §10.4).',
+                  'The `hosted-pull` job failed. It pulls every digest `rust/shekyl-chain-forge/chains/hosted.toml` pins, fresh, and checks every layer against its pin (the fetch script\'s `--all --fresh`, CHAIN_FORGE.md §10.4).',
                   'A missing artifact or a mismatched layer means the hosted cache is gone or damaged: the failure names the chain and the forge command that rebuilds it at its pinned commit, and the chain is re-published (CHAIN_FORGE.md §9).',
                 ],
               },

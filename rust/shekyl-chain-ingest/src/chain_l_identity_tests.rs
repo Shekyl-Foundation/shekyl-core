@@ -27,8 +27,8 @@
 //!    no lock, and in a debug build it is 90 of the test's 114 seconds
 //!    (2026-12-10). On Chain L as pinned the first of each pair is eight
 //!    bodies, under one rule set, and the test takes 2.5 seconds.
-//!    Every class must be among them, so a chain that stopped listing one
-//!    fails the test rather than narrowing it.
+//!    The test pins those eight shapes ([`chain_l_shapes`]), so a chain
+//!    that stopped listing one fails the test rather than narrowing it.
 //! 4. **The wire** is the transport's, cited by path and function (`CF-R15`):
 //!    `shekyl-clearnet/src/tests.rs`,
 //!    `a_listener_refuses_every_other_networks_prefix_and_takes_its_own`.
@@ -47,6 +47,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU128;
 
+use shekyl_archival_retention::BondPostKind as RetentionKind;
 use shekyl_chain_rules::{
     judge_lone_stateless, Candidate, CappedEpoch, CenRow, ReferenceClaim, ReferenceClaims,
 };
@@ -122,6 +123,44 @@ impl Shape {
             outputs: tx.prefix.outputs.len(),
         }
     }
+}
+
+/// The shapes Chain L lists, as pinned: three spends (1-in/2-out, 8-in/2-out,
+/// 1-in/16-out), a JoinMarket post on a shard set and one on the complete
+/// tree, an emission claim, a reinstate and a release. A re-forge that adds
+/// or drops one changes this list in the same pull request as the pin.
+fn chain_l_shapes() -> [Shape; 8] {
+    let shape = |class, spends, outputs| Shape {
+        class,
+        spends,
+        outputs,
+    };
+    let unit = |kind: RetentionKind| Class::OtherPost {
+        kind: kind as u8,
+        complete_tree: false,
+    };
+    [
+        shape(Class::Spend, 1, 2),
+        shape(Class::Spend, 8, 2),
+        shape(Class::Spend, 1, 16),
+        shape(
+            Class::JoinMarket {
+                complete_tree: false,
+            },
+            1,
+            2,
+        ),
+        shape(
+            Class::JoinMarket {
+                complete_tree: true,
+            },
+            1,
+            2,
+        ),
+        shape(Class::Emission, 1, 3),
+        shape(unit(RetentionKind::Reinstate), 1, 2),
+        shape(unit(RetentionKind::Release), 1, 2),
+    ]
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -248,22 +287,13 @@ async fn chain_l_is_regtests_alone() {
             }
         }
     }
-    // The subject (rule 47): every class is among the judged bodies.
-    let classes: Vec<Class> = judged.iter().map(|(shape, _)| shape.class).collect();
-    assert!(classes.contains(&Class::Spend), "a spend is judged");
-    assert!(classes.contains(&Class::Emission), "an emission is judged");
-    for complete_tree in [false, true] {
-        assert!(
-            classes.contains(&Class::JoinMarket { complete_tree }),
-            "a JoinMarket post, complete tree {complete_tree}, is judged"
-        );
+    // The subject (rule 47): every shape Chain L lists, as pinned, is among
+    // the judged bodies, so a chain that stopped listing one fails here
+    // rather than narrowing the lock.
+    let shapes: Vec<Shape> = judged.iter().map(|(shape, _)| *shape).collect();
+    for shape in chain_l_shapes() {
+        assert!(shapes.contains(&shape), "{shape:?} is judged");
     }
-    assert!(
-        classes
-            .iter()
-            .any(|class| matches!(class, Class::OtherPost { .. })),
-        "a non-JoinMarket bond post is judged"
-    );
     eprintln!(
         "Chain L is regtest's alone: {} records, {} main-chain blocks, {listed} listed bodies, \
          {} judged (the first of each shape under each rule set) and refused at CEN-I18 under \
