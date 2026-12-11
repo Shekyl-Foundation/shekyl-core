@@ -447,7 +447,9 @@ impl RegtestDaemon {
     /// One daemon on a managed Tor running `tor_file`, returned once its
     /// own onion reads `reachable`: the node beside a persona in the
     /// two-process isolation run
-    /// (`a_persona_and_a_daemon_each_keep_their_own_tor`).
+    /// (`a_persona_and_a_daemon_each_keep_their_own_tor`). That run names
+    /// a Tor by its command line, which is Unix.
+    #[cfg(unix)]
     pub(in crate::engine) async fn start_with_reachable_onion(tor_file: PathBuf) -> RegtestDaemon {
         let serial = serial_lock().lock_owned().await;
         let daemon = Self::spawn(
@@ -466,12 +468,14 @@ impl RegtestDaemon {
 
     /// The directory this daemon's managed Tor keeps everything in. Its
     /// Tor's command line carries it, which is how a test names that Tor.
+    #[cfg(unix)]
     pub(in crate::engine) fn tor_root(&self) -> PathBuf {
         self.data_dir.join("tor")
     }
 
     /// This daemon's onion state as `daemon_status` says it, or `None`
     /// when no onion is offered.
+    #[cfg(unix)]
     pub(in crate::engine) async fn onion_state(&self) -> Option<String> {
         self.status()
             .await
@@ -483,6 +487,7 @@ impl RegtestDaemon {
 
     /// [`Self::await_onion_reachable`] at its own limit, for a caller
     /// outside this module.
+    #[cfg(unix)]
     pub(in crate::engine) async fn await_own_onion_reachable(&self) {
         self.await_onion_reachable(ONION_REACHABLE_LIMIT).await;
     }

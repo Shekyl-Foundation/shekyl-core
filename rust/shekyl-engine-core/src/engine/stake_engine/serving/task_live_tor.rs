@@ -18,28 +18,32 @@ use std::time::Duration;
 use shekyl_operator_alarm::{AlarmCondition, Arming, OperatorAlarms};
 
 use super::super::spawn_serving_task;
-use super::{
-    claim, host_is_up, immediate, pinner, serving_identity, site, store_path, transport_alarm,
-};
+use super::{claim, immediate, pinner, serving_identity, site, store_path};
+#[cfg(unix)]
+use super::{host_is_up, transport_alarm};
 
 /// How long the persona's onion may take to read confirmed on real Tor: a
 /// bootstrap, a publish, the probe's wait and its bound, and the directory
 /// check. The daemon's own onion has the same budget in the regtest
-/// harness.
+/// harness. The two-process run is Unix: it names a Tor by its command line.
+#[cfg(unix)]
 const PERSONA_CONFIRM_LIMIT: Duration = Duration::from_secs(900);
 
 /// How long each side is watched after the other's Tor is killed, to see
 /// that it did not move.
+#[cfg(unix)]
 const UNDISTURBED_FOR: Duration = Duration::from_secs(60);
 
 /// Whether the onion row is armed with nothing live: the persona's own
 /// probe came back through its onion and the directories hold its
 /// descriptor.
+#[cfg(unix)]
 fn onion_is_confirmed(alarms: &OperatorAlarms) -> bool {
     let row = alarms.board().condition(AlarmCondition::OnionReachability);
     row.arming() == Arming::Armed && row.live().is_none()
 }
 
+#[cfg(unix)]
 async fn await_onion_row(alarms: &OperatorAlarms, confirmed: bool, limit: Duration, what: &str) {
     let deadline = tokio::time::Instant::now() + limit;
     while onion_is_confirmed(alarms) != confirmed {
