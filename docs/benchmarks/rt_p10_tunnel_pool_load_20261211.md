@@ -53,26 +53,50 @@ from its own connect.
 
 **Subject.** `shekyl-rpc-tunnel` and `shekyld` at the commit carrying this
 registration, which includes #1800 (the tunnel takes a place before it
-accepts). Both are built with `cargo build --release` under the pinned
-toolchain (1.97.1), from a fresh clone of that commit.
-- The daemon runs on the floor device, unpinned: regtest, Tor off, its own
-  data directory, and the channel listener on the Foundation LAN.
+accepts). Both are built with `cargo build --release --locked` under the
+pinned toolchain (1.97.1), from a fresh clone of that commit, on the client
+host: the tunnel and the driver for that host, and the daemon and the
+driver for the floor device, cross-built for aarch64. The workspace sets no
+target CPU, so the cross build is the code a native build makes, without
+hours of building on the device.
+- The daemon runs on the floor device, unpinned, as the login account:
+  regtest, `--config-file none`, `--clearnet off`, `--tor off`, its own
+  data directory and log file, the channel listener on the Foundation LAN
+  (`rpc-listen`), and its owner's socket in a private directory of the run
+  (`rpc-socket-dir`). A session directory is removed when the login that
+  made it ends, and the run starts the daemon from a login that does.
   `rpc-connections-max` is the default 25, except in the stranger step's
   raised pass.
 - The tunnels and the driver run on the **client host**, a build VM on the
   Foundation LAN with 16 vCPUs, which no other lane claims during the run.
 
-**The chain.** Before the series, the daemon is started once with the
-armed lever (`--dev-rpc`) and a throwaway regtest `mine-address`. The
-driver's `generate` command then mines 200 blocks through this
-computer's owner leg (`dev_block_generate`), and the daemon is stopped.
-Every measured start is on that data directory without `--dev-rpc` and
-without a mining address, so the daemon under load runs no lever and no
-miner. Arm L reads those blocks.
+**The chain.** Before the series, the daemon is started once armed:
+`--dev-rpc`, `--dev-difficulty 1` and the driver's throwaway regtest
+`mine-address`. The difficulty lever is needed because the first blocks
+of a chain are mined at the DAA's genesis difficulty, 400, which the
+floor device would take hours to mine 200 times. The driver's `generate`
+command then mines 200 blocks through the owner's leg
+(`dev_block_generate`), and the daemon is stopped. Every measured start
+is on that data directory with no `dev-*` option and no mining address,
+so the daemon under load runs no lever and no miner. Arm L reads those
+blocks.
+
+**Enrollment.** On the client host, each tunnel's key is made with
+`--rpc-key-create`. On the floor device, the driver's `bundle` command
+writes the node's bundle, which is copied to the client host, and its
+`enroll` command enrolls each key with the `view` ceiling, as a wallet's
+tunnel is enrolled.
 
 **The instrument.** `rust/shekyl-rpc-tunnel/examples/rt_p10_tunnel_load.rs`,
-a dev-only example with no production code beside it. Besides
-`generate`, it has four commands:
+a dev-only example with no production code beside it. Four commands
+prepare the daemon on the floor device through its owner's leg in the
+run's socket directory:
+- `address` prints the throwaway mining address, from a fixed seed;
+- `generate` mines the blocks;
+- `bundle` writes the node's bundle, as `rpc bundle show` prints it;
+- `enroll` enrolls a tunnel's key.
+
+Four more measure:
 - **`forward`** sits between one tunnel and the daemon: a TCP forwarder on
   the client host's loopback, configured as that tunnel's daemon address.
   Each connection it accepts is one session opened, and so one daemon
@@ -96,13 +120,17 @@ a dev-only example with no production code beside it. Besides
   - `ok`: a `200` with a JSON-RPC result;
   - `pool_full` or `session_cap`: a `502` with that fault's sentence;
   - `other_502`: any other `502`, with its sentence kept;
+  - `other_status`: any status other than `200` and `502`;
   - `reset`: the connection was reset;
   - `eof`: it was closed before a whole answer;
   - `timeout`: the consumer's timeout ran out;
-  - `connect_failed`.
+  - `connect_failed`, with the error kept.
 
   A request that does not end `ok` is never retried. With two tunnels,
-  arrivals alternate between them.
+  arrivals alternate between them. The driver runs with its descriptor
+  limit raised to 65,536, recorded with the conditions, so that its own
+  limit does not refuse a `connect` at 1,000 requests per second with a
+  30 s timeout.
 - **`burst`** opens N connections to one tunnel at the same instant, each
   carrying one request, and stamps and classifies each as `load` does.
 - **`strangers`** holds N connections to the daemon's channel port from
@@ -116,17 +144,29 @@ a dev-only example with no production code beside it. Besides
   tunnel (`chain_height`), and records whether it was answered `ok` and
   its latency.
 
-**The floor device's sampler** is a shell loop that does no other work. It
-reads `shekyld` each second:
+**The samplers** take each sample at the middle of a whole epoch second,
+on deadlines counted from their start, so no second is skipped or taken
+twice.
+
+**The floor device's sampler** is one shell loop that does no other work,
+run as root with `sudo` once for the whole series: the hardened daemon is
+not dumpable, so its own account cannot list its descriptors. It follows
+the daemon's pid file across the series' restarts and reads `shekyld`
+each second:
 - CPU from `/proc/<pid>/stat`, utime + stime;
 - resident memory from `/proc/<pid>/status`, `VmRSS`;
-- open descriptors as the entries of `/proc/<pid>/fd`, read through
-  `sudo`. The hardened daemon is not dumpable, so its own account cannot
-  list that directory. A second where the count cannot be read is
-  recorded as unread, never as zero, and voids the step.
+- open descriptors as the entries of `/proc/<pid>/fd`.
+
+A second where the count cannot be read is recorded as unread, never as
+zero, and voids the step.
 
 **The client host's sampler** reads, each second, the host's busy share
-from `/proc/stat` and each tunnel's CPU from its `/proc/<pid>/stat`.
+from `/proc/stat` and each tunnel's CPU from its `/proc/<pid>/stat`, in
+thousandths of one core, or `-` while that tunnel is not running.
+
+Each host's offset from its time source (`chronyc tracking`) is recorded
+at the start and the end, so the two clocks can be read against each
+other. A step's window is on the client host's clock.
 
 **Arms.**
 - **S, a small read:** `chain_height`.
@@ -142,11 +182,13 @@ from `/proc/stat` and each tunnel's CPU from its `/proc/<pid>/stat`.
 50, 100, 200, 500 and 1,000 requests per second. Each step runs 60 s after
 a 15 s warm-up, and only the 60 s are read. The **knee** is the first step
 whose served rate is below 95 % of the offered rate; a request counts as
-served when it ends `ok` within its step. The series stops two steps past
-the knee. Each arm then runs one more step at **half the knee rate**,
+served when it ends `ok` within its step. The run script reads each step
+with the summary's own functions to find it. The series stops two steps
+past the knee. Each arm then runs one more step at **half the knee rate**,
 rounded down to a whole rate, for pass line 2. If no step reaches the
-knee, there is no knee, and that is reported; the half-knee step and the
-two-key arm then run at 500 requests per second.
+knee, there is no knee, and that is reported; the series then reads
+500 requests per second as its knee, so the half-knee step runs at 250
+and the two-key arm at 500 and 200.
 
 **The two-key arm.** The knee step and the step below it are repeated
 with two enrolled keys, two tunnels and two forwarders, giving the daemon
@@ -155,7 +197,11 @@ with two enrolled keys, two tunnels and two forwarders, giving the daemon
 **The churn series.** Arm S, at half the knee rate. A first 30 s burst
 fills the pool and is not read. Each cycle is then an idle gap followed
 by a 30 s burst, and the burst's opens are that gap's reopens. The gaps
-are 10, 20, 29, 31, 45 and 60 s, three cycles of each, in that order.
+are 10, 20, 29, 31, 45 and 60 s, three cycles of each, in that order,
+timed on the client host from the end of the previous burst. Each
+cycle's gap **as run** is read from the capture: from the previous
+burst's last answer to this burst's first `connect`. The first cycle's
+predecessor is the unread fill, so its gap is the registered one.
 
 **The burst step** (Rick, 2026-12-11). On one tunnel, bursts of 5, 8 and
 16 connections opened at once, three of each. One set runs on a pool idle
@@ -163,6 +209,9 @@ for 60 s and one on a warm pool, during arm S at the step below the knee.
 
 **The stranger step** (Rick, 2026-12-10). N = 25, 50, 100 and 200, each
 held for 60 s after a 10 s ramp, with an enrolled probe each second.
+Before each N, one request goes through the tunnel, so the enrolled
+client holds its session when the strangers arrive, as a running wallet
+does.
 - **Raised pass:** the daemon runs with `--rpc-connections-max 256`, so
   that every N is held and its cost is measured.
 - **Default pass:** N = 25 and N = 50 again at the default 25. This shows
@@ -173,14 +222,15 @@ compiler** (ruled 2026-12-10). The ledger row is stale only because the
 toolchain moved to rustc 1.97.1 (`71b51abfaa`). Its capture is
 `rt_p6_mac1_stranger_20261020`, at `5db6eeda8f`, built with 1.94.0.
 - **Subject.** `shekyl-rpc-channel`'s handshake at the commit carrying
-  this registration, built in release on the floor device from the same
-  clone.
+  this registration, built in release on the floor device from a
+  clone of the same commit.
 - **Instrument, counts, statistics, gates and conditions** are those of
   `rt_p6_mac1_stranger_20261020.md`, unchanged:
   - the instrument is `examples/rt_p6_handshake_cost.rs`, with honest,
     `tag_flipped` and `no_bundle` message 1s;
   - 200 warm-ups, then 10,000 of each;
-  - the summary is `scripts/bench/rt_p6_summary.py --mac1`;
+  - the summary is `scripts/bench/rt_p6_summary.py`, which reads the
+    mac1 shape from the capture's message 1 kinds;
   - the gates are the harness's assertions, the under-voltage alarm clear,
     and at least 99 % of the run at the top clock;
   - pinned to core 3, with at most two registered attempts.
@@ -225,11 +275,12 @@ toolchain moved to rustc 1.97.1 (`71b51abfaa`). Its capture is
 3. **Churn, `EXTRA_SESSION_IDLE`.**
    - After the warm-up, the steady steps open no session beyond the pool's
      first fill: the forwarder counts nothing new.
-   - In the churn series, gaps shorter than 30 s reopen nothing.
+   - In the churn series, a cycle whose gap as run is shorter than 30 s
+     reopens nothing.
    - In each gap-and-burst cycle, the reopen cost is at most 1 % of one
      daemon core. The cost is the sessions opened in the cycle's burst
      times the handshake cell's daemon 99th percentile, over the cycle's
-     length (the gap plus 30 s).
+     length (the gap as run plus 30 s).
 4. **Failures.**
    - No request ends other than `ok` at or below the knee.
    - Above the knee, every outcome is counted by class and never retried.
@@ -245,21 +296,31 @@ results (Rick, 2026-12-10).
 **Statistics.** Nearest-rank median, 90th and 99th percentiles and maximum
 of each interval, by `scripts/bench/rt_p10_summary.py`. The script refuses
 a capture of any other shape, checks the gates, and reads each pass line.
-It reports a void run as VOID and reads no line from it.
+It reports a void run as VOID and reads no line from it. For each step it
+also reports the daemon's CPU and each tunnel's mean CPU over the read
+window, in thousandths of one core, beside the client host's busiest
+second (Rick, 2026-12-10: the tunnel's and the client host's CPU per
+step).
 
 **Gates.** A step is void if:
 - at 1 request per second, fewer than all of its requests end `ok`;
 - any sampler second is unread;
-- the floor device's under-voltage alarm is raised during it; or
+- a tunnel the step uses has a client second without its CPU;
+- the floor device's under-voltage alarm is raised, or cannot be read,
+  during it;
 - the forwarder saw no connection where a request ended `ok`, which shows
-  the tunnel did not go through it.
+  the tunnel did not go through it; or
+- a `connect` was refused by the driver's own descriptor limit
+  (`os error 24`), which is the instrument failing, not the tunnel. This
+  gate also covers the churn and burst steps.
 
 A void step is run again once. Two void runs of the same step void the
 attempt.
 
 **Conditions recorded at the start and the end:** the floor device's
 load, temperature, governor and under-voltage alarm, and whether its
-testnet daemon is active; the client host's load; and the LAN round trip
+testnet daemon is active; the client host's load and the driver's
+descriptor limit; each host's clock offset; and the LAN round trip
 read by the forwarders.
 
 **The capture's layout.** One directory per attempt, which the summary
@@ -274,16 +335,18 @@ reads and refuses in any other shape:
 - `floor.tsv`: the floor device's sampler, each second the epoch time,
   CPU ticks, `VmRSS` in kB, descriptors or `unread`, and
   `vcgencmd get_throttled`;
-- `client.tsv`: the client host's sampler, each second the epoch time
-  and the busy share in thousandths;
+- `client.tsv`: the client host's sampler, each second the epoch time,
+  the busy share in thousandths, and tunnel 0's and tunnel 1's CPU in
+  thousandths of one core, or `-`;
 - `clk_tck`: the floor device's clock ticks per second;
 - `handshake_p99_ns`: the handshake cell's daemon 99th percentile.
 
 A forwarder's failed upstream connect makes the capture refused.
 
 **Captures:** `docs/benchmarks/rt_p10_tunnel_pool_load_<date>_captures/`.
-They hold that directory, the summary, the conditions, the script that
-drove the series, and `SHA256SUMS`.
+They hold that directory, the summary, the conditions, the scripts that
+drove the series, and `SHA256SUMS`. The scripts take every host and
+address as an argument, so the copy names none.
 
 Addresses are recorded as their roles ("the floor device", "the client
 host").
@@ -295,9 +358,13 @@ host").
 - Another lane's load on the daemon.
 
 **Dry run, then the registered run.** The dry run is arm S at 1 and
-2 requests per second for 15 s each, one burst of 5, and the stranger step
-at N = 25 for 15 s. It runs through the same commands and the same
-summary, and is recorded here. The registered run follows under the
+2 requests per second, each a 5 s warm-up and a 15 s read; one burst of 5
+on an idle pool; and the stranger step at N = 25 under the default cap
+for 15 s, after a 5 s ramp. Its capture has the layout's `S/`, `burst/`
+and `strangers/` entries for those steps, `forward_0.tsv`, `floor.tsv`,
+`client.tsv` and `clk_tck`. It runs through the same commands, and the
+summary reads it with `--dry`: the gates, any `session_cap`, and line 5.
+It reads no other line. The dry run is recorded here. The registered run follows under the
 claim, with fresh output directories and a fresh daemon data directory.
 At most two registered attempts are made. A void attempt is recorded with
 its cause, the cause is fixed, and the second runs under the same lines.

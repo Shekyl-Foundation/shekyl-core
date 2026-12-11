@@ -49,8 +49,11 @@ shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"]
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
 tempfile = "3"
 # RT-P10's driver (examples/rt_p10_tunnel_load.rs) builds its calls from
-# the production request types, as the wallet's client does.
+# the production request types, as the wallet's client does, and derives
+# the throwaway address its one armed start mines to.
 serde_json = { workspace = true }
+shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
+shekyl-address = { path = "../shekyl-address" }
 # The end-to-end test (tests/end_to_end.rs): a real daemon in a child of
 # the test binary, as shekyl-daemon's own tests run one; the owner's calls
 # that enroll the administrator; the CLI's enrollment words, as a library;

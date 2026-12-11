@@ -8,13 +8,15 @@
 # (rust/shekyl-rpc-tunnel/examples/rt_p10_tunnel_load.rs), check its
 # registered gates, and read its five pass lines.
 #
-#   rt_p10_summary.py RUN_DIR    Markdown on stdout
+#   rt_p10_summary.py RUN_DIR          the registered run, Markdown on stdout
+#   rt_p10_summary.py --dry RUN_DIR    the dry run
 #
 # The registered shape, gates and lines are
 # docs/benchmarks/rt_p10_tunnel_pool_load_20261211.md ("The capture's
-# layout"). A file that is not that shape is refused before any table is
-# written. A run with a void step is reported, says VOID, reads no line and
-# exits 3. A run whose lines are read exits 0, whatever they say.
+# layout"; the dry run's shape is "Dry run, then the registered run"). A
+# file that is not that shape is refused before any table is written. A
+# run with a void step is reported, says VOID, reads no line and exits 3. A
+# run whose lines are read exits 0, whatever they say.
 
 import math
 import os
@@ -22,8 +24,6 @@ import re
 import sys
 from dataclasses import dataclass, field
 
-WARMUP_S = 15
-READ_S = 60
 NS_PER_S = 1_000_000_000
 # The registered rates, in order. The half-knee step is any other rate.
 RATES = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
@@ -43,6 +43,10 @@ BURST_FLOOR = 5
 # The floor device's under-voltage bit, now, in `vcgencmd get_throttled`.
 UNDER_VOLTAGE = 0x1
 
+# What a driver's `connect` says when the driver has run out of
+# descriptors: the instrument failed, not the tunnel.
+DRIVER_OUT_OF_DESCRIPTORS = "os error 24"
+
 ARMS = ("S", "L")
 OUTCOMES = (
     "ok", "pool_full", "session_cap", "other_502", "other_status",
@@ -56,6 +60,23 @@ REQUEST_COLUMNS = (
 STRANGER_COLUMNS = (
     "second", "held", "redials", "refused", "probe_outcome", "probe_ns", "detail",
 )
+
+
+@dataclass(frozen=True)
+class Shape:
+    """A run's step windows, and whether it is the dry run."""
+    warmup_s: int
+    read_s: int
+    dry: bool
+
+
+REGISTERED = Shape(warmup_s=15, read_s=60, dry=False)
+DRY = Shape(warmup_s=5, read_s=15, dry=True)
+# The dry run's steps: arm S at these rates, one idle burst of this size,
+# and the strangers at this N under the default cap.
+DRY_RATES = (1, 2)
+DRY_BURST = 5
+DRY_STRANGERS = 25
 
 
 def refuse(message):
@@ -122,6 +143,7 @@ class Request:
     connect_call: int
     last_byte: int  # -1 when not reached
     outcome: str
+    detail: str
 
 
 def load_requests(path):
@@ -138,6 +160,7 @@ def load_requests(path):
             connect_call=parse_int(row["connect_call_ns"], where),
             last_byte=-1 if last == "-" else parse_int(last, where),
             outcome=row["outcome"],
+            detail=row["detail"],
         ))
     if not requests:
         refuse(f"{path}: no requests")
@@ -164,18 +187,24 @@ def load_floor(path):
             "cpu_ticks": parse_int(row["cpu_ticks"], where),
             "rss_kb": parse_int(row["rss_kb"], where),
             "fds": None if row["fds"] == "unread" else parse_int(row["fds"], where),
-            "throttled": int(row["throttled"], 16),
+            "throttled": None if row["throttled"] == "unread" else int(row["throttled"], 16),
         }
     return sampler
 
 
 def load_client(path):
-    _, rows = read_tsv(path, ("epoch_ns", "busy_permille"), header=False)
+    """Each second: the host's busy share, and each tunnel's CPU (`None`
+    while that tunnel is not running), all in thousandths."""
+    _, rows = read_tsv(path, ("epoch_ns", "busy_permille", "tunnel0_permille",
+                              "tunnel1_permille"), header=False)
     sampler = Sampler()
     for number, row in enumerate(rows, 1):
         where = f"{path}: row {number}"
-        sampler.seconds[parse_int(row["epoch_ns"], where) // NS_PER_S] = parse_int(
-            row["busy_permille"], where)
+        sampler.seconds[parse_int(row["epoch_ns"], where) // NS_PER_S] = {
+            "busy": parse_int(row["busy_permille"], where),
+            "tunnels": [None if row[c] == "-" else parse_int(row[c], where)
+                        for c in ("tunnel0_permille", "tunnel1_permille")],
+        }
     return sampler
 
 
@@ -201,25 +230,35 @@ class Step:
     start: int
     requests: list
     tunnels: int
+    shape: Shape
     void: list = field(default_factory=list)
 
     def read(self):
         return [r for r in self.requests if r.phase == "read"]
 
     def served(self):
-        end = (WARMUP_S + READ_S) * NS_PER_S
+        end = (self.shape.warmup_s + self.shape.read_s) * NS_PER_S
         return sum(1 for r in self.read() if r.outcome == "ok" and 0 <= r.last_byte <= end)
 
     def served_rate(self):
-        return self.served() / READ_S
+        return self.served() / self.shape.read_s
 
     def window(self):
-        return self.start + WARMUP_S * NS_PER_S, READ_S
+        return self.start + self.shape.warmup_s * NS_PER_S, self.shape.read_s
+
+    def first_connect(self):
+        """The first request's call to `connect`, on the epoch."""
+        return self.start + min(r.connect_call for r in self.requests)
+
+    def last_answer(self):
+        """The last answer's last byte, on the epoch."""
+        return self.start + max(r.last_byte for r in self.requests)
 
 
 @dataclass
 class Run:
-    handshake_p99_ns: int
+    shape: Shape
+    handshake_p99_ns: int  # None in the dry run, which has no handshake cell
     clk_tck: int
     floor: Sampler
     client: Sampler
@@ -235,9 +274,10 @@ def opens_between(opens, first_ns, last_ns):
     return sum(1 for at, _ in opens if first_ns <= at < last_ns)
 
 
-def load_step(path, name, rate, tunnels):
+def load_step(path, name, rate, tunnels, shape):
     start, requests = load_requests(path)
-    return Step(name=name, rate=rate, start=start, requests=requests, tunnels=tunnels)
+    return Step(name=name, rate=rate, start=start, requests=requests, tunnels=tunnels,
+                shape=shape)
 
 
 def numbered(directory, pattern):
@@ -259,35 +299,49 @@ def read_one(path):
         return parse_int(f.read().strip(), path)
 
 
-def load(run_dir):
+def load(run_dir, shape=REGISTERED):
+    dry = shape.dry
     run = Run(
-        handshake_p99_ns=read_one(os.path.join(run_dir, "handshake_p99_ns")),
+        shape=shape,
+        handshake_p99_ns=None if dry else read_one(os.path.join(run_dir, "handshake_p99_ns")),
         clk_tck=read_one(os.path.join(run_dir, "clk_tck")),
         floor=load_floor(os.path.join(run_dir, "floor.tsv")),
         client=load_client(os.path.join(run_dir, "client.tsv")),
-        opens=[load_opens(os.path.join(run_dir, f"forward_{i}.tsv")) for i in (0, 1)],
+        opens=[load_opens(os.path.join(run_dir, "forward_0.tsv")),
+               [] if dry else load_opens(os.path.join(run_dir, "forward_1.tsv"))],
         arms={}, two_key={}, churn=[], bursts=[], strangers=[],
     )
-    for arm in ARMS:
+    for arm in ("S",) if dry else ARMS:
         run.arms[arm] = {
-            rate: load_step(path, f"{arm} {rate}/s", rate, 1)
+            rate: load_step(path, f"{arm} {rate}/s", rate, 1, shape)
             for (rate,), path in numbered(os.path.join(run_dir, arm), r"(\d+)\.tsv")
         }
+        if dry and sorted(run.arms[arm]) != list(DRY_RATES):
+            refuse(f"{run_dir}/{arm}: the dry run's rates are {DRY_RATES}")
         if 1 not in run.arms[arm]:
             refuse(f"{run_dir}/{arm}: no 1/s step")
+        if dry:
+            continue
         run.two_key[arm] = {
-            rate: load_step(path, f"{arm} two keys {rate}/s", rate, 2)
+            rate: load_step(path, f"{arm} two keys {rate}/s", rate, 2, shape)
             for (rate,), path in numbered(os.path.join(run_dir, f"{arm}2"), r"(\d+)\.tsv")
         }
-    for (gap, k), path in numbered(os.path.join(run_dir, "churn"), r"gap(\d+)_(\d+)\.tsv"):
-        run.churn.append((gap, k, load_step(path, f"churn gap {gap} s #{k}", 0, 1)))
+    if not dry:
+        for (gap, k), path in numbered(os.path.join(run_dir, "churn"),
+                                      r"gap(\d+)_(\d+)\.tsv"):
+            run.churn.append((gap, k, load_step(path, f"churn gap {gap} s #{k}", 0, 1, shape)))
+        run.churn.sort(key=lambda cycle: (cycle[0], cycle[1]))
     for (pool, n, k), path in numbered(os.path.join(run_dir, "burst"),
                                       r"(idle|warm)_(\d+)_(\d+)\.tsv"):
-        run.bursts.append((pool, n, k, load_step(path, f"burst {pool} {n} #{k}", 0, 1)))
+        run.bursts.append((pool, n, k, load_step(path, f"burst {pool} {n} #{k}", 0, 1, shape)))
     for (cap, n), path in numbered(os.path.join(run_dir, "strangers"),
                                   r"(raised|default)_(\d+)\.tsv"):
         start, rows = read_tsv(path, STRANGER_COLUMNS)
         run.strangers.append((cap, n, start, rows))
+    if dry and ([(p, n, k) for p, n, k, _ in run.bursts] != [("idle", DRY_BURST, 1)]
+                or [(c, n) for c, n, _, _ in run.strangers] != [("default", DRY_STRANGERS)]):
+        refuse(f"{run_dir}: the dry run is one idle burst of {DRY_BURST} and the strangers "
+               f"at N = {DRY_STRANGERS} under the default cap")
     return run
 
 
@@ -297,6 +351,12 @@ def step_opens(run, step):
                for i in range(step.tunnels))
 
 
+def out_of_descriptors(step):
+    """Whether the driver's own descriptor limit refused a `connect`."""
+    return any(r.outcome == "connect_failed" and DRIVER_OUT_OF_DESCRIPTORS in r.detail
+               for r in step.requests)
+
+
 def gate(run, step):
     """The registered gates of one load step; the reasons it is void."""
     void = []
@@ -304,13 +364,22 @@ def gate(run, step):
     floor = run.floor.window(first, length)
     if any(s is None or s["fds"] is None for s in floor):
         void.append("a floor sampler second is missing or unread")
-    if any(s is not None and s["throttled"] & UNDER_VOLTAGE for s in floor):
+    if any(s is not None and s["throttled"] is None for s in floor):
+        void.append("the under-voltage alarm was unread")
+    if any(s is not None and s["throttled"] is not None and s["throttled"] & UNDER_VOLTAGE
+           for s in floor):
         void.append("the under-voltage alarm was raised")
-    if any(s is None for s in run.client.window(first, length)):
+    client = run.client.window(first, length)
+    if any(s is None for s in client):
         void.append("a client sampler second is missing")
+    for tunnel in range(step.tunnels):
+        if any(s is not None and s["tunnels"][tunnel] is None for s in client):
+            void.append(f"tunnel {tunnel}'s CPU is missing from a client second")
+    if out_of_descriptors(step):
+        void.append("the driver ran out of descriptors")
     if step.rate == 1 and any(r.outcome != "ok" for r in step.read()):
         void.append("a request at 1/s did not end ok")
-    end = step.start + (WARMUP_S + READ_S) * NS_PER_S
+    end = step.start + (step.shape.warmup_s + step.shape.read_s) * NS_PER_S
     for tunnel in sorted({r.tunnel for r in step.requests if r.outcome == "ok"}):
         if not opens_between(run.opens[tunnel], 0, end):
             void.append(f"tunnel {tunnel}'s forwarder saw no connection where its "
@@ -331,7 +400,44 @@ def exchange_ns(request):
 
 def busy_max(run, step):
     first, length = step.window()
-    return max(run.client.window(first, length))
+    return max(s["busy"] for s in run.client.window(first, length))
+
+
+def daemon_permille(run, step):
+    """The daemon's CPU over the read window, in thousandths of one core."""
+    first, length = step.window()
+    ends = run.floor.window(first, length + 1)
+    if ends[0] is None or ends[-1] is None:
+        return None
+    ticks = ends[-1]["cpu_ticks"] - ends[0]["cpu_ticks"]
+    return round(ticks * 1000 / (run.clk_tck * length))
+
+
+def tunnel_permille(run, step):
+    """Each of the step's tunnels' mean CPU over the read window, in
+    thousandths of one core."""
+    seconds = run.client.window(*step.window())
+    if any(s is None for s in seconds):
+        return None
+    out = []
+    for tunnel in range(step.tunnels):
+        values = [s["tunnels"][tunnel] for s in seconds]
+        if any(v is None for v in values):
+            return None
+        out.append(round(sum(values) / len(values)))
+    return out
+
+
+def churn_idle(run):
+    """Each churn cycle's gap as run: from the previous burst's last answer
+    to this burst's first connect, or the registered gap for the series'
+    first cycle, which follows the unread fill."""
+    idles, previous = [], None
+    for gap, k, step in run.churn:
+        idles.append(gap * NS_PER_S if previous is None
+                     else step.first_connect() - previous.last_answer())
+        previous = step
+    return idles
 
 
 def judge(run):
@@ -342,6 +448,9 @@ def judge(run):
     for step in every_step:
         step.void = gate(run, step)
         void += [f"{step.name}: {why}" for why in step.void]
+    void += [f"{step.name}: the driver ran out of descriptors"
+             for step in [c[2] for c in run.churn] + [b[3] for b in run.bursts]
+             if out_of_descriptors(step)]
     if void:
         return void, [], {}
     lines = []
@@ -383,22 +492,43 @@ def judge(run):
                       "requests not ok at or below the knee: "
                       + ", ".join(f"{n} {c}" for n, c in failed.items())))
     churn_ok, churn_notes = True, []
-    for gap, k, step in run.churn:
+    for (gap, k, step), idle in zip(run.churn, churn_idle(run)):
         burst_end = step.start + CHURN_BURST_S * NS_PER_S
         opened = sum(opens_between(o, step.start, burst_end) for o in run.opens)
-        cost = opened * run.handshake_p99_ns / ((CHURN_BURST_S + gap) * NS_PER_S)
-        bad = (gap < EXTRA_SESSION_IDLE_S and opened) or cost > CHURN_COST_SHARE
+        cost = opened * run.handshake_p99_ns / (CHURN_BURST_S * NS_PER_S + idle)
+        bad = (idle < EXTRA_SESSION_IDLE_S * NS_PER_S and opened) or cost > CHURN_COST_SHARE
         churn_ok &= not bad
-        churn_notes.append(f"gap {gap} s #{k}: {opened} opened, {cost:.4%} of a core")
+        churn_notes.append(f"gap {gap} s #{k}: idle {idle / NS_PER_S:.3f} s, {opened} "
+                           f"opened, {cost:.4%} of a core")
     lines.append((3, "churn", "PASS" if churn_ok else "FAIL", "; ".join(churn_notes)))
+    lines += caps_and_resets(run, every_step)
+    return void, lines, {"knees": knees, "open_ns": open_ns, "round_trip": round_trip}
+
+
+def caps_and_resets(run, every_step):
+    """Line 4's `session_cap` at any rate, and line 5."""
     caps = sum(1 for s in every_step + [c[2] for c in run.churn] + [b[3] for b in run.bursts]
                for r in s.requests if r.outcome == "session_cap")
-    lines.append((4, "any", "FAIL" if caps else "PASS", f"{caps} session_cap at any rate"))
     broken = [(pool, n, k, sum(1 for r in s.requests if r.outcome in ("reset", "eof")))
               for pool, n, k, s in run.bursts if n >= BURST_FLOOR]
-    lines.append((5, "bursts", "FAIL" if any(b[3] for b in broken) else "PASS",
-                  "; ".join(f"{p} {n} #{k}: {c} reset or eof" for p, n, k, c in broken)))
-    return void, lines, {"knees": knees, "open_ns": open_ns, "round_trip": round_trip}
+    return [(4, "any", "FAIL" if caps else "PASS", f"{caps} session_cap at any rate"),
+            (5, "bursts", "FAIL" if any(b[3] for b in broken) else "PASS",
+             "; ".join(f"{p} {n} #{k}: {c} reset or eof" for p, n, k, c in broken))]
+
+
+def judge_dry(run):
+    """The dry run: its steps' gates, a `session_cap` anywhere, and line 5.
+    No other line is read from it."""
+    steps = list(run.arms["S"].values())
+    void = []
+    for step in steps:
+        step.void = gate(run, step)
+        void += [f"{step.name}: {why}" for why in step.void]
+    void += [f"{b[3].name}: the driver ran out of descriptors"
+             for b in run.bursts if out_of_descriptors(b[3])]
+    if void:
+        return void, [], {}
+    return void, caps_and_resets(run, steps), {}
 
 
 def stranger_rows(run):
@@ -416,11 +546,12 @@ def stranger_rows(run):
 
 
 def render(run, void, lines, figures):
-    out = ["# RT-P10 summary", ""]
+    out = ["# RT-P10 dry run summary" if run.shape.dry else "# RT-P10 summary", ""]
     out += ["| Step | Offered /s | Served /s | Outcomes not ok | Exchange p99 ms | "
-            "Opens in read | Client busy max ‰ |", "|---|---:|---:|---|---:|---:|---:|"]
+            "Opens in read | Daemon CPU ‰ | Tunnel CPU ‰ | Client busy max ‰ |",
+            "|---|---:|---:|---|---:|---:|---:|---:|---:|"]
     for table in (run.arms, run.two_key):
-        for arm in ARMS:
+        for arm in table:
             for rate in sorted(table[arm]):
                 s = table[arm][rate]
                 bad = {o: sum(1 for r in s.read() if r.outcome == o) for o in OUTCOMES[1:]}
@@ -428,9 +559,14 @@ def render(run, void, lines, figures):
                 p99 = ms(stats(exchanges)["p99"]) if exchanges else "-"
                 busy = busy_max(run, s) if all(
                     x is not None for x in run.client.window(*s.window())) else "-"
+                daemon = daemon_permille(run, s)
+                tunnels = tunnel_permille(run, s)
                 out.append(f"| {s.name} | {rate} | {s.served_rate():.2f} | "
                            + (", ".join(f"{o} {c}" for o, c in bad.items() if c) or "none")
-                           + f" | {p99} | {step_opens(run, s)} | {busy} |")
+                           + f" | {p99} | {step_opens(run, s)} | "
+                           f"{'-' if daemon is None else daemon} | "
+                           f"{'-' if tunnels is None else ' / '.join(map(str, tunnels))} | "
+                           f"{busy} |")
     out += ["", "## Strangers", "",
             "| Cap | N | Held min | Held median | RSS max kB | Descriptors max | "
             "Descriptors read | Probe ok |", "|---|---:|---:|---:|---:|---:|---|---|"]
@@ -438,6 +574,10 @@ def render(run, void, lines, figures):
     out.append("")
     if void:
         out += ["## VOID", ""] + [f"- {why}" for why in void]
+        return "\n".join(out) + "\n"
+    if run.shape.dry:
+        out += ["## Dry run", "", "| Line | Arm | Verdict | Reading |", "|---|---|---|---|"]
+        out += [f"| {n} | {arm} | {verdict} | {reading} |" for n, arm, verdict, reading in lines]
         return "\n".join(out) + "\n"
     out += ["## Pass lines", "",
             f"Knees: S {figures['knees']['S']}, L {figures['knees']['L']}. One session "
@@ -448,16 +588,20 @@ def render(run, void, lines, figures):
     return "\n".join(out) + "\n"
 
 
-def summarise(run_dir):
-    run = load(run_dir)
-    void, lines, figures = judge(run)
+def summarise(run_dir, shape=REGISTERED):
+    run = load(run_dir, shape)
+    void, lines, figures = judge_dry(run) if shape.dry else judge(run)
     return render(run, void, lines, figures), bool(void)
 
 
 def main(argv):
-    if len(argv) != 2:
-        refuse("usage: rt_p10_summary.py RUN_DIR")
-    text, void = summarise(argv[1])
+    if len(argv) == 2:
+        shape, run_dir = REGISTERED, argv[1]
+    elif len(argv) == 3 and argv[1] == "--dry":
+        shape, run_dir = DRY, argv[2]
+    else:
+        refuse("usage: rt_p10_summary.py [--dry] RUN_DIR")
+    text, void = summarise(run_dir, shape)
     sys.stdout.write(text)
     return 3 if void else 0
 

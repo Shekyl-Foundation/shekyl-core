@@ -7,7 +7,7 @@
 # Tests for scripts/bench/rt_p10_summary.py. The control is a complete run
 # whose lines all pass and whose figures the test computes itself; each gate
 # is shown voiding a run that breaks it, and each line failing on a run that
-# breaks it.
+# breaks it. The dry run's shape has its own control and failures.
 
 import contextlib
 import io
@@ -28,20 +28,29 @@ HANDSHAKE_P99_NS = 2_200_000
 ROUND_TRIP_NS = 400_000
 # The fixture's knee for both arms: 20/s serves 15/s.
 KNEE = 20
+REG = s.REGISTERED
+# The floor sampler's CPU ticks rise by one a second at 100 ticks a second.
+DAEMON_PERMILLE = 10
+TUNNEL_PERMILLE = (120, 130)
 
 
 class Fixture:
-    def __init__(self, root):
+    def __init__(self, root, shape=REG, dirs=("S", "L", "S2", "L2", "churn", "burst",
+                                               "strangers")):
         self.root = root
+        self.shape = shape
         self.clock = 1_000_000 * NS
         self.floor_seconds = set()
+        self.two_tunnel_seconds = set()
         self.unread = set()
         self.throttled = set()
+        self.alarm_unread = set()
+        self.tunnel_missing = set()
         self.busy = 300
         self.opens = {0: [], 1: []}
-        self.outcomes = {}  # (dir, name) -> outcome for every read request
-        self.served = {}  # (dir, rate) -> served per second
-        for name in ("S", "L", "S2", "L2", "churn", "burst", "strangers"):
+        # The last churn burst's last answer, on the epoch.
+        self.churn_end = None
+        for name in dirs:
             os.makedirs(os.path.join(root, name), exist_ok=True)
         # The first fill: four sessions on tunnel 0, two on tunnel 1.
         for i in range(4):
@@ -56,19 +65,22 @@ class Fixture:
     def load(self, directory, rate, tunnels=1, served=None):
         start = self.next_start()
         served = rate if served is None else served
+        warmup, read = self.shape.warmup_s, self.shape.read_s
         rows = []
         seq = 0
-        for second in range(s.WARMUP_S + s.READ_S):
+        for second in range(warmup + read):
             for i in range(rate):
-                phase = "warmup" if second < s.WARMUP_S else "read"
+                phase = "warmup" if second < warmup else "read"
                 call = second * NS + i * (NS // rate)
                 ok = phase == "warmup" or i < served
-                last = call + EXCHANGE_MS * MS if ok else (s.WARMUP_S + s.READ_S + 40) * NS
+                last = call + EXCHANGE_MS * MS if ok else (warmup + read + 40) * NS
                 outcome = "ok"
                 rows.append((seq, phase, seq % tunnels, call, call, last, outcome))
                 seq += 1
         self.write_requests(os.path.join(self.root, directory, f"{rate}.tsv"), start, rows)
-        self.cover(start, s.WARMUP_S + s.READ_S)
+        self.cover(start, warmup + read)
+        if tunnels == 2:
+            self.two_tunnel_seconds.update(start // NS + i for i in range(warmup + read + 1))
 
     def write_requests(self, path, start, rows):
         with open(path, "w", encoding="utf-8") as f:
@@ -84,49 +96,72 @@ class Fixture:
         self.write_requests(os.path.join(self.root, "burst", f"{pool}_{n}_{k}.tsv"),
                             start, rows)
 
-    def churn(self, gap, k, opened=0):
-        start = self.next_start()
+    def churn(self, gap, k, opened=0, late_ms=0):
+        """One cycle, `gap` seconds and `late_ms` after the last burst's last
+        answer (the series' first cycle starts on its own)."""
+        start = (self.next_start() if self.churn_end is None
+                 else self.churn_end + gap * NS + late_ms * MS)
         rows = [(i, "read", 0, i * NS, i * NS, i * NS + EXCHANGE_MS * MS, "ok")
                 for i in range(s.CHURN_BURST_S)]
         self.write_requests(os.path.join(self.root, "churn", f"gap{gap}_{k}.tsv"), start, rows)
         for i in range(opened):
             self.opens[0].append(start + i * MS)
+        self.churn_end = start + (s.CHURN_BURST_S - 1) * NS + EXCHANGE_MS * MS
+        self.clock = max(self.clock, self.churn_end)
 
-    def strangers(self, cap, n):
+    def strangers(self, cap, n, seconds=60):
         start = self.next_start()
         with open(os.path.join(self.root, "strangers", f"{cap}_{n}.tsv"), "w",
                   encoding="utf-8") as f:
             f.write(f"# start\t{start}\n# header\n")
-            for second in range(60):
+            for second in range(seconds):
                 f.write(f"{second}\t{n}\t{second}\t0\tok\t{EXCHANGE_MS * MS}\t\n")
-        self.cover(start, 60)
+        self.cover(start, seconds)
 
     def cover(self, start, length):
         for second in range(length + 1):
             self.floor_seconds.add(start // NS + second)
 
     def finish(self):
-        with open(os.path.join(self.root, "handshake_p99_ns"), "w") as f:
-            f.write(f"{HANDSHAKE_P99_NS}\n")
+        if not self.shape.dry:
+            with open(os.path.join(self.root, "handshake_p99_ns"), "w") as f:
+                f.write(f"{HANDSHAKE_P99_NS}\n")
         with open(os.path.join(self.root, "clk_tck"), "w") as f:
             f.write("100\n")
         with open(os.path.join(self.root, "floor.tsv"), "w") as f:
             for i, second in enumerate(sorted(self.floor_seconds)):
                 fds = "unread" if second in self.unread else "40"
-                throttled = "0x1" if second in self.throttled else "0x0"
+                throttled = ("unread" if second in self.alarm_unread
+                             else "0x1" if second in self.throttled else "0x0")
                 f.write(f"{second * NS}\t{i}\t50000\t{fds}\t{throttled}\n")
         with open(os.path.join(self.root, "client.tsv"), "w") as f:
             for second in sorted(self.floor_seconds):
-                f.write(f"{second * NS}\t{self.busy}\n")
+                t0 = "-" if (second, 0) in self.tunnel_missing else TUNNEL_PERMILLE[0]
+                t1 = ("-" if second not in self.two_tunnel_seconds
+                      or (second, 1) in self.tunnel_missing else TUNNEL_PERMILLE[1])
+                f.write(f"{second * NS}\t{self.busy}\t{t0}\t{t1}\n")
         for tunnel, opens in self.opens.items():
+            if self.shape.dry and tunnel == 1:
+                continue
             with open(os.path.join(self.root, f"forward_{tunnel}.tsv"), "w") as f:
                 f.write("# event\tconnection\tepoch_ns\tupstream_connect_ns\n")
                 for i, at in enumerate(opens):
                     f.write(f"open\t{i}\t{at}\t{ROUND_TRIP_NS}\n")
 
 
+def dry(root, burst_outcome="ok"):
+    """The dry run's control: arm S at 1 and 2/s, one idle burst of 5, the
+    strangers at N = 25 under the default cap."""
+    fx = Fixture(root, shape=s.DRY, dirs=("S", "burst", "strangers"))
+    for rate in s.DRY_RATES:
+        fx.load("S", rate)
+    fx.burst("idle", s.DRY_BURST, 1, burst_outcome)
+    fx.strangers("default", s.DRY_STRANGERS, seconds=s.DRY.read_s)
+    return fx
+
+
 def complete(root, knee_served=15, two_key_served=None, churn_opens=None,
-             burst_outcome="ok"):
+             burst_outcome="ok", churn_late_ms=None):
     """The control: both arms stepped to two past the knee, the half-knee
     step, the two-key arm at the knee and below, the churn series, the
     bursts, and the strangers."""
@@ -142,7 +177,7 @@ def complete(root, knee_served=15, two_key_served=None, churn_opens=None,
     for gap in (10, 20, 29, 31, 45, 60):
         for k in (1, 2, 3):
             opened = (churn_opens or {}).get(gap, 2 if gap > 30 else 0)
-            fx.churn(gap, k, opened)
+            fx.churn(gap, k, opened, (churn_late_ms or {}).get(gap, 0))
     for pool in ("idle", "warm"):
         for n in (5, 8, 16):
             for k in (1, 2, 3):
@@ -183,6 +218,21 @@ class Control(Base):
         self.assertEqual(figures["knees"], {"S": KNEE, "L": KNEE})
         self.assertEqual(figures["open_ns"], HANDSHAKE_P99_NS + 2 * ROUND_TRIP_NS)
 
+    def test_the_daemon_and_tunnel_cpu_per_step(self):
+        complete(self.root).finish()
+        run = s.load(self.root)
+        self.assertEqual(s.daemon_permille(run, run.arms["S"][10]), DAEMON_PERMILLE)
+        self.assertEqual(s.tunnel_permille(run, run.arms["S"][10]), [TUNNEL_PERMILLE[0]])
+        self.assertEqual(s.tunnel_permille(run, run.two_key["S"][KNEE]), list(TUNNEL_PERMILLE))
+
+    def test_a_churn_cycle_is_judged_by_the_idle_it_ran(self):
+        complete(self.root).finish()
+        run = s.load(self.root)
+        idles = s.churn_idle(run)
+        self.assertEqual([g for g, _, _ in run.churn][:4], [10, 10, 10, 20])
+        self.assertEqual(idles[0], 10 * NS)
+        self.assertEqual(idles[1:4], [10 * NS, 10 * NS, 20 * NS])
+
     def test_the_summary_says_no_void(self):
         complete(self.root).finish()
         out = io.StringIO()
@@ -216,14 +266,38 @@ class Gates(Base):
         fx.throttled.add(self.first_read_second())
         self.assertTrue(any("under-voltage" in why for why in self.void_of(fx)))
 
+    def test_an_unread_under_voltage_alarm_voids_the_step(self):
+        fx = complete(self.root)
+        fx.finish()
+        fx.alarm_unread.add(self.first_read_second())
+        self.assertTrue(any("alarm was unread" in why for why in self.void_of(fx)))
+
     def test_a_failure_at_one_per_second_voids_the_step(self):
         fx = complete(self.root)
         path = os.path.join(self.root, "S", "1.tsv")
         with open(path, encoding="utf-8") as f:
-            text = f.read().replace("\tok\t\n", "\ttimeout\t\n", 1 + s.WARMUP_S)
+            text = f.read().replace("\tok\t\n", "\ttimeout\t\n", 1 + REG.warmup_s)
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
         self.assertTrue(any("1/s" in why for why in self.void_of(fx)))
+
+    def test_a_missing_tunnel_cpu_second_voids_the_step(self):
+        fx = complete(self.root)
+        fx.finish()
+        run = s.load(self.root)
+        second = run.two_key["S"][KNEE].window()[0] // NS
+        fx.tunnel_missing.add((second, 1))
+        self.assertTrue(any("tunnel 1's CPU" in why for why in self.void_of(fx)))
+
+    def test_the_driver_out_of_descriptors_voids_the_run(self):
+        fx = complete(self.root)
+        path = os.path.join(self.root, "burst", "warm_16_3.tsv")
+        with open(path, encoding="utf-8") as f:
+            text = f.read().replace("\tok\t\n",
+                                    "\tconnect_failed\tToo many open files (os error 24)\n", 1)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.assertTrue(any("descriptors" in why for why in self.void_of(fx)))
 
     def test_a_tunnel_that_bypassed_its_forwarder_voids_the_step(self):
         fx = complete(self.root)
@@ -256,6 +330,11 @@ class Lines(Base):
         complete(self.root, churn_opens={29: 1}).finish()
         self.assertEqual(self.verdicts()[(3, "churn")], "FAIL")
 
+    def test_line_3_lets_a_short_gap_that_ran_long_reopen(self):
+        # A 29 s gap that ran 1.5 s late idled past EXTRA_SESSION_IDLE.
+        complete(self.root, churn_opens={29: 1}, churn_late_ms={29: 1_500}).finish()
+        self.assertEqual(self.verdicts()[(3, "churn")], "PASS")
+
     def test_line_3_fails_when_a_long_gap_costs_over_one_percent(self):
         # 2.2 ms per open over a 90 s cycle: 1% is about 409 opens.
         complete(self.root, churn_opens={60: 500}).finish()
@@ -268,6 +347,44 @@ class Lines(Base):
     def test_line_5_fails_on_one_reset_in_a_burst(self):
         complete(self.root, burst_outcome="reset").finish()
         self.assertEqual(self.verdicts()[(5, "bursts")], "FAIL")
+
+
+class Dry(Base):
+    def summary(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = s.main(["x", "--dry", self.root])
+        return code, out.getvalue()
+
+    def test_the_dry_run_reads_its_gates_and_line_5(self):
+        dry(self.root).finish()
+        code, text = self.summary()
+        self.assertEqual(code, 0)
+        self.assertIn("## Dry run", text)
+        self.assertIn("| 5 | bursts | PASS |", text)
+        self.assertNotIn("## Pass lines", text)
+
+    def test_a_reset_in_the_dry_burst_fails_line_5(self):
+        dry(self.root, burst_outcome="reset").finish()
+        _, text = self.summary()
+        self.assertIn("| 5 | bursts | FAIL |", text)
+
+    def test_a_dry_run_with_an_unread_second_is_void(self):
+        fx = dry(self.root)
+        fx.finish()
+        run = s.load(self.root, s.DRY)
+        fx.unread.add(run.arms["S"][2].window()[0] // NS)
+        fx.finish()
+        code, text = self.summary()
+        self.assertEqual(code, 3)
+        self.assertIn("## VOID", text)
+
+    def test_the_dry_run_refuses_another_shape(self):
+        fx = dry(self.root)
+        fx.load("S", 5)
+        fx.finish()
+        with self.assertRaises(SystemExit):
+            s.load(self.root, s.DRY)
 
 
 class Shape(Base):

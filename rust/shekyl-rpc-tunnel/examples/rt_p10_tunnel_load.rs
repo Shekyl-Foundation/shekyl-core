@@ -10,11 +10,18 @@
 //! It fixes, before any registered run, the arms, the rates, what is stamped,
 //! the outcome classes and the pass lines. Read it before changing this file.
 //!
-//! Four commands write tab-separated rows, and one prepares the chain:
+//! Four commands write tab-separated rows. Four more, on the floor device,
+//! prepare the daemon through its owner's leg, in the private socket
+//! directory the run names (`rpc-socket-dir`): a session directory is
+//! removed when the login that made it ends, and the run starts the daemon
+//! from a login that does.
 //!
-//! - `generate`: on the floor device, mine the blocks arm L reads, through
-//!   this computer's owner leg on a daemon started with `--dev-rpc` for
-//!   that one start (the measured start runs without it).
+//! - `address`: a throwaway regtest address, from a fixed seed, for the one
+//!   armed start's `mine-address`.
+//! - `generate`: mine the blocks arm L reads, on a daemon started with
+//!   `--dev-rpc` for that one start (the measured starts run without it).
+//! - `bundle`: write the node's bundle, as `rpc bundle show` prints it.
+//! - `enroll`: enroll a tunnel's key with the `view` ceiling.
 //! - `forward`: a counting forwarder between one tunnel and the daemon. Each
 //!   connection it accepts is one session the tunnel opened.
 //! - `load`: open-loop arrivals at a fixed rate, one request per connection.
@@ -38,13 +45,18 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shekyl_daemon_config::Network;
 use shekyl_rpc_channel::handshake::MESSAGE1_WIRE_LEN;
-use shekyl_rpc_transport::channel::ChannelFault;
+use shekyl_rpc_rendezvous::Instance;
+use shekyl_rpc_transport::channel::{bundle_text, ChannelFault};
 use shekyl_rpc_transport::local::LocalTarget;
+use shekyl_rpc_types::hash::HashHex;
 use shekyl_rpc_types::kinds::{Count, Height, NoParams};
 use shekyl_rpc_types::method::RpcMethod;
 use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect, GenerateCount};
+use shekyl_rpc_types::wire::rpc::{CeilingWord, ClientCeiling};
 use shekyl_rpc_types::wire::shared::Selector;
-use shekyl_rpc_types::wire::{BlockShow, ChainHeight, DevBlockGenerate};
+use shekyl_rpc_types::wire::{
+    BlockShow, ChainHeight, DevBlockGenerate, RpcBundleShow, RpcClientAdd,
+};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -75,10 +87,17 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if command == "generate" {
-        return match generate(&options) {
-            Ok(height) => {
-                println!("{height}");
+    let owner_command = match command.as_str() {
+        "address" => Some(address()),
+        "generate" => Some(generate(&options)),
+        "bundle" => Some(bundle(&options)),
+        "enroll" => Some(enroll(&options)),
+        _ => None,
+    };
+    if let Some(done) = owner_command {
+        return match done {
+            Ok(printed) => {
+                println!("{printed}");
                 ExitCode::SUCCESS
             }
             Err(why) => {
@@ -116,7 +135,10 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str = "usage:
-  rt_p10_tunnel_load generate --count N
+  rt_p10_tunnel_load address
+  rt_p10_tunnel_load generate --socket-dir DIR --count N
+  rt_p10_tunnel_load bundle --socket-dir DIR --out FILE
+  rt_p10_tunnel_load enroll --socket-dir DIR --fingerprint HEX
   rt_p10_tunnel_load forward --listen ADDR --to ADDR --out FILE
   rt_p10_tunnel_load load --tunnel ADDR[,ADDR] --arm S|L --rate R --warmup S --seconds S --out FILE
   rt_p10_tunnel_load burst --tunnel ADDR --arm S|L --n N --out FILE
@@ -225,16 +247,49 @@ impl Stream {
     }
 }
 
-// ---------------------------------------------------------------- generate
+// ---------------------------------------------------------------- the owner's leg
 
 /// How long the owner's leg may take to mine the blocks.
 const GENERATE_WITHIN: Duration = Duration::from_secs(600);
 
-/// Mine `--count` blocks on this computer's regtest daemon; the new tip.
-fn generate(options: &Options) -> Result<u64, String> {
+/// How long any other owner's call may take.
+const OWNER_WITHIN: Duration = Duration::from_secs(30);
+
+/// The seed of the throwaway mining address: the armed start's coinbases
+/// go to it, and nothing spends them.
+const MINE_SEED: [u8; 64] = [0x52; 64];
+
+/// The regtest daemon's owner's leg in `--socket-dir`.
+fn owner(options: &Options) -> Result<LocalTarget, String> {
+    let dir = std::path::Path::new(options.text("socket-dir")?);
+    Ok(LocalTarget::test_override(
+        Network::Regtest,
+        &Instance::Default,
+        Some(dir),
+        None,
+    ))
+}
+
+/// A full regtest address from [`MINE_SEED`]'s keys.
+fn address() -> Result<String, String> {
+    let network = shekyl_address::Network::Regtest;
+    let keys = shekyl_crypto_pq::account::rederive_account(&MINE_SEED, network)
+        .map_err(|e| format!("the address's keys: {e}"))?;
+    shekyl_address::ShekylAddress::new(
+        network,
+        *keys.spend_pk.as_canonical_bytes(),
+        *keys.view_pk.as_canonical_bytes(),
+        [0; shekyl_address::MSG_SIGN_PK_LEN],
+        keys.ml_kem_ek.to_vec(),
+    )
+    .encode()
+    .map_err(|e| format!("the address: {e}"))
+}
+
+/// Mine `--count` blocks; the new tip.
+fn generate(options: &Options) -> Result<String, String> {
     let count = options.number("count")?;
-    let owner = LocalTarget::this_computer(Network::Regtest);
-    let generated = owner
+    let generated = owner(options)?
         .call::<DevBlockGenerate>(
             &GenerateCount {
                 count: Count(count),
@@ -242,7 +297,33 @@ fn generate(options: &Options) -> Result<u64, String> {
             GENERATE_WITHIN,
         )
         .map_err(|e| format!("dev_block_generate: {e}"))?;
-    Ok(generated.height.0)
+    Ok(generated.height.0.to_string())
+}
+
+/// Write the node's bundle to `--out`, as `rpc bundle show` prints it.
+fn bundle(options: &Options) -> Result<String, String> {
+    let out = options.text("out")?;
+    let shown = owner(options)?
+        .call::<RpcBundleShow>(&NoParams {}, OWNER_WITHIN)
+        .map_err(|e| format!("rpc_bundle_show: {e}"))?;
+    std::fs::write(out, bundle_text(&shown.bundle.0)).map_err(|e| format!("{out}: {e}"))?;
+    Ok(out.to_owned())
+}
+
+/// Enroll `--fingerprint` with the `view` ceiling, as a wallet's tunnel is.
+fn enroll(options: &Options) -> Result<String, String> {
+    let fingerprint = options.text("fingerprint")?;
+    owner(options)?
+        .call::<RpcClientAdd>(
+            &ClientCeiling {
+                fingerprint: HashHex::from_hex(fingerprint)
+                    .map_err(|e| format!("--fingerprint: {e}"))?,
+                ceiling: vec![CeilingWord::View],
+            },
+            OWNER_WITHIN,
+        )
+        .map_err(|e| format!("rpc_client_add: {e}"))?;
+    Ok(fingerprint.to_owned())
 }
 
 // ---------------------------------------------------------------- forward
