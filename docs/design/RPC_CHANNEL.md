@@ -2032,9 +2032,10 @@ a demonstrated operator recovery need returns it as a ruled capability.
   leg at its fixed name in the data directory. The service record's TCP
   address is not the console's way in; it serves every other local client.
 - **A service's data home (Rick, 2026-11-14, amending IG-Q36 and §7.1).**
-  A fixed root per platform: `/var/lib/shekyl` on Linux (the unit's
-  `StateDirectory=shekyl` with `StateDirectoryMode=0700`; the unit passes
-  no `data-dir`), `/var/db/shekyl` on FreeBSD (the rc.d script's prestart
+  A fixed root per platform: `/var/lib/shekyl` on Linux (the package's
+  `tmpfiles.d` entry, the account's at mode 0700; the unit passes no
+  `data-dir`, and its `StateDirectory=shekyl/%i` is the network's data
+  directory inside the home), `/var/db/shekyl` on FreeBSD (the rc.d script's prestart
   makes it at mode 0700; the script passes no `data-dir`) and on macOS
   (the installer's), `%ProgramData%\shekyl` on Windows (the service
   account and Administrators only). The launch-recipe

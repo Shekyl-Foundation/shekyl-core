@@ -19,11 +19,11 @@ Five checks over an enumerated set of files:
    network's name under its root (Rick, 2026-12-11). A unit that names
    `--log-file` names a file under `/var/log/<LogsDirectory>`: the paths
    systemd creates and the paths the daemon writes are one pair, not two
-   that happen to agree today. A `--service` unit's data home, the daemon's
-   default root (`SERVICE_DATA_HOME` in
-   `rust/shekyl-rpc-rendezvous/src/place.rs` under `LINUX_SERVICE_PARENT`
-   in `rust/shekyl-process/src/platform.rs`), is `/var/lib/<StateDirectory>`
-   at `StateDirectoryMode=0700`, the mode the daemon checks.
+   that happen to agree today. A `--service` unit's `StateDirectory` is its network's
+   data directory, the daemon's default: `<network>` inside the data home
+   (`SERVICE_DATA_HOME` in `rust/shekyl-rpc-rendezvous/src/place.rs` under
+   `LINUX_SERVICE_PARENT` in `rust/shekyl-process/src/platform.rs`), at
+   `StateDirectoryMode=0700`. The data home itself is check 8's.
 3. Every key the fleet's generators write into a node's TOML
    (`echo "key = …"` lines) is a row the file accepts, and the generator's
    default roots are the fleet units' `StateDirectory` and `LogsDirectory`.
@@ -71,7 +71,11 @@ Five checks over an enumerated set of files:
    (check 2 pairs it with the log directory); and
    `ExecStartPre` is that command line plus `--config-verify`, so the check
    and the start share one environment.
-8. The package declares the tunnel's account and its configuration
+8. The package declares the service's data home, `d <home> 0700 shekyl
+   shekyl -` in `shekyl.tmpfiles`: tmpfiles sets that one directory's
+   owner and mode at install and every boot and never recurses, so a home
+   an earlier package left root's at 0755 is the account's at 0700 before
+   the upgraded unit starts (Rick, 2026-12-11). It declares the tunnel's account and its configuration
    directory (Rick, 2026-11-21): `shekyl.sysusers` declares `shekyl-tunnel`
    once, a system user with no home (`/nonexistent`) and no login
    (`/usr/sbin/nologin`), never a member of the daemon's group;
@@ -359,16 +363,17 @@ def check_unit(rel: str, text: str, live: dict[str, str], service_home: str) -> 
             errors.append(f"{rel}: ExecStart names --service and --rpc-socket-dir; a service is given no socket directory")
         if runtime != "shekyl" or fields.get("RuntimeDirectoryMode") != "0755":
             errors.append(f"{rel}: a --service unit needs the service's rendezvous directory: RuntimeDirectory=shekyl with RuntimeDirectoryMode=0755")
-        if state and f"/var/lib/{state}" != service_home:
+        data_dir = f"{service_home}/{values.get('network', 'mainnet')}"
+        if state and f"/var/lib/{state}" != data_dir:
             errors.append(
-                f"{rel}: a --service unit's data home is the daemon's default {service_home}, "
+                f"{rel}: a --service unit's data directory is the daemon's default {data_dir}, "
                 f"but StateDirectory makes /var/lib/{state}"
             )
         if not state:
-            errors.append(f"{rel}: a --service unit has no StateDirectory for its data home")
+            errors.append(f"{rel}: a --service unit has no StateDirectory for its data directory")
         elif fields.get("StateDirectoryMode") != DATA_HOME_MODE:
             errors.append(
-                f"{rel}: the service's data home /var/lib/{state} is not StateDirectoryMode={DATA_HOME_MODE}"
+                f"{rel}: the service's data directory /var/lib/{state} is not StateDirectoryMode={DATA_HOME_MODE}"
             )
     elif "rpc-socket-dir" not in values:
         errors.append(f"{rel}: ExecStart names neither --service nor --rpc-socket-dir; a unit has no session directory, so the daemon would refuse to start")
@@ -903,6 +908,17 @@ def declaration_lines(text: str) -> list[list[str]]:
     return lines
 
 
+def check_service_home(tmpfiles_rel: str, tmpfiles: str, service_home: str) -> list[str]:
+    """Check 8: the package declares the service's data home, the daemon's
+    account's alone. tmpfiles sets that one directory's owner and mode at
+    install and at every boot, and never recurses into it."""
+    want = ["d", service_home, DATA_HOME_MODE, SERVICE_ACCOUNT, SERVICE_ACCOUNT, "-"]
+    homes = [d for d in declaration_lines(tmpfiles) if d[1:2] == [service_home]]
+    if homes != [want]:
+        return [f"{tmpfiles_rel}: the service's data home is not `{' '.join(want)}` (found {[' '.join(d) for d in homes]})"]
+    return []
+
+
 def check_tunnel_packaging(
     sysusers_rel: str, sysusers: str, tmpfiles_rel: str, tmpfiles: str, unit_rel: str, unit_values: dict[str, str]
 ) -> list[str]:
@@ -1160,6 +1176,7 @@ def check(
         errors.extend(
             check_tunnel_packaging(sysusers_rel, sysusers_text, tmpfiles_rel, tmpfiles_text, unit_rel, unit_values)
         )
+        errors.extend(check_service_home(tmpfiles_rel, tmpfiles_text, linux_home))
     if macos is not None:
         try:
             macos_texts = tuple((repo / rel).read_text(encoding="utf-8") for rel in macos)
@@ -1201,7 +1218,7 @@ def selftest() -> int:
     )
     unit_ok = (
         "[Service]\nExecStart=/usr/local/bin/shekyld --service --log-file /var/log/shekyl/shekyld.log\n"
-        "RuntimeDirectory=shekyl\nRuntimeDirectoryMode=0755\nStateDirectory=shekyl\nStateDirectoryMode=0700\nLogsDirectory=shekyl\n"
+        "RuntimeDirectory=shekyl\nRuntimeDirectoryMode=0755\nStateDirectory=shekyl/mainnet\nStateDirectoryMode=0700\nLogsDirectory=shekyl\n"
         "Restart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n"
     )
     fleet_ok = (
@@ -1217,9 +1234,10 @@ def selftest() -> int:
         ("a dead flag on ExecStart is named", unit_ok.replace("--log-file", "--non-interactive --log-file"), fleet_ok, gen_ok, ["`--non-interactive`, which is not a row"]),
         ("a file-only row on ExecStart is named", unit_ok.replace("--log-file", "--notify-block x --log-file"), fleet_ok, gen_ok, ["`--notify-block`, a file-only row"]),
         ("a unit that passes --data-dir is named", unit_ok.replace("--service ", "--service --data-dir /var/lib/shekyl "), fleet_ok, gen_ok, ["ExecStart passes --data-dir"]),
-        ("a service StateDirectory off the daemon's data home is named", unit_ok.replace("\nStateDirectory=shekyl", "\nStateDirectory=other"), fleet_ok, gen_ok, ["the daemon's default /var/lib/shekyl, but StateDirectory makes /var/lib/other"]),
+        ("a service StateDirectory off the daemon's data directory is named", unit_ok.replace("\nStateDirectory=shekyl/mainnet", "\nStateDirectory=shekyl"), fleet_ok, gen_ok, ["the daemon's default /var/lib/shekyl/mainnet, but StateDirectory makes /var/lib/shekyl"]),
+        ("a service StateDirectory on another network is named", unit_ok.replace("--service ", "--service --network testnet "), fleet_ok, gen_ok, ["the daemon's default /var/lib/shekyl/testnet, but StateDirectory makes /var/lib/shekyl/mainnet"]),
         ("a service data home not 0700 is named", unit_ok.replace("StateDirectoryMode=0700", "StateDirectoryMode=0755"), fleet_ok, gen_ok, ["is not StateDirectoryMode=0700"]),
-        ("a service unit without a StateDirectory is named", unit_ok.replace("\nStateDirectory=shekyl\nStateDirectoryMode=0700", ""), fleet_ok, gen_ok, ["has no StateDirectory for its data home"]),
+        ("a service unit without a StateDirectory is named", unit_ok.replace("\nStateDirectory=shekyl/mainnet\nStateDirectoryMode=0700", ""), fleet_ok, gen_ok, ["has no StateDirectory for its data directory"]),
         ("a log file off LogsDirectory is named", unit_ok.replace("/var/log/shekyl/shekyld.log", "/var/log/other/shekyld.log"), fleet_ok, gen_ok, ["is not under /var/log/shekyl (LogsDirectory)"]),
         ("a fleet unit that restarts a second stop's exit 130 is named", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),
         ("a fleet unit that counts 130 clean passes", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\n", gen_ok, []),
@@ -1281,7 +1299,7 @@ def selftest() -> int:
         ("an rc.d data home the prestart function does not make is named", rc_ok.replace("-m 0700 /var/db/shekyl", "-m 0700 /var/db/other"), platform_ok, unit_ok, ["the service's data home /var/db/shekyl is not made by shekyld_prestart()"]),
         ("an rc.d script that passes --data-dir is named", rc_ok.replace("--service ", "--service --data-dir /var/db/shekyl "), platform_ok, unit_ok, ["the supervise command line passes --data-dir"]),
         ("an rc.d data home off the platform constant is named", rc_ok, platform_ok.replace('"/var/db"', '"/var/other"'), unit_ok, ["the service's data home /var/other/shekyl is not made"]),
-        ("a unit data home off the platform constant is named", rc_ok, platform_ok.replace('"/var/lib"', '"/srv"'), unit_ok, ["the daemon's default /srv/shekyl, but StateDirectory makes /var/lib/shekyl"]),
+        ("a unit data home off the platform constant is named", rc_ok, platform_ok.replace('"/var/lib"', '"/srv"'), unit_ok, ["the daemon's default /srv/shekyl/mainnet, but StateDirectory makes /var/lib/shekyl/mainnet"]),
         ("a missing data-home constant is refused", rc_ok, platform_ok.replace("LINUX_SERVICE_PARENT", "LINUX_PARENT"), unit_ok, ["LINUX_SERVICE_PARENT is not a string constant"]),
         ("an rc.d data home not 0700 is named", rc_ok.replace("-m 0700 /var/db/shekyl", "-m 0750 /var/db/shekyl"), platform_ok, unit_ok, ["made at mode 0750, not 0700"]),
         ("an rc.d log directory the prestart function does not make is named", rc_ok.replace("-m 0750 /var/log/shekyl", "-m 0750 /var/log/other"), platform_ok, unit_ok, ["which shekyld_prestart() does not make"]),
@@ -1493,7 +1511,7 @@ def selftest() -> int:
             '# the daemon\nu shekyl - "Shekyl daemon" /nonexistent /usr/sbin/nologin\n'
             '# the tunnel\nu shekyl-tunnel - "Shekyl RPC tunnel" /nonexistent /usr/sbin/nologin\n'
         )
-        t_tmpfiles = "d /etc/shekyl 0750 root shekyl -\nd /etc/shekyl-tunnel 0750 root shekyl-tunnel -\n"
+        t_tmpfiles = "d /etc/shekyl 0750 root shekyl -\nd /var/lib/shekyl 0700 shekyl shekyl -\nd /etc/shekyl-tunnel 0750 root shekyl-tunnel -\n"
         package_cases = [
             ("the package's tunnel declarations pass", t_unit, t_sysusers, t_tmpfiles, []),
             ("a package that does not declare the tunnel's account is named", t_unit, t_sysusers.split("# the tunnel")[0], t_tmpfiles, ["declares the account shekyl-tunnel 0 times"]),
@@ -1502,7 +1520,10 @@ def selftest() -> int:
             ("the tunnel put in the daemon's group is named", t_unit, t_sysusers + "m shekyl-tunnel shekyl\n", t_tmpfiles, ["puts shekyl-tunnel in the group shekyl"]),
             ("a configuration directory the daemon's group can read is named", t_unit, t_sysusers, t_tmpfiles.replace("0750 root shekyl-tunnel", "0750 root shekyl"), ["the tunnel's configuration directory is not"]),
             ("a world-readable configuration directory is named", t_unit, t_sysusers, t_tmpfiles.replace("/etc/shekyl-tunnel 0750", "/etc/shekyl-tunnel 0755"), ["the tunnel's configuration directory is not"]),
-            ("a package without the configuration directory is named", t_unit, t_sysusers, "d /etc/shekyl 0750 root shekyl -\n", ["the tunnel's configuration directory is not"]),
+            ("a package without the configuration directory is named", t_unit, t_sysusers, "d /etc/shekyl 0750 root shekyl -\nd /var/lib/shekyl 0700 shekyl shekyl -\n", ["the tunnel's configuration directory is not"]),
+            ("a package that does not declare the service's data home is named", t_unit, t_sysusers, t_tmpfiles.replace("d /var/lib/shekyl 0700 shekyl shekyl -\n", ""), ["the service's data home is not `d /var/lib/shekyl 0700 shekyl shekyl -`"]),
+            ("a data home others can enter is named", t_unit, t_sysusers, t_tmpfiles.replace("/var/lib/shekyl 0700", "/var/lib/shekyl 0755"), ["the service's data home is not"]),
+            ("a data home left root's is named", t_unit, t_sysusers, t_tmpfiles.replace("0700 shekyl shekyl", "0700 root root"), ["the service's data home is not"]),
             ("a tunnel reading its configuration from the daemon's directory is named", t_unit.replace("/etc/shekyl-tunnel/t.toml", "/etc/shekyl/t.toml"), t_sysusers, t_tmpfiles, ["--config-file /etc/shekyl/t.toml is not in /etc/shekyl-tunnel"]),
         ]
         (repo / "rust" / "shekyl-rpc-tunnel" / "src").mkdir(parents=True)
@@ -1532,7 +1553,7 @@ def selftest() -> int:
         start = "/usr/local/bin/shekyld --service --network %i --log-file /var/log/shekyl/%i/shekyld.log"
         template_ok = (
             f"[Service]\nExecStartPre={start} --config-verify\nExecStart={start}\n"
-            "RuntimeDirectory=shekyl\nRuntimeDirectoryMode=0755\nStateDirectory=shekyl\nStateDirectoryMode=0700\n"
+            "RuntimeDirectory=shekyl\nRuntimeDirectoryMode=0755\nStateDirectory=shekyl/%i\nStateDirectoryMode=0700\n"
             "LogsDirectory=shekyl/%i\nRestart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n"
         )
         template_cases = [

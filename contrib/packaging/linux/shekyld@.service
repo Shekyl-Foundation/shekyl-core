@@ -19,13 +19,14 @@ Type=simple
 # `--service`: this is the machine's service instance for the network,
 # which serves no owner's socket and is given no socket directory
 # (INPUT_GRAMMAR.md IG-Q105). Its data directory is the daemon's default,
-# /var/lib/shekyl/<network>, inside the data home the StateDirectory below
-# makes, which the daemon checks and never creates; no unit passes
-# --data-dir. Its log is under the LogsDirectory. No console unless asked,
-# so nothing reads stdin. ExecStartPre is the same command line with --config-verify: the
-# check and the start share one environment, and a refusal happens before
-# the daemon creates anything (IG-Q64). The recipe gate holds the two
-# lines and the directories together (scripts/ci/check_launch_recipes.py).
+# /var/lib/shekyl/<network>, which the StateDirectory below makes inside
+# the data home /var/lib/shekyl; the daemon checks both and creates
+# neither, and no unit passes --data-dir. Its log is under the
+# LogsDirectory. No console unless asked, so nothing reads stdin.
+# ExecStartPre is the same command line with --config-verify: the check
+# and the start share one environment, and a refusal happens before the
+# daemon creates anything (IG-Q64). The recipe gate holds the two lines
+# and the directories together (scripts/ci/check_launch_recipes.py).
 ExecStartPre=/usr/local/bin/shekyld --service --network %i --log-file /var/log/shekyl/%i/shekyld.log --config-verify
 ExecStart=/usr/local/bin/shekyld --service --network %i --log-file /var/log/shekyl/%i/shekyld.log
 
@@ -40,13 +41,14 @@ Group=shekyl
 RuntimeDirectory=shekyl
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
-# /var/lib/shekyl: the service's data home, shared by every network's
-# instance and the account's alone (mode 0700), checked by the daemon
-# (RPC_CHANNEL.md §7.1; Rick, 2026-11-14). systemd gives it to the account
-# and sets its mode on every start, including after a change of the
-# account's uid. The daemon makes the network's directory inside it at
-# mode 0700.
-StateDirectory=shekyl
+# /var/lib/shekyl/<network>: the instance's data directory, the account's
+# alone (mode 0700), checked by the daemon. systemd gives it to the account
+# on every start, including after a change of the account's uid. Its
+# parent, the service's data home /var/lib/shekyl, is the package's
+# (shekyl.tmpfiles: the account's, mode 0700, set at install and at every
+# boot and never recursively; RPC_CHANNEL.md §7.1). A StateDirectory for
+# the home would hand everything under it to the account recursively.
+StateDirectory=shekyl/%i
 StateDirectoryMode=0700
 LogsDirectory=shekyl/%i
 
@@ -59,7 +61,7 @@ SuccessExitStatus=130
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/log/shekyl/%i
+ReadWritePaths=/var/lib/shekyl/%i /var/log/shekyl/%i
 
 LimitNOFILE=65536
 

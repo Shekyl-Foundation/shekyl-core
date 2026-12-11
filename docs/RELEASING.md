@@ -235,7 +235,7 @@ Both packages, the same way:
   `/etc/shekyl` and the chain data. Purging the `.deb` also removes the
   per-network settings files and then `/etc/shekyl` if it is empty; the
   `.rpm` has no purge and keeps them
-- Data directory: `/var/lib/shekyl/<network>`, the daemon's default inside the data home `/var/lib/shekyl` (the unit's `StateDirectory`)
+- Data directory: `/var/lib/shekyl/<network>`, the daemon's default (the instance's `StateDirectory`), inside the data home `/var/lib/shekyl` that `shekyl.tmpfiles` declares at 0700
 - Log: `/var/log/shekyl/<network>/shekyld.log`
 
 ## Windows Installer Details
