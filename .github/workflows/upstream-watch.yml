@@ -9,7 +9,7 @@ name: upstream watch
 # crates.io packages watched by release where no upstream commit is established,
 # and the pinned post-quantum dependencies (fips203/204/205, fn-dsa and its four
 # sub-crates), whose releases are read before a pin moves.
-# Weekly, this resolves each upstream's tip and lists every commit since the
+# Weekly on dev, this resolves each upstream's tip and lists every commit since the
 # reviewed one that touches a mapped path, with its crates, and every unread
 # release, and fails naming them. A red run is closed by porting each listed
 # commit or release or recording it as rejected in its crate's README, then
@@ -20,9 +20,25 @@ name: upstream watch
 # and reads the crates.io index's version list; nothing upstream reaches a build.
 # The script's selftest runs with the bundled grep gates.
 
+# The schedule is in schedule-upstream-watch.yml, which calls this file at
+# `@dev`: the watch reads dev, where pins move and reviews are recorded, under
+# dev's own copy of this file. A scheduled workflow runs from the default
+# branch only, so a schedule here would run main's copy over main's tree, whose
+# UPSTREAM_WATCH.toml lags dev's. Inside a call `github.sha` is the caller's
+# commit, main's head, so the checkout names the call's own commit
+# (`job.workflow_sha`); a dispatch reads the branch it was dispatched on.
+# scripts/ci/check_scheduled_callers.py holds the caller to this file.
 on:
-  schedule:
-    - cron: "41 4 * * 1"
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call reads; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: weekly."
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -35,5 +51,7 @@ jobs:
     timeout-minutes: 10  # two ls-remotes, two blobless fetches and ten index reads; the floor
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
       - name: list unread upstream commits
         run: python3 scripts/ci/upstream_watch.py
