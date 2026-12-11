@@ -286,7 +286,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`P2P_TRANSPORT_LAYER.md`](design/P2P_TRANSPORT_LAYER.md) D5
   - Target: pre-genesis
 
-- **Measure a proxied clearnet dial and replace the borrowed Tor dial clock.** `--proxy` reaches a clearnet peer through SOCKS. `dial_one` arms the Tor dial clock (120 s) on that path, the worst measured SOCKS path, because the three clearnet legs had no proxy and a Tor-exit dial is 3–6 s. The owed leg is the floor through a local Tor SOCKS port to a clearnet seed, n=100. A too-long deadline costs only the dialer, so the borrow holds until that leg. Falsify by that distribution recorded and the proxied clock equal to 2× its p99, rounded up. Reopen if that p99 exceeds 60 s.
+- **Measure a proxied clearnet dial and replace the borrowed Tor dial clock.** `clearnet-socks` reaches a clearnet peer through SOCKS. `dial_one` arms the Tor dial clock (120 s) on that path, the worst measured SOCKS path, because the three clearnet legs had no proxy and a Tor-exit dial is 3–6 s. The owed leg is the floor through a local Tor SOCKS port to a clearnet seed, n=100. A too-long deadline costs only the dialer, so the borrow holds until that leg. Falsify by that distribution recorded and the proxied clock equal to 2× its p99, rounded up. Reopen if that p99 exceeds 60 s.
   - Owner: [`P2P_TRANSPORT_LAYER.md`](design/P2P_TRANSPORT_LAYER.md) D9
   - Target: pre-genesis
 

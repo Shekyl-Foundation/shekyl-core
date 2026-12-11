@@ -70,16 +70,26 @@ The slice's eight acceptance items, each with what holds it at `dev` `aec9011ca3
 5. **Nothing is plaintext: met 2026-12-08.** Captures on both machines' LAN interfaces, and on the node's loopback for the onion leg, held channel records alone. They were judged without keys: the handshake's framing and record lengths, entropy of at least 7.5 bits a byte, no printable run of 32 bytes, and no HTTP or JSON-RPC marker. A control capture of the wallet servers' own plaintext JSON-RPC was flagged, as it must be. On the onion leg no packet passed between the two machines.
 6. **No TLS.** `cargo tree --locked -e normal -p <package> -i <crate>` finds none of `rustls`, `hyper-rustls`, `rustls-native-certs` and `ureq` in `shekyl-cli`, `shekyl-wallet-rpc`, `shekyl-daemon` or `shekyl-engine-core`. `rustls` and `ureq` are in the lock, in another crate's graph, and the same command finds `tokio` in the CLI's.
 7. **The old listener is gone.** `a_plaintext_request_to_the_channel_port_is_closed_unanswered` (`shekyl-daemon-rpc`): a plaintext request shorter than message 1 is closed at the message-1 deadline, one of message 1's length as soon as its check fails, neither is answered with a byte, and the router is given no request. `the_admin_listener_is_refused_and_names_its_successors` (`shekyl-daemon-config`).
-8. **RT-W13.** §11.2 holds RT-W14's row alone, and the sweep below finds no reader of a deleted name.
+8. **RT-W13.** §11.2 holds RT-W14's row alone, and the sweep below finds no reader of a deleted or retired name.
 
-**The sweep.** [`scripts/deleted_name_sweep.py`](../../scripts/deleted_name_sweep.py) takes each merge that deleted names, collects every name the merge removed from the tree, and counts each at the tip:
+**The sweep.** [`scripts/deleted_name_sweep.py`](../../scripts/deleted_name_sweep.py) reads every tracked file but the documentation and the rules: the sources, the scripts in every language (PowerShell included), the workflows and the launch recipes. For each merge it collects three kinds of name. A **gone** name is one the merge removed from the tree. An **undeclared** one is a Rust or TypeScript declaration the merge removed whose word is still in the tree: a compiled reader of it fails the build, but one in a script, a workflow or a string does not. A **retired** one is an option the merge gave a refusal row. It counts each name at the tip and sorts every use as a refusal row, a comment, a test or a reader:
 
 ```bash
 python3 -I scripts/deleted_name_sweep.py . origin/dev 3c8560a4ca ddda89621e c75146bedc
 python3 -I scripts/deleted_name_sweep.py ../shekyl-gui-wallet origin/dev d655090d5b 25c8d8164f
 ```
 
-The merges are core #1555, #1624 and #1788, and the GUI's #110 and #118. #1789 deleted no name: it moved the transport's file and added the latch. The merges deleted 183 names in core and 42 in the GUI. Two are read at the tip, and neither reads what was deleted. `HTTPError` is Python's `urllib.error.HTTPError` in `scripts/ci/upstream_watch.py`, added since. `LocalRpc` in the GUI is core's client, which #118 took up after #110 removed the GUI's own use of it. The regtest harness still passes `--rpc-admin-listen` to the released alpha.11 peer, whose only door it is; this build's daemon refuses the flag. After RT-W14 the sweep runs again with that slice's merges added.
+The merges are core #1555, #1624 and #1788, and the GUI's #110 and #118. #1789 deleted no name: it moved the transport's file and added the latch. At dev `9c2a7af1aa` and the GUI's dev, core's merges yield 190 gone, 5 undeclared and 3 retired names, and the GUI's 42 gone and 5 undeclared. Their uses at the tip, and what each is:
+
+- **`proxy`**, retired by #1555 (the wallets' SOCKS option; `daemon-socks` replaces it). Four uses read as readers. `shekyl-p-fetch`'s `client.rs` names a struct field `proxy` in its `Debug` output, the same word. Two are the daemon-option gate's own test fixture (`scripts/ci/check_daemon_option_docs.py`), which used `shekyl-cli --proxy` as its example of a wallet flag; this pull request makes it `--daemon-socks`. The fourth is `scripts/ci/followups_owner_grandfather.txt`'s copy of a FOLLOWUPS heading, "flip `--proxy` from opt-in to default"; what that row means now the option is retired is the principal's owner's question, with Rick. FOLLOWUPS' clearnet-dial row named `--proxy` as the daemon's SOCKS option, which is `clearnet-socks`; this pull request corrects it.
+- **`daemon-address`**, retired by #1555, and **`rpc-admin-listen`**, retired by #1624: refusal rows, the tests that assert them, and comments. The regtest harness still passes `--rpc-admin-listen` to the released alpha.11 peer, whose only door it is; this build's daemon refuses the flag.
+- **`HTTPError`**, gone in #1624: Python's `urllib.error.HTTPError` in `scripts/ci/upstream_watch.py`, added since.
+- **`is_loopback`**, undeclared in #1624: the standard library's `IpAddr::is_loopback`, the same word.
+- **`LocalRpc`**, gone in the GUI's #110: core's client, which #118 took up after #110 removed the GUI's own use of it.
+- **`this_computer`**, undeclared in the GUI's #110: core's `LocalTarget::this_computer`, the same word.
+- **`refuse`**, undeclared in the GUI's #118: a help string in `scripts/release/core_archive.py`, prose.
+
+The rest are tests that assert a name is gone, and comments. No use reads what was deleted or retired. After RT-W14 the sweep runs again with that slice's merges added.
 
 ### The pool's lifecycle
 
