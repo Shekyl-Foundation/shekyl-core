@@ -42,7 +42,5 @@ name = "c5_iai"
 harness = false
 required-features = ["c5-bench"]
 
-# Rule 45. This crate does not inherit the workspace's lints, so it carries the
-# workspace's `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true
