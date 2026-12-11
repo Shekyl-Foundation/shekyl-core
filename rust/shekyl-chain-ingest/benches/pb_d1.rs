@@ -16,13 +16,20 @@
 //!
 //! - `whole`: each measured block's `form`, then its `validate_with_memo`,
 //!   `WriteBatch::connect` and commit (`BlockPath::form`,
-//!   `BlockPath::connect`), then its control's, the same block without the
+//!   `BlockPath::connect`), and its control's, the same block without the
 //!   section, offered beside it at its height. The measured block's sum is
 //!   the row; the difference from the control's is the section's share,
 //!   read directly.
 //! - `section`: each measured block, with its section judged on its own
 //!   before the connect (`BlockPath::connect_judging_section`): the
 //!   section's share as its two calls take it (Rick, 2026-12-06).
+//!
+//! Each pass makes `ROUNDS` rounds per measured block, every block on a
+//! fresh copy of its snapshot. In `whole` the measured block and its
+//! control alternate which goes first, round by round, and each row
+//! carries its round and position, so the runner reads a median and a
+//! spread and sees a warm-up or an order effect as a difference by
+//! position (Rick, 2026-12-11).
 //!
 //! Two untimed steps make the snapshots ready before either pass:
 //!
@@ -42,7 +49,7 @@
 //! Each measured block `max-bundle-<k>` is connected onto its parent's
 //! snapshot, `max-bundle-<k>-eve` (`forged_snapshot`, built by a
 //! production replay from genesis and held to the pinned trace), and its
-//! control onto a second copy of the same snapshot, so no block is popped
+//! control onto another copy of the same snapshot, so no block is popped
 //! and both meet the store the chain had. Before either is timed, the
 //! response window's epochs are filed into the driver's memo, untimed
 //! (`BlockPath::remember_window`), as the connect of the parent left them
@@ -93,6 +100,29 @@ impl Pass {
         match self {
             Self::Whole => "whole",
             Self::Section => "section",
+        }
+    }
+}
+
+/// The rounds each pass makes per measured block, each on a fresh copy
+/// of its snapshot: a reading is a median and a spread, never one block
+/// (Rick, 2026-12-11).
+const ROUNDS: u32 = 3;
+
+/// The two blocks the `whole` pass times at each height.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    /// The measured block, its bundle section included.
+    Measured,
+    /// Its control: the same block without the section.
+    Control,
+}
+
+impl Block {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::Control => "control",
         }
     }
 }
@@ -292,66 +322,76 @@ fn main() {
         eprintln!("{}", ensured.readiness(&eve, started.elapsed()));
         let corpus = at.corpus();
         let candidate = extend_at(&corpus, measured.record);
-        let (transactions, inputs) = shape(&candidate);
-        let mut chain = BlockPath::resumed(|to| at.open(ensured.cached(), to), at.rules());
-        match pass {
-            Pass::Whole => {
-                let control = offer_at(&corpus, SequenceNo::from_raw(measured.record.to_raw() + 1));
-                assert_eq!(
-                    control.block.header.previous, candidate.block.header.previous,
-                    "`{name}`'s control is offered beside it, onto `{eve}`"
-                );
-                let timed = whole(&mut chain, candidate, &pow);
-                println!(
-                    "{{\"pass\":\"whole\",\"block\":\"measured\",\"event\":\"{name}\",\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3}}}",
-                    measured.height.to_raw(),
-                    timed.form_s,
-                    timed.connect_s,
-                    timed.form_s + timed.connect_s,
-                    timed.from,
-                    timed.to,
-                );
-                assert_eq!(
-                    chain.tables_digest(),
-                    at.digest_at(&name),
-                    "the store at `{name}` is the trace's"
-                );
-                drop(chain);
-                let (transactions, inputs) = shape(&control);
-                let mut beside = BlockPath::resumed(|to| at.open(ensured.cached(), to), at.rules());
-                let timed = whole(&mut beside, control, &pow);
-                println!(
-                    "{{\"pass\":\"whole\",\"block\":\"control\",\"event\":\"{name}\",\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3}}}",
-                    measured.height.to_raw(),
-                    timed.form_s,
-                    timed.connect_s,
-                    timed.form_s + timed.connect_s,
-                    timed.from,
-                    timed.to,
-                );
-            }
-            Pass::Section => {
-                let claimed = chain.claims(&candidate);
-                chain.remember_window(&claimed);
-                let hashed = production_longhash(&pow, &candidate, &claimed);
-                let formed = chain.form_hashed(candidate, &claimed, &hashed);
-                let from = wall();
-                let share = chain.connect_judging_section(formed, &claimed);
-                let to = wall();
-                let filing_s = share.filing.as_secs_f64();
-                let judging_s = share.judging.as_secs_f64();
-                println!(
-                    "{{\"pass\":\"section\",\"event\":\"{name}\",\"height\":{},\"bundles\":{},\"draws\":{},\"filing_s\":{filing_s:.6},\"judging_s\":{judging_s:.6},\"section_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3}}}",
-                    measured.height.to_raw(),
-                    share.bundles,
-                    share.draws,
-                    filing_s + judging_s,
-                );
-                assert_eq!(
-                    chain.tables_digest(),
-                    at.digest_at(&name),
-                    "the store at `{name}` is the trace's"
-                );
+        let control = offer_at(&corpus, SequenceNo::from_raw(measured.record.to_raw() + 1));
+        assert_eq!(
+            control.block.header.previous, candidate.block.header.previous,
+            "`{name}`'s control is offered beside it, onto `{eve}`"
+        );
+        let open = || BlockPath::resumed(|to| at.open(ensured.cached(), to), at.rules());
+        for round in 1..=ROUNDS {
+            match pass {
+                Pass::Whole => {
+                    // The measured block and its control alternate which
+                    // goes first, round by round, so a warm-up or an order
+                    // effect shows as a difference by position, not as the
+                    // section's share.
+                    let order = if round % 2 == 1 {
+                        [Block::Measured, Block::Control]
+                    } else {
+                        [Block::Control, Block::Measured]
+                    };
+                    for (position, block) in (1..).zip(order) {
+                        let mut chain = open();
+                        let one = match block {
+                            Block::Measured => candidate.clone(),
+                            Block::Control => control.clone(),
+                        };
+                        let (transactions, inputs) = shape(&one);
+                        let timed = whole(&mut chain, one, &pow);
+                        println!(
+                            "{{\"pass\":\"whole\",\"block\":\"{}\",\"event\":\"{name}\",\"round\":{round},\"position\":{position},\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3}}}",
+                            block.name(),
+                            measured.height.to_raw(),
+                            timed.form_s,
+                            timed.connect_s,
+                            timed.form_s + timed.connect_s,
+                            timed.from,
+                            timed.to,
+                        );
+                        if block == Block::Measured {
+                            assert_eq!(
+                                chain.tables_digest(),
+                                at.digest_at(&name),
+                                "the store at `{name}` is the trace's"
+                            );
+                        }
+                    }
+                }
+                Pass::Section => {
+                    let mut chain = open();
+                    let candidate = candidate.clone();
+                    let claimed = chain.claims(&candidate);
+                    chain.remember_window(&claimed);
+                    let hashed = production_longhash(&pow, &candidate, &claimed);
+                    let formed = chain.form_hashed(candidate, &claimed, &hashed);
+                    let from = wall();
+                    let share = chain.connect_judging_section(formed, &claimed);
+                    let to = wall();
+                    let filing_s = share.filing.as_secs_f64();
+                    let judging_s = share.judging.as_secs_f64();
+                    println!(
+                        "{{\"pass\":\"section\",\"event\":\"{name}\",\"round\":{round},\"height\":{},\"bundles\":{},\"draws\":{},\"filing_s\":{filing_s:.6},\"judging_s\":{judging_s:.6},\"section_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3}}}",
+                        measured.height.to_raw(),
+                        share.bundles,
+                        share.draws,
+                        filing_s + judging_s,
+                    );
+                    assert_eq!(
+                        chain.tables_digest(),
+                        at.digest_at(&name),
+                        "the store at `{name}` is the trace's"
+                    );
+                }
             }
         }
     }

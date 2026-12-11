@@ -16,15 +16,25 @@
 # §1.3a rule 2):
 #
 #   whole    each measured block's form, then validate + connect + commit:
-#            the row; then its control's, the same block without the
+#            the row; and its control's, the same block without the
 #            section, on another copy: the difference is the section's share
 #   section  each measured block, the section's filing and judging timed on
 #            their own before the connect: the section's share as its two
 #            calls take it (Rick, 2026-12-06)
 #
+# Each pass makes three rounds per block, every block on a fresh copy, and
+# in `whole` the measured block and its control alternate which goes first.
+# A reading is the median and the spread over every run and round; the
+# shares are read off the medians, and the medians by position (first or
+# second in a round) show a warm-up or an order effect. A control whose
+# median is slower than its measured block's is flagged: what is in the
+# timing is found before any figure is recorded (Rick, 2026-12-11).
+#
 # Before the first pass, each measured block's snapshot is made ready in its
-# own process (the bench's `snapshot <eve>` step), untimed, and the capture
-# records each build's time and peak memory. A pass that built its own four
+# own process (the bench's `snapshot <eve>` step), untimed, under the same
+# cap, and the capture records each build's time and peak memory. A build
+# the cap kills is reported as a finding about the sync path (the build is
+# the production replay from genesis) and is never retried without the cap. A pass that built its own four
 # snapshots held every build's residue in one process and ran out of memory
 # on a 4 GB Pi 4 building the second.
 #
@@ -91,7 +101,7 @@ PIN_FILE = os.path.join(RUST, "shekyl-chain-forge", "chains", "hosted.toml")
 CHAIN = "chain-m"
 # PB-D1's floor budget, in seconds (DAEMON_REDB_STORE.md §1.3a.3).
 FLOOR_BUDGET_S = 10.0
-# Two runs of each pass: a reading is never one run.
+# Two runs of each pass, three rounds each: a reading is a median and a spread.
 RUNS = 2
 PASSES = ("whole", "section")
 FEATURES = "bench-internals,harness,forged-snapshot"
@@ -100,6 +110,8 @@ MEMORY_FS = ("tmpfs", "ramfs")
 # The floor's memory (rule 176): every timed pass runs under it.
 MEMORY_CAP = "4G"
 MEMORY_CAP_BYTES = 4 * 1024 ** 3
+# The exit code of a process the cap's OOM kill ended (SIGKILL).
+KILLED = -9
 
 
 def bench_command(step=None, bench_bin=None):
@@ -177,52 +189,70 @@ def probed(row, samples):
     return row
 
 
-def readings(runs):
-    """Per event: each run's block time, its control's, the section time
-    and the shares, and whether every run of the block is over the floor
-    budget.
+def stats(values):
+    """The median and the spread (lowest, highest) of `values`."""
+    ordered = sorted(values)
+    n = len(ordered)
+    mid = n // 2
+    median = ordered[mid] if n % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+    return {"median": median, "min": ordered[0], "max": ordered[-1], "n": n}
 
-    `runs` is a list of {"whole": [rows], "section": [rows]}; the shares
-    pair run i's section and control with run i's block."""
+
+def readings(runs):
+    """Per event: the measured block's, its control's and the section's
+    median and spread over every run and round, the shares read off the
+    medians, the medians by position (first or second in a round), and
+    whether the control's median is the slower.
+
+    `runs` is a list of {"whole": [rows], "section": [rows]}."""
     events = {}
-    for i, run in enumerate(runs):
-        whole = [r for r in run["whole"] if r.get("block", "measured") == "measured"]
-        for row in whole:
-            events.setdefault(row["event"], {"height": row["height"], "runs": []})
-            events[row["event"]]["runs"].append({"run": i + 1, "block_s": row["block_s"],
-                                                 "form_s": row["form_s"],
-                                                 "connect_s": row["connect_s"]})
+    for run in runs:
         for row in run["whole"]:
-            if row.get("block") != "control":
-                continue
-            one = next(r for r in events[row["event"]]["runs"] if r["run"] == i + 1)
-            one.update({"control_s": row["block_s"], "control_form_s": row["form_s"],
-                        "control_connect_s": row["connect_s"],
-                        "control_share": (one["block_s"] - row["block_s"]) / one["block_s"]})
+            event = events.setdefault(row["event"], {"height": row["height"], "measured": [],
+                                                     "control": [], "section": [],
+                                                     "position": {}})
+            event[row["block"]].append(row["block_s"])
+            event["position"].setdefault(str(row["position"]), []).append(row["block_s"])
         for row in run["section"]:
-            one = next(r for r in events[row["event"]]["runs"] if r["run"] == i + 1)
-            one.update({"section_s": row["section_s"], "filing_s": row["filing_s"],
-                        "judging_s": row["judging_s"], "bundles": row["bundles"],
-                        "draws": row["draws"],
-                        "share": row["section_s"] / one["block_s"]})
-    for event in events.values():
-        event["over_floor_budget"] = all(r["block_s"] > FLOOR_BUDGET_S for r in event["runs"])
-    return events
+            events[row["event"]]["section"].append(row["section_s"])
+    out = {}
+    for name, event in events.items():
+        measured = stats(event["measured"])
+        control = stats(event["control"])
+        reading = {"height": event["height"], "measured": measured, "control": control,
+                   "by_position": {p: stats(v) for p, v in sorted(event["position"].items())},
+                   "share_by_difference": (measured["median"] - control["median"])
+                   / measured["median"],
+                   "control_slower": control["median"] > measured["median"],
+                   "over_floor_budget": measured["median"] > FLOOR_BUDGET_S}
+        if event["section"]:
+            section = stats(event["section"])
+            reading["section"] = section
+            reading["section_share"] = section["median"] / measured["median"]
+        out[name] = reading
+    return out
+
+
+def _spread(st):
+    return (f"median {st['median']:.3f} s ({st['min']:.3f} to {st['max']:.3f}, "
+            f"n {st['n']})")
 
 
 def text(events):
-    lines = [f"PB-D1 floor budget {FLOOR_BUDGET_S:g} s"]
+    lines = [f"PB-D1 floor budget {FLOOR_BUDGET_S:g} s (read on the measured block's median)"]
     for name, event in events.items():
-        for r in event["runs"]:
-            share = (f", section {r['section_s']:.3f} s ({r['share']:.1%}: filing "
-                     f"{r['filing_s']:.3f} s, judging {r['judging_s']:.3f} s; "
-                     f"{r['bundles']} bundles, {r['draws']} draws)"
-                     if "section_s" in r else "")
-            control = (f", control {r['control_s']:.3f} s (section by difference "
-                       f"{r['control_share']:.1%})" if "control_s" in r else "")
-            lines.append(f"{name} at {event['height']}, run {r['run']}: block "
-                         f"{r['block_s']:.3f} s (form {r['form_s']:.3f} s, connect "
-                         f"{r['connect_s']:.3f} s){control}{share}")
+        lines.append(f"{name} at {event['height']}: block {_spread(event['measured'])}; "
+                     f"control {_spread(event['control'])}; section by difference "
+                     f"{event['share_by_difference']:.1%}")
+        if "section" in event:
+            lines.append(f"  section {_spread(event['section'])}, "
+                         f"{event['section_share']:.1%} of the block")
+        lines.append("  by position: " + "; ".join(
+            f"{p} {_spread(st)}" for p, st in event["by_position"].items()))
+        if event["control_slower"]:
+            lines.append(f"  {name}: the control's median is slower than the measured "
+                         "block's: find what is in the timing (warm-up, order) before "
+                         "any figure is recorded")
         lines.append(f"{name}: {'OVER' if event['over_floor_budget'] else 'within'} "
                      f"the floor budget")
     return "\n".join(lines)
@@ -282,6 +312,10 @@ def run_pass(pass_name, work, run, log, bench_bin):
             probe.kill()
             probe.wait()
     ended = time.time()
+    if code == KILLED:
+        print(f"pb_d1_floor: FINDING: the {pass_name} pass, run {run}, was killed under the "
+              f"{MEMORY_CAP} cap (peak {peak} kB); see {log}", file=sys.stderr)
+        return None
     if code != 0:
         print(f"pb_d1_floor: the {pass_name} pass, run {run}, exited {code} (peak "
               f"{peak} kB under the {MEMORY_CAP} cap); see {log}", file=sys.stderr)
@@ -302,8 +336,9 @@ def run_pass(pass_name, work, run, log, bench_bin):
 
 
 def build_snapshots(bench_bin, log):
-    """Each measured block's snapshot made ready in its own process,
-    untimed by the passes: one record each, or None when a step failed."""
+    """Each measured block's snapshot made ready in its own process under
+    the cap, untimed by the passes: one record each, or None when a step
+    failed. A build the cap killed is a finding about the sync path."""
     with open(log, "a", encoding="utf-8") as err:
         code, stdout, _ = measured(bench_command(["eves"], bench_bin), RUST, None, err)
     eves = [line.strip() for line in stdout.splitlines() if line.strip()]
@@ -315,9 +350,15 @@ def build_snapshots(bench_bin, log):
     for eve in eves:
         started = time.time()
         with open(log, "a", encoding="utf-8") as err:
-            code, stdout, peak = measured(bench_command(["snapshot", eve], bench_bin), RUST,
-                                          None, err)
+            code, stdout, peak = measured(capped(bench_command(["snapshot", eve], bench_bin)),
+                                          RUST, None, err)
         rows = rows_of(stdout)
+        if code == KILLED:
+            print(f"pb_d1_floor: FINDING: the snapshot `{eve}`'s build, a production replay "
+                  f"from genesis, was killed under the {MEMORY_CAP} cap (peak {peak} kB): "
+                  "the sync path does not fit the floor's memory. Not retried without "
+                  f"the cap; see {log}", file=sys.stderr)
+            return None
         if code != 0 or len(rows) != 1 or rows[0].get("snapshot") != eve:
             print(f"pb_d1_floor: the snapshot `{eve}` did not build (exit {code}); "
                   f"see {log}", file=sys.stderr)
@@ -443,25 +484,44 @@ def _selftest():
 
     out = 'snapshot ready\n{"event":"max-bundle-1","x":1}\nnot json\n'
     check("rows_of keeps the JSON lines", rows_of(out), [{"event": "max-bundle-1", "x": 1}])
-    whole = {"event": "max-bundle-1", "height": 900, "block_s": 12.0, "form_s": 7.0,
-             "connect_s": 5.0}
-    section = {"event": "max-bundle-1", "section_s": 3.0, "filing_s": 1.0, "judging_s": 2.0,
-               "bundles": 2, "draws": 584}
-    events = readings([{"whole": [whole], "section": [section]},
-                       {"whole": [dict(whole, block_s=9.0)], "section": [section]}])
-    one = events["max-bundle-1"]
-    check("share pairs a run's section with its block", one["runs"][0]["share"], 0.25)
-    check("share of run 2", one["runs"][1]["share"], 3.0 / 9.0)
-    check("over only when every run is over", one["over_floor_budget"], False)
-    control = dict(whole, block="control", block_s=8.0, form_s=5.0, connect_s=3.0)
-    events = readings([{"whole": [dict(whole, block="measured"), control],
-                        "section": [section]}])
-    one = events["max-bundle-1"]["runs"][0]
-    check("the control is not a measured run", len(events["max-bundle-1"]["runs"]), 1)
-    check("the control's share is the difference", one["control_share"], 4.0 / 12.0)
-    check("the control's time", one["control_s"], 8.0)
-    events = readings([{"whole": [whole], "section": [section]}])
-    check("one run over is over", events["max-bundle-1"]["over_floor_budget"], True)
+    def row(block, position, block_s):
+        return {"event": "max-bundle-1", "height": 900, "block": block, "position": position,
+                "block_s": block_s, "form_s": block_s - 1.0, "connect_s": 1.0}
+
+    def section(section_s):
+        return {"event": "max-bundle-1", "section_s": section_s, "filing_s": 0.0,
+                "judging_s": section_s, "bundles": 2, "draws": 584}
+
+    # Three rounds, the order alternating: M C, C M, M C.
+    run = {"whole": [row("measured", 1, 6.0), row("control", 2, 4.0),
+                     row("control", 1, 4.5), row("measured", 2, 5.5),
+                     row("measured", 1, 30.0), row("control", 2, 4.25)],
+           "section": [section(3.0), section(2.0), section(4.0)]}
+    one = readings([run])["max-bundle-1"]
+    check("the measured median", one["measured"]["median"], 6.0)
+    check("the measured spread", (one["measured"]["min"], one["measured"]["max"]),
+          (5.5, 30.0))
+    check("the control median", one["control"]["median"], 4.25)
+    check("the share by difference reads the medians", one["share_by_difference"],
+          (6.0 - 4.25) / 6.0)
+    check("the section median", one["section"]["median"], 3.0)
+    check("the section share reads the medians", one["section_share"], 3.0 / 6.0)
+    check("first in a round", one["by_position"]["1"]["median"], 6.0)
+    check("second in a round", one["by_position"]["2"]["median"], 4.25)
+    check("a faster control is not flagged", one["control_slower"], False)
+    check("one slow round is not over", one["over_floor_budget"], False)
+    check("an even count's median", stats([1.0, 2.0, 4.0, 5.0])["median"], 3.0)
+    slow = dict(run, whole=[dict(r, block_s=r["block_s"] + 20.0) if r["block"] == "control"
+                            else r for r in run["whole"]])
+    one = readings([slow])["max-bundle-1"]
+    check("a slower control is flagged", one["control_slower"], True)
+    check("the flag is in the summary", "find what is in the timing" in text(
+        {"max-bundle-1": one}), True)
+    over = dict(run, whole=[dict(r, block_s=r["block_s"] + 10.0) for r in run["whole"]])
+    check("a median over the budget is over",
+          readings([over])["max-bundle-1"]["over_floor_budget"], True)
+    two = readings([run, run])["max-bundle-1"]
+    check("runs pool their rounds", two["measured"]["n"], 6)
     samples = [(100.0, 2.0), (101.0, 1600.0), (102.0, 2.0), (103.0, 2.0)]
     row = probed({"event": "e", "from": 100.0, "to": 103.5}, samples)
     check("a stall in the window is noted", row["probe_note"] is not None and "stall" in
