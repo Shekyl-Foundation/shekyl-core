@@ -111,7 +111,12 @@
 # message and to validate / validate_context_free_pruned. IMPLEMENTATION_INDEX
 # cited the floor as `shekyl-wire/transaction.rs:1868`, a path that does
 # not resolve; it is now `shekyl-wire/src/transaction.rs:2009`.
-dead-citations: 37
+# Lowered 37 -> 36 on 2026-12-11 (the first-party close-out, PR #1797):
+# CT2_DRAIN_ORDER.md cited the Selene hash initializer as
+# `rust/shekyl-oxide/.../generators/src/lib.rs:157-159`, an elided path into
+# a tree deleted in the first-party round. It is now
+# `rust/shekyl-curve-generators/src/lib.rs:409-413` (`SELENE_HASH_INIT`).
+dead-citations: 36
 
 # ── declares ──────────────────────────────────────────────────────────────────
 # Documents that have opted a leg in cannot quietly opt back out: dropping a

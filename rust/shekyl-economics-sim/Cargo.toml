@@ -78,7 +78,7 @@ sha2 = { workspace = true }
 # under a cited decision. Already in the tree through the chain crates.
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 
-# Rule 45. This crate does not inherit the workspace's lints, so it carries the
+# Rule 145. This crate does not inherit the workspace's lints, so it carries the
 # workspace's `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
 [lints.rust]
 unsafe_code = "deny"

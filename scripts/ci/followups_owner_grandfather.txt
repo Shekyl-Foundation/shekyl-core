@@ -45,7 +45,6 @@ GF4b-2 genesis gate — bond-post funding-input-count leak; `stake_in` single-st
 Block-height representation unification at the WI-2 anchoring seam
 External cryptographic review of the `FcmpMembershipOnly` soundness [`completed/FCMP_MEMBERSHIP_ONLY.md`](./completed/FCMP_MEMBERSHIP_ONLY.md)
 Emission leg: verify reward→identity binding is structural, not [`design/ARCHIVAL_FIREWALL_GATE6.md`](./design/ARCHIVAL_FIREWALL_GATE6.md)
-FCMP++ circuit: confirm `incomplete_add_pub` need not constrain `c` [`completed/SHEKYL_OXIDE_UNVENDOR.md`](./completed/SHEKYL_OXIDE_UNVENDOR.md)
 Corpus-freeze guards: align `address_derivation_freeze` error message [`rust/shekyl-crypto-pq/src/archival_p_freeze.rs`](../rust/shekyl-crypto-pq/src/archival_p_freeze.rs)
 Block-height-only `unlock_time`: native `Timelock`, a pruned-safe context-free ingestion validator, and daemon-side enforcement (flagged 2026-06-23, `feat/scan-refresh-wire-migration`).
 Repo-wide `RingCT`/`rct`/`RCT` → `CT` semantic sweep — a Shekyl tx is simply a confidential transaction (flagged 2026-06-22).
@@ -217,7 +216,6 @@ Daemon shard-fetch client (`SF-` round): sub-PR 1 BUILT 2026-09-13 as one PR sta
 `ChainView` has no recorded-body accessor (`PDM-Q3`'s instrument)
 Hardware-offload wallet capability.
 PQC multisig hardware-wallet integration / BIP-39 derivation parity.
-`monero-oxide` un-pin / 40-commit upstream merge.
 Offline schema-aware prune/copy tooling (rule-21 reversion clause).
 Horizontal scaling via stateless actor pools / signed actor-patch over staker P2P.
 Transaction replacement / fee-bump (RBF/CPFP-equivalent).

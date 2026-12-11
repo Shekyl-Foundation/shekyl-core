@@ -25,7 +25,7 @@ function is shimmed with a serial implementation.
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-multiexp` as the workspace crate `shekyl-multiexp`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/multiexp` to this crate. Every commit on serai's `next` from `b26ac40677` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/multiexp` to this crate. Every commit on serai's `next` from `b26ac40677` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -113,7 +113,7 @@ In serai, from the audited commit to `b26ac40677`, newest first (47 commits touc
 ### Upstream commits read
 
 The upstream watch maps serai's `crypto/multiexp` to this crate from `b26ac40677`. These are the
-commits on serai's `next` up to `f483295da9` that touch it, each ported or recorded here.
+commits on serai's `next` up to `bcb6d2003e` that touch it, each ported or recorded here.
 
 | Upstream commit | What it changes | Taken? |
 |---|---|---|
