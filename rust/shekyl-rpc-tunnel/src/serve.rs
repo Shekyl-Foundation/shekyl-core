@@ -92,9 +92,9 @@ pub async fn run(
     ));
     let (ended_tx, ended_rx) = watch::channel(None::<ChannelFault>);
     pool.keep(ended_tx.clone());
-    // One local connection per channel session. Another caller on this
-    // host is closed: accepting it would hold a socket and a body with no
-    // session to carry it.
+    // One local connection per channel session. A place is taken before a
+    // connection is accepted, so a caller beyond them waits in the kernel's
+    // accept queue and the tunnel holds nothing for it (§8).
     let local = Arc::new(Semaphore::new(SESSIONS_PER_CLIENT));
     // Armed before the listener exists: from "Listening on" a stop signal
     // is a clean stop that removes the socket, never the signal's default
@@ -174,21 +174,25 @@ where
     let ended_tx = Arc::new(ended_tx);
     let mut serving = tokio::task::JoinSet::new();
     let ended = loop {
+        // The place first, then the connection: while every place is held,
+        // nothing is accepted. Both waits are cancel-safe, so another arm
+        // that completes drops a place taken here with no connection lost.
+        let placed = async {
+            let place = Arc::clone(local).acquire_owned().await;
+            (place, accept().await)
+        };
         tokio::select! {
-            accepted = accept() => {
+            (place, accepted) = placed => {
+                // The places are never closed, so a place is always given.
+                let Ok(permit) = place else {
+                    break Err("the tunnel's local places were closed".to_owned());
+                };
                 let io = match accepted {
                     Ok(io) => io,
                     Err(error) => {
                         tracing::warn!("the tunnel's listener: {error}");
                         continue;
                     }
-                };
-                let Ok(permit) = Arc::clone(local).try_acquire_owned() else {
-                    tracing::debug!(
-                        "a local connection was closed: every session this client may hold is \
-                         already in use"
-                    );
-                    continue;
                 };
                 let pool = Arc::clone(pool);
                 let ended = Arc::clone(&ended_tx);
@@ -653,6 +657,152 @@ mod tests {
             let (status, body) = through(&pool, Reach::Loopback, "application/json", host).await;
             assert_eq!(status, StatusCode::BAD_GATEWAY.as_u16(), "{host}: {body}");
         }
+    }
+
+    /// A local request as a consumer sends it, on a fresh connection to the
+    /// tunnel at `tunnel`.
+    async fn ask(tunnel: std::net::SocketAddr) -> tokio::net::TcpStream {
+        use tokio::io::AsyncWriteExt as _;
+        let mut stream = tokio::net::TcpStream::connect(tunnel)
+            .await
+            .expect("the kernel takes the connection");
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"version"}"#;
+        stream
+            .write_all(
+                format!(
+                    "POST /json_rpc HTTP/1.1\r\nhost: 127.0.0.1\r\n\
+                     content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("the request");
+        stream
+    }
+
+    /// **A local connection beyond the cap waits; it is never closed**
+    /// (Rick, 2026-12-11; §8). With every place held by a request the node
+    /// has not answered, a fifth connection is not accepted: it waits in
+    /// the kernel's accept queue with no answer and no close, and its
+    /// request does not reach the node. Once one held request ends, the
+    /// fifth is accepted, carried to the node and answered whole (the
+    /// stand-in node then closes every new connection, so the answer is
+    /// the tunnel's 502), while the other three are still held.
+    ///
+    /// Red edit: in `accept_loop`, accept first and take the place with
+    /// `try_acquire_owned`, closing a connection that finds none (the
+    /// fifth's wait).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_connection_beyond_the_cap_waits_and_is_served_once_a_place_frees() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::AsyncReadExt as _;
+        /// How long each step may take, well inside the handshake deadline
+        /// that would end the held requests on its own.
+        const STEP: Duration = Duration::from_secs(5);
+        /// How long the fifth connection is watched for an answer or a
+        /// close while every place is held.
+        const WATCHED: Duration = Duration::from_millis(500);
+
+        // The node holds each connection unanswered, and once `closing` is
+        // set closes every new one at once. Each connection it takes is
+        // reported on `dialled`.
+        let node = std::net::TcpListener::bind("127.0.0.1:0").expect("the node's port");
+        let at = node.local_addr().expect("its address");
+        let held = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let closing = Arc::new(AtomicBool::new(false));
+        let (dialled_tx, mut dialled) = tokio::sync::mpsc::unbounded_channel();
+        {
+            let held = Arc::clone(&held);
+            let closing = Arc::clone(&closing);
+            std::thread::spawn(move || {
+                for stream in node.incoming() {
+                    let Ok(stream) = stream else { break };
+                    if !closing.load(Ordering::SeqCst) {
+                        held.lock().expect("the held list").push(stream);
+                    }
+                    if dialled_tx.send(()).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the tunnel's port");
+        let tunnel = listener.local_addr().expect("its address");
+        let pool = pool_at(at);
+        let local = Arc::new(Semaphore::new(SESSIONS_PER_CLIENT));
+        let mut stops = Stops::arm(Inherited::none()).expect("the stop signals");
+        let (ended_tx, ended_rx) = watch::channel(None::<ChannelFault>);
+        let serving = tokio::spawn(async move {
+            accept_loop(
+                || async { listener.accept().await.map(|(io, _)| io) },
+                Reach::Loopback,
+                &pool,
+                &local,
+                &mut stops,
+                ended_tx,
+                ended_rx,
+            )
+            .await
+        });
+
+        let mut first = Vec::new();
+        for _ in 0..SESSIONS_PER_CLIENT {
+            first.push(ask(tunnel).await);
+        }
+        for n in 0..SESSIONS_PER_CLIENT {
+            tokio::time::timeout(STEP, dialled.recv())
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| panic!("the node took {n} of the held requests"));
+        }
+
+        let mut fifth = ask(tunnel).await;
+        let mut byte = [0_u8; 1];
+        assert!(
+            tokio::time::timeout(WATCHED, fifth.read(&mut byte))
+                .await
+                .is_err(),
+            "the fifth connection was answered or closed while every place was held"
+        );
+        assert!(
+            dialled.try_recv().is_err(),
+            "the fifth request reached the node while every place was held"
+        );
+
+        closing.store(true, Ordering::SeqCst);
+        drop(held.lock().expect("the held list").remove(0));
+        let mut answer = Vec::new();
+        tokio::time::timeout(STEP, fifth.read_to_end(&mut answer))
+            .await
+            .expect("the fifth connection is served once a place frees")
+            .expect("the fifth connection is never reset");
+        let answer = String::from_utf8_lossy(&answer);
+        assert!(
+            answer.starts_with("HTTP/1.1 502"),
+            "the fifth request was carried to the node and answered: {answer}"
+        );
+
+        let mut still_held = 0;
+        for mut consumer in first {
+            if tokio::time::timeout(WATCHED, consumer.read(&mut byte))
+                .await
+                .is_err()
+            {
+                still_held += 1;
+            }
+        }
+        assert_eq!(
+            still_held,
+            SESSIONS_PER_CLIENT - 1,
+            "the fifth took the place one finished request freed"
+        );
+        serving.abort();
+        held.lock().expect("the held list").clear();
     }
 
     /// A socket only this account can enter keeps no boundary: no browser
