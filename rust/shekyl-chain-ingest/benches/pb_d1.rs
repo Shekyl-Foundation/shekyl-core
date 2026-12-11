@@ -19,7 +19,12 @@
 //!   `BlockPath::connect`), and its control's, the same block without the
 //!   section, offered beside it at its height. The measured block's sum is
 //!   the row; the difference from the control's is the section's share,
-//!   read directly.
+//!   read directly. Each row splits the connect by phase
+//!   (`ConnectPhases`: the write's opening, `validate_with_memo`,
+//!   `WriteBatch::connect`, the commit) and carries `proofs_s`, the time
+//!   `form` spends on the block's proofs, judged again after the timed
+//!   region (`BlockPath::proofs_s`): `form` itself carries no timer
+//!   (Rick, 2026-12-11).
 //! - `section`: each measured block, with its section judged on its own
 //!   before the connect (`BlockPath::connect_judging_section`): the
 //!   section's share as its two calls take it (Rick, 2026-12-06).
@@ -95,7 +100,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use shekyl_chain_forge::{
     is_max_bundle_event, max_bundle_eve_event, max_bundle_event, Action, MAIN_BRANCH,
 };
-use shekyl_chain_ingest::bench_support::{extend_at, offer_at, production_longhash, BlockPath};
+use shekyl_chain_ingest::bench_support::{
+    extend_at, offer_at, production_longhash, BlockPath, ConnectPhases,
+};
 use shekyl_chain_ingest::forged_snapshot::{self, CHAIN_M};
 use shekyl_chain_ingest::source::SequenceNo;
 use shekyl_chain_ingest::{Metrics, ProductionPow};
@@ -198,6 +205,8 @@ fn step() -> Step {
 struct Timed {
     form_s: f64,
     connect_s: f64,
+    phases: ConnectPhases,
+    proofs_s: f64,
     from: f64,
     to: f64,
     resident: Resident,
@@ -270,21 +279,28 @@ fn whole(chain: &mut BlockPath, candidate: Candidate, pow: &ProductionPow) -> Ti
     let claimed = chain.claims(&candidate);
     chain.remember_window(&claimed);
     let hashed = production_longhash(pow, &candidate, &claimed);
+    let kept = candidate.clone();
     let start_kb = Resident::begin();
     let from = wall();
     let started = Instant::now();
     let formed = chain.form_hashed(candidate, &claimed, &hashed);
     let form_s = started.elapsed().as_secs_f64();
     let started = Instant::now();
-    chain.connect(formed, &claimed);
+    let phases = chain.connect(formed, &claimed);
     let connect_s = started.elapsed().as_secs_f64();
     let to = wall();
+    let resident = Resident::end(start_kb);
+    // The proofs' share of `form`, judged again outside the timed region:
+    // `form` carries no timer (Rick, 2026-12-11, the phase split).
+    let proofs_s = chain.proofs_s(&kept, &claimed);
     Timed {
         form_s,
         connect_s,
+        phases,
+        proofs_s,
         from,
         to,
-        resident: Resident::end(start_kb),
+        resident,
     }
 }
 
@@ -500,11 +516,16 @@ fn main() {
                         let (transactions, inputs) = shape(&one);
                         let timed = whole(&mut chain, one, &pow);
                         println!(
-                            "{{\"pass\":\"whole\",\"block\":\"{}\",\"event\":\"{name}\",\"round\":{round},\"position\":{position},\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"connect_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3},\"rss_start_kB\":{},\"rss_peak_kB\":{}}}",
+                            "{{\"pass\":\"whole\",\"block\":\"{}\",\"event\":\"{name}\",\"round\":{round},\"position\":{position},\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"proofs_s\":{:.6},\"connect_s\":{:.6},\"begin_s\":{:.6},\"validate_s\":{:.6},\"batch_connect_s\":{:.6},\"commit_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3},\"rss_start_kB\":{},\"rss_peak_kB\":{}}}",
                             block.name(),
                             measured.height.to_raw(),
                             timed.form_s,
+                            timed.proofs_s,
                             timed.connect_s,
+                            timed.phases.begin_s,
+                            timed.phases.validate_s,
+                            timed.phases.connect_s,
+                            timed.phases.commit_s,
                             timed.form_s + timed.connect_s,
                             timed.from,
                             timed.to,

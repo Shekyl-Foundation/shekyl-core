@@ -117,6 +117,15 @@ PIN_FILE = os.path.join(RUST, "shekyl-chain-forge", "chains", "hosted.toml")
 CHAIN = "chain-m"
 # PB-D1's floor budget, in seconds (DAEMON_REDB_STORE.md §1.3a.3).
 FLOOR_BUDGET_S = 10.0
+# The 40-second budget S was derived from (CEN_I4_INPUT_CAP_DERIVATION.md
+# ICD-F22: surge x transactions per block x floor verification time). Each
+# event is read against both; which one stands is Rick's ruling in the
+# S-replacement round, not this script's (2026-12-11).
+VERIFY_BUDGET_S = 40.0
+# The phases a whole-pass row carries: `form` and, inside it, its proofs
+# judged again apart (`proofs_s`); the connect's write opening, the
+# view-bound stage, `WriteBatch::connect` and the commit (ConnectPhases).
+PHASES = ("form_s", "proofs_s", "begin_s", "validate_s", "batch_connect_s", "commit_s")
 # Two runs of each pass, three rounds each: a reading is a median and a spread.
 RUNS = 2
 PASSES = ("whole", "section")
@@ -229,8 +238,13 @@ def readings(runs):
         for row in run["whole"]:
             event = events.setdefault(row["event"], {"height": row["height"], "measured": [],
                                                      "control": [], "section": [],
-                                                     "position": {}, "resident": []})
+                                                     "position": {}, "resident": [],
+                                                     "phases": {"measured": {},
+                                                                "control": {}}})
             event[row["block"]].append(row["block_s"])
+            for phase in PHASES:
+                if phase in row:
+                    event["phases"][row["block"]].setdefault(phase, []).append(row[phase])
             event["position"].setdefault(str(row["position"]), []).append(row["block_s"])
             event["resident"].append(row)
         for row in run["section"]:
@@ -247,7 +261,10 @@ def readings(runs):
                    "control_slower": control["median"] > measured["median"],
                    "timed_peak_rss_kB": max(r["rss_peak_kB"] for r in event["resident"]),
                    "timed_start_rss_kB": max(r["rss_start_kB"] for r in event["resident"]),
-                   "over_floor_budget": measured["median"] > FLOOR_BUDGET_S}
+                   "phases": {block: {phase: stats(values) for phase, values in by.items()}
+                              for block, by in event["phases"].items()},
+                   "over_floor_budget": measured["median"] > FLOOR_BUDGET_S,
+                   "over_verify_budget": measured["median"] > VERIFY_BUDGET_S}
         if event["section"]:
             section = stats(event["section"])
             reading["section"] = section
@@ -262,7 +279,8 @@ def _spread(st):
 
 
 def text(events):
-    lines = [f"PB-D1 floor budget {FLOOR_BUDGET_S:g} s (read on the measured block's median)"]
+    lines = [f"PB-D1 floor budget {FLOOR_BUDGET_S:g} s; ICD-F22's verification budget "
+             f"{VERIFY_BUDGET_S:g} s (each read on the measured block's median)"]
     for name, event in events.items():
         lines.append(f"{name} at {event['height']}: block {_spread(event['measured'])}; "
                      f"control {_spread(event['control'])}; section by difference "
@@ -272,6 +290,11 @@ def text(events):
                          f"{event['section_share']:.1%} of the block")
         lines.append("  by position: " + "; ".join(
             f"{p} {_spread(st)}" for p, st in event["by_position"].items()))
+        for block, by in event.get("phases", {}).items():
+            if by:
+                lines.append(f"  {block} by phase (medians): " + "; ".join(
+                    f"{phase[:-2]} {by[phase]['median']:.3f} s" for phase in PHASES
+                    if phase in by))
         lines.append(f"  timed regions' peak resident set {event['timed_peak_rss_kB']} kB "
                      f"(at most {event['timed_start_rss_kB']} kB held as a region began)")
         if event["control_slower"]:
@@ -279,7 +302,9 @@ def text(events):
                          "block's: find what is in the timing (warm-up, order) before "
                          "any figure is recorded")
         lines.append(f"{name}: {'OVER' if event['over_floor_budget'] else 'within'} "
-                     f"the floor budget")
+                     f"the floor budget ({FLOOR_BUDGET_S:g} s); "
+                     f"{'OVER' if event['over_verify_budget'] else 'within'} "
+                     f"ICD-F22's budget ({VERIFY_BUDGET_S:g} s)")
     return "\n".join(lines)
 
 
@@ -493,6 +518,34 @@ def probe_refusal(samples):
     return None
 
 
+def disk_of(source):
+    """The whole disk a partition `source` (/dev/mmcblk0p2) sits on, by name."""
+    parent = _sh(["lsblk", "-ndo", "PKNAME", source]) if source else None
+    return parent or (os.path.basename(source) if source else None)
+
+
+def storage_facts(work):
+    """What the commit's flush lands on: the mount (source, type, options)
+    and the disk under it (its kind, model, whether it rotates, its write
+    cache), as the kernel names them. Commit time depends on all of it."""
+    source = _sh(["findmnt", "-no", "SOURCE", "-T", work])
+    facts = {"source": source,
+             "fstype": _sh(["findmnt", "-no", "FSTYPE", "-T", work]),
+             "options": _sh(["findmnt", "-no", "OPTIONS", "-T", work])}
+    disk = disk_of(source)
+    if disk:
+        base = os.path.join("/sys/block", disk)
+        facts["disk"] = disk
+        for key, rel in (("type", "device/type"), ("name", "device/name"),
+                         ("vendor", "device/vendor"), ("model", "device/model"),
+                         ("date", "device/date"), ("rotational", "queue/rotational"),
+                         ("write_cache", "queue/write_cache"), ("size_sectors", "size")):
+            value = _read(os.path.join(base, rel))
+            if value is not None:
+                facts[key] = value
+    return facts
+
+
 def storage_refusal(fstype):
     """Why `fstype` cannot hold the capture, or None when it is the device's disk.
 
@@ -619,9 +672,9 @@ def run(args):
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     log = os.path.join(work, f"pb_d1_{stamp}.log")
     capture = dict(header(args, stamp),
-                   storage={"source": _sh(["findmnt", "-no", "SOURCE", "-T", work]),
-                            "fstype": fstype},
+                   storage=storage_facts(work),
                    floor_budget_s=FLOOR_BUDGET_S,
+                   verify_budget_s=VERIFY_BUDGET_S,
                    memory_cap=MEMORY_CAP,
                    thermal_start=thermal(),
                    runs=[])
@@ -719,6 +772,23 @@ def _selftest():
     over = dict(run, whole=[dict(r, block_s=r["block_s"] + 10.0) for r in run["whole"]])
     check("a median over the budget is over",
           readings([over])["max-bundle-1"]["over_floor_budget"], True)
+    check("over the floor budget is not over ICD-F22's",
+          readings([over])["max-bundle-1"]["over_verify_budget"], False)
+    far = dict(run, whole=[dict(r, block_s=r["block_s"] + 40.0) for r in run["whole"]])
+    check("a median over 40 s is over ICD-F22's",
+          readings([far])["max-bundle-1"]["over_verify_budget"], True)
+    check("both budgets are in the summary",
+          "the floor budget (10 s); within ICD-F22's budget (40 s)" in text(
+              {"max-bundle-1": readings([over])["max-bundle-1"]}), True)
+    phased = dict(run, whole=[dict(r, proofs_s=r["block_s"] / 2, commit_s=0.5)
+                              for r in run["whole"]])
+    split = readings([phased])["max-bundle-1"]["phases"]
+    check("a phase's median, measured", split["measured"]["proofs_s"]["median"], 3.0)
+    check("a phase's median, control", split["control"]["commit_s"]["median"], 0.5)
+    check("a row without a phase reads none", "validate_s" in split["measured"], False)
+    check("the phases are in the summary", "measured by phase (medians): form 5.000 s; "
+          "proofs 3.000 s; commit 0.500 s" in text(
+              {"max-bundle-1": readings([phased])["max-bundle-1"]}), True)
     two = readings([run, run])["max-bundle-1"]
     check("runs pool their rounds", two["measured"]["n"], 6)
     samples = [(100.0, 2.0), (101.0, 1600.0), (102.0, 2.0), (103.0, 2.0)]
