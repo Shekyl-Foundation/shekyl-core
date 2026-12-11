@@ -103,7 +103,7 @@ the V3.x daemon-validation port.
 
 | Field | Value |
 | --- | --- |
-| Workflow | `.github/workflows/upstream-watch.yml` (scheduled Mondays 04:41 UTC, and on dispatch) |
+| Workflow | `.github/workflows/upstream-watch.yml`, called at `@dev` by `schedule-upstream-watch.yml` (Mondays 04:41 UTC), and on dispatch |
 | Mechanics | Reads `rust/UPSTREAM_WATCH.toml`, resolves `monero-oxide/monero-oxide`'s `fcmp++` tip, and lists every upstream commit after the reviewed one that touches a directory a first-party crate came from; fails naming them. |
 | Replaces | The `shekyl-oxide divergence` canary (a commit-hash comparison of the vendored pin to the fork's tip) and the vendored-crypto content gate, deleted on 2026-12-04 when the last vendored crate became first-party. |
 
