@@ -373,6 +373,15 @@ async fn forward_one(mut inbound: TcpStream, to: SocketAddr, connection: u64, ro
     let dialing = Instant::now();
     let upstream = TcpStream::connect(to).await;
     let connect_ns = dialing.elapsed().as_nanos();
+    // Neither leg waits on Nagle: a record a read splits goes on at once.
+    // Without it the tail of a record the read split waited for the
+    // tunnel's delayed ACK, about 40 ms (shekyl-dev
+    // `claude/rtp10_nagle_20261211/`).
+    let upstream = upstream.and_then(|upstream| {
+        inbound.set_nodelay(true)?;
+        upstream.set_nodelay(true)?;
+        Ok(upstream)
+    });
     let mut upstream = match upstream {
         Ok(upstream) => upstream,
         Err(e) => {
@@ -445,8 +454,11 @@ struct Link<'a> {
     connection: u64,
 }
 
-/// Each direction's read size.
-const CARRY_BUFFER: usize = 16 * 1024;
+/// Each direction's read size: twice the largest record class, so one read
+/// can take a whole sealed record (its plaintext, header and tag) and the
+/// node's one write of a record is relayed as one write.
+const CARRY_BUFFER: usize =
+    2 * shekyl_rpc_stream::CLASS_LENGTHS[shekyl_rpc_stream::CLASS_LENGTHS.len() - 1];
 
 impl Link<'_> {
     /// Copy `from` to `to` until `from` ends, then end `to`'s writing side,

@@ -114,7 +114,11 @@ Four more measure:
   last times. Both are read on the monotonic clock and written on the
   epoch. A forwarder serves one tunnel, so the two-key arm's opens are
   counted per key. The hop adds a loopback copy each way; both arms carry
-  it.
+  it. Both of its sockets set `TCP_NODELAY`, and each read takes up to
+  twice the largest record class, so a record the node writes whole is
+  relayed whole. Without them, a record a read splits leaves its tail behind
+  Nagle until the tunnel's delayed ACK, about 40 ms, and arm L measures
+  the forwarder.
 - **`load`** offers open-loop, fixed-rate arrivals. Each request is a new
   loopback TCP connection to a tunnel, with `Connection: close`, carrying
   one JSON-RPC call. Each request is stamped, in nanoseconds from the
@@ -372,7 +376,7 @@ reads and refuses in any other shape:
 - `clk_tck`: the floor device's clock ticks per second;
 - `handshake_p99_ns`: the handshake cell's daemon 99th percentile.
 
-A forwarder's failed upstream connect makes the capture refused.
+A forwarder's failed upstream connect, or a socket option it cannot set, makes the capture refused.
 
 **Captures:** `docs/benchmarks/rt_p10_tunnel_pool_load_<date>_captures/`.
 They hold that directory, the summary, the conditions, the scripts that
