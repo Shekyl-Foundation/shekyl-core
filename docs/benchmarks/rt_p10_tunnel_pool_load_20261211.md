@@ -62,12 +62,17 @@ toolchain (1.97.1), from a fresh clone of that commit.
 - The tunnels and the driver run on the **client host**, a build VM on the
   Foundation LAN with 16 vCPUs, which no other lane claims during the run.
 
-**The chain.** Before the series, `dev_block_generate` mines 200 blocks on
-regtest. Arm L reads them.
+**The chain.** Before the series, the daemon is started once with the
+armed lever (`--dev-rpc`) and a throwaway regtest `mine-address`. The
+driver's `generate` command then mines 200 blocks through this
+computer's owner leg (`dev_block_generate`), and the daemon is stopped.
+Every measured start is on that data directory without `--dev-rpc` and
+without a mining address, so the daemon under load runs no lever and no
+miner. Arm L reads those blocks.
 
 **The instrument.** `rust/shekyl-rpc-tunnel/examples/rt_p10_tunnel_load.rs`,
-a dev-only example with no production code beside it. It has four
-commands:
+a dev-only example with no production code beside it. Besides
+`generate`, it has four commands:
 - **`forward`** sits between one tunnel and the daemon: a TCP forwarder on
   the client host's loopback, configured as that tunnel's daemon address.
   Each connection it accepts is one session opened, and so one daemon

@@ -10,8 +10,11 @@
 //! It fixes, before any registered run, the arms, the rates, what is stamped,
 //! the outcome classes and the pass lines. Read it before changing this file.
 //!
-//! Four commands, each writing tab-separated rows:
+//! Four commands write tab-separated rows, and one prepares the chain:
 //!
+//! - `generate`: on the floor device, mine the blocks arm L reads, through
+//!   this computer's owner leg on a daemon started with `--dev-rpc` for
+//!   that one start (the measured start runs without it).
 //! - `forward`: a counting forwarder between one tunnel and the daemon. Each
 //!   connection it accepts is one session the tunnel opened.
 //! - `load`: open-loop arrivals at a fixed rate, one request per connection.
@@ -33,13 +36,15 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use shekyl_daemon_config::Network;
 use shekyl_rpc_channel::handshake::MESSAGE1_WIRE_LEN;
 use shekyl_rpc_transport::channel::ChannelFault;
-use shekyl_rpc_types::kinds::{Height, NoParams};
+use shekyl_rpc_transport::local::LocalTarget;
+use shekyl_rpc_types::kinds::{Count, Height, NoParams};
 use shekyl_rpc_types::method::RpcMethod;
-use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect};
+use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect, GenerateCount};
 use shekyl_rpc_types::wire::shared::Selector;
-use shekyl_rpc_types::wire::{BlockShow, ChainHeight};
+use shekyl_rpc_types::wire::{BlockShow, ChainHeight, DevBlockGenerate};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -70,6 +75,18 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if command == "generate" {
+        return match generate(&options) {
+            Ok(height) => {
+                println!("{height}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -99,6 +116,7 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str = "usage:
+  rt_p10_tunnel_load generate --count N
   rt_p10_tunnel_load forward --listen ADDR --to ADDR --out FILE
   rt_p10_tunnel_load load --tunnel ADDR[,ADDR] --arm S|L --rate R --warmup S --seconds S --out FILE
   rt_p10_tunnel_load burst --tunnel ADDR --arm S|L --n N --out FILE
@@ -205,6 +223,26 @@ impl Stream {
         self.0 ^= self.0 << 17;
         self.0
     }
+}
+
+// ---------------------------------------------------------------- generate
+
+/// How long the owner's leg may take to mine the blocks.
+const GENERATE_WITHIN: Duration = Duration::from_secs(600);
+
+/// Mine `--count` blocks on this computer's regtest daemon; the new tip.
+fn generate(options: &Options) -> Result<u64, String> {
+    let count = options.number("count")?;
+    let owner = LocalTarget::this_computer(Network::Regtest);
+    let generated = owner
+        .call::<DevBlockGenerate>(
+            &GenerateCount {
+                count: Count(count),
+            },
+            GENERATE_WITHIN,
+        )
+        .map_err(|e| format!("dev_block_generate: {e}"))?;
+    Ok(generated.height.0)
 }
 
 // ---------------------------------------------------------------- forward
