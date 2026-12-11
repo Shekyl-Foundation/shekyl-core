@@ -61,7 +61,9 @@ Agents do not "fix CI later" — local runs must match.
    the lint inappropriate here.
 
 `// SAFETY:` goes above `unsafe` only, where it says why that block or
-impl is sound. It is never the reason for a lint allow.
+impl is sound. An `unsafe_code` allow needs no separate reason, because the
+`// SAFETY:` comment on each `unsafe` block it covers carries it. Every
+other allow carries its own, as item 3 says.
 
 Crate-level `#![allow(...)]` requires explicit review and a `FOLLOWUPS.md`
 entry to revisit.
@@ -69,12 +71,13 @@ entry to revisit.
 ## `unsafe`
 
 Logic does not need `unsafe`. Each workspace sets `unsafe_code` in its
-manifest (`[workspace.lints.rust]`), so the level reaches every target: each
-library, binary, test, bench, example and build script. It is `forbid` where
-no crate carries `unsafe`, and `deny` where some must. A package sets the
-level in its own `[lints.rust]` when it does not inherit the workspace's
-lints (a crate that must carry `unsafe` in a `forbid` workspace, a member
-that keeps its own lint set) or sits outside the workspace.
+manifest (`[workspace.lints.rust]`, or `[lints.rust]` in a single-package
+tree), so the level reaches every target: each library, binary, test,
+bench, example and build script. It is `forbid` where no crate carries
+`unsafe`, and `deny` where some must. A package sets the level in its own
+`[lints.rust]` when it does not inherit the workspace's lints (a crate that
+must carry `unsafe` in a `forbid` workspace, a member that keeps its own
+lint set) or sits outside the workspace.
 
 Under `deny`, each library and binary root also carries
 `#![deny(unsafe_code)]`, because a compiler flag (`-A unsafe_code` in
