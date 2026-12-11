@@ -893,7 +893,9 @@ change in review.
    produce.
 5. **The causes.** All seven known causes apply to a persona as written:
    `probe-missed`, `uploads-refused`, `descriptor-missing`, `clock-behind`,
-   `published-elsewhere`, `guards-refused` and `guards-unfilled`.
+   `published-elsewhere`, `guards-refused` and `guards-unfilled`. An
+   eighth, `network-down` (`TOR_SUPERVISOR.md` §4.5; Rick, 2026-12-11),
+   applies the same way, with the persona's own words.
    - For a persona, `published-elsewhere` means a second process holds this
      wallet's seed and serves its onion. The persona's words say so.
    - A probe that could not be dialed is not a cause. It returns the core's

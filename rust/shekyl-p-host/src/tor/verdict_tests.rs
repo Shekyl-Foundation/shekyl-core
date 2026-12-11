@@ -109,6 +109,57 @@ fn each_verdict_reads_as_its_state_and_one_confirms() {
     assert!(rig.confirmations.confirmed().is_none());
 }
 
+/// **The sequence the instance says around Tor's network going down mints
+/// nothing until the check returns** (`TOR_SUPERVISOR.md` §4.5; Rick,
+/// 2026-12-11). The verdicts are fed by hand, in the order the core says
+/// them: `NetworkDown`, then `Publishing` at Tor's clear, then the check's
+/// `Reachable`. Fails if the host mints on `NetworkDown` or on the
+/// `Publishing` that follows.
+///
+/// This holds the host's half only. That the core says `NetworkDown` at
+/// Tor's statement is the core's own test (`core/tests/network_down.rs`),
+/// and the two together are the falsifier's run on real Tor.
+#[test]
+fn nothing_confirms_while_tor_says_its_network_is_down() {
+    let rig = rig();
+    let mark = rig.verdicts.route_up();
+    rig.verdicts.inbound(mark, rig.reachable(Directories::Held));
+    assert!(rig.confirmations.confirmed().is_some());
+
+    let down_at = rig.clock.now().get() + 600 * NANOS_PER_SECOND;
+    rig.clock.set(Tick::new(down_at));
+    rig.verdicts.inbound(
+        mark,
+        Inbound::Unreachable {
+            cause: InboundCause::NetworkDown,
+            since: down_at,
+        },
+    );
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unreachable {
+            cause: InboundCause::NetworkDown,
+            age: 0
+        }
+    );
+    assert!(rig.confirmations.confirmed().is_none());
+
+    let cleared_at = down_at + 1_200 * NANOS_PER_SECOND;
+    rig.clock.set(Tick::new(cleared_at));
+    rig.verdicts
+        .inbound(mark, Inbound::Publishing { since: cleared_at });
+    assert_eq!(rig.readings.read(), OnionReading::Pending);
+    assert!(
+        rig.confirmations.confirmed().is_none(),
+        "Tor's clear is not the check"
+    );
+
+    rig.clock.set(Tick::new(cleared_at + 15 * NANOS_PER_SECOND));
+    rig.verdicts.inbound(mark, rig.reachable(Directories::Held));
+    assert_eq!(rig.readings.read(), OnionReading::Confirmed);
+    assert!(rig.confirmations.confirmed().is_some());
+}
+
 /// **A confirmation is as young as its evidence, read at the call.** One
 /// second inside the bound it is minted; at the bound it is not, and the
 /// row reads unchecked. Fails if the age is taken when the verdict arrives

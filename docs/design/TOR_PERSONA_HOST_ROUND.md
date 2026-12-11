@@ -339,7 +339,10 @@ round adds is how it is driven.
 
   Under `Alone` the persona never hears `Woke`, and does not need to.
 - **The age** is the verdict's evidence on the wake PR's clock: awake
-  time plus the sleep since. A persona that slept past the bound raises
+  time plus the sleep since. The persona reads the process clock's sleep
+  total at each read, where the node's status uses the total its core has
+  folded. Between a wake and the fold that counts it the persona's age is
+  therefore the older of the two, which can only withhold a confirmation. A persona that slept past the bound raises
   `unchecked` at the wake and clears it when the next probe comes back.
 - **The states**, as the lift round's §7 item 8 lists them: clean only for
   `Reachable` with `Held` younger than the bound; live for `Unreachable`
@@ -361,7 +364,24 @@ round adds is how it is driven.
 ## 5. What "confirmed" means
 
 §1.1 states it. It is repeated in the staker's documentation in those
-words, with the limit beside it.
+words, with the limit beside it
+([`STAKER_OPERATOR_GUIDE.md`](../STAKER_OPERATOR_GUIDE.md), "What
+'Reachable by challengers' tells you").
+
+**The limit: an outage shorter than Tor's own detection is not seen by the
+node (Rick, 2026-12-11).** Tor handles Tor. While the instance's Tor says
+it cannot reach its network, or that no directory answers, the core's
+verdict is `Unreachable` with the cause `network-down`
+(`TOR_SUPERVISOR.md` §4.5), so no `OnionConfirmed` mints and the row is a
+live alarm with that cause. When Tor says it reaches its network again the
+verdict is `Publishing`, a check is scheduled at `probe_after_min`, and
+the row is clean again only when that check returns `Reachable` with
+`Held`. Before Tor's report the verdict stays as the last check left it.
+The persona adds no timer and no probe of its own to see an outage sooner:
+Tor's timing is its own tuning for an uncertain network. On the floor
+device, with the link taken down under a running Tor, the manager's cause
+changed 61 s after the link went down in one run and Tor's log first spoke
+991 s after it in another (2026-12-11).
 
 ---
 

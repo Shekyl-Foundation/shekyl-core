@@ -30,9 +30,10 @@ that are *footguns the protocol will not stop you from pulling*, and why.
 3. [Footgun 1: the release-to-reallocate capital strand](#footgun-1-the-release-to-reallocate-capital-strand)
 4. [Footgun 2: the shared-anchor funding tell](#footgun-2-the-shared-anchor-funding-tell)
 5. [Operational security (opsec)](#operational-security-opsec)
-6. [Cold-start: the earliest operators carry the thinnest cover](#cold-start-the-earliest-operators-carry-the-thinnest-cover)
-7. [What the protocol enforces vs. what you enforce](#what-the-protocol-enforces-vs-what-you-enforce)
-8. [Further reading](#further-reading)
+6. [What "Reachable by challengers" tells you](#what-reachable-by-challengers-tells-you)
+7. [Cold-start: the earliest operators carry the thinnest cover](#cold-start-the-earliest-operators-carry-the-thinnest-cover)
+8. [What the protocol enforces vs. what you enforce](#what-the-protocol-enforces-vs-what-you-enforce)
+9. [Further reading](#further-reading)
 
 ---
 
@@ -232,6 +233,40 @@ keep them that way.
   A shared directory is a shared entry-guard set, which links every persona
   served through it — the wallet derives the path precisely so this is not
   something you can configure your way into.
+
+---
+
+## What "Reachable by challengers" tells you
+
+The staking wallet's status has a row named **Reachable by challengers**. It
+is the wallet's own check that the checks of your stake can get to it.
+
+The row is clear only when all of this is true:
+
+- the wallet's own test connection came back through your `P`'s staking
+  address over Tor;
+- the Tor directories the wallet asked listed that address;
+- that check is recent. The wallet repeats it whenever Tor publishes the
+  address again, and a check older than a little over three hours no longer
+  counts.
+
+What it does not tell you:
+
+- **It is this wallet's own evidence.** A challenger on a poor connection can
+  still fail to reach you for some minutes after a good check.
+- **An outage shorter than Tor's own detection is not seen.** If this computer
+  loses its internet connection, the row changes when Tor reports that it
+  cannot reach its network, and not before. Tor decides when to say so, and it
+  can take many minutes. Until then the row shows the last check's result.
+  The wallet does not add a faster test of its own.
+- **After the connection returns, the row waits for a new check.** When Tor
+  reports that it reaches its network again, the wallet runs its check again,
+  and the row clears only when that check comes back.
+
+So the row is not a monitor of your internet connection. A machine whose
+connection drops for a few minutes at a time can miss checks of its stake with
+this row clear throughout. Run your `P` on a connection you trust, and watch
+that connection by your own means.
 
 ---
 
