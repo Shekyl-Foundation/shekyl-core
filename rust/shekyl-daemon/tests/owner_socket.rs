@@ -29,7 +29,6 @@ use shekyl_daemon_config::Platform;
 use shekyl_network::Network;
 use shekyl_rpc_rendezvous::Instance;
 use shekyl_rpc_transport::local::LocalTarget;
-use shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
 
 /// The child's working directory. Set only when this binary is a child.
 const CHILD_DIR: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_DIR";
@@ -264,9 +263,7 @@ fn post(rendezvous: &Path, method: &str) -> Option<String> {
         None,
     );
     let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}"}}"#);
-    let reply = target
-        .post(JSON_RPC_ROUTE, body.as_bytes(), Duration::from_secs(10))
-        .ok()?;
+    let reply = target.post(body.as_bytes(), Duration::from_secs(10)).ok()?;
     String::from_utf8(reply.to_vec()).ok()
 }
 

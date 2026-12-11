@@ -931,14 +931,13 @@ pub(super) enum ControlRpc {
 impl Rpc for ControlRpc {
     fn post(
         &self,
-        route: &str,
         body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, shekyl_rpc_client::RpcError>>
     {
         async move {
             match self {
-                Self::Owner(rpc) => rpc.post(route, body).await,
-                Self::Released(rpc) => rpc.post(route, body).await,
+                Self::Owner(rpc) => rpc.post(body).await,
+                Self::Released(rpc) => rpc.post(body).await,
             }
         }
     }
@@ -2866,7 +2865,7 @@ pub(super) async fn raw_call(
     }))
     .expect("a request encodes");
     let reply = rpc
-        .post(shekyl_rpc_client::json_rpc_route(), body)
+        .post(body)
         .await
         .unwrap_or_else(|e| panic!("{method}: {e:?}"));
     serde_json::from_slice(&reply).unwrap_or_else(|e| panic!("{method} reply: {e}"))

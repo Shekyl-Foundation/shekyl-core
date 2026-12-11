@@ -86,11 +86,7 @@ impl CannedDaemon {
 }
 
 impl Rpc for CannedDaemon {
-    fn post(
-        &self,
-        _route: &str,
-        body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+    fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         *self.asked.lock().expect("not poisoned") = body;
         let doc = self.reply.clone();
         async move { Ok(doc.as_ref().clone()) }

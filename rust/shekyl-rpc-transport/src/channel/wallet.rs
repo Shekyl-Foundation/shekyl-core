@@ -158,8 +158,8 @@ impl WalletChannel {
     /// The pool's call bound is this channel's bound. A deadline is
     /// [`ChannelFault::Budget`]. A connection that ends under the call is
     /// rechecked for revocation, and the body is not sent again.
-    pub async fn post(&self, route: &str, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
-        self.pool.post(route, body, self.within).await
+    pub async fn post(&self, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
+        self.pool.post(body, self.within).await
     }
 
     /// The key's ceiling and the grant the node gave, once a session has
