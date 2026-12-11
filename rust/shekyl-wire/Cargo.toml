@@ -65,8 +65,8 @@ serde_json = { workspace = true }
 # capturing a "known-good" transaction blob from the C++ daemon — whose FCMP++
 # spend path never produced a daemon-accepted transaction, so there is nothing
 # valid to capture — the test BUILDS a consensus-valid spend in Rust and
-# self-validates it against `shekyl_fcmp::proof::verify` (the exact function the
-# daemon's `shekyl_fcmp_verify` FFI calls, i.e. the consensus rule itself).
+# self-validates it against `shekyl_fcmp::proof::verify` (the function the
+# consensus rule CEN-I15 calls, `I15::verify` in `shekyl-chain-rules`).
 # These deps are dev-only: `shekyl-wire` has no runtime dependents, so the test
 # fixture cannot leak into the serializer's dependency surface.
 shekyl-tx-builder = { path = "../shekyl-tx-builder" }

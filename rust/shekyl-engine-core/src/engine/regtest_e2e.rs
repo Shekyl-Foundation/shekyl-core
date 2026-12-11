@@ -3,15 +3,16 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Track-2 end-to-end FAKECHAIN regtest: C++↔Rust FCMP++ verify parity.
+//! Track-2 end-to-end FAKECHAIN regtest: a wallet-built FCMP++ spend against the daemon.
 //!
 //! These tests spawn a real `shekyld --network regtest` daemon and drive the production
 //! [`Engine`] against it over the real RPC transport ([`DaemonClient`] /
 //! [`DaemonTransport`]). Unlike the rest of the engine test suite (which uses
 //! the in-memory `TestDaemon` mock), the point here is the **submit/verify
 //! direction**: a wallet-built FCMP++ proof, serialized into a tx and sent over
-//! the wire, must be accepted by the daemon's consensus `shekyl_fcmp_verify`
-//! against the daemon's own per-height curve-tree root.
+//! the wire, must be accepted by the daemon's consensus rule CEN-I15
+//! (`I15::verify` in `shekyl-chain-rules`) against the daemon's own
+//! per-height curve-tree root.
 //!
 //! The ingest/reconstruct direction is already proven offline by
 //! `shekyl-curve-tree`'s `recon_kat.rs` (Tier-A, generated from a live regtest):
