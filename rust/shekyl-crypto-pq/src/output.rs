@@ -581,14 +581,18 @@ pub fn recover_combined_ss(
 
 /// X25519 of the view secret against the on-chain ephemeral point.
 ///
-/// A low-order ephemeral point is rejected before the multiplication. The
+/// The scalar is [`crate::montgomery::ed25519_sk_as_montgomery_scalar`]'s
+/// unclamped reading of the view secret, the one place it is formed. A
+/// low-order ephemeral point is rejected before the multiplication. The
 /// scalar and the shared secret are `Zeroizing`, so an early return wipes
 /// them (`Scalar` and `MontgomeryPoint` are `Zeroize` but not `ZeroizeOnDrop`).
 pub(crate) fn x25519_shared_secret(
     view_x25519_sk: &[u8; 32],
     kem_ct_x25519: &[u8; 32],
 ) -> Result<Zeroizing<MontgomeryPoint>, CryptoError> {
-    let view_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(*view_x25519_sk));
+    let view_scalar = Zeroizing::new(crate::montgomery::ed25519_sk_as_montgomery_scalar(
+        view_x25519_sk,
+    ));
     let eph_mont = MontgomeryPoint(*kem_ct_x25519);
     if crate::montgomery::is_low_order_montgomery(&eph_mont) {
         return Err(CryptoError::LowOrderPoint);

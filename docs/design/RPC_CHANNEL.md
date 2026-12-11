@@ -2378,7 +2378,14 @@ A small Shekyl binary on the consumer's host:
   when the daemon closes it; a request beyond the cap waits for a session,
   bounded by the handshake deadline; extra sessions close after
   `EXTRA_SESSION_IDLE` (30 s, an Assumption: 2.16 ms per 30 s is 0.0072 %
-  of a core per extra); RT-P10 measures it under load.
+  of a core per extra); RT-P10 measures it under load. **A local
+  connection beyond the cap waits; it is never closed** (Rick,
+  2026-12-11). The tunnel serves one local connection per session, and it
+  takes a session's place before it accepts the next connection, so a
+  fifth waits in the kernel's accept queue and the tunnel holds nothing for
+  it; the consumer's own timeout bounds that wait, which runs from its
+  connect. Every local listener keeps this order: a Windows pipe's next
+  instance is created only once a place is free.
 
 Any local user on the consumer's host can use its loopback port. Where the
 consumer can speak to a socket, the tunnel offers one (R0 §1.1's

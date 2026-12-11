@@ -48,7 +48,9 @@ impl<C: Ciphersuite, R: Role<C>> Circuit<C, R> {
     }
 
     /// Perform checked incomplete addition for a public point and an on-curve point.
-    // TODO: Do we need to constrain c on-curve? That may be redundant
+    ///
+    /// `c` is not constrained on the curve again: as an `OnCurve` it already is, and the
+    /// addition's constraints make it `a + b` (`shekyl-ec-gadgets`' README).
     pub(crate) fn incomplete_add_pub(
         &mut self,
         a: (C::F, C::F),

@@ -73,7 +73,10 @@ and every serai commit to its path since the audit.
   path each crate came from. An upstream audit folder maps to the crates it audits, so a new
   audit is listed too. A `skipped` path holds code Shekyl does not take (serai's `dkg-evrf`,
   `dkg-musig` and `kp256` crates), with the reason. A crate with no established upstream commit
-  is a `[[release]]` instead: its crates.io package and the last version reviewed.
+  is a `[[release]]` instead: its crates.io package and the last version reviewed. A pinned
+  dependency, a crates.io package the workspace builds against at an exact pin and ports nothing
+  from (fips203, fips204, fips205, and fn-dsa with its four sub-crates), is a `[[dependency]]`:
+  its package, the last version read, and the document that records each reading.
 - **`scripts/ci/upstream_watch.py`** resolves each upstream's tip. When the tip is past a
   reviewed commit, it fetches the history without file contents into a temporary repository and
   lists every commit on the branch's first-parent line since then that touches a mapped path,
@@ -84,7 +87,14 @@ and every serai commit to its path since the audit.
   commit that is not on the branch, and a reviewed version the index does not list. Nothing it
   fetches reaches a build. `--selftest` runs its rules on a local repository and a local index,
   and `--stamps` checks that every stamped crate is mapped, both with the bundled grep gates.
-- **`.github/workflows/upstream-watch.yml`** runs it weekly (Monday 04:41 UTC) and on dispatch.
+  `--stamps` also refuses a pinned dependency the lock does not hold, or holds at a version newer
+  than the one read: a pin moves only to a release that was read.
+- **`.github/workflows/upstream-watch.yml`** runs it on `dev`, where pins move and reviews are
+  recorded, under `dev`'s copy of the workflow. Its weekly schedule (Monday 04:41 UTC) is
+  `schedule-upstream-watch.yml`, which calls it at `@dev` and nothing else: a schedule runs the
+  default branch's copy of a workflow, and `main`'s `rust/UPSTREAM_WATCH.toml` lags `dev`'s. A
+  dispatch reads the branch it was dispatched on. The caller's schedule starts when it reaches
+  `main`; until then the script is run by hand from a `dev` checkout each week.
 
 ### Closing a red run
 
@@ -104,6 +114,12 @@ For each listed commit (or release: its `.crate` read against the version review
    digest is re-pinned.
 4. **Advance `reviewed`** to the tip the run read (for a release, the last version read), in the
    pull request that closes the last listed commit, and drop any path's own `reviewed`.
+
+A pinned dependency's release is not ported: it is read against the pin (its changelog and its
+diff from the version read), the reading is recorded in the entry's `record`, and `reviewed`
+advances. Moving the pin is its own pull request, and re-runs what
+[`design/CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md)'s standing checks name for that crate: its
+registered timing and the branch gate on every target.
 
 ## What is not watched
 

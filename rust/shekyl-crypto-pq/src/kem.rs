@@ -306,13 +306,9 @@ impl KeyEncapsulation for HybridX25519MlKem {
             ));
         }
 
-        // X25519 ECDH (unclamped Montgomery scalar)
-        let view_scalar = Scalar::from_bytes_mod_order(secret_key.x25519);
-        let eph_mont = MontgomeryPoint(ciphertext.x25519);
-        if crate::montgomery::is_low_order_montgomery(&eph_mont) {
-            return Err(CryptoError::LowOrderPoint);
-        }
-        let x25519_ss = view_scalar * eph_mont;
+        // X25519 ECDH: the unclamped Montgomery DH the output path runs.
+        let x25519_ss =
+            crate::output::x25519_shared_secret(&secret_key.x25519, &ciphertext.x25519)?;
 
         // ML-KEM-768 decapsulation
         let dk_bytes: [u8; ML_KEM_768_DK_LEN] = secret_key

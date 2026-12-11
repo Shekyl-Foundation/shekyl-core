@@ -27,7 +27,7 @@ disabled.
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-schnorr` as the workspace crate `shekyl-schnorr`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/schnorr` to this crate. Every commit on serai's `next` from `8a1b56a928` to `f483295da9` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/schnorr` to this crate. Every commit on serai's `next` from `8a1b56a928` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -92,7 +92,7 @@ In serai, from the audited commit to `8a1b56a928`, newest first (31 commits touc
 ### Upstream commits read
 
 The upstream watch maps serai's `crypto/schnorr` to this crate from `8a1b56a928`. These are the
-commits on serai's `next` up to `f483295da9` that touch it, each ported or recorded here. The watch
+commits on serai's `next` up to `bcb6d2003e` that touch it, each ported or recorded here. The watch
 lists `next`'s own (first-parent) commits; the commits a merge brought that touch the path after
 `8a1b56a928` are read as well, each in a row above its merge.
 

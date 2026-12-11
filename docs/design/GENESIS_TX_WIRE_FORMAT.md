@@ -605,8 +605,11 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   tx; `shekyl-pow-randomx` consumes the blob. Rename the crate (it's more than
   "tx-wire"); see §1/§4.
 - **Q6 — proof / Bp+ canonical-serialization coverage.** *(RESOLVED → freeze by
-  reference; **re-vetted 2026-12-04 on the first-party crates** (the first-party round: the
-  vendored crates moved and renamed, the pin retired), on 2026-11-29 on pin `100473a166` (the
+  reference; **re-vetted 2026-12-08 on the canonical-encoding refusal** (#1715), on
+  2026-12-07 on `EdwardsPoint`'s private field (#1652), on 2026-12-06 on crypto-bigint 0.5's
+  removal (#1632) and on serai's crates going first-party (#1631), on 2026-12-04 on the
+  first-party crates (the first-party round: the vendored crates moved and renamed, the pin
+  retired), on 2026-11-29 on pin `100473a166` (the
   merge of fork PR #13, the divisor's degree bound from one source and its refusals typed), on 2026-11-28 on
   `dcde0df05c` (fork PR #12, six of upstream's 2026-11-26 commits and the divisor
   calculator's off-curve evaluation points), on 2026-11-23 on `c753b3475f` (the merge of fork PR #10,
@@ -728,6 +731,70 @@ Format: **ID — item.** *(status)* disposition / what's needed.
   changes. `a_seeded_proof_is_pinned_byte_for_byte` (shekyl-fcmp) passes unchanged. The
   freeze **holds**, anchored from here on by the interiors' content and that digest rather
   than by a vendored pin.
+
+  Each re-vet below ran `a_seeded_proof_is_pinned_byte_for_byte` (shekyl-fcmp) on
+  2026-12-11 at its PR's merge commit. It passed at all four, against the same
+  `PINNED_DIGEST`.
+
+  **Re-vet (2026-12-06, serai's crypto crates go first-party, shekyl-core #1631, merge
+  `e2f247278d`).** serai's nine crypto crates move into the workspace from their published
+  sources:
+  - `modular-frost` → `shekyl-frost`, `schnorr-signatures` → `shekyl-schnorr`;
+  - `dkg`, `dkg-dealer`, `dkg-recovery` → `shekyl-dkg`, `shekyl-dkg-dealer`,
+    `shekyl-dkg-recovery`;
+  - `multiexp` → `shekyl-multiexp`, `dalek-ff-group` 0.5.0 → `shekyl-ed25519`,
+    `ciphersuite` → `shekyl-ciphersuite`, `flexible-transcript` → `shekyl-transcript`.
+
+  The proof's Ed25519 group and its multiexp are among them. Its transcript is not: the
+  membership proof takes `shekyl-gbp`'s own (`shekyl_gbp::transcript`), and
+  `shekyl-transcript` serves the FROST multisig path, which the pinned proof does not run.
+  `dalek-ff-group` 0.4.6 leaves the graph. Release `shekyld` and `shekyl-cli` were
+  compared function by function before the move (`a69f0f694b`) and after it
+  (`f67820cd20`): every function of the nine crates is identical. The fixes the review
+  made after that comparison change no value the proof carries. `hash_to_F` now hashes
+  its domain and data as one stream, which gives the same digest; the other fixes are
+  refusals and tests on the DKG and dealer paths. The pinned proof passes unchanged at
+  the merge. The freeze **holds**.
+
+  **Re-vet (2026-12-06, crypto-bigint 0.5 removed, CA-1, shekyl-core #1632, merge
+  `a4c32906b1`).** The fields are reimplemented:
+  - `Field25519` runs on fiat-crypto's `curve25519_64` arithmetic, with selects and masks
+    through `shekyl-ct-barrier`;
+  - `HelioseleneField` runs on its own `u64` limbs, with the verified reductions' logic
+    unchanged;
+  - the public curve constants become field literals.
+
+  A field element's canonical encoding is what the proof carries, so the evidence is
+  equality of values. `tests/field-equivalence/` compares each new field, by canonical
+  encoding, against the code it replaces: `dalek-ff-group` 0.5.0, `shekyl-helioselene`
+  at `a77fbb4af8`, and crypto-bigint 0.5. It covers 1,000,000 random inputs per
+  operation, every edge value, and the Helios and Selene point operations. Run on
+  2026-12-11 at the merge, its 36 tests passed and none failed.
+  The pinned proof passes unchanged at the merge. The freeze **holds**.
+
+  **Re-vet (2026-12-07, `EdwardsPoint`'s field made private, shekyl-core #1652, merge
+  `027221ae15`).** This is a change of types only:
+  - the wrapper's inner dalek point becomes private;
+  - code outside the crate builds a point through named constructors;
+  - the generators become wrapper statics.
+
+  No value changes, and no operation on one. In the release binaries, at `3ef0bce236`
+  against its `dev` parent `736a8eacc3`, every function of the serai-derived crates is
+  identical. One comparison does differ: the CEN-I4 lane compared the merge against its
+  first parent `8dbc70aef2` and found six `shekyl_gbp` transcript functions one
+  instruction shorter each. So the anchor here is the digest, not identical machine code.
+  The pinned proof passes unchanged at the merge. The freeze **holds**.
+
+  **Re-vet (2026-12-08, every non-canonical Ed25519 encoding refused, shekyl-core #1715,
+  merge `163de5878a`).** This change only refuses.
+  `shekyl_ed25519::EdwardsPoint::from_bytes` refuses every non-canonical encoding. Before
+  it, three were accepted, all encoding the identity: `y = p + 1` with either sign bit,
+  and `y = 1` with the sign bit set. Every consensus path that reads untrusted bytes
+  already refused those three, so what consensus accepts is unchanged, and no valid
+  proof's bytes change. In the release binaries every function but `from_bytes` is
+  identical: 18,290 in `shekyld`, 16,290 in `shekyl-cli` and 14,055 in
+  `shekyl-wallet-rpc`. The pinned proof passes unchanged at the merge. The freeze
+  **holds**.
 - **Q7 — tag-numbering decision.** *(RESOLVED → clean dense renumber)* Monero is a
   proven *pattern*, not a *basis*: tags renumbered to the §2.0 dense scheme
   (inputs `0x00`–`0x04`, outputs `0x00`–`0x01`, ct `Null=0x00`/`Fcmp=0x01`); dead
