@@ -120,6 +120,59 @@ async fn a_snapshot_is_held_to_the_traces_digest_and_its_own_key() {
     );
 }
 
+#[tokio::test]
+async fn a_floor_copy_is_held_to_its_seal_without_the_digest() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (digest, rules) = sealed_store(dir.path(), settled_epoch()).await;
+    let out = tempfile::tempdir().expect("a directory");
+
+    // The seal alone: the copy is the sealed file, byte for byte, and its
+    // tables digest is the one the full open holds it to.
+    let copy = out.path().join("floor.redb");
+    open_copy_sealed(dir.path(), &key("event"), &copy).expect("the sealed store copies");
+    assert_eq!(
+        fs::read(&copy).expect("reads"),
+        fs::read(dir.path().join(STORE_FILE)).expect("reads"),
+        "the floor copy is the sealed file"
+    );
+    let opened = ChainStore::with_horizons(
+        &copy,
+        ApplyPolicy::default(),
+        horizons(&rules).expect("the horizons"),
+    )
+    .expect("the floor copy opens");
+    let read = opened.begin_read().expect("a snapshot");
+    assert_eq!(read.tables_digest_v1().expect("the digest"), digest);
+
+    // Its own key, and one changed byte, are refused as the full open
+    // refuses them, and nothing is copied.
+    let refused = open_copy_sealed(
+        dir.path(),
+        &key("another-event"),
+        &out.path().join("wrong.redb"),
+    );
+    assert!(
+        matches!(refused, Err(SnapshotFault::WrongKey { .. })),
+        "{refused:?}"
+    );
+    let store = dir.path().join(STORE_FILE);
+    let original = fs::read(&store).expect("reads");
+    let mut flipped = original.clone();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 1;
+    fs::write(&store, &flipped).expect("writes");
+    let refused = open_copy_sealed(dir.path(), &key("event"), &out.path().join("flipped.redb"));
+    assert!(
+        matches!(refused, Err(SnapshotFault::FileChanged { .. })),
+        "{refused:?}"
+    );
+    assert!(
+        !out.path().join("flipped.redb").exists(),
+        "a refused snapshot is not copied"
+    );
+    fs::write(&store, &original).expect("restores");
+}
+
 /// Every part of the key moves its name.
 #[test]
 fn each_part_of_the_key_moves_its_name() {

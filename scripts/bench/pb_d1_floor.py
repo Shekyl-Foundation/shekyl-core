@@ -30,13 +30,18 @@
 # median is slower than its measured block's is flagged: what is in the
 # timing is found before any figure is recorded (Rick, 2026-12-11).
 #
-# Before the first pass, each measured block's snapshot is made ready in its
-# own process (the bench's `snapshot <eve>` step), untimed, under the same
-# cap, and the capture records each build's time and peak memory. A build
-# the cap kills is reported as a finding about the sync path (the build is
-# the production replay from genesis) and is never retried without the cap. A pass that built its own four
-# snapshots held every build's residue in one process and ran out of memory
-# on a 4 GB Pi 4 building the second.
+# No chain-forge work runs on the floor device (Rick, 2026-12-11). The
+# snapshots are built on a build host or the forge runner (`snapshots`,
+# below), each in its own process with its time and peak memory recorded,
+# and copied to the device with their seals (the key and the file's
+# SHA-256): the cache directory SHEKYL_CHAIN_SNAPSHOTS names, as it is. On
+# the device, `run` holds every measured snapshot to its seal (the bench's
+# `seals` step) before the first pass and refuses to run without them; the
+# passes copy each snapshot held to its seal, never rebuilding it and never
+# recomputing its tables digest. `verify` is the one-time check that a
+# snapshot built on one architecture opens on another with the trace's
+# tables digest. A measured block's store is still held to the trace's
+# digest after its connect, untimed.
 #
 # Every timed pass runs under a 4 GiB memory cap (MEMORY_CAP, a user scope,
 # `systemd-run --user --scope -p MemoryMax=4G`), with its peak recorded: the
@@ -50,6 +55,8 @@
 # for the probe's one sample a second carries the probe's window as it is.
 #
 # Usage:
+#   scripts/bench/pb_d1_floor.py snapshots [--bench-bin PATH --rev REV]   (a build host)
+#   scripts/bench/pb_d1_floor.py verify [--bench-bin PATH --rev REV]      (the device, once)
 #   scripts/bench/pb_d1_floor.py run --work DIR [--runs N] [--bench-bin PATH --rev REV]
 #   scripts/bench/pb_d1_floor.py --selftest
 #
@@ -63,11 +70,13 @@
 # under it (TMPDIR), and so is the probe's file. A memory file system is
 # refused: the commit's flush would cost nothing there.
 #
-# The snapshots come from the cache SHEKYL_CHAIN_SNAPSHOTS names (the bench
-# replays each from genesis when the cache has none) and Chain M from its pin
-# (rust/shekyl-chain-forge/chains/hosted.toml); the capture records both.
+# The snapshots come from the cache SHEKYL_CHAIN_SNAPSHOTS names and Chain M
+# from its pin (rust/shekyl-chain-forge/chains/hosted.toml); the capture
+# records both, and each snapshot's seal row.
 #
-# Writes docs/benchmarks/pb_d1_floor_<stamp>.json and prints a summary.
+# `run` writes docs/benchmarks/pb_d1_floor_<stamp>.json, `snapshots`
+# pb_d1_snapshots_<stamp>.json and `verify` pb_d1_verify_<stamp>.json there,
+# and each prints a summary.
 # EXIT CODES: 0 the capture was written (a block over the budget is a finding,
 # reported, not a failure of the capture); 1 no capture (the bench failed, or
 # a pass measured no block); 2 a usage error or a refused work directory.
@@ -113,6 +122,9 @@ MEMORY_CAP = "4G"
 MEMORY_CAP_BYTES = 4 * 1024 ** 3
 # The exit code of a process the cap's OOM kill ended (SIGKILL).
 KILLED = -9
+# What a floor device's model reads as (/proc/device-tree/model): no
+# snapshot is built there.
+FLOOR_MODEL = "Raspberry Pi"
 
 
 def bench_command(step=None, bench_bin=None):
@@ -346,37 +358,75 @@ def run_pass(pass_name, work, run, log, bench_bin):
             "peak_rss_kB": peak}
 
 
-def build_snapshots(bench_bin, log):
-    """Each measured block's snapshot made ready in its own process under
-    the cap, untimed by the passes: one record each, or None when a step
-    failed. A build the cap killed is a finding about the sync path."""
+def eves(bench_bin, log):
+    """The measured blocks' snapshot events, as the bench lists them, or None."""
     with open(log, "a", encoding="utf-8") as err:
         code, stdout, _ = measured(bench_command(["eves"], bench_bin), RUST, None, err)
-    eves = [line.strip() for line in stdout.splitlines() if line.strip()]
-    if code != 0 or not eves:
+    named = [line.strip() for line in stdout.splitlines() if line.strip()]
+    if code != 0 or not named:
         print(f"pb_d1_floor: the bench listed no snapshot (exit {code}); see {log}",
               file=sys.stderr)
         return None
+    return named
+
+
+def build_snapshots(bench_bin, log):
+    """On a build host: each measured block's snapshot made ready in its own
+    process, one record each with its time and peak memory, or None when a
+    step failed. One process building several holds each build's freed
+    pages."""
+    named = eves(bench_bin, log)
+    if named is None:
+        return None
     builds = []
-    for eve in eves:
+    for eve in named:
         started = time.time()
         with open(log, "a", encoding="utf-8") as err:
-            code, stdout, peak = measured(capped(bench_command(["snapshot", eve], bench_bin)),
+            code, stdout, peak = measured(bench_command(["snapshot", eve], bench_bin),
                                           RUST, None, err)
         rows = rows_of(stdout)
-        if code == KILLED:
-            print(f"pb_d1_floor: FINDING: the snapshot `{eve}`'s build, a production replay "
-                  f"from genesis, was killed under the {MEMORY_CAP} cap (peak {peak} kB): "
-                  "the sync path does not fit the floor's memory. Not retried without "
-                  f"the cap; see {log}", file=sys.stderr)
-            return None
         if code != 0 or len(rows) != 1 or rows[0].get("snapshot") != eve:
-            print(f"pb_d1_floor: the snapshot `{eve}` did not build (exit {code}); "
-                  f"see {log}", file=sys.stderr)
+            print(f"pb_d1_floor: the snapshot `{eve}` did not build (exit {code}, peak "
+                  f"{peak} kB); see {log}", file=sys.stderr)
             return None
         builds.append(dict(rows[0], wall_s=round(time.time() - started, 3),
                            peak_rss_kB=peak))
     return builds
+
+
+def seal_rows(bench_bin, log, eves_named):
+    """Every measured snapshot held to its seal (the bench's `seals` step),
+    one row each, or None when one is missing or refused."""
+    with open(log, "a", encoding="utf-8") as err:
+        code, stdout, peak = measured(capped(bench_command(["seals"], bench_bin)),
+                                      RUST, None, err)
+    rows = rows_of(stdout)
+    if refusal := seals_refusal(code, rows, eves_named):
+        print(f"pb_d1_floor: {refusal}; see {log}", file=sys.stderr)
+        return None
+    return [dict(row, peak_rss_kB=peak) for row in rows]
+
+
+def seals_refusal(code, rows, eves_named):
+    """Why the seals step refuses the run, or None when every measured
+    snapshot is held to its seal."""
+    if code != 0:
+        return (f"the seals step exited {code}: a measured snapshot is missing or "
+                "does not match its seal. Build it on a build host (`snapshots`) and "
+                "copy the cache here with its seals")
+    held = [row.get("snapshot") for row in rows if row.get("sealed") is True]
+    if held != list(eves_named):
+        return f"the seals step held {held}, not the measured set {list(eves_named)}"
+    return None
+
+
+def floor_device_refusal(model):
+    """Why this host must not build a snapshot, or None. No chain-forge work
+    runs on a floor device (Rick, 2026-12-11)."""
+    if model and model.startswith(FLOOR_MODEL):
+        return (f"this is a floor device ({model}): snapshots are built on a build host "
+                "or the forge runner and copied here with their seals")
+    return None
 
 
 def probe_exit_refusal(early, final):
@@ -418,6 +468,98 @@ def storage_refusal(fstype):
     return None
 
 
+def header(args, stamp):
+    """What every record names: the host, the build, the chain and the cache."""
+    return {
+        "row": "PB-D1",
+        "captured_utc": stamp,
+        "device": _read("/proc/device-tree/model"),
+        "machine": platform.machine(),
+        "git_rev": args.rev or _sh(["git", "-C", ROOT, "rev-parse", "HEAD"]),
+        "bench_bin": ({"path": args.bench_bin, "sha256": file_sha256(args.bench_bin)}
+                      if args.bench_bin else None),
+        "rustc": _sh(["rustc", "-V"]),
+        "rustflags": os.environ.get("RUSTFLAGS"),
+        "chain": CHAIN,
+        "pin": pin(),
+        "snapshots": os.environ.get("SHEKYL_CHAIN_SNAPSHOTS"),
+    }
+
+
+def built(args, log):
+    """The bench built here, unless --bench-bin names one built elsewhere."""
+    if args.bench_bin:
+        return True
+    with open(log, "a", encoding="utf-8") as err:
+        done = subprocess.run(bench_command(), cwd=RUST, stdout=err, stderr=err, check=False)
+    if done.returncode != 0:
+        print(f"pb_d1_floor: the bench did not build; see {log}", file=sys.stderr)
+        return False
+    return True
+
+
+def write_record(name, stamp, record):
+    os.makedirs(OUT_DIR, exist_ok=True)
+    out = os.path.join(OUT_DIR, f"{name}_{stamp}.json")
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    return out
+
+
+def snapshots(args):
+    """On a build host or the forge runner: the measured snapshots built,
+    each in its own process, with its time and peak memory."""
+    if refusal := floor_device_refusal(_read("/proc/device-tree/model")):
+        print(f"pb_d1_floor: {refusal}", file=sys.stderr)
+        return 2
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    log = os.path.join(tempfile.gettempdir(), f"pb_d1_snapshots_{stamp}.log")
+    if not built(args, log):
+        return 1
+    builds = build_snapshots(args.bench_bin, log)
+    if builds is None:
+        return 1
+    out = write_record("pb_d1_snapshots", stamp, dict(header(args, stamp), builds=builds))
+    for build in builds:
+        print(f"snapshot {build['snapshot']}: {'built' if build['built'] else 'cached'}, "
+              f"{build['seconds']:.1f} s, peak {build['peak_rss_kB']} kB")
+    print(f"pb_d1_floor: snapshots {out}")
+    return 0
+
+
+def verify(args):
+    """The one-time check on another architecture: each measured snapshot
+    copied, held to its seal and opened with the trace's tables digest,
+    under the floor's memory cap."""
+    if refusal := cap_refusal():
+        print(f"pb_d1_floor: the {MEMORY_CAP} memory cap does not hold here ({refusal})",
+              file=sys.stderr)
+        return 2
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    log = os.path.join(tempfile.gettempdir(), f"pb_d1_verify_{stamp}.log")
+    if not built(args, log):
+        return 1
+    named = eves(args.bench_bin, log)
+    if named is None:
+        return 1
+    with open(log, "a", encoding="utf-8") as err:
+        code, stdout, peak = measured(capped(bench_command(["verify", *named], args.bench_bin)),
+                                      RUST, None, err)
+    rows = rows_of(stdout)
+    matched = [row.get("snapshot") for row in rows if row.get("matches") is True]
+    if code != 0 or matched != named:
+        print(f"pb_d1_floor: verify exited {code}, matched {matched} of {named}; see {log}",
+              file=sys.stderr)
+        return 1
+    out = write_record("pb_d1_verify", stamp,
+                       dict(header(args, stamp), verified=rows, peak_rss_kB=peak))
+    for row in rows:
+        print(f"snapshot {row['snapshot']}: opens with the trace's digest {row['digest']}")
+    print(f"pb_d1_floor: verify {out}")
+    return 0
+
+
 def run(args):
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
@@ -437,37 +579,22 @@ def run(args):
         return 2
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     log = os.path.join(work, f"pb_d1_{stamp}.log")
-    capture = {
-        "row": "PB-D1",
-        "captured_utc": stamp,
-        "device": _read("/proc/device-tree/model"),
-        "machine": platform.machine(),
-        "git_rev": args.rev or _sh(["git", "-C", ROOT, "rev-parse", "HEAD"]),
-        "bench_bin": ({"path": args.bench_bin, "sha256": file_sha256(args.bench_bin)}
-                      if args.bench_bin else None),
-        "rustc": _sh(["rustc", "-V"]),
-        "rustflags": os.environ.get("RUSTFLAGS"),
-        "storage": {"source": _sh(["findmnt", "-no", "SOURCE", "-T", work]),
-                    "fstype": fstype},
-        "chain": CHAIN,
-        "pin": pin(),
-        "snapshots": os.environ.get("SHEKYL_CHAIN_SNAPSHOTS"),
-        "floor_budget_s": FLOOR_BUDGET_S,
-        "memory_cap": MEMORY_CAP,
-        "thermal_start": thermal(),
-        "runs": [],
-    }
-    if not args.bench_bin:
-        with open(log, "a", encoding="utf-8") as err:
-            built = subprocess.run(bench_command(), cwd=RUST, stdout=err, stderr=err,
-                                   check=False)
-        if built.returncode != 0:
-            print(f"pb_d1_floor: the bench did not build; see {log}", file=sys.stderr)
-            return 1
-    builds = build_snapshots(args.bench_bin, log)
-    if builds is None:
+    capture = dict(header(args, stamp),
+                   storage={"source": _sh(["findmnt", "-no", "SOURCE", "-T", work]),
+                            "fstype": fstype},
+                   floor_budget_s=FLOOR_BUDGET_S,
+                   memory_cap=MEMORY_CAP,
+                   thermal_start=thermal(),
+                   runs=[])
+    if not built(args, log):
         return 1
-    capture["snapshot_builds"] = builds
+    named = eves(args.bench_bin, log)
+    if named is None:
+        return 1
+    seals = seal_rows(args.bench_bin, log, named)
+    if seals is None:
+        return 1
+    capture["seals"] = seals
     for i in range(1, args.runs + 1):
         one = {}
         for pass_name in PASSES:
@@ -479,15 +606,10 @@ def run(args):
     capture["thermal_end"] = thermal()
     events = readings([{p: run_[p]["rows"] for p in PASSES} for run_ in capture["runs"]])
     capture["events"] = events
-    os.makedirs(OUT_DIR, exist_ok=True)
-    out = os.path.join(OUT_DIR, f"pb_d1_floor_{stamp}.json")
-    with open(out, "w", encoding="utf-8") as fh:
-        json.dump(capture, fh, indent=2, sort_keys=True)
-        fh.write("\n")
+    out = write_record("pb_d1_floor", stamp, capture)
     print(text(events))
-    for build in builds:
-        print(f"snapshot {build['snapshot']}: {'built' if build['built'] else 'cached'}, "
-              f"{build['seconds']:.1f} s, peak {build['peak_rss_kB']} kB")
+    for seal in seals:
+        print(f"snapshot {seal['snapshot']}: held to its seal ({seal['seconds']:.1f} s)")
     for i, run_ in enumerate(capture["runs"], 1):
         for pass_name in PASSES:
             print(f"{pass_name} pass, run {i}: peak {run_[pass_name]['peak_rss_kB']} kB "
@@ -585,6 +707,20 @@ def _selftest():
           "its file system cannot be determined")
     check("tmpfs is refused", storage_refusal("tmpfs"), "tmpfs, a memory file system")
     check("ext4 is the device's storage", storage_refusal("ext4"), None)
+    held = [{"snapshot": "a", "sealed": True}, {"snapshot": "b", "sealed": True}]
+    check("every measured snapshot held to its seal", seals_refusal(0, held, ["a", "b"]),
+          None)
+    check("a seals step that failed is refused",
+          "copy the cache here with its seals" in (seals_refusal(101, [], ["a"]) or ""), True)
+    check("a missing snapshot's row is refused",
+          seals_refusal(0, held[:1], ["a", "b"]) is not None, True)
+    check("a row not held is refused",
+          seals_refusal(0, [held[0], {"snapshot": "b", "sealed": False}], ["a", "b"])
+          is not None, True)
+    check("a Pi builds no snapshot",
+          floor_device_refusal("Raspberry Pi 4 Model B Rev 1.5") is not None, True)
+    check("a build VM builds", floor_device_refusal(None), None)
+    check("a seals step's command", bench_command(["seals"], "/b/pb_d1"), ["/b/pb_d1", "seals"])
     check("a probe stopped by the runner passes", probe_exit_refusal(None, -signal.SIGTERM),
           None)
     check("a probe that exited early is refused",
@@ -610,24 +746,27 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="PB-D1's floor capture on Chain M")
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
-    r = sub.add_parser("run")
+    r = sub.add_parser("run", help="the timed passes, on the floor device")
     r.add_argument("--work", required=True,
                    help="a directory on the device's storage: the store and the probe's file")
     r.add_argument("--runs", type=int, default=RUNS)
-    r.add_argument("--bench-bin", default=None,
-                   help="a pb_d1 bench binary built elsewhere, run instead of building here")
-    r.add_argument("--rev", default=None, help="the commit --bench-bin was built at")
+    b = sub.add_parser("snapshots", help="the snapshots built, on a build host")
+    v = sub.add_parser("verify", help="the snapshots opened with the trace's digest, once")
+    for p in (r, b, v):
+        p.add_argument("--bench-bin", default=None,
+                       help="a pb_d1 bench binary built elsewhere, run instead of building here")
+        p.add_argument("--rev", default=None, help="the commit --bench-bin was built at")
     args = ap.parse_args(argv)
     if args.selftest:
         return _selftest()
-    if args.cmd == "run":
-        if args.runs < 1:
+    if args.cmd in ("run", "snapshots", "verify"):
+        if args.cmd == "run" and args.runs < 1:
             ap.error("--runs must be at least 1")
         if args.bench_bin:
             if not args.rev:
                 ap.error("--bench-bin needs --rev, the commit it was built at")
             args.bench_bin = os.path.abspath(args.bench_bin)
-        return run(args)
+        return {"run": run, "snapshots": snapshots, "verify": verify}[args.cmd](args)
     ap.print_usage(sys.stderr)
     return 2
 

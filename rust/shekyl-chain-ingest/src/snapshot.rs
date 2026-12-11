@@ -21,6 +21,12 @@
 //!   edit of both cannot satisfy.
 //! - **Consumed by copy.** A consumer opens its own copy; the cached file
 //!   is never opened for writing.
+//! - **Held to its seal alone on a floor device.** [`open_copy_sealed`]
+//!   checks the key and the file's SHA-256 and copies, without the tables
+//!   digest: the snapshots a floor device times are built and held to the
+//!   trace on a build host, copied over with their seals, and confirmed
+//!   once to open there with the trace's digest (Rick, 2026-12-11). A
+//!   reader there still holds the store it writes to the trace.
 //!
 //! The nightly rebuilds each snapshot from genesis ([`build`] holds the
 //! replay to the trace), so a store whose bytes drifted from the chain is
@@ -436,6 +442,44 @@ pub fn open_copy(
     rules: &ChainRules,
     to: &Path,
 ) -> Result<(), SnapshotFault> {
+    let source = check_seal(dir, key)?;
+    fs::copy(&source, to)?;
+    let digest = {
+        let store = ChainStore::with_horizons(to, ApplyPolicy::default(), horizons(rules)?)?;
+        let read = store.begin_read()?;
+        read.tables_digest_v1()?
+    };
+    if digest != *expected {
+        fs::remove_file(to)?;
+        return Err(SnapshotFault::DigestChanged {
+            expected: lower_hex(expected),
+            found: lower_hex(&digest),
+        });
+    }
+    Ok(())
+}
+
+/// Copy `key`'s snapshot in `dir` to `to`, refusing it unless the file is
+/// the one sealed, without recomputing the tables digest (module docs: a
+/// floor device's copy). The cached file is only read.
+///
+/// # Errors
+///
+/// [`SnapshotFault::WrongKey`], [`SnapshotFault::FileChanged`]; I/O.
+pub fn open_copy_sealed(dir: &Path, key: &SnapshotKey, to: &Path) -> Result<(), SnapshotFault> {
+    let source = check_seal(dir, key)?;
+    fs::copy(&source, to)?;
+    Ok(())
+}
+
+/// The store file of `key`'s snapshot in `dir`, once its seal names `key`
+/// and the file's SHA-256 is the one sealed.
+///
+/// # Errors
+///
+/// [`SnapshotFault::WrongKey`], [`SnapshotFault::FileChanged`],
+/// [`SnapshotFault::Seal`]; I/O.
+pub fn check_seal(dir: &Path, key: &SnapshotKey) -> Result<PathBuf, SnapshotFault> {
     let seal: Seal = serde_json::from_slice(&fs::read(dir.join(SEAL_FILE))?)?;
     let wanted = key.name();
     if seal.key != wanted {
@@ -452,20 +496,7 @@ pub fn open_copy(
             found,
         });
     }
-    fs::copy(&source, to)?;
-    let digest = {
-        let store = ChainStore::with_horizons(to, ApplyPolicy::default(), horizons(rules)?)?;
-        let read = store.begin_read()?;
-        read.tables_digest_v1()?
-    };
-    if digest != *expected {
-        fs::remove_file(to)?;
-        return Err(SnapshotFault::DigestChanged {
-            expected: lower_hex(expected),
-            found: lower_hex(&digest),
-        });
-    }
-    Ok(())
+    Ok(source)
 }
 
 #[cfg(test)]

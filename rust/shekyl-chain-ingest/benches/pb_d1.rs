@@ -31,18 +31,26 @@
 //! spread and sees a warm-up or an order effect as a difference by
 //! position (Rick, 2026-12-11).
 //!
-//! Two untimed steps make the snapshots ready before either pass:
+//! The passes never build a snapshot: each opens a sealed one from the
+//! cache, held to its seal (the key and the file's SHA-256), and refuses
+//! to run without it. The snapshots are built on a build host or the forge
+//! runner, never on a floor device, and copied to it with their seals
+//! (Rick, 2026-12-11). The untimed steps:
 //!
 //! - `eves`: the measured set's snapshot events, one a line, checked as
 //!   the passes check them.
-//! - `snapshot <eve>...`: each named snapshot made ready in the cache,
-//!   built by its production replay when the cache lacks it, and one JSON
-//!   row each. The script runs it once per snapshot, each in its own
-//!   process, and records each build's time and peak memory: a pass that
-//!   built its own snapshots held every build's residue in one process,
-//!   and on a 4 GB Pi 4 it ran out of memory building the second (shekyl-dev
-//!   `claude/chain-forge-logs-20261210/pb-d1-memory/`). Naming several in
-//!   one process is how that residue is profiled.
+//! - `snapshot <eve>...`: on a build host, each named snapshot made ready
+//!   in the cache, built by its production replay (held to the pinned
+//!   trace) when the cache lacks it, and one JSON row each. The script runs
+//!   it once per snapshot, each in its own process, and records each
+//!   build's time and peak memory: one process building several holds
+//!   each build's freed pages (shekyl-dev
+//!   `claude/chain-forge-logs-20261210/pb-d1-memory/`).
+//! - `seals`: every measured snapshot held to its seal, one JSON row each:
+//!   what a floor device checks before the timed passes.
+//! - `verify <eve>...`: each named snapshot copied and held to its seal and
+//!   to the trace's tables digest: the one-time check that a snapshot built
+//!   on one architecture opens on another with the trace's state.
 //!
 //! # The walk
 //!
@@ -143,12 +151,18 @@ enum Step {
     Pass(Pass),
     /// The measured set's snapshot events, printed.
     Eves,
-    /// The named snapshots made ready, untimed.
+    /// The named snapshots made ready, untimed: a build host's step.
     Snapshot(Vec<String>),
+    /// The measured snapshots held to their seals.
+    Seals,
+    /// The named snapshots held to their seals and the trace's digest.
+    Verify(Vec<String>),
 }
 
 const EVES: &str = "eves";
 const SNAPSHOT: &str = "snapshot";
+const SEALS: &str = "seals";
+const VERIFY: &str = "verify";
 
 fn step() -> Step {
     // `cargo bench` passes `--bench`; the step is every other argument.
@@ -160,12 +174,14 @@ fn step() -> Step {
         [one] if one == Pass::Whole.name() => Step::Pass(Pass::Whole),
         [one] if one == Pass::Section.name() => Step::Pass(Pass::Section),
         [one] if one == EVES => Step::Eves,
+        [one] if one == SEALS => Step::Seals,
         [first, eves @ ..] if first == SNAPSHOT && !eves.is_empty() => {
             Step::Snapshot(eves.to_vec())
         }
+        [first, eves @ ..] if first == VERIFY && !eves.is_empty() => Step::Verify(eves.to_vec()),
         _ => panic!(
-            "pb_d1 takes `whole`, `section`, `{EVES}`, or `{SNAPSHOT}` and one or more \
-             snapshot events, got {named:?}"
+            "pb_d1 takes `whole`, `section`, `{EVES}`, `{SEALS}`, or `{SNAPSHOT}` or \
+             `{VERIFY}` and one or more snapshot events, got {named:?}"
         ),
     }
 }
@@ -260,13 +276,7 @@ fn measured_on_main() -> Vec<(String, String)> {
 /// Each of `names` made ready in the snapshot cache, in order, with one
 /// row each: what the runner records beside the build's peak memory.
 fn snapshots(names: &[String]) {
-    let eves: BTreeSet<String> = measured_on_main().into_iter().map(|(_, eve)| eve).collect();
-    for name in names {
-        assert!(
-            eves.contains(name),
-            "`{name}` is not one of Chain M's measured snapshots: {eves:?}"
-        );
-    }
+    measured_snapshots(names);
     let runtime = runtime();
     for name in names {
         let at = forged_snapshot::event(CHAIN_M, name);
@@ -279,6 +289,68 @@ fn snapshots(names: &[String]) {
             ensured.built(),
             elapsed.as_secs_f64(),
             ensured.waited().as_secs_f64(),
+        );
+    }
+}
+
+/// `names`, each checked to be one of Chain M's measured snapshots.
+fn measured_snapshots(names: &[String]) {
+    let eves: BTreeSet<String> = measured_on_main().into_iter().map(|(_, eve)| eve).collect();
+    for name in names {
+        assert!(
+            eves.contains(name),
+            "`{name}` is not one of Chain M's measured snapshots: {eves:?}"
+        );
+    }
+}
+
+/// `eve`'s sealed snapshot in the cache. A pass never builds one (module
+/// docs).
+///
+/// # Panics
+///
+/// If the cache holds no sealed `eve`.
+fn sealed(at: &forged_snapshot::ForgedEvent, eve: &str) -> forged_snapshot::CachedSnapshot {
+    at.sealed().unwrap_or_else(|| {
+        panic!(
+            "the cache holds no sealed `{eve}`: build it on a build host (`{SNAPSHOT} {eve}`) \
+             and copy it here with its seal"
+        )
+    })
+}
+
+/// Every measured snapshot held to its seal, one row each.
+fn seals() {
+    for (_, eve) in measured_on_main() {
+        let at = forged_snapshot::event(CHAIN_M, &eve);
+        let cached = sealed(&at, &eve);
+        let started = Instant::now();
+        at.check_seal(&cached);
+        println!(
+            "{{\"snapshot\":\"{eve}\",\"sealed\":true,\"key\":\"{}\",\"seconds\":{:.3}}}",
+            at.cache_name(),
+            started.elapsed().as_secs_f64(),
+        );
+    }
+}
+
+/// Each of `names` copied and held to its seal and the trace's tables
+/// digest, one row each.
+fn verify(names: &[String]) {
+    measured_snapshots(names);
+    for name in names {
+        let at = forged_snapshot::event(CHAIN_M, name);
+        let cached = sealed(&at, name);
+        let to = tempfile::tempdir().expect("a directory for the copy");
+        let started = Instant::now();
+        at.open(&cached, &to.path().join("verify.redb"));
+        println!(
+            "{{\"snapshot\":\"{name}\",\"digest\":\"{}\",\"matches\":true,\"seconds\":{:.3}}}",
+            at.digest()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
+            started.elapsed().as_secs_f64(),
         );
     }
 }
@@ -303,8 +375,15 @@ fn main() {
             snapshots(&names);
             return;
         }
+        Step::Seals => {
+            seals();
+            return;
+        }
+        Step::Verify(names) => {
+            verify(&names);
+            return;
+        }
     };
-    let runtime = runtime();
     // The measured blocks' own hashes, worked out before each timed call
     // (module docs): one hasher, the production one.
     let (hasher, owner) = Hasher::start(Budget::new(NonZeroUsize::MIN)).expect("the hasher starts");
@@ -317,9 +396,7 @@ fn main() {
             at.record().to_raw() + 1,
             "`{name}` is the block after `{eve}`"
         );
-        let started = Instant::now();
-        let ensured = runtime.block_on(at.ensure());
-        eprintln!("{}", ensured.readiness(&eve, started.elapsed()));
+        let cached = sealed(&at, &eve);
         let corpus = at.corpus();
         let candidate = extend_at(&corpus, measured.record);
         let control = offer_at(&corpus, SequenceNo::from_raw(measured.record.to_raw() + 1));
@@ -327,7 +404,7 @@ fn main() {
             control.block.header.previous, candidate.block.header.previous,
             "`{name}`'s control is offered beside it, onto `{eve}`"
         );
-        let open = || BlockPath::resumed(|to| at.open(ensured.cached(), to), at.rules());
+        let open = || BlockPath::resumed(|to| at.open_sealed(&cached, to), at.rules());
         for round in 1..=ROUNDS {
             match pass {
                 Pass::Whole => {

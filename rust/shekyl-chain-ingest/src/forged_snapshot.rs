@@ -40,7 +40,8 @@ use shekyl_wire::Transaction;
 use crate::corpus::CorpusSource;
 use crate::schedule::ChainRules;
 use crate::snapshot::{
-    cache_root, ensure, forged_rules, open_copy, sealed, ChainFiles, SnapshotKey,
+    cache_root, check_seal, ensure, forged_rules, open_copy, open_copy_sealed, sealed, ChainFiles,
+    SnapshotKey,
 };
 use crate::source::{IngestEvent, SequenceNo, Source};
 use crate::trace::Digest;
@@ -190,11 +191,22 @@ pub struct ClosedAt {
     pub close_height: BlockHeight,
 }
 
-/// A sealed snapshot in the cache. The directory stays private: the only
-/// copy is [`ForgedEvent::open`].
+/// A sealed snapshot in the cache. A store is opened only through a copy
+/// ([`ForgedEvent::open`], or [`ForgedEvent::open_sealed`] on a floor
+/// device); the directory is named so a build host can copy it, store and
+/// seal, to one.
 #[derive(Clone, Debug)]
 pub struct CachedSnapshot {
     dir: PathBuf,
+}
+
+impl CachedSnapshot {
+    /// The snapshot's directory in the cache: its store and its seal, what
+    /// a build host copies to a floor device.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
 }
 
 /// What [`ForgedEvent::ensure`] made ready: the sealed snapshot, whether
@@ -451,6 +463,13 @@ impl ForgedEvent {
         .unwrap_or_else(|fault| panic!("the `{name}` digest on {}: {fault}", self.chain))
     }
 
+    /// The trace's tables digest at this event: what [`Self::open`] holds
+    /// a copy of its snapshot to.
+    #[must_use]
+    pub fn digest(&self) -> Digest {
+        self.expected
+    }
+
     /// The shards closed by the event, in the manifest's order, each id
     /// read from its close event's name.
     ///
@@ -538,6 +557,28 @@ impl ForgedEvent {
     /// If the copy is refused.
     pub fn open(&self, cached: &CachedSnapshot, to: &Path) {
         open_copy(&cached.dir, &self.key, &self.expected, &self.rules, to)
+            .unwrap_or_else(|fault| panic!("the `{}` snapshot: {fault}", self.name));
+    }
+
+    /// Copy `cached` to the store file `to`, held to its seal alone: a
+    /// floor device's copy of a snapshot built and held to the trace on a
+    /// build host (`snapshot` module docs).
+    ///
+    /// # Panics
+    ///
+    /// If the copy is refused.
+    pub fn open_sealed(&self, cached: &CachedSnapshot, to: &Path) {
+        open_copy_sealed(&cached.dir, &self.key, to)
+            .unwrap_or_else(|fault| panic!("the `{}` snapshot: {fault}", self.name));
+    }
+
+    /// Hold `cached` to its seal: the key it names and its file's SHA-256.
+    ///
+    /// # Panics
+    ///
+    /// If the seal does not hold.
+    pub fn check_seal(&self, cached: &CachedSnapshot) {
+        check_seal(&cached.dir, &self.key)
             .unwrap_or_else(|fault| panic!("the `{}` snapshot: {fault}", self.name));
     }
 }
