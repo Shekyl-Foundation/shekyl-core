@@ -315,7 +315,7 @@ thread with `std::thread::Builder` or a scope are not in it.
 mechanism: the hash budget already does the job. It has `P` permits, from
 `available_parallelism()`; it grants them by class, strictly by priority;
 the miner never takes the last free permit; and the RPC's `calc_pow` is
-already one of its classes (`shekyl-hash-budget/src/lib.rs:61-99`). It is
+already one of its classes (`shekyl-processor-budget/src/lib.rs:61-99`). It is
 called a hash budget only because it was written for RandomX first. Its own
 reason, "more hashers than cores thrash rather than hash", holds for any
 work that keeps a core busy. Past `P`, judged forms sync no faster; they add
