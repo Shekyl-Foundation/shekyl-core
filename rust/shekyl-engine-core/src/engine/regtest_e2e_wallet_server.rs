@@ -57,6 +57,8 @@ impl WalletServer {
 
     /// [`Self::spawn`] with the pinned Tor named as an operator names it,
     /// by the `tor-file` option: a server that can serve a persona's onion.
+    /// Its one caller is the serving walk, which is Unix only.
+    #[cfg(unix)]
     pub(super) fn spawn_serving(
         wallet_dir: &Path,
         daemon: &super::RegtestDaemon,

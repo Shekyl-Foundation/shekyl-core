@@ -942,7 +942,6 @@ async fn serving_walk(rig: &Rig) -> Served {
 /// `stake_engine/persona.rs`, make `BeginServing`'s `AnotherPersonaServing`
 /// arm set the slot active as the arm below it does). B's due stake then
 /// never waits on A, and the walk fails where it reads the reason.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "acceptance lane (run_live_daemon_gates.sh GATE_LANE=acceptance), hours: the wallet server on the pinned Tor serves a persona's onion on the public Tor network, read from outside; needs SHEKYLD_BIN, SHEKYL_WALLET_RPC_BIN and SHEKYL_TEST_TOR_BINARY"]
 async fn a_stake_serves_and_a_second_waits_its_turn() {
@@ -976,7 +975,6 @@ async fn a_stake_serves_and_a_second_waits_its_turn() {
 /// producer read has no served epoch, and its cooldown is then already
 /// run: on this rig no producer reads over Tor, so the exit follows the
 /// stop within blocks, and the bound is the most a served persona waits.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "acceptance lane (run_live_daemon_gates.sh GATE_LANE=acceptance), long: the serving walk, then the stopped persona's exit and funds' return on the production schedule; needs SHEKYLD_BIN, SHEKYL_WALLET_RPC_BIN and SHEKYL_TEST_TOR_BINARY"]
 async fn a_stopped_stake_exits_and_its_funds_come_back() {

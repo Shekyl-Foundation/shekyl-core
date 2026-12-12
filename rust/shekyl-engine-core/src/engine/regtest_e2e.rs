@@ -8712,6 +8712,9 @@ mod sync;
 #[path = "regtest_e2e_tip_gate.rs"]
 mod tip_gate;
 
+// Unix only: the walk launches a second Tor as a plain process, with the
+// pinned bundle's libraries found the way a Unix loader finds them.
+#[cfg(unix)]
 #[path = "regtest_e2e_sv_walk.rs"]
 mod sv_walk;
 
