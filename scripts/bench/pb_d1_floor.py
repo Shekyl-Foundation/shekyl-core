@@ -82,7 +82,8 @@
 # and each prints a summary.
 # EXIT CODES: 0 the capture was written (a block over the budget is a finding,
 # reported, not a failure of the capture); 1 no capture (the bench failed, or
-# a pass measured no block); 2 a usage error or a refused work directory.
+# a pass measured no block); 2 a usage error, a refused work directory, or a
+# host that is not Linux (the cap and the kB peak are Linux's).
 #
 # Two peaks, in kB, kept apart (Rick, 2026-12-11). A pass's
 # `process_peak_rss_kB` is the kernel's maximum resident set over the whole
@@ -146,14 +147,22 @@ KILLED = -9
 FLOOR_MODEL = "Raspberry Pi"
 
 
-def bench_command(step=None, bench_bin=None):
-    """The bench run for `step`, its arguments (a list), or the build when
-    `step` is None."""
+def _cargo_bench():
+    return ["cargo", "bench", "-p", "shekyl-chain-ingest", "--features", FEATURES,
+            "--bench", "pb_d1"]
+
+
+def build_command():
+    """The bench's build, run here when no --bench-bin names one."""
+    return [*_cargo_bench(), "--no-run"]
+
+
+def bench_command(step, bench_bin=None):
+    """One bench step, `step` its arguments (a list): run by the binary
+    --bench-bin names, or through cargo."""
     if bench_bin:
         return [bench_bin, *step]
-    cmd = ["cargo", "bench", "-p", "shekyl-chain-ingest", "--features", FEATURES,
-           "--bench", "pb_d1"]
-    return cmd + (["--", *step] if step else ["--no-run"])
+    return [*_cargo_bench(), "--", *step]
 
 
 def capped(cmd):
@@ -515,6 +524,17 @@ def seals_refusal(code, rows, eves_named):
     return None
 
 
+def platform_refusal(system):
+    """Why this script cannot run on `system` (platform.system()), or None.
+    It reads Linux alone: the cap is a systemd user scope read back from
+    cgroup v2, and wait4's ru_maxrss is in kB on Linux (bytes on macOS)."""
+    if system != "Linux":
+        return (f"this host runs {system}: the cap (systemd-run, cgroup v2) and the peak "
+                "in kB (Linux's ru_maxrss) are Linux's; run it on a Linux build host or "
+                "the floor device")
+    return None
+
+
 def floor_device_refusal(model):
     """Why this host must not build a snapshot, or None. No chain-forge work
     runs on a floor device (Rick, 2026-12-11)."""
@@ -539,13 +559,15 @@ def probe_exit_refusal(early, final):
     until the runner stopped it.
 
     `early` is its exit status before the stop (None while it ran), and
-    `final` the status after: a probe that exited on its own, or that the
-    stop did not end, did not watch the whole pass, whatever it wrote.
+    `final` the status after. A probe that exited on its own did not watch
+    the whole pass, whatever it wrote. The stop ended it when it died of
+    the SIGTERM or exited cleanly on it; any other status, a SIGKILL after
+    the wait included, is a probe the stop did not end as asked.
     """
     if early is not None:
         return f"the fsync probe exited on its own (status {early}) before the pass ended"
-    if final != -signal.SIGTERM:
-        return f"the fsync probe did not stop on SIGTERM (status {final})"
+    if final not in (0, -signal.SIGTERM):
+        return f"the fsync probe did not end cleanly on SIGTERM (status {final})"
     return None
 
 
@@ -630,7 +652,7 @@ def built(args, log):
     if args.bench_bin:
         return True
     with open(log, "a", encoding="utf-8") as err:
-        done = subprocess.run(bench_command(), cwd=RUST, stdout=err, stderr=err, check=False)
+        done = subprocess.run(build_command(), cwd=RUST, stdout=err, stderr=err, check=False)
     if done.returncode != 0:
         print(f"pb_d1_floor: the bench did not build; see {log}", file=sys.stderr)
         return False
@@ -875,7 +897,7 @@ def _selftest():
     check("the window's samples", row["probe"]["samples"], 4)
     row = probed({"event": "e", "from": 102.0, "to": 103.5}, samples)
     check("a clean window carries no note", row["probe_note"], None)
-    check("the build command", bench_command()[-1], "--no-run")
+    check("the build command", build_command()[-1], "--no-run")
     check("a pass command", bench_command(["whole"])[-2:], ["--", "whole"])
     check("a prebuilt binary's command", bench_command(["section"], "/b/pb_d1"),
           ["/b/pb_d1", "section"])
@@ -920,12 +942,15 @@ def _selftest():
     check("a row not held is refused",
           seals_refusal(0, [held[0], {"snapshot": "b", "sealed": False}], ["a", "b"])
           is not None, True)
+    check("Linux runs it", platform_refusal("Linux"), None)
+    check("macOS is refused", platform_refusal("Darwin") is not None, True)
     check("a Pi builds no snapshot",
           floor_device_refusal("Raspberry Pi 4 Model B Rev 1.5") is not None, True)
     check("a build VM builds", floor_device_refusal(None), None)
     check("a seals step's command", bench_command(["seals"], "/b/pb_d1"), ["/b/pb_d1", "seals"])
     check("a probe stopped by the runner passes", probe_exit_refusal(None, -signal.SIGTERM),
           None)
+    check("a probe that exits cleanly on the stop passes", probe_exit_refusal(None, 0), None)
     check("a probe that exited early is refused",
           probe_exit_refusal(1, 1) is not None and "on its own" in probe_exit_refusal(1, 1),
           True)
@@ -967,6 +992,9 @@ def main(argv=None):
     if args.selftest:
         return _selftest()
     if args.cmd in ("run", "snapshots", "verify"):
+        if refusal := platform_refusal(platform.system()):
+            print(f"pb_d1_floor: {refusal}", file=sys.stderr)
+            return 2
         if args.cmd == "run" and args.runs < 1:
             ap.error("--runs must be at least 1")
         if args.bench_bin:
