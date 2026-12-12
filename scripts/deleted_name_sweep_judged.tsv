@@ -10,6 +10,7 @@ core	is_loopback	rust/shekyl-daemon-rpc/src/channel/rendezvous.rs	std IpAddr::is
 core	is_loopback	rust/shekyl-daemon-rpc/src/conn_limit.rs	std IpAddr::is_loopback; the removed name was DaemonClient::is_loopback
 core	is_loopback	rust/shekyl-node/src/p2p_facts.rs	std IpAddr::is_loopback; the removed name was DaemonClient::is_loopback
 core	is_loopback	rust/shekyl-options/src/kind/mod.rs	std IpAddr::is_loopback; the removed name was DaemonClient::is_loopback
+core	is_loopback	rust/shekyl-p-host/src/host.rs	std IpAddr::is_loopback; the removed name was DaemonClient::is_loopback
 core	is_loopback	rust/shekyl-rpc-rendezvous/src/place.rs	std IpAddr::is_loopback; the removed name was DaemonClient::is_loopback
 core	is_loopback	rust/shekyl-rpc-transport/src/listen/mod.rs	std IpAddr::is_loopback; the removed name was DaemonClient::is_loopback
 core	is_loopback	rust/shekyl-tor-control-client/src/control/onion.rs	std IpAddr::is_loopback; the removed name was DaemonClient::is_loopback
