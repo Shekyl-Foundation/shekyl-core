@@ -381,16 +381,43 @@ crash or a sleep is the wrong one.
   daemon is not read. Each names its red edit.
 - W1, W2, W3, unfunded, the two-candidates alarm, and a crash between a
   persisted stop and its shutdown: each with a red edit named in the test.
-- **The walk.** One real-host run through `shekyl-wallet-rpc` at
-  difficulty 1, with no persona state made by hand: `stake` once; the
-  funding is mined and found; the due arrives; A's onion comes up and
-  is confirmed reachable; the post goes out; the scan matches it; A serves; the
-  epoch claim runs; `stake` B while A serves; B's due passes and B waits;
-  `unstake` A: A's onion drops and B comes up only after the SV-Q7 gap;
-  A's cooldown, Release and drain run. At every step the count of onions
-  published through Tor's control port is asserted, never more than one.
-  The walk is not shortened. If CI cannot carry it, it runs on a
-  Foundation host under a quiet claim (rule 38).
+- **The walk** (Rick, 2026-12-12). Real hosts through `shekyl-wallet-rpc`
+  on the production schedule, with no persona state made by hand: the
+  wallet server on the pinned Tor, its daemon with one peer, and a second
+  Tor the wallet does not own. The personas are complete trees, the one
+  posture `stake` posts today. It is two tests in
+  `regtest_e2e_sv_walk.rs`, both in the acceptance lane of
+  `scripts/ci/run_live_daemon_gates.sh`.
+  - **The serving walk is the alpha.13 gate**
+    (`a_stake_serves_and_a_second_waits_its_turn`). Shard 0 is closed with
+    ordinary sends and listed final. `stake` once; the funding is mined
+    and found; the due arrives; A's onion comes up; the post goes out; the
+    scan matches it. A serves: shard 0 is fetched from the onion A's bond
+    record names, through the second Tor, by the daemon's own fetch
+    client, which checks the body against the chain's rows and the receipt
+    against the record's key. `stake` B while A serves; B's due passes and
+    B waits, and `staking_info` gives the reason; A still serves and B's
+    onion does not answer. `unstake` A: its onion is down at the reply and
+    does not answer. B's gap (SV-Q7) is read from the server's log; B's
+    post does not go out below the stop's height plus the gap; then B's
+    onion comes up and serves shard 0. The red edit is named in the test.
+  - **The claim leg is an evaluation that finds nothing.** A complete
+    tree is outside the reward market, so the walk asserts that the leg
+    evaluated the bonded persona (its two alarm rows read checked, with no
+    fault), that no claim is in flight, and that no reward was received.
+    A paid claim is the emission walk's
+    (`e2e_emission_claim_accepted_and_applied`).
+  - **One onion is held by type.** The host token admits one serving host
+    (§4.2) and has its unit tests. The walk does not count onions inside
+    the wallet: it reads each persona's onion from outside at each step,
+    which is what the release is meant to show.
+  - **The tail is a long acceptance run**
+    (`a_stopped_stake_exits_and_its_funds_come_back`): the serving walk,
+    then A's exit once consensus admits it, the sweep of its pool back to
+    the principal, and `collect_unstaked` reading the pool empty, with B
+    serving throughout. It runs on a Foundation host under a quiet claim
+    (rule 38) once this round's code is final. It reports before alpha.14
+    and does not hold the alpha.13 cut.
 
 ## 6. Documents swept with the build
 

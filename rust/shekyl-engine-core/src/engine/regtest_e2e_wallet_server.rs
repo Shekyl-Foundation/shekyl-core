@@ -52,7 +52,31 @@ impl WalletServer {
             config_dir.path(),
             shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
         );
-        Self::spawn_with(wallet_dir, &channel, config_dir, log_dir, tag)
+        Self::spawn_with(wallet_dir, &channel, config_dir, log_dir, tag, None)
+    }
+
+    /// [`Self::spawn`] with the pinned Tor named as an operator names it,
+    /// by the `tor-file` option: a server that can serve a persona's onion.
+    pub(super) fn spawn_serving(
+        wallet_dir: &Path,
+        daemon: &super::RegtestDaemon,
+        tor_file: &Path,
+        log_dir: &Path,
+        tag: &str,
+    ) -> Self {
+        let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        let channel = daemon.enrolled_client(
+            config_dir.path(),
+            shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
+        );
+        Self::spawn_with(
+            wallet_dir,
+            &channel,
+            config_dir,
+            log_dir,
+            tag,
+            Some(tor_file),
+        )
     }
 
     /// A server on `channel`, which a test points where it likes: another
@@ -64,7 +88,7 @@ impl WalletServer {
         tag: &str,
     ) -> Self {
         let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
-        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag)
+        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag, None)
     }
 
     fn spawn_with(
@@ -73,6 +97,7 @@ impl WalletServer {
         config_dir: shekyl_os_account::test_fixture::FixtureDir,
         log_dir: &Path,
         tag: &str,
+        tor_file: Option<&Path>,
     ) -> Self {
         let bin = std::env::var_os("SHEKYL_WALLET_RPC_BIN").unwrap_or_else(|| {
             panic!(
@@ -101,9 +126,11 @@ impl WalletServer {
             .arg("regtest")
             .arg("--log-file")
             .arg(&log)
-            .args(["--log-level", "info"])
-            .stdout(out.try_clone().expect("dup"))
-            .stderr(out);
+            .args(["--log-level", "info"]);
+        if let Some(tor_file) = tor_file {
+            cmd.arg("--tor-file").arg(tor_file);
+        }
+        cmd.stdout(out.try_clone().expect("dup")).stderr(out);
         let child = shekyl_spawn::spawn_lock::spawn(&mut cmd).expect("spawn shekyl-wallet-rpc");
         let mut server = Self {
             child: Some(child),

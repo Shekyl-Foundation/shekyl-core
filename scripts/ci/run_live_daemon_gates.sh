@@ -560,8 +560,29 @@ DECIDED_DARK=(
 #     settled, the claim accepted and paid, and the reward re-discovered by
 #     the wallet's P-scan.
 #     Prior reds: sabotage 2026-09-08 (was ARMED_SLOW).
+#   sv_walk::a_stake_serves_and_a_second_waits_its_turn — the single-stake
+#     walk's serving part, the alpha.13 gate (SINGLE_STAKE_ENTRY.md §5;
+#     Rick, 2026-12-12): one shekyl-wallet-rpc on the pinned Tor, its
+#     daemon with one peer, the production schedule, complete-tree
+#     personas, nothing made by hand. Shard 0 is closed with ordinary
+#     sends; stake A, its funding found, its due, its onion, its post, the
+#     match; shard 0 fetched from A's onion through a Tor the wallet does
+#     not own and checked against the chain; stake B, which waits and says
+#     why; unstake A, whose onion stops answering; B's post not before the
+#     SV-Q7 gap read from the server's log; B's onion serves shard 0.
+#     Two onions published on the public Tor network, each after its
+#     launch standoff: hours.
+#     Red with a second persona let begin while another serves
+#     (stake_engine/persona.rs, BeginServing): B never names its wait.
+#   sv_walk::a_stopped_stake_exits_and_its_funds_come_back — the same
+#     walk, then its tail: the wallet sends the stopped persona's exit
+#     once consensus admits it, sweeps its pool back, collect_unstaked
+#     reads the pool empty, and B still serves. A long run under a quiet
+#     claim; it reports before alpha.14 and does not hold alpha.13.
 ACCEPTANCE=(
   engine::regtest_e2e::e2e_emission_claim_accepted_and_applied
+  engine::regtest_e2e::sv_walk::a_stake_serves_and_a_second_waits_its_turn
+  engine::regtest_e2e::sv_walk::a_stopped_stake_exits_and_its_funds_come_back
 )
 
 for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do
