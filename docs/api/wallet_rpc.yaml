@@ -715,7 +715,10 @@ info:
   # post is signed and sent at its due block once the funding is found.
   # stake refuses -29546 STAKE_AMOUNT_CANNOT_BOND for an amount that
   # cannot bond, and answers a funding it could not build or send with the
-  # send path's codes. StakeResult loses swept_inputs and resumed and gains
+  # send path's codes. The funding is sent under the id the stake's plan
+  # names: a re-anchor while it is sent is followed before anything leaves,
+  # and one the stake stops following is -29547 STAKE_FUNDING_REANCHORED,
+  # with nothing sent. StakeResult loses swept_inputs and resumed and gains
   # funding_tx, the funding's transaction id. A funding that never reaches
   # the persona ends the stake as outcome `unfunded` (SV-Q2): no funds were
   # held, and the next stake takes the next persona. stake_in is REJECTED
@@ -1173,6 +1176,7 @@ components:
         - -29544   # STAKE_DAEMON_UNREACHABLE
         - -29545   # STAKE_FUNDS_RETURNING
         - -29546   # STAKE_AMOUNT_CANNOT_BOND
+        - -29547   # STAKE_FUNDING_REANCHORED
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -2107,6 +2111,12 @@ components:
                                           units. Local; nothing was built.
                                           Stake more, or wait for a lower
                                           fee
+          -29547 STAKE_FUNDING_REANCHORED stake: the network's latest
+                                          blocks changed while the funding
+                                          was being sent, more times than
+                                          the stake follows. Nothing was
+                                          sent and the stake ended; staking
+                                          again funds the next persona
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over

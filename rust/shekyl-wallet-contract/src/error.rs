@@ -538,6 +538,10 @@ wallet_rpc_error_codes! {
     /// plus its post's fee and the exit's fee at today's network fee
     /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). Local; nothing was built.
     StakeAmountCannotBond = -29546 => "STAKE_AMOUNT_CANNOT_BOND",
+    /// `stake`: the chain reorganized under the stake's funding while it was
+    /// being sent, more times than the stake follows. Nothing was sent;
+    /// the stake ended and its slot retired, so a retry funds the next slot.
+    StakeFundingReanchored = -29547 => "STAKE_FUNDING_REANCHORED",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1528,6 +1532,13 @@ pub enum WalletRpcError {
         /// How far the amount falls short of `required`, atomic units.
         shortfall: u64,
     },
+    /// `stake` (`-29547`): the funding was re-anchored under the send more
+    /// times than the stake follows.
+    #[error(
+        "the network's latest blocks changed while this stake's payment was being sent, \
+         so nothing was sent and the stake did not start. Try again"
+    )]
+    StakeFundingReanchored,
 
     /// `verify_message` (`-29800`): the signature is well-formed and intact
     /// but does not verify for that address, message, and network. This is
@@ -1681,6 +1692,7 @@ impl WalletRpcError {
             Self::StakeDaemonUnreachable { .. } => WalletRpcErrorCode::StakeDaemonUnreachable,
             Self::StakeFundsReturning => WalletRpcErrorCode::StakeFundsReturning,
             Self::StakeAmountCannotBond { .. } => WalletRpcErrorCode::StakeAmountCannotBond,
+            Self::StakeFundingReanchored => WalletRpcErrorCode::StakeFundingReanchored,
             Self::MessageSigVerifyFailed => WalletRpcErrorCode::MessageSigVerifyFailed,
             Self::MessageSigCorrupted => WalletRpcErrorCode::MessageSigCorrupted,
             Self::MessageSigUnsupportedScheme { .. } => {
@@ -2951,6 +2963,9 @@ impl From<SubmitError> for WalletRpcError {
             SubmitError::DispatchNotSaved { source, .. } => {
                 from_unsaved_send(&source, SaveOf::Send)
             }
+            // Only a stake binds its submit, and only a stake reaches this
+            // after following the re-anchored id as often as it will.
+            SubmitError::BoundIdChanged { .. } => Self::StakeFundingReanchored,
             // `SubmitError` is `#[non_exhaustive]` (Phase 0a); every variant is
             // named above, so inside one workspace build this is unreachable.
             other => internal_detail("submit variant unmapped at the RPC boundary", other),

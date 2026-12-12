@@ -1567,6 +1567,76 @@ async fn submit_reanchors_at_horizon_then_broadcasts() {
     );
 }
 
+/// **A bound submit sends only the id it was bound to.** A stake's plan names
+/// its funding by id before the send. The same horizon re-anchor as above
+/// gives the bytes a new id: bound to the built id, the submit sends nothing,
+/// keeps the reservation with the re-anchored bytes, and names the new id;
+/// bound to that id, it sends, and the send is the one the plan names. Red
+/// edit: delete the bound check in `submit_async` — the first submit
+/// broadcasts under an id nothing recorded, and this fails at its first
+/// assertion.
+#[tokio::test]
+async fn a_bound_submit_withholds_a_reanchored_id_then_sends_under_it() {
+    let (ledger, _tree_dir, tree) = funded_ledger_and_tree(&[(1, 50_000)], 1, 20).await;
+    let tree_for_advance = tree.clone();
+    let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let built_id = crate::engine::transaction_submitter::canonical_tx_id(&built.tx_bytes);
+
+    // Past the rebuild horizon, as `submit_reanchors_at_horizon_then_broadcasts`.
+    advance_ledger_empty_blocks(ledger.as_ref(), 21, 80);
+    for h in 21..=80 {
+        tree_for_advance
+            .ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
+            .await
+            .expect("advance tree cursor");
+    }
+
+    let refused = pending
+        .submit_bound(built.id, built.content_gen, built_id, &NoSaveCommit)
+        .await;
+    let Err(SubmitError::BoundIdChanged {
+        reservation_id,
+        txid,
+    }) = refused
+    else {
+        panic!(
+            "a re-anchored id must be withheld from a submit bound to the built id: {refused:?}"
+        );
+    };
+    assert_eq!(reservation_id, built.id);
+    assert_ne!(
+        txid, built_id,
+        "the re-anchor re-proved the bytes under a new id"
+    );
+    assert_eq!(
+        pending.outstanding(),
+        1,
+        "nothing was sent: the reservation is still the consumer's"
+    );
+    ledger.with_wallet_ledger(|wallet| {
+        assert!(
+            wallet.send_journal.tx_bytes(&built_id.to_bytes()).is_none()
+                && wallet.send_journal.tx_bytes(&txid.to_bytes()).is_none(),
+            "no dispatch record was written under either id"
+        );
+    });
+
+    let receipt = pending
+        .submit_bound(built.id, built.content_gen, txid, &NoSaveCommit)
+        .await
+        .expect("bound to the re-anchored id, the submit sends");
+    assert_eq!(
+        receipt.hash(),
+        txid,
+        "the send left under the id it was bound to"
+    );
+    assert_eq!(pending.outstanding(), 0);
+}
+
 /// CT-5d (§3b, F-C upper arm): when the tree lags the chain tip so far that a
 /// freshly-anchored reference would already be past the rebuild threshold,
 /// the re-anchor refuses cleanly (`ReanchorUnavailable`) rather than anchor a

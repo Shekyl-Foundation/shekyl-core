@@ -143,7 +143,7 @@ impl HeldPersona {
     }
 
     /// The ledger now has a bond record for this slot. An ephemeral hold
-    /// becomes bonded so [`StakeEngine::bonded_scan_inputs`] scans its
+    /// becomes bonded so [`StakeEngine::bonded_scan_inputs`](super::actor::StakeEngine::bonded_scan_inputs) scans its
     /// funding; a bonded hold is unchanged.
     pub(crate) fn note_persisted_bond(self) -> Self {
         match self {

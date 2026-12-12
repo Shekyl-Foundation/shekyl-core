@@ -101,6 +101,16 @@ No funds move to `S` before `S` is persisted.
 - The plan and the send's bytes live in different files (the pending-post
   store and the wallet ledger's send journal). The plan is saved first; a
   plan with no saved send ends unfunded at open.
+- **The plan names the id that is sent.** The plan names its funding by
+  transaction id, and a submit-time re-anchor re-proves the funding under
+  a new one. The submit is bound to the plan's id
+  (`Engine::submit_pending_tx_bound`): a re-anchor sends nothing, the plan
+  follows the new id with a confirmed save, and the submit is made again
+  bound to it (`shekyl-engine-core/src/engine/bond_funding_send.rs`). A
+  crash anywhere leaves the plan on the id that was sent, or on one nothing
+  was sent under, so W3 never waits on an id the network never saw. After
+  `FUNDING_REBINDS` follows the stake sends nothing, ends unfunded, and
+  answers `-29547 STAKE_FUNDING_REANCHORED`.
 - SA-R1-b's preflight sweep goes. The amount gate and the plan's maximum
   wait (one draw window, BD §3.6) cover what it covered.
 

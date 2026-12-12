@@ -214,6 +214,7 @@ pub(crate) mod bond_assembly;
 // The Engine-side bond orchestrator (WI-2 §3.3): a stake request seals a plan
 // (`seal_bond_plan`), persisted before return through an independent
 // `PendingPostStore`; `bond_due` signs it at its due block.
+pub(crate) mod bond_funding_send;
 pub(crate) mod bond_orchestrator;
 // SA-R-6 bond watch: shared `Input::BondPost` lift + merge sighting adoption.
 pub(crate) mod bond_watch;

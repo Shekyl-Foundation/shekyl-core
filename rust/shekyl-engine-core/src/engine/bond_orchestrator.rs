@@ -35,6 +35,7 @@ use super::bond_assembly::{
     bond_funding_limit, eligible_funding_count, sweep_funding_outputs, BondAssemblyError,
     SpentRecordsDurablyPruned,
 };
+use super::bond_funding_send::{follow_reanchored_funding, send_bound_funding};
 use super::curve_tree_actor::CurveTreeHandle;
 use super::error::{ReservationAfterSubmit, SubmitError};
 use super::fee_estimator::FeePriority;
@@ -830,6 +831,29 @@ impl<
 where
     Self: Send + Sync,
 {
+    /// End a stake's plan unfunded: nothing reached its persona, so nothing
+    /// is drained and its slot retires (SV-Q2). A failed end leaves the plan
+    /// for the dispatch driver, which judges a funding with no live send
+    /// unfunded the same way.
+    async fn end_unfunded(
+        self_arc: &Arc<RwLock<Self>>,
+        store: &PendingPostStore<
+            WalletFilePendingSealStore<S, D, LocalLedger, E, super::LocalRefresh, P>,
+        >,
+        persona: &PCanonicalId,
+    ) {
+        let at = self_arc.read().await.ledger.synced_height();
+        if let Err(end) = store
+            .mutate(|block| {
+                let ended = block.end_plan(persona, PlanEnding::Unfunded, at);
+                (ended.is_some(), ())
+            })
+            .await
+        {
+            tracing::warn!(error = %end, "the unfunded stake's plan could not be ended now");
+        }
+    }
+
     /// Stake: fund the cursor persona and plan its bond, in one call
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q2; `ARCHIVAL_BOND_POST_DELAY.md`
     /// BD-Q2).
@@ -850,6 +874,10 @@ where
     /// 2. The submit saves the funding's bytes in the send journal before
     ///    they leave. A crash after the seal and before that save leaves a
     ///    plan with no saved send, which ends unfunded at the next open.
+    ///    The submit is bound to the id the plan names: a submit-time
+    ///    re-anchor sends nothing until the plan has followed the new id
+    ///    with a confirmed save, so the id the plan names is always the one
+    ///    the journal holds, or one nothing was sent under.
     /// 3. A crash after the save resubmits the saved bytes at the next
     ///    open, with no seed needed (W2). A sent funding the daemon has not
     ///    answered for leaves the plan waiting for the scan (W3).
@@ -874,7 +902,7 @@ where
     /// due block, where it becomes the post's holdings.
     ///
     /// This is the body of [`StakeFacade::stake`](super::stake_facade::StakeFacade::stake).
-    /// [`Engine::stake`](super::stake_facade::Engine::stake) is the façade
+    /// [`Engine::stake`] is the façade
     /// constructor, so the entry cannot take that name.
     pub(crate) async fn stake_entry(
         self_arc: Arc<RwLock<Self>>,
@@ -1034,40 +1062,50 @@ where
                 }
             };
 
-        let submitted = self_arc
-            .read()
-            .await
-            .submit_pending_tx(pending.id, pending.content_gen)
-            .await;
-        match submitted {
-            Ok(receipt) => {
-                // A submit-time re-anchor re-proves the funding under the
-                // same reservation, so the id that left may differ from the
-                // one the plan was sealed with. The plan follows the send.
-                // A failed rebind leaves the plan on the sealed id: the scan
-                // never finds it, the plan is judged unfunded, and the sent
-                // funding is the persona's to drain like any ended plan's.
-                let sent = receipt.hash();
-                if sent != funding_tx {
-                    if let Err(e) = store
-                        .mutate(|block| (block.rebind_funding_tx(&persona, sent), ()))
+        // The plan names its funding by id, and the send must leave under
+        // that id: a funding sent under another one is never found by the
+        // scan, and the plan would end unfunded with the payment out. So the
+        // submit is bound to the plan's id. A submit-time re-anchor re-proves
+        // the funding under a new id; the bound submit then sends nothing,
+        // the plan follows the new id with a confirmed save, and the submit
+        // is made again bound to it. A crash at any point leaves the plan on
+        // an id the wallet has not sent anything under yet, or on the one it
+        // sent.
+        let (submitted, bound) = match send_bound_funding(
+            funding_tx,
+            |bound| {
+                let self_arc = self_arc.clone();
+                async move {
+                    self_arc
+                        .read()
                         .await
-                    {
-                        tracing::warn!(error = %e, "the stake's plan could not follow its re-anchored funding");
-                    }
+                        .submit_pending_tx_bound(pending.id, pending.content_gen, bound)
+                        .await
                 }
-                Ok(StakeOutcome {
-                    p_slot: slot.to_raw(),
-                    funding_tx: sent,
-                })
+            },
+            |txid| follow_reanchored_funding(&store, &persona, txid),
+        )
+        .await
+        {
+            Ok(sent) => sent,
+            Err(detail) => {
+                discard(self_arc.clone(), pending.id).await;
+                Self::end_unfunded(&self_arc, &store, &persona).await;
+                return Err(StakeError::Persist(detail));
             }
+        };
+        match submitted {
+            Ok(receipt) => Ok(StakeOutcome {
+                p_slot: slot.to_raw(),
+                funding_tx: receipt.hash(),
+            }),
             // The daemon may have it: the send journal holds it until a
             // verdict, and the plan waits for the scan (W3).
             Err(e) if e.reservation_after() == ReservationAfterSubmit::InFlight => {
                 tracing::warn!(error = %e, "stake funding sent without a verdict; the plan waits");
                 Ok(StakeOutcome {
                     p_slot: slot.to_raw(),
-                    funding_tx,
+                    funding_tx: bound,
                 })
             }
             // Nothing reached the persona: release what is still held, and
@@ -1076,18 +1114,7 @@ where
                 if e.reservation_after() == ReservationAfterSubmit::Held {
                     discard(self_arc.clone(), pending.id).await;
                 }
-                // A failed end leaves the plan for the dispatch driver, which
-                // judges a funding with no live send unfunded the same way.
-                let at = self_arc.read().await.ledger.synced_height();
-                if let Err(end) = store
-                    .mutate(|block| {
-                        let ended = block.end_plan(&persona, PlanEnding::Unfunded, at);
-                        (ended.is_some(), ())
-                    })
-                    .await
-                {
-                    tracing::warn!(error = %end, "the unfunded stake's plan could not be ended now");
-                }
+                Self::end_unfunded(&self_arc, &store, &persona).await;
                 Err(StakeError::FundingNotSent(e))
             }
         }
