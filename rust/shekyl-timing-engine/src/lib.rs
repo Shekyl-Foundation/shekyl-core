@@ -26,6 +26,10 @@ mod through;
 
 pub use asleep::Asleep;
 
+mod manual;
+
+pub use manual::ManualClock;
+
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -74,7 +78,6 @@ mod sealed {
     /// Only this crate's clocks are clocks: a [`super::Stamp`] is then
     /// always one a real clock read.
     pub trait Sealed {}
-    impl Sealed for super::ManualClock {}
     impl Sealed for super::MonotonicClock {}
 }
 
@@ -122,58 +125,6 @@ pub trait Clock: sealed::Sealed {
 
     fn set_now(&self, now: Tick) {
         let _ = now;
-    }
-}
-
-/// A clock the test moves by hand. Not behind a cargo feature.
-///
-/// A clone shares the instant. Homes and the engine read the same one.
-#[derive(Clone, Debug)]
-pub struct ManualClock {
-    now: Arc<AtomicU64>,
-    asleep: Arc<AtomicU64>,
-}
-
-impl ManualClock {
-    pub fn new(now: Tick) -> Self {
-        Self {
-            now: Arc::new(AtomicU64::new(now.get())),
-            asleep: Arc::new(AtomicU64::new(0)),
-        }
-    }
-
-    pub fn set(&self, now: Tick) {
-        self.set_now(now);
-    }
-
-    /// The machine slept for `nanos`: the tick stays where it is, as it
-    /// does across a real sleep.
-    pub fn sleep(&self, nanos: u64) {
-        let total = self.asleep.load(Ordering::Acquire);
-        self.asleep
-            .store(total.saturating_add(nanos), Ordering::Release);
-    }
-}
-
-impl Clock for ManualClock {
-    fn now(&self) -> Tick {
-        Tick::new(self.now.load(Ordering::Acquire))
-    }
-
-    fn asleep(&self) -> Asleep {
-        Asleep::from_total(self.asleep.load(Ordering::Acquire))
-    }
-
-    fn wait_for(&self, deadline: Tick) -> Option<Duration> {
-        if deadline.get() <= self.now().get() {
-            Some(Duration::ZERO)
-        } else {
-            None
-        }
-    }
-
-    fn set_now(&self, now: Tick) {
-        self.now.store(now.get(), Ordering::Release);
     }
 }
 

@@ -901,8 +901,12 @@ change in review.
    - A probe that could not be dialed is not a cause. It returns the core's
      probe to idle with no verdict (`core/probe.rs:776–783`), and the verdict
      stands as it was.
-6. **The lifetime.** An `Episode`. It ends when the onion is reachable again,
-   or on a disarm reason.
+6. **The lifetime.** `AlarmLifetime::WhileWatched`. It ends when the onion
+   is reachable again, or on a disarm reason: no route, the first check
+   pending, the host down, the check stopped. An `Episode` stays live
+   across a disarm, so it cannot be this row's class: a finding whose age
+   no longer moves would read as a standing fault beside the reason the
+   row is not being checked.
 7. **No identifier, on any surface.** The record and its words carry no onion
    address, no service id, and no time on any clock but the age. The wallet
    lane holds every row on the board, and its RPC object, to that.
@@ -920,20 +924,31 @@ below answer them, and **Rick ruled the first two** (§0.3 item 5).
      - `DESCRIPTOR_LIFETIME`, 3 h (`core/mod.rs:231`). A healthy instance
        begins a round within it, or the core republishes to force one
        (`core/probe.rs:315–335`);
-     - plus `ROUND_WAIT`;
-     - plus `PROBE_AFTER_MAX`;
-     - plus two probe bounds (`PROBE_WITHIN`), for the first attempt and the
-       attempt after the refetch.
+     - plus `WAKE_FLOOR`: after a sleep the overdue check waits it for
+       Tor's own round first;
+     - plus one whole check, `CHECK_LONGEST`: the first attempt held by
+       the young round (`PROBE_AFTER_MAX`, `ROUND_WAIT`, `PROBE_WITHIN`)
+       and the second with a delay drawn anew (`PROBE_AFTER_MAX`,
+       `PROBE_WITHIN`);
+     - plus the refetch between the two attempts (`REPLY_BOUND`).
 
-     In a healthy instance a verdict is never older than that.
+     In a healthy instance a verdict is older than that only when a check
+     runs past `CHECK_LONGEST` (its directory fetches wait their turn behind
+     the request queue), and it then reads `unchecked` until the check
+     lands: the side that withholds a confirmation.
    - **The row**, by state:
      - **Armed and clean:** only a `Reachable` verdict younger than
        `VERDICT_FRESH`.
-     - **Live:** `Unreachable`, at any age. It is an episode until reachable.
+     - **Live:** `Unreachable`, at any age, while the row stays armed.
+       `WhileWatched` (item 6): it ends when the onion is reachable again,
+       or when the row is disarmed.
      - **Disarmed**, with a new reason (proposed "the first check is
-       pending"): `NotOffered`, and `Publishing` younger than the bound.
-     - **Past the bound** (`Publishing` or `Reachable` with no newer verdict):
-       a **live alarm** that reachability is unknown.
+       pending"): a route's stretch with no finding (no verdict yet,
+       `NotOffered`, or `Publishing`) younger than the bound. The stretch
+       runs from the route's rise, or from the moment a finding gave way to
+       a publish, and counts the sleep since, as evidence does.
+     - **Past the bound** (that stretch, or `Reachable` with no newer
+       verdict): a **live alarm** that reachability is unknown.
      - Neither unknown state is ever the clean one.
    - **The new names are `TSR-W3`'s.** The pending reason and the cause below
      belong to `TSR-W3`, which brings them to the grammar's rows. They are not

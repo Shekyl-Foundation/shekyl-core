@@ -255,18 +255,19 @@ pub const DESCRIPTOR_LIFETIME: Duration = Duration::from_secs(3 * 60 * 60);
 ///
 /// A healthy instance begins an upload round within
 /// [`DESCRIPTOR_LIFETIME`], or the core republishes to force one. After a
-/// sleep that check waits [`WAKE_FLOOR`] for Tor's own round first. The
-/// round ages [`ROUND_WAIT`], the probe is delayed up to
-/// [`PROBE_AFTER_MAX`], and the verdict takes up to two probe bounds
-/// ([`PROBE_WITHIN`]): the first attempt, and the one after the refetch.
+/// sleep that check waits [`WAKE_FLOOR`] for Tor's own round first. Then
+/// the check runs its two attempts ([`CHECK_LONGEST`]: the first held by
+/// the young round, the second with a delay drawn anew), with the refetch
+/// between them answered within [`REPLY_BOUND`]. A check can run past
+/// [`CHECK_LONGEST`] (its directory fetches wait their turn behind the
+/// request queue), and a verdict that does so reads unchecked until it
+/// lands: the side that withholds a confirmation, never one that gives it.
 /// The age is the evidence's on the wake's clock: awake time, with the
 /// machine's sleep since counted ([`shekyl_timing_engine::Asleep::elapsed`]).
 pub const VERDICT_FRESH: Duration = DESCRIPTOR_LIFETIME
     .saturating_add(WAKE_FLOOR)
-    .saturating_add(ROUND_WAIT)
-    .saturating_add(PROBE_AFTER_MAX)
-    .saturating_add(PROBE_WITHIN)
-    .saturating_add(PROBE_WITHIN);
+    .saturating_add(CHECK_LONGEST)
+    .saturating_add(REPLY_BOUND);
 /// The data directory a launch takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchDirectory {

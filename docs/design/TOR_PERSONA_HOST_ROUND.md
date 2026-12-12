@@ -309,16 +309,19 @@ it (Rick, 2026-12-11).
 The record is the lift round's §7, agreed with the wallet lane. What this
 round adds is how it is driven.
 
-- **The row** is `AlarmCondition::OnionReachability`, an `Episode`. The
-  producer holds its `check_guard` for the instance's life, and the
-  serving task's not-serving report takes the row too.
-- **The bound.** `VERDICT_FRESH = DESCRIPTOR_LIFETIME + ROUND_WAIT +
-  PROBE_AFTER_MAX + 2 × PROBE_WITHIN`, a `const` built from the core's
-  constants and never a literal: 3 h 4 min as they stand
-  (`shekyl-tor-control-client/src/supervisor/core/mod.rs:180–232`). After
-  a wake the core's own next check is due at the wake plus its floor, so
-  the wake PR's `WAKE_FLOOR` joins the sum if its measured value is not
-  already inside it.
+- **The row** is `AlarmCondition::OnionReachability`. Its alarm is
+  `AlarmLifetime::WhileWatched`: an episode that also ends whenever the row
+  is disarmed (lift round §7 item 6), so the disarm reason, not a finding
+  whose age no longer moves, is what the row says while the check cannot
+  look. The producer holds its `check_guard` for the instance's life, and
+  the serving task's not-serving report takes the row too.
+- **The bound.** `VERDICT_FRESH = DESCRIPTOR_LIFETIME + WAKE_FLOOR +
+  CHECK_LONGEST + REPLY_BOUND`, a `const` built from the core's constants
+  and never a literal: 3 h 8 min 2 s as they stand
+  (`shekyl-tor-control-client/src/supervisor/core/mod.rs`). After a wake
+  the overdue check waits `WAKE_FLOOR` for Tor's own round; then one whole
+  check, its first attempt held by the young round and its second with a
+  delay of its own, and the refetch between them.
 - **What re-reads the age.** `inbound` is called only when the verdict
   changes, so a verdict that goes stale produces no call, and a deadline
   on the timing engine counts awake time, so it would fire late by any
@@ -339,16 +342,23 @@ round adds is how it is driven.
 
   Under `Alone` the persona never hears `Woke`, and does not need to.
 - **The age** is the verdict's evidence on the wake PR's clock: awake
-  time plus the sleep since. The persona reads the process clock's sleep
+  time plus the sleep since. An anchor (the route's rise, or a finding
+  giving way) reads the sleep total first and the tick second. A reading
+  of the age does the opposite. A suspend between the two reads is then
+  in the age either way. The persona reads the process clock's sleep
   total at each read, where the node's status uses the total its core has
   folded. Between a wake and the fold that counts it the persona's age is
   therefore the older of the two, which can only withhold a confirmation. A persona that slept past the bound raises
   `unchecked` at the wake and clears it when the next probe comes back.
 - **The states**, as the lift round's §7 item 8 lists them: clean only for
   `Reachable` with `Held` younger than the bound; live for `Unreachable`
-  at any age; disarmed as "the first check is pending" for `NotOffered`
-  and a young `Publishing`; and a live alarm with the `unchecked` cause
-  past the bound. `Reachable` with `Unmatched` (§1.1) is not clean: it is
+  at any age; disarmed as "the first check is pending" for a young
+  stretch with no finding on the route (no verdict yet, `NotOffered`, or
+  `Publishing`), aged from the route's rise or from the moment a finding
+  gave way, sleep counted — the core's `Publishing.since` is not that
+  instant, it is a bare tick with no sleep total — and a live alarm with
+  the `unchecked` cause past the bound. `Reachable` with `Unmatched`
+  (§1.1) is not clean: it is
   `unchecked` once older than the bound and pending before it.
 - **`refused`** joins `ServeHealth` as its own cause, read from the serve
   counters the health probe already samples. The persona's words for

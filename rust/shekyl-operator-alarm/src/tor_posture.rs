@@ -119,9 +119,18 @@ fn apply(alarms: &OperatorAlarms, posture: &TorPosture) {
         }
         TorPosture::Degraded { cause } => {
             // A cause this build does not know raises the incident with no
-            // cause, and does not erase a known one already on the row.
+            // cause, and does not erase one the running instance named for
+            // the same episode. An end on the row (an earlier instance's,
+            // or a start that failed) is not that: a degraded posture is an
+            // instance that runs, so the end no longer describes it.
+            let named_already = matches!(
+                alarms.live_alarm(AlarmCondition::TransportLiveness),
+                Some(OperatorAlarm::TransportDegraded {
+                    cause: Some(DegradedCause::Named(_))
+                })
+            );
             let cause = cause.map(DegradedCause::Named);
-            if cause.is_some() || !alarms.is_live(AlarmCondition::TransportLiveness) {
+            if cause.is_some() || !named_already {
                 alarms.raise(OperatorAlarm::TransportDegraded { cause });
             }
             alarms.disarm(
@@ -249,6 +258,23 @@ mod tests {
             Some(OperatorAlarm::TransportDegraded {
                 cause: Some(DegradedCause::Named(TransportFault::OutboundBlocked))
             }),
+        );
+    }
+
+    /// **An end on the row is not a cause of the instance that runs now.**
+    /// A start that failed leaves its end on the row; the next instance's
+    /// degraded posture with a cause this build does not know replaces it.
+    /// Fails if the operator is told another program holds the directory
+    /// about an instance that is running.
+    #[test]
+    fn an_end_is_not_kept_for_a_running_instance() {
+        let alarms = OperatorAlarms::new();
+        alarms.report_tor_not_started(shekyl_p_host::InstanceFault::RootHeld);
+        apply(&alarms, &TorPosture::Starting);
+        apply(&alarms, &TorPosture::Degraded { cause: None });
+        assert_eq!(
+            live(&alarms, AlarmCondition::TransportLiveness).map(RaisedAlarm::alarm),
+            Some(OperatorAlarm::TransportDegraded { cause: None }),
         );
     }
 
