@@ -580,19 +580,31 @@ impl RegtestDaemon {
     }
 
     /// What a wait on this daemon's onion says when it runs out: that its
-    /// Tor did not bootstrap when `daemon_status` still reads
-    /// `bootstrapping`, and `otherwise` in any other state. The live-Tor
-    /// runner retries a step once when every failure in it says "did not
-    /// bootstrap" (`scripts/ci/run_live_tor_tests.sh`); the state decides,
-    /// not the wait that ran out.
+    /// Tor did not bootstrap when `daemon_status` says it has not reached
+    /// its network (still `bootstrapping`, or a cause that is Tor's own word
+    /// that it cannot reach its network or a directory), and `otherwise` in
+    /// any other state. The live-Tor runner retries a step once when every
+    /// failure in it says "did not bootstrap"
+    /// (`scripts/ci/run_live_tor_tests.sh`); the state decides, not the
+    /// wait that ran out. The persona's wait reads its board by the same
+    /// rule (`task_live_tor.rs`, `tor_has_not_reached_its_network`).
     async fn missed_for(&self, otherwise: &'static str) -> &'static str {
-        let bootstrapping = self
+        use shekyl_p_host::TransportFault;
+        let off_its_network = self
             .status()
             .await
             .tor_status()
             .and_then(|status| status.tor)
-            .is_some_and(|managed| managed.state.keyword() == "bootstrapping");
-        if bootstrapping {
+            .is_some_and(|managed| {
+                managed.state.keyword() == "bootstrapping"
+                    || matches!(
+                        managed.cause.as_ref().and_then(TransportFault::of),
+                        Some(
+                            TransportFault::OutboundBlocked | TransportFault::DirectoryUnreachable
+                        )
+                    )
+            });
+        if off_its_network {
             "the managed Tor did not bootstrap"
         } else {
             otherwise

@@ -44,59 +44,84 @@ fn onion_is_confirmed(alarms: &OperatorAlarms) -> bool {
     row.arming() == Arming::Armed && row.live().is_none()
 }
 
-/// Whether the persona's Tor is still starting: the board as the
-/// instance's `Starting` posture writes it. The transport row is armed
-/// with nothing live, and the guard row is not checking because no route
-/// is up. A degraded or ended Tor raises an alarm on the transport row;
-/// a ready one arms the guard row.
+/// Whether the persona's Tor has not reached its network: no route is up,
+/// and the instance names nothing but Tor's own word on its network. The
+/// guard row is not checking for want of a route, and the transport row
+/// is armed with nothing live, or with Tor's statement that it cannot
+/// reach its network or a directory. That incident stays open when the
+/// instance goes back to starting, so it reads the same then. A ready Tor
+/// arms the guard row; any other fault, a cause this build does not know,
+/// and an end are not the network, and read false.
 #[cfg(unix)]
-fn tor_is_starting(alarms: &OperatorAlarms) -> bool {
+fn tor_has_not_reached_its_network(alarms: &OperatorAlarms) -> bool {
+    use shekyl_operator_alarm::{DegradedCause, OperatorAlarm, TransportFault};
     let board = alarms.board();
     let transport = board.condition(AlarmCondition::TransportLiveness);
+    let names_only_the_network = match transport_alarm(alarms) {
+        None => true,
+        Some(OperatorAlarm::TransportDegraded {
+            cause: Some(DegradedCause::Named(fault)),
+        }) => matches!(
+            fault,
+            TransportFault::OutboundBlocked | TransportFault::DirectoryUnreachable
+        ),
+        Some(_) => false,
+    };
     transport.arming() == Arming::Armed
-        && transport.live().is_none()
+        && names_only_the_network
         && board.condition(AlarmCondition::VanguardIntegrity).arming()
             == Arming::Disarmed(DisarmedReason::TransportNotReady)
 }
 
-/// **[`tor_is_starting`] reads the board the posture translator writes,
-/// and reads `Starting` only.** It holds the live runner's retry, so it
-/// is checked here, against the translator itself, without a Tor: true
-/// for `Starting`, and for `Starting` again once a route is lost (as after
-/// a kill); false once a route is up, for a named fault, and for an end.
-/// Fails if the translator stops writing `Starting` as this function
-/// reads it, so a bootstrap timeout would no longer be retried, or if a
-/// fault or an end would read as one and be retried.
+/// **[`tor_has_not_reached_its_network`] reads the board the posture
+/// translator writes.** It holds the live runner's retry, so it is checked
+/// here, against the translator itself, without a Tor. True while starting,
+/// again once a route is lost (as after a kill), while Tor names its
+/// network or a directory, and when it starts again with that incident
+/// open. False once a route is up, for a launch failure even after it
+/// starts again, for a cause this build does not know, and for an end.
+/// Fails if the translator stops writing the board as this function reads
+/// it, so a bootstrap timeout would not be retried, or if a fault that is
+/// not the network would read as one and be retried.
 #[cfg(unix)]
 #[tokio::test]
-async fn tor_is_starting_reads_the_starting_posture_only() {
+async fn the_network_reading_follows_the_posture_translator() {
     use shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator;
     use shekyl_operator_alarm::{InstanceFault, TransportFault};
     use shekyl_p_host::TorPosture;
 
-    async fn reads(alarms: &OperatorAlarms, starting: bool, after: &TorPosture) {
+    /// The translator runs on this test's one thread, so the pause lets it
+    /// write the posture before the board is read; the loop then gives a
+    /// change up to 5 s.
+    async fn reads(alarms: &OperatorAlarms, expected: bool, after: &TorPosture) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while tor_is_starting(alarms) != starting {
+        while tor_has_not_reached_its_network(alarms) != expected {
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "after {after:?} tor_is_starting should be {starting}: the board reads {:?}",
+                "after {after:?} the reading should be {expected}: the board reads {:?}",
                 alarms.board()
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 
+    let degraded = |fault| TorPosture::Degraded { cause: Some(fault) };
     let sequences = [
         vec![
             (TorPosture::Ready { warning: None }, false),
             (TorPosture::Starting, true),
         ],
-        vec![(
-            TorPosture::Degraded {
-                cause: Some(TransportFault::OutboundBlocked),
-            },
-            false,
-        )],
+        vec![
+            (degraded(TransportFault::OutboundBlocked), true),
+            (TorPosture::Starting, true),
+            (TorPosture::Ready { warning: None }, false),
+        ],
+        vec![(degraded(TransportFault::DirectoryUnreachable), true)],
+        vec![
+            (degraded(TransportFault::LaunchFailed), false),
+            (TorPosture::Starting, false),
+        ],
         vec![(TorPosture::Degraded { cause: None }, false)],
         vec![(
             TorPosture::Ended {
@@ -111,19 +136,19 @@ async fn tor_is_starting_reads_the_starting_posture_only() {
         let translator =
             spawn_tor_posture_translator(watched, Arc::clone(&alarms), std::future::pending());
         reads(&alarms, true, &TorPosture::Starting).await;
-        for (next, starting) in sequence {
+        for (next, expected) in sequence {
             posture
                 .send(next.clone())
                 .expect("the translator is running");
-            reads(&alarms, starting, &next).await;
+            reads(&alarms, expected, &next).await;
         }
         translator.abort();
     }
 }
 
 /// Wait until the onion row reads `confirmed`, or not, within `limit`.
-/// A wait for `confirmed` that runs out while the persona's Tor is still
-/// starting says "did not bootstrap": the live-Tor runner retries a step
+/// A wait for `confirmed` that runs out while the persona's Tor has not
+/// reached its network says "did not bootstrap": the live-Tor runner retries a step
 /// once when every failure in it says so (`scripts/ci/run_live_tor_tests.sh`).
 /// The board decides, not the wait that ran out.
 #[cfg(unix)]
@@ -131,7 +156,7 @@ async fn await_onion_row(alarms: &OperatorAlarms, confirmed: bool, limit: Durati
     let deadline = tokio::time::Instant::now() + limit;
     while onion_is_confirmed(alarms) != confirmed {
         if tokio::time::Instant::now() >= deadline {
-            if confirmed && tor_is_starting(alarms) {
+            if confirmed && tor_has_not_reached_its_network(alarms) {
                 panic!(
                     "the persona's Tor did not bootstrap within {limit:?} ({what}): the board reads {:?}",
                     alarms.board()
