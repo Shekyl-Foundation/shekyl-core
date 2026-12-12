@@ -365,7 +365,7 @@ shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
 shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 # The budget a test starts its own hasher over, and the one the service
 # tests' gate takes its jobs' permits from. The library names no budget.
-shekyl-processor-budget = { path = "../shekyl-processor-budget" }
+shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }
 # The Tor status a store test hands `daemon_status`, as the daemon's
 # supervisor would answer it.
 shekyl-tor-status = { path = "../shekyl-tor-status" }

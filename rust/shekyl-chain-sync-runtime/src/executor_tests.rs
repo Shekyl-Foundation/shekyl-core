@@ -201,7 +201,7 @@ async fn a_job_gets_its_cache_and_an_unranked_one_is_freed_after_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_ends_a_job_waiting_on_a_full_budget() {
     let budget = Budget::new(NonZeroUsize::MIN);
-    let busy = budget.acquire(Class::Chain);
+    let busy = shekyl_processor_budget::testing::HeldElsewhere::acquire(&budget, Class::Chain);
     let rig = rig(budget.clone());
     let job = tokio::spawn(judged(
         Arc::clone(&rig.executor),
@@ -261,7 +261,7 @@ async fn a_ranked_seed_is_built_once_across_jobs_and_freed_when_the_list_drops_i
 #[tokio::test(flavor = "multi_thread")]
 async fn an_evidence_job_runs_beside_a_miner_on_a_budget_of_two() {
     let budget = Budget::new(NonZeroUsize::new(2).expect("two"));
-    let mining = budget.acquire(Class::Miner);
+    let mining = shekyl_processor_budget::testing::HeldElsewhere::acquire(&budget, Class::Miner);
     let rig = rig(budget.clone());
     let results = judged(
         Arc::clone(&rig.executor),

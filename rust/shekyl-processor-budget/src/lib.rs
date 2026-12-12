@@ -50,11 +50,73 @@
 //! lower class grantable. Without the wake, the lower class can go back to
 //! sleep on the higher class's count and stay there while a permit sits
 //! idle.
+//!
+//! # One permit per thread
+//!
+//! A thread that holds a permit never asks for another, nor for work that
+//! waits on one (`OWNERSHIP_ROUND.md` `OW-R7`). On a one-permit budget that
+//! wait is for the caller's own permit; on a larger one, a few such threads
+//! hold every permit and wait on each other. Either way nothing moves.
+//!
+//! A [`Permit`] belongs to the thread that took it: it is not `Send`, so
+//! the budget can count what each thread holds. A thread that holds one and
+//! asks for another is refused with a panic, before it waits. Every
+//! shipped build aborts on panic, and that is the intent: an abort is seen
+//! and restarted, and a hang is neither. [`assert_none_held`] is the same
+//! check for a caller about to wait on work that takes a permit, such as a
+//! hasher job whose cache is still to be built.
+//!
+//! ```compile_fail
+//! fn needs_send<T: Send>() {}
+//! needs_send::<shekyl_processor_budget::Permit>();
+//! ```
 #![deny(unsafe_code)]
 
+use std::cell::Cell;
+use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
+
+thread_local! {
+    /// Permits this thread holds, from every budget (module docs, *One
+    /// permit per thread*).
+    static HELD_HERE: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Whether the calling thread holds a permit, from any budget.
+#[must_use]
+pub fn held_on_this_thread() -> bool {
+    HELD_HERE.with(Cell::get) > 0
+}
+
+/// Refuse a caller that holds a permit and is about to wait on `asking`:
+/// another permit, or work that takes one (module docs, *One permit per
+/// thread*).
+///
+/// # Panics
+///
+/// When the calling thread holds a permit.
+#[track_caller]
+pub fn assert_none_held(asking: &str) {
+    let held = HELD_HERE.with(Cell::get);
+    assert!(
+        held == 0,
+        "a thread holding {held} processor permit(s) asked for {asking}, which may wait on a \
+         permit only it can free (OW-R7)"
+    );
+}
+
+fn count_taken() {
+    HELD_HERE.with(|held| held.set(held.get() + 1));
+}
+
+fn count_given_back() {
+    HELD_HERE.with(|held| held.set(held.get().saturating_sub(1)));
+}
 
 /// Who is hashing, highest priority first (module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -165,8 +227,15 @@ impl Budget {
 
     /// Take a permit for `class`, waiting until one is grantable. Blocking:
     /// call it from a thread that may block.
+    ///
+    /// # Panics
+    ///
+    /// When the calling thread already holds a permit (module docs, *One
+    /// permit per thread*).
     #[must_use]
+    #[track_caller]
     pub fn acquire(&self, class: Class) -> Permit {
+        assert_none_held("another permit");
         let mut state = self.0.lock();
         state.waiting[class.index()] += 1;
         while !state.grantable(class) {
@@ -186,7 +255,13 @@ impl Budget {
     /// `stop` is read under the budget lock, so a stop that lands before
     /// the wait begins is seen. Pair it with [`wake`](Self::wake) from the
     /// thread that sets `stop`, or this call stays in the condvar.
+    ///
+    /// # Panics
+    ///
+    /// When the calling thread already holds a permit (module docs, *One
+    /// permit per thread*).
     #[must_use]
+    #[track_caller]
     pub fn acquire_unless(&self, class: Class, stop: &AtomicBool) -> Option<Permit> {
         self.acquire_until(class, &[stop])
     }
@@ -196,7 +271,13 @@ impl Budget {
     /// cancel. One wait serves both, with the same guarantees for each:
     /// read under the budget lock, and paired with [`wake`](Self::wake)
     /// from the thread that sets it.
+    ///
+    /// # Panics
+    ///
+    /// When the calling thread already holds a permit (module docs, *One
+    /// permit per thread*).
     #[must_use]
+    #[track_caller]
     pub fn acquire_unless_either(
         &self,
         class: Class,
@@ -207,7 +288,9 @@ impl Budget {
     }
 
     /// The one permit wait: `None` once any of `stops` is set.
+    #[track_caller]
     fn acquire_until(&self, class: Class, stops: &[&AtomicBool]) -> Option<Permit> {
+        assert_none_held("another permit");
         let mut state = self.0.lock();
         state.waiting[class.index()] += 1;
         loop {
@@ -233,18 +316,23 @@ impl Budget {
 
     /// A permit for `class` if one is grantable now. Taking a permit never
     /// makes a waiter newly grantable, so this does not wake anyone.
+    ///
+    /// # Panics
+    ///
+    /// When the calling thread already holds a permit (module docs, *One
+    /// permit per thread*).
     #[must_use]
+    #[track_caller]
     pub fn try_acquire(&self, class: Class) -> Option<Permit> {
+        assert_none_held("another permit");
         let mut state = self.0.lock();
         if !state.grantable(class) {
             return None;
         }
         state.free -= 1;
         state.held[class.index()] += 1;
-        Some(Permit {
-            budget: Arc::clone(&self.0),
-            class,
-        })
+        drop(state);
+        Some(Permit::taken(Arc::clone(&self.0), class))
     }
 
     /// Wake every waiter so it re-checks [`acquire_unless`](Self::acquire_unless)'s
@@ -271,10 +359,7 @@ impl Budget {
         if spare {
             self.0.changed.notify_all();
         }
-        Permit {
-            budget: Arc::clone(&self.0),
-            class,
-        }
+        Permit::taken(Arc::clone(&self.0), class)
     }
 
     /// Permits `class` holds now.
@@ -291,13 +376,26 @@ impl Budget {
 }
 
 /// One permit. Given back when dropped.
+///
+/// Not `Send`: it is counted on the thread that took it, and given back
+/// there (module docs, *One permit per thread*).
 #[derive(Debug)]
 pub struct Permit {
     budget: Arc<Inner>,
     class: Class,
+    on_this_thread: PhantomData<*const ()>,
 }
 
 impl Permit {
+    fn taken(budget: Arc<Inner>, class: Class) -> Self {
+        count_taken();
+        Self {
+            budget,
+            class,
+            on_this_thread: PhantomData,
+        }
+    }
+
     /// The class it was granted to.
     #[must_use]
     pub const fn class(&self) -> Class {
@@ -307,6 +405,7 @@ impl Permit {
 
 impl Drop for Permit {
     fn drop(&mut self) {
+        count_given_back();
         let mut state = self.budget.lock();
         state.free += 1;
         state.held[self.class.index()] -= 1;
@@ -319,6 +418,7 @@ impl Drop for Permit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::HeldElsewhere as Held;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
@@ -340,17 +440,15 @@ mod tests {
         // Three, so the miner can take one beside the chain and still leave
         // the last permit free.
         let budget = Budget::new(NonZeroUsize::new(3).expect("three"));
-        let a = budget.acquire(Class::Chain);
-        let b = budget.acquire(Class::Miner);
+        let a = Held::acquire(&budget, Class::Chain);
+        let b = Held::acquire(&budget, Class::Miner);
         assert!(
-            budget.try_acquire(Class::Miner).is_none(),
+            Held::try_acquire(&budget, Class::Miner).is_none(),
             "the miner leaves the last permit"
         );
-        let spare = budget
-            .try_acquire(Class::Chain)
-            .expect("the last is for the chain");
+        let spare = Held::try_acquire(&budget, Class::Chain).expect("the last is for the chain");
         assert!(
-            budget.try_acquire(Class::Chain).is_none(),
+            Held::try_acquire(&budget, Class::Chain).is_none(),
             "all three are held"
         );
         assert_eq!(
@@ -358,7 +456,7 @@ mod tests {
             (2, 1)
         );
         drop(b);
-        let c = budget.try_acquire(Class::Chain).expect("one came back");
+        let c = Held::try_acquire(&budget, Class::Chain).expect("one came back");
         drop((a, spare, c));
         assert_eq!(budget.held(Class::Chain), 0);
     }
@@ -408,8 +506,8 @@ mod tests {
     #[test]
     fn the_miner_waits_behind_every_higher_class() {
         let budget = Budget::new(NonZeroUsize::new(2).expect("two"));
-        let first = budget.acquire(Class::Chain);
-        let second = budget.acquire(Class::Chain);
+        let first = Held::acquire(&budget, Class::Chain);
+        let second = Held::acquire(&budget, Class::Chain);
         let order = Arc::new(Mutex::new(Vec::new()));
         let mut threads = Vec::new();
         for class in [
@@ -530,22 +628,20 @@ mod tests {
     #[test]
     fn the_miner_leaves_the_last_permit_and_yields_to_a_higher_class() {
         let budget = Budget::new(NonZeroUsize::new(2).expect("two"));
-        let chain = budget.acquire(Class::Chain);
+        let chain = Held::acquire(&budget, Class::Chain);
         assert!(
-            budget.try_acquire(Class::Miner).is_none(),
+            Held::try_acquire(&budget, Class::Miner).is_none(),
             "one free is not enough for the miner"
         );
         drop(chain);
-        let miner = budget
-            .try_acquire(Class::Miner)
-            .expect("two free: the miner takes one");
+        let miner =
+            Held::try_acquire(&budget, Class::Miner).expect("two free: the miner takes one");
         assert!(
-            budget.try_acquire(Class::Miner).is_none(),
+            Held::try_acquire(&budget, Class::Miner).is_none(),
             "the second miner would take the last"
         );
-        let form = budget
-            .try_acquire(Class::Chain)
-            .expect("the last permit is the chain's");
+        let form =
+            Held::try_acquire(&budget, Class::Chain).expect("the last permit is the chain's");
         drop((miner, form));
         assert!(
             budget.try_acquire(Class::Miner).is_some(),
@@ -604,8 +700,8 @@ mod tests {
     fn a_grant_that_leaves_a_permit_wakes_the_lower_class() {
         let budget = Budget::new(NonZeroUsize::new(2).expect("two"));
         for _ in 0..40 {
-            let held_a = budget.acquire(Class::Chain);
-            let held_b = budget.acquire(Class::Chain);
+            let held_a = Held::acquire(&budget, Class::Chain);
+            let held_b = Held::acquire(&budget, Class::Chain);
             let lower_done = Arc::new(AtomicBool::new(false));
             let higher = {
                 let budget = budget.clone();
@@ -658,27 +754,19 @@ mod tests {
     #[test]
     fn an_evidence_check_runs_beside_a_miner_and_the_miner_yields() {
         let budget = Budget::new(NonZeroUsize::new(2).expect("two"));
-        let miner = budget
-            .try_acquire(Class::Miner)
-            .expect("two free: the miner takes one");
-        let evidence = budget
-            .try_acquire(Class::Evidence)
+        let miner =
+            Held::try_acquire(&budget, Class::Miner).expect("two free: the miner takes one");
+        let evidence = Held::try_acquire(&budget, Class::Evidence)
             .expect("the evidence check is granted the other permit");
         assert!(
-            budget.try_acquire(Class::Miner).is_none(),
+            Held::try_acquire(&budget, Class::Miner).is_none(),
             "the miner yields: no second hash while the check holds a permit"
         );
         drop(miner);
-        // A miner waiting behind a waiting evidence check is not granted:
-        // the free permit goes to the check.
-        let waiting = {
-            let budget = budget.clone();
-            std::thread::spawn(move || budget.acquire(Class::Evidence))
-        };
-        until(|| budget.waiting(Class::Evidence) == 1 || budget.held(Class::Evidence) == 2);
-        let second = waiting.join().expect("joins");
+        // The freed permit goes to a second evidence check.
+        let second = Held::acquire(&budget, Class::Evidence);
         assert_eq!(budget.held(Class::Evidence), 2);
-        assert!(budget.try_acquire(Class::Miner).is_none());
+        assert!(Held::try_acquire(&budget, Class::Miner).is_none());
         drop((evidence, second));
         assert!(budget.try_acquire(Class::Miner).is_some());
     }
@@ -691,14 +779,84 @@ mod tests {
         let waiting = {
             let budget = budget.clone();
             let stop = Arc::clone(&stop);
-            std::thread::spawn(move || budget.acquire_unless(Class::HeaderPow, &stop))
+            std::thread::spawn(move || budget.acquire_unless(Class::HeaderPow, &stop).is_none())
         };
         until(|| budget.waiting(Class::HeaderPow) == 1);
         stop.store(true, Ordering::Release);
         budget.wake();
-        assert!(waiting.join().expect("joins").is_none());
+        assert!(waiting.join().expect("joins"), "the stop ended the wait");
         assert_eq!(budget.waiting(Class::HeaderPow), 0);
         drop(held);
         assert!(budget.try_acquire(Class::CalcPow).is_some());
+    }
+
+    /// A permit is counted on the thread that took it, and only there.
+    #[test]
+    fn a_permit_is_counted_on_the_thread_that_took_it() {
+        let budget = Budget::new(NonZeroUsize::new(2).expect("two"));
+        assert!(!held_on_this_thread());
+        let permit = budget.acquire(Class::Chain);
+        assert!(held_on_this_thread());
+        let elsewhere = std::thread::spawn(held_on_this_thread);
+        assert!(
+            !elsewhere.join().expect("joins"),
+            "another thread holds none"
+        );
+        drop(permit);
+        assert!(!held_on_this_thread());
+    }
+
+    /// The planted nested acquire: a thread holding the only permit asks
+    /// for another. Without the check it waits for its own permit for
+    /// good; with it, the ask panics before it waits, and the permit is
+    /// given back as the thread unwinds.
+    #[test]
+    fn a_thread_holding_a_permit_cannot_ask_for_another() {
+        let budget = one();
+        let nested = {
+            let budget = budget.clone();
+            std::thread::spawn(move || {
+                let _held = budget.acquire(Class::Chain);
+                let _second = budget.acquire(Class::Chain);
+            })
+        };
+        let panic = nested.join().expect_err("the nested acquire is refused");
+        let message = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .unwrap_or_default();
+        assert!(message.contains("asked for another permit"), "{message}");
+        assert_eq!(budget.held(Class::Chain), 0, "the permit came back");
+        assert_eq!(budget.waiting(Class::Chain), 0, "it never waited");
+    }
+
+    /// Every way to ask is refused the same way, a permit from another
+    /// budget included: the count is the thread's, not the budget's.
+    #[test]
+    fn every_ask_is_refused_while_a_permit_is_held() {
+        let budget = Budget::new(NonZeroUsize::new(4).expect("four"));
+        let other = one();
+        let stop = AtomicBool::new(false);
+        let asks: [&(dyn Fn() + Sync); 5] = [
+            &|| drop(budget.try_acquire(Class::Chain)),
+            &|| drop(budget.acquire_unless(Class::Chain, &stop)),
+            &|| drop(budget.acquire_unless_either(Class::Chain, &stop, &stop)),
+            &|| drop(other.try_acquire(Class::Chain)),
+            &|| assert_none_held("a hasher job"),
+        ];
+        for ask in asks {
+            let refused = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        let _held = budget.acquire(Class::Chain);
+                        ask();
+                    })
+                    .join()
+                    .is_err()
+            });
+            assert!(refused);
+        }
+        assert_eq!(budget.held(Class::Chain), 0);
+        assert_eq!(other.held(Class::Chain), 0);
     }
 }

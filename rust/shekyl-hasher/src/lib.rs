@@ -50,9 +50,12 @@
 //!
 //! Never ask for a job while holding a budget permit. The builder takes a
 //! permit to build the cache the job waits for; on a one-permit budget the
-//! caller's own permit is the one it waits for. The crate cannot see this:
-//! a permit belongs to no thread. Every consumer takes its permits through
-//! the hasher (`run`, [`Loan::hash`]) and holds none of its own (doc §5.3).
+//! caller's own permit is the one it waits for. A permit belongs to the
+//! thread that took it, so `run`, `lend` and `lend_warm` refuse a caller
+//! that holds one, with a panic, before they wait for the cache
+//! (`shekyl_processor_budget::assert_none_held`; `OWNERSHIP_ROUND.md`
+//! `OW-R7`). Every consumer takes its permits through the hasher (`run`,
+//! [`Loan::hash`]) and holds none of its own (doc §5.3).
 //!
 //! # Builds
 //!
@@ -646,7 +649,8 @@ impl Hasher {
     ///
     /// # Panics
     ///
-    /// When called from inside another job's closure on this thread.
+    /// When called from inside another job's closure on this thread, or
+    /// from a thread that holds a budget permit (crate docs, *Deadlock*).
     pub fn run<R>(
         &self,
         class: Class,
@@ -655,6 +659,7 @@ impl Hasher {
         job: impl for<'job> FnOnce(&Lent<'job>) -> R,
     ) -> Option<R> {
         InJob::check();
+        shekyl_processor_budget::assert_none_held("a hasher job");
         let lease = self.shared.lease(class, seed, stop)?;
         let permit = self.shared.budget.acquire_unless(class, stop)?;
         let result = {
@@ -680,7 +685,8 @@ impl Hasher {
     ///
     /// # Panics
     ///
-    /// When called from inside another job's closure on this thread.
+    /// When called from inside another job's closure on this thread, or
+    /// from a thread that holds a budget permit (crate docs, *Deadlock*).
     pub fn lend<R>(
         &self,
         class: Class,
@@ -689,6 +695,7 @@ impl Hasher {
         job: impl for<'job> FnOnce(&Loan<'job>) -> R,
     ) -> Option<R> {
         InJob::check();
+        shekyl_processor_budget::assert_none_held("a hasher job");
         let lease = self.shared.lease(class, seed, stop)?;
         let result = {
             let _in_job = InJob::enter();
@@ -724,7 +731,8 @@ impl Hasher {
     ///
     /// # Panics
     ///
-    /// When called from inside another job's closure on this thread.
+    /// When called from inside another job's closure on this thread, or
+    /// from a thread that holds a budget permit (crate docs, *Deadlock*).
     pub fn lend_warm<R>(
         &self,
         class: Class,
@@ -733,6 +741,7 @@ impl Hasher {
         job: impl for<'job> FnOnce(&Loan<'job>) -> R,
     ) -> Result<R, Declined> {
         InJob::check();
+        shekyl_processor_budget::assert_none_held("a hasher job");
         if stop.load(Ordering::Acquire) {
             return Err(Declined::Stopped);
         }

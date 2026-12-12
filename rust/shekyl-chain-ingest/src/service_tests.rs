@@ -30,6 +30,7 @@ use crate::pow::{LendJob, Pow, RunJob};
 use crate::scenario::{Mined, Scenario, CLOCK_START, RULES};
 use crate::test_support::{open_store, tmp, TestPath};
 use shekyl_hasher::{Class, Ranked, Resident};
+use shekyl_processor_budget::testing::HeldElsewhere;
 use shekyl_processor_budget::Budget;
 
 /// The free longhash under a clock ahead of the scenarios', with a gate.
@@ -1118,7 +1119,7 @@ async fn an_arrival_forms_in_the_class_its_origin_names() {
     {
         let header_permit = {
             let budget = budget.clone();
-            tokio::task::spawn_blocking(move || budget.acquire(Class::HeaderPow))
+            tokio::task::spawn_blocking(move || HeldElsewhere::acquire(&budget, Class::HeaderPow))
                 .await
                 .expect("joins")
         };
@@ -2925,7 +2926,7 @@ async fn a_span_has_one_form_waiting_for_its_job_at_a_time() {
     let asked_before = gate.jobs().len();
     let held = {
         let budget = budget.clone();
-        tokio::task::spawn_blocking(move || budget.acquire(Class::HeaderPow))
+        tokio::task::spawn_blocking(move || HeldElsewhere::acquire(&budget, Class::HeaderPow))
             .await
             .expect("joins")
     };

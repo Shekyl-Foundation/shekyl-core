@@ -603,7 +603,7 @@ fn a_job_parked_for_its_permit_keeps_the_hasher_from_reading_quiet() {
     let list = window(&[s(1)]);
     hasher.rank(list.clone());
     until(&hasher, "quiet on the list", |r| r.quiet);
-    let held = pool.acquire(Class::Chain);
+    let held = shekyl_processor_budget::testing::HeldElsewhere::acquire(&pool, Class::Chain);
     let job = {
         let hasher = hasher.clone();
         std::thread::spawn(move || {
@@ -633,6 +633,48 @@ fn a_job_parked_for_its_permit_keeps_the_hasher_from_reading_quiet() {
     owner.stop();
 }
 
+/// The planted cold-cache deadlock (`OWNERSHIP_ROUND.md` `OW-R7`): on a
+/// one-permit budget, a thread holding the permit asks for a job on a seed
+/// that has no cache. The build needs that permit, so the job would wait
+/// for its own permit without ever asking for a second one. The check
+/// refuses it before the lease, and the permit comes back as the thread
+/// unwinds.
+///
+/// Red edit: drop `assert_none_held` from `Hasher::run`: the job waits on
+/// its lease and the deadline fails.
+#[test]
+fn a_thread_holding_a_permit_cannot_ask_for_a_job_on_a_cold_cache() {
+    let _serial = serial();
+    let budget = budget(1);
+    let (hasher, owner) = started(Hasher::start(budget.clone()));
+    let asking = {
+        let (hasher, budget) = (hasher.clone(), budget.clone());
+        std::thread::spawn(move || {
+            let _held = budget.acquire(Class::Chain);
+            let stop = AtomicBool::new(false);
+            hasher.run(Class::Chain, s(9), &stop, |lent| lent.hash(b"x"))
+        })
+    };
+    let deadline = Instant::now() + PATIENCE;
+    while !asking.is_finished() {
+        assert!(
+            Instant::now() < deadline,
+            "the job waited for a cache only its own permit could build"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let panic = asking
+        .join()
+        .expect_err("the job is refused before it waits");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .unwrap_or_default();
+    assert!(message.contains("asked for a hasher job"), "{message}");
+    assert_eq!(budget.held(Class::Chain), 0, "the permit came back");
+    owner.stop();
+}
+
 /// §5.4 on a one-permit budget: a refill of the third waits for the permit
 /// at the third's class; a `Chain` job for that seed raises it, and the
 /// builder waits at `Chain` instead.
@@ -645,7 +687,7 @@ fn a_refill_whose_class_rises_waits_for_its_permit_at_the_new_class() {
     let (hasher, owner) = started(Hasher::start(budget.clone()));
     hasher.rank(window(&[s(1)]));
     until(&hasher, "a built", |r| holds(r, s(1), Residency::Warm));
-    let permit = budget.acquire(Class::Chain);
+    let permit = shekyl_processor_budget::testing::HeldElsewhere::acquire(&budget, Class::Chain);
     hasher.rank(Ranked::new(s(1), None, Some((s(3), Class::Evidence))).expect("distinct"));
     let waits_at = |class: Class| {
         let deadline = Instant::now() + PATIENCE;
