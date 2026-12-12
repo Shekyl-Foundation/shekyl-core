@@ -1,11 +1,16 @@
 # One owner for each piece of shared state: the ownership round, Round 0 (`OW-`)
 
-**Status:** OPEN — Round 0, for Rick's rulings. The direction is ruled:
-"the structure and ownership report" is the structural lane's last act
-(Rick, 2026-12-11). Nothing marked **PROPOSED** below is ruled.
+**Status:** RULED, with one decision open. The direction is ruled: "the
+structure and ownership report" is the structural lane's last act (Rick,
+2026-12-11). On 2026-12-12 Rick ruled `OW-R1` to `OW-R6` (§5), changing five
+of the six proposals, and asked for `OW-Q7`, one processor budget across
+owners, which is open. `OW-R3` is final only after `OW-Q7`. #1813 fixes
+the three defects in §4.
 
-**Read at:** dev `d156609ba5` (2026-12-11). Every `path:N` is at that
-commit, relative to `rust/` unless it names another root.
+**Read at:** dev `d156609ba5` (2026-12-11) for §1 to §4 and §6; dev
+`e90786780e` (2026-12-12) for §5, `OW-F3`'s permit and the thread table.
+Every `path:N` is at the commit of the section it is in, relative to
+`rust/` unless it names another root.
 
 **Scope, as read.** Every piece of mutable state that more than one task or
 thread reaches, in the node (`shekyld` and the 92 first-party crates it links)
@@ -40,8 +45,8 @@ A sixth record admits a second shape. [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_A
 §5 rules the hasher as a pure state machine (`core.rs`, no clock, threads or
 I/O) that the crate's shell "runs under one lock". Its callers block on their
 own threads for a lease (`shekyl-hasher/src/lib.rs:390`). That is an owner
-by every test above except "reached by message". `OW-Q1` asks whether the
-round admits it.
+by every test above except "reached by message". `OW-R1` admits it, on the
+condition that its core returns every wake as a command.
 
 ## 2. The node
 
@@ -51,8 +56,8 @@ round admits it.
 | --- | --- | --- | --- |
 | Connector (kameo) | The chain store's writer and the tip watches | unbounded (`shekyl-chain-ingest/src/service.rs:1257`) | The node runtime |
 | Pool owner | The pool, its lanes and jobs | two unbounded inboxes (`shekyl-mempool/src/owner/core.rs:675-676`). Outside transaction offers are charged per source in bytes; the node's messages and the operator's reads and flushes are not (`shekyl-mempool/src/owner/doors.rs:335-439`) | Its own thread, plus proof workers it alone feeds |
-| Sync owner | The one sync `Model` | unbounded (`shekyl-chain-sync-runtime/src/port.rs:68`) | Its own one-worker runtime |
-| Relay owner | Zone, sessions, refill | unbounded | The transport runtime |
+| Sync owner | The one sync `Model` | unbounded (`shekyl-chain-sync-runtime/src/port.rs:68`); each peer message holds its session's permit (`OW-F3`) | Its own one-worker runtime |
+| Relay owner | Zone, sessions, refill | unbounded; each peer message holds its session's permit (`OW-F3`) | The transport runtime |
 | Timing engine | The timer `Engine` | unbounded (`shekyl-timing-engine/src/service/mod.rs:431`) | Its own thread |
 | Hasher | Every RandomX cache | none: a monitor over the pure core (§1) | A builder thread; callers wait on their own |
 | Tor supervisor, node Tor layer | Managed Tor's state; the node layer's facts | an unbounded queue and cells | The signals runtime, one worker |
@@ -81,7 +86,13 @@ monitors of the hasher's kind, each with one documented job
   - `Admission::bound` reads the store under its lock on a cache miss (`shekyl-chain-ingest/src/window.rs:171-185`). Several tasks reach it through `Door::reserve`.
   - Enrollment store get, put and remove run under the RPC channel's session index (`shekyl-daemon-rpc/src/channel/mod.rs:313`). A closing connection's `Session::drop` waits behind them (`sessions.rs:141`).
 - **OW-F2. The connector commits to redb inside an async handler** on the node runtime (`shekyl-chain-ingest/src/connector.rs:697`). The pool owner's own thread (`RV-3`) is the shape that avoids this.
-- **OW-F3. Eight of the node's inboxes are unbounded** (§2.1): the pool's two, and those of the connector, the sync owner, the relay owner, the timing engine, the Tor supervisor and the node's Tor layer. That is against Path B's "bounded mailboxes with backpressure, sized per-actor". Only one path has a stated bound: the pool's outside transaction offers, charged per source in bytes. The pool's node messages and the operator's reads and flushes have none stated, and neither do the other six.
+- **OW-F3. Eight of the node's inboxes are unbounded channels, and only some of what fills them has a bound** (§2.1). The eight: the pool's two, and those of the connector, the sync owner, the relay owner, the timing engine, the Tor supervisor and the node's Tor layer. Path B rules "bounded mailboxes with backpressure, sized per-actor". Two upstream bounds exist. The pool states its charge at its outside door; the session permit is stated in the session layer, not at the inboxes it holds:
+  - **The session permit.** A session hands owners one message, and reads its next frame only when the owner drops that message's permit (`SESSION_QUEUE_DEPTH = 1`, `shekyl-p2p-session/src/layer.rs:43`; `Taken` at `owners.rs:38`). Every peer message to the sync owner carries one: claims and sync messages (`shekyl-chain-sync-runtime/src/port.rs:81`, `:96`). So do the relay owner's refill answers (`shekyl-relay/src/owner/port.rs:293`). A transaction batch keeps its permit until the pool has answered every blob in it (`shekyl-relay/src/owner/port.rs:220-275`). A complement request is answered on the session's own task while its permit is held (`shekyl-relay/src/owner/port.rs:277-291`): it asks the pool owner what it shows, a read on the pool's node inbox (`shekyl-node/src/pool_door.rs:89-90`, `shekyl-mempool/src/owner/doors.rs:368-370`), and waits for the answer, so one session has at most one such read in the pool's inbox.
+  - **The pool's byte charge.** Outside transaction offers are charged per source in bytes and refused past the source's budget (`shekyl-mempool/src/owner/doors.rs:202-206`, `:244-307`). While the node is behind, the relay gives a batch's permit back at once (`shekyl-relay/src/owner/port.rs:258`), because the block the node waits for may be that session's next frame; each transaction still passes the pool's door and its charge.
+
+  What no bound holds:
+  - **Session open and close.** Each posts one small message to the sync owner and the relay owner, with no permit (`shekyl-chain-sync-runtime/src/port.rs:104`, `:108`; `shekyl-relay/src/owner/port.rs:301`, `:307`). A peer pays a full handshake for each, so the exposure is rated low.
+  - **What is not from peers.** The pool's node messages and the operator's reads and flushes have no bound stated, and neither do the relay owner's sends from the pool and the node. The connector's inbox (the ingest's follower and door), the timing engine's (every owner that arms a timer) and the Tor supervisor's and node Tor layer's (internal events) are not traced. Package 9 traces each (`OW-R4`).
 - **OW-F4. One wake is left to a caller; the dialer's bell is left to each of its methods.**
   - The node's sync forwarder must pass every sync change to `pool.set_behind` (`shekyl-node/src/open_network.rs:196-204`). Nothing else tells the pool.
   - The dialer rings its bell inside every method that changes `Shared`: five sites (`shekyl-dialer/src/owner/judging.rs:73`, `flight.rs:591`, `mod.rs:342`, `:648`, and the closure at `judging.rs:198`). A new method that forgets it leaves the owner loops asleep. That is the shared-state shape package 7 removes.
@@ -127,7 +138,7 @@ nothing: they are functions over the shared engine.
   - `try_claim_output` (`key_actor.rs:548`) is reached only by tests and a bench.
   - The merge derives handles itself, from a construction-time copy of the view secret (`mod.rs:684-695`), inside the ledger's write guard (`merge.rs:233`, `:261`).
   - The code says why it cannot ask the actor: it would wait on a message under a std write guard, which waits for a ledger owner (`key_actor.rs:335-343`).
-  - This is the FOLLOWUPS row whose owner is this round's prepared-scan-batches package. It goes in `OW-Q5`'s first wallet package.
+  - This is the FOLLOWUPS row whose owner is this round's prepared-scan-batches package. It goes in `OW-R5`'s first wallet package.
 - **OW-F7. The account's spend secret lives outside `KeyActor`.**
   - `ViewMaterial` carries it (`view_material.rs:170`), beside the X25519 secret and the ML-KEM decapsulation key.
   - `LocalRefresh` holds the `ViewMaterial` (`local_refresh.rs:278`). The engine holds that as `Arc<R>` (`mod.rs:871`), and every refresh task clones the `Arc` (`refresh/task.rs:251`).
@@ -150,69 +161,68 @@ nothing: they are functions over the shared engine.
 
 ## 4. Defects that need no ruling
 
-Three defects need no ruling. They are listed so they are not lost in the decisions:
+Three defects need no ruling. They are listed so they are not lost in the decisions. #1813 fixes all three:
 
 - **OW-F12. The node's stop joins threads while holding the slot's lock.**
   - `Node::stop` takes each owner out of its slot inside an `if let` and stops it in the body. Under edition 2021 the guard lives to the end of the body, so the sync owner, ingest service, pool owner and hasher are each joined with their slot's lock held (`shekyl-node/src/lib.rs:743` onward).
   - The one other taker, `request_sync_stop`, runs on the same thread, so the defect is latent.
-  - The fix: take into a local, then stop.
+  - The fix: take into a local, then stop. #1813 also makes the crate deny `clippy::significant_drop_in_scrutinee`, so the shape cannot come back.
 - **OW-F13. `shekyl-daemon-rpc`'s `handles::LIVE` is written and never read.** The write is at `run.rs:316` and the static at `handles.rs:76`. `live_handles` and `live_chain` have no callers. It goes.
-- **OW-F14. The relay's snapshot readers panic on a poisoned lock, which its writer skips** (`shekyl-relay/src/owner/actor/mod.rs:202`, `:216` against `:512`). One rule for both sides. If `OW-Q2` retires the snapshot, the question goes with it.
+- **OW-F14. The relay's snapshot readers panic on a poisoned lock, which its writer skips** (`shekyl-relay/src/owner/actor/mod.rs:202`, `:216` against `:512`). The rule for both sides: take the value from a poisoned lock. The guarded value is an `Arc` replaced in one assignment, so no panic leaves it half-written, and shipped builds abort on panic, so only a test can poison it. Skipping the write would freeze every reader on a stale snapshot; panicking on the read turns one panic into another. Package 8 retires the snapshot (`OW-R2`), and the rule with it.
 
 ## 5. Decisions
 
-### OW-Q1. Does the round admit a monitor as an owner? — PROPOSED: yes, narrowly
+Rick ruled `OW-Q1` to `OW-Q6` on 2026-12-12 as `OW-R1` to `OW-R6`. Five of
+the six carry a change from what was proposed, and each is written here as
+ruled. `OW-Q7` was added the same day and is open.
 
-- **The choice.** The records rule two shapes:
-  - the mailbox actor (Path B, the pool, the curve tree);
-  - the pure core under one lock (the hasher).
-- **Recommendation.** Admit the monitor where callers must block on their own thread for a grant, as the hasher's leases do, and only where:
+### OW-R1. A monitor is an owner only if its core returns the wake as a command — **ruled, 2026-12-12**
+
+- **The two shapes.** The records rule the mailbox actor (Path B, the pool, the curve tree) and the pure core under one lock (the hasher).
+- **The rule.** A monitor is admitted where callers must block on their own thread for a grant, as the hasher's leases do, and only where:
   - nothing runs under the lock but the pure core: no I/O, no `.await`, no call into foreign code;
-  - the core is the state's only writer.
-- **Everything else is a mailbox.** This keeps the hasher as it is. It puts the dialer's `Shared`, the socket table and the link budget to the test (§2.2).
-- **The miner's job board fails the test as it stands.** `claim_and_deliver` runs its callback under the board's lock (`shekyl-miner/src/job.rs:197-220`), and the miner's callback locks the found-block mailbox (`miner.rs:347-351`). The order is the point: it is what stops a block being delivered after stop. So moving the callback out is not the fix. The board and the mailbox become one core that holds the generation, the stop and the found queue, so the hand-off is inside one core (package 10).
-- **Cost.** A monitor's waiters wake by condition, not by message, so its "must remember to wake" sites (`OW-F4`) stay unless the core returns the wake as a command, as the hasher's does.
+  - the core is the state's only writer;
+  - the core returns every wake as a command, as the hasher's does (`shekyl-hasher/src/core.rs:10`). A waiter wakes on a condition, not a message, so a wake left to the shell is a wake someone must remember (`OW-F4`).
+- **Everything else is a mailbox.** The hasher stays as it is. The dialer's `Shared`, the socket table and the link budget are put to the test (§2.2).
+- **The miner's job board fails it as it stands.** `claim_and_deliver` runs its callback under the board's lock (`shekyl-miner/src/job.rs:197-220`), and the miner's callback locks the found-block mailbox (`miner.rs:347-351`). That order is what stops a block being delivered after stop, so moving the callback out is not the fix. The board and the mailbox become one core that holds the generation, the stop and the found queue, and the hand-off is inside it (package 10).
 
-### OW-Q2. Reads are messages everywhere — PROPOSED: apply `RV-5` to both binaries
+### OW-R2. Reads are messages in both binaries — **ruled, 2026-12-12**
 
-- **The choice.** `RV-5` refused a published copy for the pool. Two copies remain:
-  - the relay's snapshot and origins, read by the RPC and the node (`shekyl-relay/src/owner/actor/mod.rs:202`, `:216`);
-  - the wallet's published spend readiness, written by the curve-tree actor.
-- **Recommendation.** Each becomes a question to its owner, answered with shared immutable data.
-- **Cost.** A reader waits behind the owner's queue. `RV-5`'s answer was that this adds no latency a snapshot would not, and the floor reading of the pool owner since then has not contradicted it.
+- **The rule.** `RV-5` applies to both binaries. The two published copies left become questions to their owners, answered with shared immutable data:
+  - the relay's snapshot and origins, read by the RPC and the node (package 8);
+  - the wallet's published spend readiness, written by the curve-tree actor (package 4).
+- **An owner that answers reads states its longest step, measured on the floor device** (rule 176). A reader waits behind the owner's queue, so the owner's longest step is how long a read can wait. The rustdoc of each such owner gives the step and the figure.
 
-### OW-Q3. Where a heavy owner runs — PROPOSED: its own thread, as `RV-3`
+### OW-R3. A heavy owner runs on a thread of its own — **ruled, 2026-12-12; final only after `OW-Q7`**
 
-- **The choice.** `KeyActor` proves and `CurveTreeActor` writes redb on the shared runtime (`OW-F11`), and the connector commits on the node runtime (`OW-F2`).
-- **Recommendation.** An owner that does CPU-bound or blocking work runs on a thread or runtime of its own, as the pool owner and `BodyStoreActor` already do.
-- **Cost.** One thread each. The floor device (rule 176) has four cores, so the count is measured there before a constant is set.
+- **The rule.** An owner that does CPU-bound or blocking work runs on a thread or runtime of its own, as the pool owner (`RV-3`) and `BodyStoreActor` already do. Today `KeyActor` proves and `CurveTreeActor` writes redb on the shared runtime (`OW-F11`), and the connector commits on the node runtime (`OW-F2`).
+- **Why it waits.** Each such owner adds a thread, and the floor device has four cores. How many threads the processor carries is `OW-Q7`'s question.
 
-### OW-Q4. Every inbox states its bound — PROPOSED: bounded, or the upstream bound named
+### OW-R4. Every inbox states its bound, what a full inbox does, and no wait cycle — **ruled, 2026-12-12**
 
-- **The choice.** Path B already rules bounded mailboxes for the wallet. The node has six unbounded ones (`OW-F3`).
-- **Recommendation.** Each inbox, and each kind of message on it, is either bounded, or its rustdoc names the upstream bound that holds it (the pool's per-source byte charge on outside offers is the model). Unbounded with nothing named is not allowed.
+- **The bound.** Each inbox, and each kind of message on it, is bounded, or its rustdoc names the upstream bound that holds it. The two that exist are the session permit and the pool's byte charge (`OW-F3`). Unbounded with nothing named is not allowed.
+- **When it is full.** Each inbox also states what a sender does when it is full.
+- **No wait cycle.** No owner waits on a send to an owner that can wait on it.
 - **Gate.** A gate is proposed in the package that converts the last inbox, not before.
 
-### OW-Q5. The order of build — PROPOSED
+### OW-R5. The order of build — **ruled, 2026-12-12**
 
 Each package leaves fewer shared locks than it found, and is one PR with its
-own tests. The wallet's packages follow Stage 4's ruled list. Its first
-package is the one that unblocks the most.
+own tests. The wallet's packages follow Stage 4's ruled list.
 
 **The wallet:**
 
 1. **The ledger owner.**
    - `LedgerState` moves into an actor, and the engine and the pending-tx engine hold its handle.
    - The merge becomes a message. It derives handles through `KeyActor`'s `try_claim_output`. This is the prepared-scan-batches package the FOLLOWUPS row names, and it closes `OW-F6`.
-   - Saves leave the std guard (`OW-F9`).
-   - `OW-Q6` rules whether it saves each merge.
+   - Saves leave the std guard (`OW-F9`), and the owner saves as `OW-R6` rules.
 2. **The persistence owner.** The wallet file's state and the state-wrap key move into one owner, and every save is a message to it.
 3. **Keys stay in `KeyActor`, on its own thread.**
    - The scanner's key-image and view-key steps become `KeyActor` operations, and `ViewMaterial` loses its secrets (`OW-F7`).
    - The refresh producer becomes a worker that owns no secret.
-   - `KeyActor`'s signing and proving move off the shared runtime (`OW-Q3`, `OW-F11`).
+   - `KeyActor`'s signing and proving move off the shared runtime (`OW-R3`, `OW-F11`).
    - Scan cost and signing time are measured on the floor device before and after.
-4. **The curve tree on its own thread.** `CurveTreeActor`'s redb work leaves the shared runtime (`OW-Q3`). Spend readiness becomes a question to it, not a published copy (`OW-Q2`).
+4. **The curve tree on its own thread.** `CurveTreeActor`'s redb work leaves the shared runtime (`OW-R3`). Spend readiness becomes a question to it, not a published copy (`OW-R2`).
 5. **The pending-tx owner and the submit driver.** `PendingTxState` and the driver move into one actor, and its resend and tick are messages (`OW-F8`, the driver's second holder).
 6. **The engine lock goes.**
    - The registry holds actor handles (Path B) in `shekyl-wallet-rpc`. The GUI wallet converts in a paired PR, because it holds the same type.
@@ -221,21 +231,99 @@ package is the one that unblocks the most.
 **The node:**
 
 7. **The dialer's `Shared` gets its writer** (`RC-Q` rule 4). The session hooks and attempt tasks send messages, and the owner rings its own bell (`OW-F4`).
-8. **The relay's state is all the relay actor's.** `Held` and `Doors` move into it. Its snapshot and origins become questions to it (`OW-Q2`), which retires `OW-F14`.
-9. **The connector's commit leaves the async worker** (`OW-Q3`). Every inbox states its bound, the pool's node inbox and operator reads included (`OW-Q4`).
-10. **The miner's job board and found-block mailbox become one core** (`OW-Q1`).
+8. **The relay's state is all the relay actor's.** `Held` and `Doors` move into it. Its snapshot and origins become questions to it (`OW-R2`), which retires `OW-F14`'s rule.
+9. **The connector's commit leaves the async worker** (`OW-R3`). Package 9 names, at each inbox, the upstream bound that holds each kind of message (`OW-R4`). The session permit and the pool's byte charge are the two that exist. A kind with no bound is reported to Rick.
+10. **The miner's job board and found-block mailbox become one core** (`OW-R1`).
 11. **The I/O under shared locks leaves them** (`OW-F1`), and the sync forwarder's wake moves into the pool's handle (`OW-F4`).
 
-Packages 1, 2 and 6 are in that order, with 3, 4 and 5 after 1 and before 6. Packages 7 to 11 are independent of each other and of the wallet's. Every proposed decision lands in a package: `OW-Q2` in 4 and 8, `OW-Q3` in 3, 4 and 9, `OW-Q4` in 9, `OW-Q1` in 10. The three defects in §4 are one small PR, first, needing no ruling.
+**The order:**
+
+1. The §4 defects (#1813).
+2. Wallet packages 1 and 3.
+3. The remaining packages ride with each lane's next work in that code.
+4. Package 6 is last, and precedes any GUI rewrite.
+
+Every ruling lands in a package: `OW-R1` in 10, `OW-R2` in 4 and 8, `OW-R3`
+in 3, 4 and 9, `OW-R4` in 9, `OW-R6` in 1.
 
 **Who builds.** The wallet packages are the wallet lane's. Packages 7 to 11
 are the p2p, relay, ingest and mining owners' lanes'. Rick names them.
 
-### OW-Q6. Does the ledger owner save each merge? — PROPOSED: yes, if the floor allows
+### OW-R6. The ledger owner saves on every merge or on a derived block count — **ruled, 2026-12-12**
 
-- **The choice.** Today a crash costs a re-scan from the last save (`OW-F10`).
-- **Recommendation.** The ledger owner saves when a merge changes the ledger.
-- **Cost.** A seal and an fsync per refresh that finds anything. They are measured on the floor device before the ruling is final. If the cost is too high there, the alternative is a save on a block count, stated and derived, not chosen.
+- **The rule.** The ledger owner saves on every merge, or on a block count that is derived, not chosen. A save never depends on whether the merge found anything of the wallet's.
+- **Why.** File write times would otherwise mark receipts: anyone who can see when the wallet file changes would learn when the wallet was paid. Privacy is the product (`00-mission`), so the save's timing carries nothing of the wallet's.
+- **Which of the two is not ruled.** The lane's reading: a save per merge costs a seal and an fsync per refresh, and package 1 measures that on the floor device. If the floor carries it, every merge saves; if not, the block count is derived from that figure. Package 1 puts the figure and the choice to Rick.
+- **What it closes.** Today a crash costs a re-scan from the last save (`OW-F10`).
+
+### OW-Q7. One processor budget across owners — **OPEN**
+
+- **Where it comes from.** The pool round handed it to this report ([`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §9): "block forming runs inside the hash budget, sized to the cores …; the owner's proof workers are in addition. One processor budget across owners is that report's question." `OW-R3` adds a thread per heavy owner, so it is final only after this.
+
+**Every thread the daemon starts, by owner.** `P` is
+`available_parallelism()`, read once (`shekyl-node/src/lib.rs:347`); the
+floor device has `P = 4`. Read with the default configuration: clearnet on,
+managed Tor, a log file.
+
+| Owner | Threads | Count | Lives | Work |
+| --- | --- | --- | --- | --- |
+| The process | `main` (`shekyl-daemon/src/run.rs:562`) | 1 | process | waits |
+| Log writers | `log-stderr`, `log-file` (`shekyl-logging/src/queue.rs:302`) | 2 | process | blocking I/O |
+| Stop and signals | `shekyl-stops` (`shekyl-process/src/stop.rs:378`) | 1 | process | waits |
+| Owning-connection watch | `shekyld-owning` (`shekyl-daemon/src/run.rs:747`) | 0, or 1 with `--owning-connection` | process | blocking I/O |
+| RPC runtime | `daemon-rpc` (`shekyl-daemon-rpc/src/run.rs:42-47`) | 2 workers; 1 blocking, shared by every RPC blocking call, `calc_pow` included | process | I/O; CPU for `calc_pow` |
+| Hasher | `shekyl-hasher-build` (`shekyl-hasher/src/lib.rs:615`) | 1 | process | CPU while it builds a cache, under a permit |
+| Pool owner | `pool-owner` (`shekyl-mempool/src/owner/core.rs:721`) | 1 | process | coordination |
+| Pool proof workers | `pool-proof-0..2` (`core.rs:689`) | `PROOF_WORKERS = 3`, a constant never scaled by the cores (`owner/lanes.rs:39-51`) | process | CPU at the tip; idle while the node is behind |
+| Node runtime: ingest, follower, spans | `shekyl-node` (`shekyl-node/src/lib.rs:425-431`) | `P` workers; blocking up to `P` + window + 1 = 69 (`lib.rs:143-145`; window 64) | process; blocking threads on demand | I/O; blocking threads CPU (forms, claims, the template) |
+| Switch lanes | scoped (`shekyl-chain-ingest/src/plan_form.rs:227`) | `P` per switch, outside every runtime's cap | per switch | CPU, a permit per hash |
+| Found-block sink | `shekyl-found` (`shekyl-chain-ingest/src/follower/sink.rs:57`) | 1 | process | waits |
+| Sync owner | `chain-sync` (`shekyl-chain-sync-runtime/src/owner.rs:251-260`) | 1 worker; blocking up to `P` | process | waits; blocking threads prove and serve |
+| Prove lanes | scoped (`executor.rs:176-186`) | `min(P, items)` per prove job, outside every runtime's cap | per job | CPU, a permit per hash |
+| Transport runtime | `p2p-transport` (`shekyl-p2p/src/network.rs:233`) | 2 workers, 1 blocking (`shekyl-transport-layer/src/spans.rs:83-85`, "the structural floor") | process | I/O; the blocking thread runs clearnet handshakes (CPU) |
+| Timing engine | `shekyl-timing` (`shekyl-timing-engine/src/service/mod.rs:448`) | 1 | process | timers |
+| Dialer owners | `p2p-dial-clearnet`, `p2p-dial-tor` (`shekyl-p2p/src/peers.rs:69`) | one per connector, 2 by default | process | waits |
+| Supervision runtime: Tor supervisor, notify, stop latch | `shekyld-signals` (`shekyl-daemon/src/run.rs:431-436`) | 1 worker, 1 blocking | process | waits; Tor runs as a child process |
+| Miner | `sk-miner` (`shekyl-miner/src/miner.rs:237`) | `P` by default, refused above it (`shekyl-node/src/mining.rs:339-341`) | while mining | CPU, a permit per hash, at nice 19 |
+
+**On the floor device.** Synced and not mining: 23 standing threads, 22
+without Tor. Mining adds 4, but only 3 hash at once: the miner needs two free
+permits, so one stays for the chain (`shekyl-hash-budget/src/lib.rs:92-99`).
+Syncing adds blocking threads on demand, up to 69 on the node runtime and 4
+on the sync owner's, plus up to 4 prove lanes per prove job and 4 per switch.
+These are caps from the code, not counts from a run.
+
+**The budgets that exist.**
+
+- **The hash budget**: `P` permits, one hasher (`shekyl-node/src/lib.rs:347-352`). It covers every RandomX hash and cache build, and the whole of a hashed form, the block's signature and proof checks included.
+- **The pool's proof workers**: a fixed 3, one kept for the chain, outside the hash budget (`lanes.rs:39-51`).
+- **Each runtime's caps** on workers and blocking threads. Only the node's and the sync owner's follow `P`. The RPC's, the transport's and the supervision runtime's are structural floors, "not a measured budget" (`shekyl-daemon-rpc/src/run.rs:39-41`).
+- **Rate buckets**, which bound work per second, not threads: the RPC's hash budget and its handshake budget.
+
+Nothing counts CPU-bound threads across owners. The thread ledger records
+rows, and only a test reads them (`shekyl-runtime/src/lib.rs:195-201`); and the owners that start a
+thread with `std::thread::Builder` or a scope are not in it.
+
+- **OW-F15. A judged form runs outside every processor budget.**
+  - A form whose proof the sync owner already paid for "asks for no job" (`shekyl-chain-ingest/src/span.rs:398-418`). It still judges every slot's signatures and proofs (`shekyl-chain-rules/src/validate.rs:238-262`, through `judge_slot_stateless` at `:338-352`). A hashed form does the same work inside its job, under a permit held for the whole job (`span.rs:359-396`, `shekyl-hasher/src/lib.rs:636-638`).
+  - The span sends it with no grant to wait on (`span.rs:465-468`), so the launcher's pacing (`:527-531`) does not hold it. A span starts every judged form in its run at once.
+  - What holds them is the arrival window. Each arrival holds its seat until it is answered (`shekyl-chain-ingest/src/service.rs:381-397`), and a sync span may take every seat but the one reserved for a mined block (`room.rs:42-49`). So during a sync up to 63 signature-and-proof checks can run on the node runtime's blocking threads at once, on four cores, beside the hasher's permits. That is the cap from the code; how many are in flight in a real sync is not traced (§6).
+  - The node's sizing doc says a span "sends its next form only once the previous one's job was granted, so it has one of these at a time" (`shekyl-node/src/lib.rs:36-52`). That is true of hashed forms only. So is the pool round's "block forming runs inside the hash budget".
+
+**The question.** One figure bounds the CPU-bound threads across owners on
+the floor device, and each owner draws from it: the hasher's permits, the
+pool's proof workers, judged forms, prove and switch lanes, the miner, the
+clearnet handshake and the RPC's hashing. What is that figure, and how does
+each owner draw?
+
+**What an answer must settle.**
+
+- Whether the hash budget becomes the processor budget, judged forms taking a permit as hashed forms do.
+- How the pool's fixed three workers stand against it. Their count is ruled from the floor session (`RV-Q1`, `BA-T48`), and the embargo is derived from it.
+- The runtimes whose budgets are structural floors.
+- A floor-device sync with judged forms in flight, measured before the figure is set.
+
+`OW-R3`'s threads are counted in this table when they exist.
 
 ## 6. Not read
 
@@ -244,5 +332,6 @@ are the p2p, relay, ingest and mining owners' lanes'. Rick names them.
 - The full list of timing-engine handle holders.
 - Each of the socket table's 15 sites past the ban path.
 - The GUI wallet's own use of the engine lock, beyond its holding the type.
-- The persona host's move onto the shared Tor supervisor (#1793, in flight). It changes the wallet's Tor owners, and §3.1 describes them before it.
+- The persona host's move onto the shared Tor supervisor (#1793, merged after §3 was read). It changes the wallet's Tor owners, and §3.1 describes them before it.
 - Floor-device figures for every cost above: none is taken.
+- For `OW-Q7`: how many judged forms are in flight in a real sync (`OW-F15` gives the cap); how many switches run at once, each adding `P` lanes; which runtime the bundle fetch's signature checks run on; and the threads Windows starts for a console handler and I/O completion.
