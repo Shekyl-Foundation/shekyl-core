@@ -102,7 +102,6 @@ CL-7 forward-compat audit of trait-owned value/error types [`engine/error/send.r
 Migrate residual consensus-parity Keccak (`keccak256`) call sites to cSHAKE256 / [`shekyl_crypto_hash::keccak256`](../rust/shekyl-crypto-hash/src/lib.rs)
 Multisig FROST spend path needs the single-sig spend-path consensus fixes.
 Market-bond wallet entry — `stake`'s genesis posture cannot earn an emission.
-Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.
 F5 pruning inherits two constraints from the CompleteTree round
 The wallet-RPC server parses every request into a `serde_json::Value`
 Q11 balance-exclusion KAT — blob-boundary invariant arm
