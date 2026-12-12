@@ -469,8 +469,18 @@ count_pattern() {
 # rust/shekyl-chain-store/src/tables_digest.rs (`tables_digest_v1`, under
 # shekyl/chain-store/tables-digest/v1). Its tests call the function, not
 # cSHAKE, so they add no site.
-MECH1_EXPECTED=76
-mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(')
+# The streamed tables digest (#1805): 76 -> 82, and the pattern now counts
+# `Cshake256Stream::new(`, the incremental entry point. Without it a stream
+# site was a cSHAKE call site the pin could not see: `tables_digest_v1`'s
+# move to the stream read as one site gone. The six: the tables digest's
+# production site moves from `cshake256_32` to the stream (net 0);
+# `cshake256::<N>` itself now opens a stream (+1; its `CShake256Core::new`
+# moved into the stream's constructor, net 0); the tables digest's test
+# keeps the one-shot form as its reference (+1); the stream's tests in
+# shekyl-crypto-hash hash under the one-shot once (+1) and open three
+# streams (+3). No domain is added.
+MECH1_EXPECTED=82
+mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(|Cshake256Stream::new\(')
 if [[ "$mech1" != "$MECH1_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 1 (cSHAKE call sites): found $mech1, pinned $MECH1_EXPECTED." >&2
   echo "  A cSHAKE call site was added/removed. Register the new domain in $REGISTRY and update the pin." >&2
