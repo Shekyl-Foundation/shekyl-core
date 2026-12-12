@@ -289,7 +289,7 @@ managed Tor, a log file.
 
 **On the floor device.** Synced and not mining: 23 standing threads, 22
 without Tor. Mining adds 4, but only 3 hash at once: the miner needs two free
-permits, so one stays for the chain (`shekyl-hash-budget/src/lib.rs:92-99`).
+permits, so one stays for the chain (`shekyl-processor-budget/src/lib.rs:92-99`).
 Syncing adds blocking threads on demand, up to 69 on the node runtime and 4
 on the sync owner's, plus up to 4 prove lanes per prove job and 4 per switch.
 These are caps from the code, not counts from a run.
@@ -315,7 +315,7 @@ thread with `std::thread::Builder` or a scope are not in it.
 mechanism: the hash budget already does the job. It has `P` permits, from
 `available_parallelism()`; it grants them by class, strictly by priority;
 the miner never takes the last free permit; and the RPC's `calc_pow` is
-already one of its classes (`shekyl-hash-budget/src/lib.rs:61-99`). It is
+already one of its classes (`shekyl-processor-budget/src/lib.rs:61-99`). It is
 called a hash budget only because it was written for RandomX first. Its own
 reason, "more hashers than cores thrash rather than hash", holds for any
 work that keeps a core busy. Past `P`, judged forms sync no faster; they add

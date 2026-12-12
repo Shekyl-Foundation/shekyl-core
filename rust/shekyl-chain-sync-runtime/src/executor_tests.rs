@@ -22,9 +22,9 @@ use shekyl_chain_rules::harness::fixture::{candidate_on, chain_of};
 use shekyl_chain_rules::{
     target_claim, CappedEpoch, FormAttempt, HeaderView, RuleSet, SettlementEpochBlocks,
 };
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::{Class, Hasher, Owner, Ranked, Residency};
 use shekyl_pow_randomx::Seedhash;
+use shekyl_processor_budget::Budget;
 use shekyl_types::{BlockCount, BlockHash};
 
 use super::{prove, Executor, ProveFault};

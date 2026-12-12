@@ -230,9 +230,14 @@ async fn connection<S>(
     // its drop, and when the first record is refused below.
     let mut closing = registered.closing();
     let io = super::sessions::Counted::new(registered, io);
-    let Ok(stream) =
-        RecordStream::after_first_opened(io, session.send, session.recv, first, Vec::new())
-    else {
+    let Ok(stream) = RecordStream::after_first_opened(
+        io,
+        session.send,
+        session.recv,
+        first,
+        Vec::new(),
+        MESSAGE1_DEADLINE,
+    ) else {
         return;
     };
     // One HTTP message at a time. The submission claim is that message's
@@ -286,9 +291,14 @@ async fn refuse_at_cap<S>(io: S, session: AuthenticatedSession, first: shekyl_no
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let Ok(stream) =
-        RecordStream::after_first_opened(io, session.send, session.recv, first, Vec::new())
-    else {
+    let Ok(stream) = RecordStream::after_first_opened(
+        io,
+        session.send,
+        session.recv,
+        first,
+        Vec::new(),
+        MESSAGE1_DEADLINE,
+    ) else {
         return;
     };
     let app = Router::new().fallback(|body: axum::body::Bytes| async move {

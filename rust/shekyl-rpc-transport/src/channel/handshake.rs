@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use rand_core::OsRng;
+use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
 use shekyl_rpc_channel::handshake::{
     Client, StaticKeypair, StaticPublic, MESSAGE2_LEN, MESSAGE4_LEN,
 };
@@ -111,7 +112,7 @@ where
     let ceiling = GrantSet::from_payload(&ceiling).map_err(|_| Attempt::NotTheDaemon)?;
     let (send, recv) = established.into_directions();
     Ok(Opened {
-        stream: RecordStream::new(io, send, recv),
+        stream: RecordStream::new(io, send, recv, MESSAGE1_DEADLINE),
         ceiling,
         granted: request.intersection(ceiling),
     })

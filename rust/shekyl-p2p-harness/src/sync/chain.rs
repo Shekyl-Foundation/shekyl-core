@@ -212,7 +212,7 @@ const QUIET_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 #[must_use]
 pub fn own_hasher(permits: usize) -> OwnHasher {
     let budget =
-        shekyl_hash_budget::Budget::new(NonZeroUsize::new(permits).expect("non-zero permits"));
+        shekyl_processor_budget::Budget::new(NonZeroUsize::new(permits).expect("non-zero permits"));
     let (hasher, owner) = shekyl_hasher::Hasher::start(budget).expect("the builder thread starts");
     let metrics = Arc::new(shekyl_chain_ingest::Metrics::new());
     OwnHasher {

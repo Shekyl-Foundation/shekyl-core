@@ -604,8 +604,10 @@ are the daemon's, already tested there.
   its Tor: the real Tor is killed, the endpoint keeps its port, and the
   onion comes back on the next incarnation (§7). The test is
   `a_persona_and_a_daemon_each_keep_their_own_tor` in
-  `stake_engine/serving/task_live_tor.rs`, recorded outside CI where CI
-  cannot carry it, and linked from the PR body.
+  `stake_engine/serving/task_live_tor.rs`. It runs in `tor-pin-verify`'s
+  Linux and macOS entries, which are dispatched at each release's frozen
+  SHA and for any pull request that touches the persona's Tor code, not
+  on every pull request (Rick, 2026-12-12).
 - **The FOLLOWUPS falsifier, on the floor device:** a persona whose own
   answer agrees with one of our other nodes dialing its onion
   (`a_persona_prints_its_reachability_for_an_outside_dialer`, same file).

@@ -63,9 +63,9 @@ use shekyl_chain_ingest::ProductionPow;
 use shekyl_chain_rules::{CappedEpoch, SettlementEpochBlocks};
 use shekyl_chain_store::store::{ChainStore, Horizons};
 use shekyl_corpus::CorpusWriter;
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::Hasher;
 use shekyl_network::Network;
+use shekyl_processor_budget::Budget;
 use shekyl_rpc_transport::HttpRpc;
 use shekyl_types::{BlockCount, BlockHeight};
 

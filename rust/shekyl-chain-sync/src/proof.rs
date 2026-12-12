@@ -48,7 +48,7 @@ struct Proofs {
 fn proofs() -> &'static Proofs {
     static CELL: OnceLock<Proofs> = OnceLock::new();
     CELL.get_or_init(|| {
-        let (hasher, owner) = Hasher::start(shekyl_hash_budget::Budget::of_host())
+        let (hasher, owner) = Hasher::start(shekyl_processor_budget::Budget::of_host())
             .expect("the builder thread starts");
         Proofs {
             hasher,

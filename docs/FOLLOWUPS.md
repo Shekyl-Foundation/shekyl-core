@@ -285,7 +285,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`P2P_TRANSPORT_LAYER.md`](design/P2P_TRANSPORT_LAYER.md) D5
   - Target: pre-genesis
 
-- **Measure a proxied clearnet dial and replace the borrowed Tor dial clock.** `--proxy` reaches a clearnet peer through SOCKS. `dial_one` arms the Tor dial clock (120 s) on that path, the worst measured SOCKS path, because the three clearnet legs had no proxy and a Tor-exit dial is 3–6 s. The owed leg is the floor through a local Tor SOCKS port to a clearnet seed, n=100. A too-long deadline costs only the dialer, so the borrow holds until that leg. Falsify by that distribution recorded and the proxied clock equal to 2× its p99, rounded up. Reopen if that p99 exceeds 60 s.
+- **Measure a proxied clearnet dial and replace the borrowed Tor dial clock.** `clearnet-socks` reaches a clearnet peer through SOCKS. `dial_one` arms the Tor dial clock (120 s) on that path, the worst measured SOCKS path, because the three clearnet legs had no proxy and a Tor-exit dial is 3–6 s. The owed leg is the floor through a local Tor SOCKS port to a clearnet seed, n=100. A too-long deadline costs only the dialer, so the borrow holds until that leg. Falsify by that distribution recorded and the proxied clock equal to 2× its p99, rounded up. Reopen if that p99 exceeds 60 s.
   - Owner: [`P2P_TRANSPORT_LAYER.md`](design/P2P_TRANSPORT_LAYER.md) D9
   - Target: pre-genesis
 
@@ -1392,6 +1392,10 @@ Exceptional deferral with a named blocker. This list stays tiny.
 - **Cover traffic on Tor rests on Tor's classical encryption.** An adversary who records a node's guard connections now and holds a quantum computer later can peel Tor's layers and tell the carrier's real windows from its dummies, which names past senders. Clearnet is not exposed this way, since its Noise layer is hybrid with ML-KEM. Wrapping the carrier's Tor sessions in Noise would close this, at a latency cost nobody has measured; Tor adopting a post-quantum handshake would close it without us. Traffic sent before a fix stays exposed. Named blocker: Tor's encryption holds for now, and the Noise-over-Tor latency has to be measured against the carrier on Tor, which the cover-traffic lane has not built (Rick, 2026-11-15).
   - Target: post-genesis
   - Owner: the Tor cover posture — [`TOR_COVER_POSTURE.md`](design/TOR_COVER_POSTURE.md) (TRC)
+
+- **A channel onion published by the daemon.** DEFERRED (rule 23, Rick 2026-12-10): `shekyld`'s managed Tor publishes an onion for P2P alone, and its channel listener has none. An operator who wants the channel over Tor forwards an onion from their own Tor to the listener and gives wallets `daemon-socks`, the documented path, which stays supported. Named blocker: no demand for it; it reopens only on a real user's request. Zero code exists.
+  - Target: post-genesis
+  - Owner: the RPC channel — [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md) (RT-W12's onion leg)
 
 ## V4
 

@@ -175,7 +175,7 @@ fn a_requested_stop_publishes_no_end() {
 /// A `pow_hash` waiting on a hasher permit does not hold the facts
 /// lock: a chain read returns while that wait is in progress.
 ///
-/// [`shekyl_hash_budget::Budget::waiting`] is the signal. It rises
+/// [`shekyl_processor_budget::Budget::waiting`] is the signal. It rises
 /// inside `acquire`, which runs inside the read, so the chain read
 /// starts only once the slot guard would already be held. The permits
 /// stay held until that read returns, so a guard that spanned the wait
@@ -191,7 +191,7 @@ fn a_pow_hash_in_flight_does_not_hold_the_facts_lock() {
 
     use shekyl_daemon_rpc::chain_facts::ChainFacts;
     use shekyl_daemon_rpc::read_facts::{ChainReadFacts, PowAnswer, PowSeed};
-    use shekyl_hash_budget::Class;
+    use shekyl_processor_budget::Class;
 
     /// The hash thread has not reached its permit wait.
     const ENTER_BOUND: Duration = Duration::from_secs(5);

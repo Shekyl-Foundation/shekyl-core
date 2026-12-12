@@ -1088,6 +1088,7 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
 
 /// The persona's onion on a real Tor, beside a daemon and as the
 /// floor-device falsifier. A different subject from the lifecycle above:
-/// a pinned binary, the network, and runs CI does not carry.
+/// a pinned binary and the network. The first runs in `tor-pin-verify`'s
+/// Unix entries; the second is a registered run on the floor device.
 #[path = "task_live_tor.rs"]
 pub(crate) mod live_tor;

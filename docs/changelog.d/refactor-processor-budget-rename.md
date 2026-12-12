@@ -1,0 +1,1 @@
+- **`shekyl-hash-budget` is renamed `shekyl-processor-budget`** (`OWNERSHIP_ROUND.md`, `OW-R7`). It becomes the daemon's one processor budget, so the name follows what it will count. Nothing it does changes in this step.
