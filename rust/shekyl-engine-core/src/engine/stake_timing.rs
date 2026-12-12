@@ -212,6 +212,10 @@ pub(crate) const DEFAULT_ENTRY_GAP: NetworkGap =
 /// than picked. Until then this is a **parameter of the start call**
 /// (derive-don't-hardcode, the same discipline §9.5 item 1 applies to
 /// `λ_target`), not a hardcoded sleep.
+///
+/// The standoff's origin is "the daemon reports synced" (the tip gate holds
+/// a start until then, `SINGLE_STAKE_ENTRY.md` §4.4), which a peer of a
+/// same-machine daemon can observe.
 pub(crate) const DEFAULT_SERVING_LAUNCH_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 /// Draw the serving-launch standoff `d ~ U[0, window]`.

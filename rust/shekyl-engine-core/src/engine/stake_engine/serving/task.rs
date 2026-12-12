@@ -514,7 +514,7 @@ async fn run_serving_task<P>(
         cancel.clone().cancelled_owned(),
     );
 
-    // The tip's part of a wake and of a Tor started again, and the
+    // The tip's part of a wake, and the
     // operator's word that the machine slept while this persona owed reads
     // ([`super::tip_gate`]). The onion is not this task's: the instance
     // republishes and checks it.
@@ -525,7 +525,6 @@ async fn run_serving_task<P>(
             tip,
             feed: tip_feed,
             wakes,
-            posture: host.posture(),
             owes: owes.clone(),
             synced_height: Arc::clone(&synced_height),
         },
@@ -1003,4 +1002,4 @@ mod tests {
 
 #[cfg(test)]
 #[path = "task_lifecycle.rs"]
-mod lifecycle_tests;
+pub(crate) mod lifecycle_tests;

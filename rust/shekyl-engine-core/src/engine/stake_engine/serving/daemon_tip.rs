@@ -319,9 +319,8 @@ where
 /// The ticker is tokio's, which stops while the machine is suspended: after
 /// a wake the next tick is still up to one interval away, and the cache
 /// refuses every stamp from before the wake. `source` carries the serving
-/// task's request to read now ([`TipSource::reread`]), made at a wake and
-/// when the persona's Tor is started again. Every reading is published on
-/// it, so a held start wakes on the reading and does not poll.
+/// task's request to read now ([`TipSource::reread`]), made at a wake. Every reading is
+/// published on it, so a held start wakes on the reading and does not poll.
 pub(crate) async fn run_daemon_tip_refresher<R>(
     rpc: R,
     tip: Weak<DaemonTipCache>,

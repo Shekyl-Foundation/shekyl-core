@@ -238,3 +238,21 @@ pub(super) async fn a_restart_is_held_until_the_daemon_follows_the_chain(
     );
     cadence.shutdown().await;
 }
+
+/// **A restart of the persona's Tor does nothing to the tip** (Rick,
+/// 2026-12-12): a fresh stamp answers reads through the restart and the
+/// daemon is not read for it. The walk, its red edit and why it needs a
+/// real Tor are with the serving task's other real-Tor runs
+/// ([`a_tor_restart_leaves_the_tip_alone`]); the test is here because the
+/// `tor` lane lists this harness's ignored tests.
+///
+/// [`a_tor_restart_leaves_the_tip_alone`]: crate::engine::stake_engine::serving::task::lifecycle_tests::live_tor::a_tor_restart_leaves_the_tip_alone
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYL_TEST_TOR_BINARY; a persona's onion published on the public Tor network, its Tor killed, and the onion published again"]
+async fn a_tor_restart_under_a_fresh_stamp_keeps_answering_reads() {
+    crate::engine::stake_engine::serving::task::lifecycle_tests::live_tor::a_tor_restart_leaves_the_tip_alone(
+        RegtestDaemon::live_tor_binary(),
+    )
+    .await;
+}

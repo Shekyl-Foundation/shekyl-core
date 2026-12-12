@@ -1090,4 +1090,4 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
 /// floor-device falsifier. A different subject from the lifecycle above:
 /// a pinned binary, the network, and runs CI does not carry.
 #[path = "task_live_tor.rs"]
-mod live_tor;
+pub(crate) mod live_tor;

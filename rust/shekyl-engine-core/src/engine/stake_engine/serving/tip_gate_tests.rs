@@ -3,9 +3,10 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The tip watch, driven by hand: a wake, a Tor started again, and the
-//! operator's alarm. The hold itself runs under the serving task in
-//! `task_lifecycle`.
+//! The tip watch, driven by hand: a wake and the operator's alarm. The
+//! hold itself runs under the serving task in `task_lifecycle`, and a Tor
+//! restart, which this watch does not read, on a real Tor in
+//! `task_live_tor`.
 
 use std::time::Duration;
 
@@ -24,7 +25,6 @@ struct Rig {
     clock: ManualClock,
     source: TipSource,
     wakes: watch::Sender<u64>,
-    posture: watch::Sender<TorPosture>,
     owes: OwesReads,
     alarms: Arc<OperatorAlarms>,
     cancel: CancellationToken,
@@ -37,17 +37,12 @@ fn synced_height() -> BlockHeight {
     BlockHeight::from_raw(2 * shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS + 5)
 }
 
-fn ready() -> TorPosture {
-    TorPosture::Ready { warning: None }
-}
-
-fn rig(posture: TorPosture) -> Rig {
+fn rig() -> Rig {
     let clock = ManualClock::new(Tick::new(0));
     let tip = Arc::new(DaemonTipCache::on_clock(MAX_AGE, clock.clone()));
     tip.stamp_synced(BlockHeight::from_raw(9_000));
     let (source, feed) = tip_channel();
     let (wakes, wakes_rx) = watch::channel(0);
-    let (posture, posture_rx) = watch::channel(posture);
     let owes = OwesReads::default();
     let alarms = Arc::new(OperatorAlarms::new());
     let cancel = CancellationToken::new();
@@ -56,7 +51,6 @@ fn rig(posture: TorPosture) -> Rig {
             tip: Arc::clone(&tip),
             feed,
             wakes: wakes_rx,
-            posture: posture_rx,
             owes: owes.clone(),
             synced_height: Arc::new(synced_height),
         },
@@ -68,7 +62,6 @@ fn rig(posture: TorPosture) -> Rig {
         clock,
         source,
         wakes,
-        posture,
         owes,
         alarms,
         cancel,
@@ -127,7 +120,7 @@ impl Rig {
 /// it never clears.
 #[tokio::test]
 async fn a_wake_rereads_the_daemon_at_once_and_tells_the_operator() {
-    let rig = rig(ready());
+    let rig = rig();
     rig.owes.set(true);
     assert_eq!(rig.tip.height(), Some(BlockHeight::from_raw(9_000)));
 
@@ -172,7 +165,7 @@ async fn a_wake_rereads_the_daemon_at_once_and_tells_the_operator() {
 /// Red edit: raise without asking `owes` and the alarm is up.
 #[tokio::test]
 async fn a_wake_with_nothing_owed_raises_no_alarm() {
-    let rig = rig(ready());
+    let rig = rig();
     rig.wake();
     rig.asked().await;
     rig.until("the wake did not clear the cache", |rig| {
@@ -190,7 +183,7 @@ async fn a_wake_with_nothing_owed_raises_no_alarm() {
 /// for the life of the process.
 #[tokio::test]
 async fn a_wake_with_no_reading_takes_the_wallets_epoch_when_the_host_stops() {
-    let rig = rig(ready());
+    let rig = rig();
     rig.owes.set(true);
     rig.wake();
     rig.until("no alarm", |rig| rig.slept().is_some()).await;
@@ -204,46 +197,4 @@ async fn a_wake_with_no_reading_takes_the_wallets_epoch_when_the_host_stops() {
             .map(RaisedAlarm::alarm),
         Some(OperatorAlarm::SleptWhileServing { epoch: Some(2) })
     );
-}
-
-/// **A Tor started again is a start for the tip, at the moment the old one
-/// is seen gone.** Ready, then Starting: the cache is cleared and the
-/// producer asked, so the reading lands before the onion is published
-/// again. A Tor that degrades and recovers is the same Tor and re-reads
-/// nothing. Neither is a sleep.
-///
-/// Red edit: drop the `Starting if had_been_ready` arm and the producer is
-/// never asked; act on every `Starting` and the first start below asks.
-#[tokio::test]
-async fn a_tor_started_again_rereads_the_tip_and_a_degraded_one_does_not() {
-    let rig = rig(TorPosture::Starting);
-    rig.owes.set(true);
-
-    // The first start, and a degrade and recovery: nothing is re-read.
-    rig.posture.send_replace(ready());
-    rig.posture
-        .send_replace(TorPosture::Degraded { cause: None });
-    rig.posture.send_replace(ready());
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(
-        rig.tip.height(),
-        Some(BlockHeight::from_raw(9_000)),
-        "the same Tor recovering cleared the tip"
-    );
-    assert!(
-        tokio::time::timeout(Duration::from_millis(50), rig.source.asked())
-            .await
-            .is_err(),
-        "the same Tor recovering asked for a read"
-    );
-
-    rig.posture.send_replace(TorPosture::Starting);
-    rig.asked().await;
-    assert_eq!(
-        rig.tip.height(),
-        None,
-        "the old Tor is gone and its tip stood"
-    );
-    assert_eq!(rig.slept(), None, "a Tor restart is not a sleep");
-    rig.stop().await;
 }

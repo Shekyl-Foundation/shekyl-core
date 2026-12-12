@@ -492,8 +492,18 @@ ARMED_EMBARGO=(
 #     five minutes more (15 min) no host starts and the start row reads held;
 #     the peer returns and the onion comes up only then. That adds the
 #     15 min watch, one standoff draw (0-10 min) and one publication.
+#   tip_gate::a_tor_restart_under_a_fresh_stamp_keeps_answering_reads — a
+#     restart of the persona's Tor does nothing to the tip
+#     (SINGLE_STAKE_ENTRY.md §4.4): a persona serves on the pinned Tor with
+#     a stamped tip and a producer nobody reads on, its onion is confirmed,
+#     its Tor is killed, and the onion is confirmed again on the next Tor;
+#     the stamp stands and no daemon read was asked for. No daemon runs.
+#     Two publications on the public Tor network. Red with the tip watch
+#     given the host's posture again and clearing the cache when a ready
+#     Tor reads starting: the stamp is gone.
 ARMED_TOR=(
   engine::regtest_e2e::e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six
+  engine::regtest_e2e::tip_gate::a_tor_restart_under_a_fresh_stamp_keeps_answering_reads
 )
 
 # Deliberately never run here, with the reason recorded (rule 23: a decided
