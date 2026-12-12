@@ -48,6 +48,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tower_service::Service;
 
+use crate::channel::KEEPALIVE_IDLE;
+
 /// How many `source()` hops a fault walk will follow. A longer chain is a
 /// bug in a wrapper, not a cause the operator can act on.
 const FAULT_SOURCE_HOPS: u8 = 16;
@@ -250,12 +252,20 @@ impl Service<Uri> for SocksConnector {
     }
 }
 
+/// How long the pool keeps a connection that carries no request before it
+/// drops it. A node's plaintext listeners close each connection once they
+/// have answered (`RPC_CHANNEL.md` §6.3), so against a node this keeps
+/// nothing; it bounds what another server leaves open.
+const POOLED_CONNECTION_IDLE: Duration = Duration::from_secs(60);
+
 /// The direct connector, with the settings `simple-request` used.
 /// `enforce_http(true)`: it refuses an `https://` request URI outright
-/// instead of speaking plaintext to a TLS port.
+/// instead of speaking plaintext to a TLS port. The TCP keepalive's idle is
+/// the channel's ([`KEEPALIVE_IDLE`]); this connector sets the idle alone,
+/// so the system's probe interval and count apply.
 fn plain_http_connector() -> HttpConnector {
     let mut http = HttpConnector::new();
-    http.set_keepalive(Some(Duration::from_secs(60)));
+    http.set_keepalive(Some(KEEPALIVE_IDLE));
     http.set_nodelay(true);
     http.set_reuse_address(true);
     http.enforce_http(true);
@@ -267,7 +277,7 @@ where
     C: hyper_util::client::legacy::connect::Connect + Clone + Send + Sync + 'static,
 {
     HyperClient::builder(TokioExecutor::new())
-        .pool_idle_timeout(Duration::from_secs(60))
+        .pool_idle_timeout(POOLED_CONNECTION_IDLE)
         .build(connector)
 }
 
