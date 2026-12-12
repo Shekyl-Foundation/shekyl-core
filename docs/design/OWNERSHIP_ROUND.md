@@ -4,8 +4,8 @@
 structure and ownership report" is the structural lane's last act (Rick,
 2026-12-11). On 2026-12-12 Rick ruled `OW-R1` to `OW-R6` (§5), changing five
 of the six proposals, and asked for `OW-Q7`, one processor budget across
-owners, which is open. `OW-R3` is final only after `OW-Q7`. #1813 fixes
-the three defects in §4.
+owners, which is open. `OW-R3` is final only after `OW-Q7`. The three
+defects in §4 are fixed in #1813.
 
 **Read at:** dev `d156609ba5` (2026-12-11) for §1 to §4 and §6; dev
 `e90786780e` (2026-12-12) for §5, `OW-F3`'s permit and the thread table.
@@ -161,7 +161,7 @@ nothing: they are functions over the shared engine.
 
 ## 4. Defects that need no ruling
 
-Three defects need no ruling. They are listed so they are not lost in the decisions. #1813 fixes all three:
+Three defects need no ruling. They are listed so they are not lost in the decisions. All three are fixed in #1813:
 
 - **OW-F12. The node's stop joins threads while holding the slot's lock.**
   - `Node::stop` takes each owner out of its slot inside an `if let` and stops it in the body. Under edition 2021 the guard lives to the end of the body, so the sync owner, ingest service, pool owner and hasher are each joined with their slot's lock held (`shekyl-node/src/lib.rs:743` onward).
@@ -191,7 +191,7 @@ ruled. `OW-Q7` was added the same day and is open.
 - **The rule.** `RV-5` applies to both binaries. The two published copies left become questions to their owners, answered with shared immutable data:
   - the relay's snapshot and origins, read by the RPC and the node (package 8);
   - the wallet's published spend readiness, written by the curve-tree actor (package 4).
-- **An owner that answers reads states its longest step, measured on the floor device** (rule 176). A reader waits behind the owner's queue, so the owner's longest step is how long a read can wait. The rustdoc of each such owner gives the step and the figure.
+- **An owner that answers reads states its longest step, measured on the floor device** (the stated minimum device, [`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc)). A reader waits behind the owner's queue, so the owner's longest step is how long a read can wait. The rustdoc of each such owner gives the step and the figure.
 
 ### OW-R3. A heavy owner runs on a thread of its own — **ruled, 2026-12-12; final only after `OW-Q7`**
 
@@ -275,7 +275,7 @@ managed Tor, a log file.
 | Hasher | `shekyl-hasher-build` (`shekyl-hasher/src/lib.rs:615`) | 1 | process | CPU while it builds a cache, under a permit |
 | Pool owner | `pool-owner` (`shekyl-mempool/src/owner/core.rs:721`) | 1 | process | coordination |
 | Pool proof workers | `pool-proof-0..2` (`core.rs:689`) | `PROOF_WORKERS = 3`, a constant never scaled by the cores (`owner/lanes.rs:39-51`) | process | CPU at the tip; idle while the node is behind |
-| Node runtime: ingest, follower, spans | `shekyl-node` (`shekyl-node/src/lib.rs:425-431`) | `P` workers; blocking up to `P` + window + 1 = 69 (`lib.rs:143-145`; window 64) | process; blocking threads on demand | I/O; blocking threads CPU (forms, claims, the template) |
+| Node runtime: ingest, follower, spans | `shekyl-node` (`shekyl-node/src/lib.rs:425-431`) | `P` workers; blocking up to `P` + window + 1 (`lib.rs:143-145`): 69 on the floor device, with `P = 4` and window 64 | process; blocking threads on demand | I/O; blocking threads CPU (forms, claims, the template) |
 | Switch lanes | scoped (`shekyl-chain-ingest/src/plan_form.rs:227`) | `P` per switch, outside every runtime's cap | per switch | CPU, a permit per hash |
 | Found-block sink | `shekyl-found` (`shekyl-chain-ingest/src/follower/sink.rs:57`) | 1 | process | waits |
 | Sync owner | `chain-sync` (`shekyl-chain-sync-runtime/src/owner.rs:251-260`) | 1 worker; blocking up to `P` | process | waits; blocking threads prove and serve |
