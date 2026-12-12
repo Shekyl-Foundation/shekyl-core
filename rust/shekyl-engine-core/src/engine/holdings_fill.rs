@@ -180,7 +180,7 @@ pub enum CompleteTreeFillError {
 ///
 /// Reached through `Engine::fill_market`, which signing a market plan at its
 /// due block calls (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3). The request
-/// refuses the market posture (`FirstStakeError::NoShardsAvailable`) until
+/// refuses the market posture (`StakeError::NoShardsAvailable`) until
 /// shard selection exists (`COMPLETETREE_ACTIVATION.md` §10 item 1), so no
 /// production request plans one yet; the emission walk's market-bond fixture
 /// plans and fills through it.

@@ -9,22 +9,23 @@
 //! engine, and every secret stays inside the stake actor (rule 36). The
 //! request's half, the plan, is `bond_orchestrator.rs`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use shekyl_curve_tree::{AssembleInput, ClientError, ReferenceBlock};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{
-    PendingBondPost, PendingPostState, PlanWait, PlannedPosture, SignAdmission,
+    EntryGap, PendingBondPost, PendingPostState, PlanWait, PlannedPosture, SignAdmission,
 };
-use shekyl_engine_state::StakeStage;
+use shekyl_engine_state::{FundingFate, StakeStage};
 use shekyl_tx_builder::TreeContext;
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
     BondAssemblyError, FundingInputContext, FundingSelection, SpentRecordsDurablyPruned,
 };
-use super::bond_orchestrator::{planned_holdings, SweepReference};
+use super::bond_orchestrator::planned_holdings;
 use super::bond_plan::{canonical_reference, PlanAttempt};
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::drain_orchestrator::{DrainIntent, NoExitOwed};
@@ -36,6 +37,7 @@ use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::signing_assembly::membership_path_from;
+use super::stake_engine::serving::lane::ServingLane;
 use super::stake_engine::{AssembledBondPost, PersonaHandle, StakeEngineError, StakeEngineHandle};
 use super::stake_persist::PersistedBondTicket;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -121,6 +123,19 @@ impl DueBlock {
             other => Self::assembly("bond assembly", other),
         }
     }
+
+    /// The actor's refusal of the due persona's turn to serve, at `step`
+    /// (beginning to serve, or drawing the gap after the other's stop):
+    /// another persona still serves, so this one waits for it without limit
+    /// (SV-Q4, SV-Q7).
+    pub(crate) fn from_serving_turn(step: &'static str, e: StakeEngineError) -> Self {
+        match e {
+            StakeEngineError::AnotherPersonaServing { .. } => {
+                Self::Wait(PlanWait::PredecessorServing)
+            }
+            other => Self::assembly(step, other),
+        }
+    }
 }
 
 /// The funding a due-block read takes off the row it is about to sign.
@@ -137,8 +152,13 @@ struct HeldFunding {
 enum DueRow {
     /// Nothing to sign. The signed bytes are not built.
     NotSignable,
-    /// A plan, signed for the first time at this tick's tip.
-    Plan(HeldFunding),
+    /// A plan, signed for the first time at this tick's tip. `awaiting_stop`:
+    /// it came due while another persona served and has not drawn the gap
+    /// after that one's stop (SV-Q7).
+    Plan {
+        funding: HeldFunding,
+        awaiting_stop: bool,
+    },
     /// A post never sent, signed again. `due` is the count it was signed at,
     /// which is where its maximum wait is measured.
     Unsent {
@@ -199,11 +219,14 @@ where
         // before the fill: the bytes already sealed are the bytes that send.
         let held = store
             .read(|block| match block.stake_stage(&persona) {
-                Some(StakeStage::Plan(plan)) => DueRow::Plan(HeldFunding {
-                    p_slot: plan.p_slot,
-                    posture: plan.posture.clone(),
-                    own: plan.funding_gindexes.clone(),
-                }),
+                Some(StakeStage::Plan(plan)) => DueRow::Plan {
+                    funding: HeldFunding {
+                        p_slot: plan.p_slot,
+                        posture: plan.posture.clone(),
+                        own: plan.funding_gindexes.clone(),
+                    },
+                    awaiting_stop: plan.entry_gap == Some(EntryGap::AwaitingDrop),
+                },
                 Some(StakeStage::Unsent(post)) => DueRow::Unsent {
                     funding: HeldFunding {
                         p_slot: post.p_slot,
@@ -226,11 +249,42 @@ where
             },
             post_due,
             resign,
+            awaiting_stop,
         ) = match held {
             DueRow::NotSignable => return Ok(PlanAttempt::Raced),
-            DueRow::Plan(funding) => (funding, tip, false),
-            DueRow::Unsent { funding, due } => (funding, due, true),
+            DueRow::Plan {
+                funding,
+                awaiting_stop,
+            } => (funding, tip, false, awaiting_stop),
+            DueRow::Unsent { funding, due } => (funding, due, true, false),
         };
+
+        // A persona begins serving at its due, not at its funding, and at
+        // most one serves (`SINGLE_STAKE_ENTRY.md` SV-Q4): while another
+        // serves, this one waits. A post never sent is begun again too,
+        // because a reopen starts with none serving.
+        let stake = { self_arc.read().await.stake_handle() }
+            .ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
+        // A plan that came due while another served draws the gap after that
+        // one's onion has dropped, and begins at the gap's end (SV-Q7). The
+        // actor's serving slot clears before the host's shutdown returns, so
+        // the draw waits until the lane is down: a gap counted during the
+        // teardown would be spent before the drop.
+        if awaiting_stop {
+            let lane_down = self_arc.read().await.open_slots.serving.is_down();
+            if !lane_down {
+                return Err(DueBlock::Wait(PlanWait::PredecessorServing));
+            }
+            let gap = stake
+                .draw_stop_gap(p_slot)
+                .await
+                .map_err(|e| DueBlock::from_serving_turn("draw stop gap", e))?;
+            return Ok(PlanAttempt::StopGap(gap));
+        }
+        stake
+            .begin_serving(p_slot)
+            .await
+            .map_err(|e| DueBlock::from_serving_turn("begin serving", e))?;
         let canonical = canonical_reference(tip).ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
 
         // The live fee snapshot, refused by name when unusable; the sweep
@@ -264,19 +318,11 @@ where
         };
 
         // The chain as it stands after the fill.
-        let (stake, curve_tree, tip_hash_at, bonded) = {
+        let (curve_tree, tip_hash_at, bonded) = {
             let g = self_arc.read().await;
-            let stake = g
-                .stake_handle()
-                .ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
             let snap = g.ledger.snapshot();
             let tip_hash_at = move |h: BlockHeight| snap.block_hash_at(h);
-            (
-                stake,
-                g.curve_tree.clone(),
-                tip_hash_at,
-                g.ledger.bonded_slots(),
-            )
+            (g.curve_tree.clone(), tip_hash_at, g.ledger.bonded_slots())
         };
 
         // The funding, swept at this block's reference. The plan's own
@@ -291,7 +337,7 @@ where
             self_arc.clone(),
             &store,
             &curve_tree,
-            SweepReference::At(canonical),
+            canonical,
             tip_hash_at,
             p_slot,
             filled.descriptor(),
@@ -472,7 +518,7 @@ where
         if selection.records.len() > 1 {
             tracing::warn!(
                 swept_inputs = selection.records.len(),
-                "multi-input bond post: the common case is one structured stake_in \
+                "multi-input bond post: the common case is one structured funding \
                  output; this post reveals its funding-input count on-chain (GF4b-2 \
                  / SA-R1-c consciously-logged exception)"
             );
@@ -545,6 +591,8 @@ where
     P: PendingTxEngine,
 {
     engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
+    /// The session's serving lane, whose holder says whether its onion is up.
+    serving: ServingLane,
 }
 
 impl<S, D, L, E, R, P> LocalBondSigner<S, D, L, E, R, P>
@@ -561,8 +609,11 @@ where
     // CLIPPY: the parameter is the engine arc the scan already threads; a
     // type alias would only rename that one shape.
     #[allow(clippy::type_complexity)]
-    pub(crate) fn new(engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>) -> Self {
-        Self { engine }
+    pub(crate) fn new(
+        engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
+        serving: ServingLane,
+    ) -> Self {
+        Self { engine, serving }
     }
 }
 
@@ -599,11 +650,36 @@ where
         async move {
             let stake = { engine.read().await.stake_handle() };
             if let Some(stake) = stake {
-                if let Err(error) = stake.deactivate_ended_persona(p_slot).await {
-                    tracing::warn!(%error, "staking: an ended persona could not be deactivated");
+                if let Err(error) = stake.end_serving(p_slot).await {
+                    tracing::warn!(%error, "staking: an ended persona could not stop serving");
                 }
             }
         }
+    }
+
+    fn persona_serving(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send {
+        let engine = self.engine.clone();
+        async move {
+            let (stake, stopped) = {
+                let guard = engine.read().await;
+                let stopped = guard.ledger.stopped_slots().contains(&p_slot.index());
+                (guard.stake_handle(), stopped)
+            };
+            // SV-Q5: a stopped persona's post is still live through its
+            // cooldown, and its onion stays down.
+            if stopped {
+                return;
+            }
+            if let Some(stake) = stake {
+                if let Err(error) = stake.begin_serving(p_slot).await {
+                    tracing::warn!(%error, "staking: a posted stake could not begin serving");
+                }
+            }
+        }
+    }
+
+    fn onion_confirmed(&self, p_slot: PSlot) -> bool {
+        self.serving.onion_confirmed(p_slot)
     }
 
     fn slot_retired(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send {
@@ -614,6 +690,43 @@ where
                 .await
                 .ledger
                 .retire_bonded_slot(p_slot.index());
+        }
+    }
+
+    fn funding_fates(
+        &self,
+        txs: BTreeSet<TxHash>,
+    ) -> impl std::future::Future<Output = BTreeMap<TxHash, FundingFate>> + Send {
+        let engine = self.engine.clone();
+        async move {
+            let guard = engine.read().await;
+            // A stake in the foreground seals its plan before it saves the
+            // funding's row: a row missing while it runs is not yet written.
+            let judge_missing = !guard.pending_gate.foreground_in_flight();
+            guard.ledger.funding_fates(&txs, judge_missing)
+        }
+    }
+
+    fn resend_funding(&self, tx: TxHash) -> impl std::future::Future<Output = ()> + Send {
+        let engine = self.engine.clone();
+        async move {
+            let guard = engine.read().await;
+            let Some(host) = guard.pending.watchdog_host() else {
+                return;
+            };
+            let carried_over = host
+                .held_send_facts()
+                .iter()
+                .any(|fact| fact.tx_hash == tx && !fact.dispatched_this_session);
+            if !carried_over {
+                return;
+            }
+            if let Err(error) = guard.resend_held(host, tx).await {
+                tracing::warn!(
+                    ?error,
+                    "staking: the payment that starts a stake could not be offered to the node again"
+                );
+            }
         }
     }
 }

@@ -1,0 +1,498 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Tests for the stopped persona's exit leg. On this rig the daemon is
+//! unreachable, so a fire that reaches the seam faults, and its `warned` entry
+//! is the evidence that it did; a fire that yields or has nothing to do leaves
+//! the map empty.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use shekyl_engine_state::pending_post_block::{PendingDrain, PendingRelease, SealAdmission};
+use shekyl_engine_state::pscan_cursor::{ArchivalFold, PScanCursor};
+use shekyl_engine_state::pscan_state::{
+    BondPostRecord, MintLineageOutput, PFundingOutputRecord, PScanState,
+};
+use shekyl_engine_state::{PendingPostBlock, PendingPostState};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, SettlementEpoch};
+use shekyl_units::AtomicUnits;
+
+use super::super::super::drain_orchestrator::{DrainError, DrainOrchestrationError};
+use tokio::sync::RwLock;
+
+use super::super::super::emission_source::{ServeAnchor, SlashWatermark};
+use super::super::super::pending_post_gate::{ForegroundSession, UserPendingPost};
+use super::super::super::test_support::staker_engine;
+use super::super::super::Engine;
+use super::super::super::SoloSigner;
+use super::*;
+
+const JOIN: u8 = shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET;
+
+fn persona(b: u8) -> PCanonicalId {
+    PCanonicalId::from_bytes([b; 32])
+}
+
+pub(in crate::engine::cadence) fn bonded(
+    ids: &[PCanonicalId],
+    exited: &[PCanonicalId],
+) -> PScanState {
+    pooled(ids, exited, &[])
+}
+
+fn funding(slot: u32, gindex: u64) -> PFundingOutputRecord {
+    PFundingOutputRecord {
+        p_slot: PSlot::from_raw(slot),
+        index_in_transaction: 0,
+        gindex: GlobalOutputIndex::from_raw(gindex),
+        output_key: [0; 32],
+        commitment: [0; 32],
+        ciphertext_x25519: [0; 32],
+        ciphertext_ml_kem: Vec::new(),
+        amount: AtomicUnits::from_raw(1_000_000_000),
+        height: BlockHeight::from_raw(2_000),
+        epoch: SettlementEpoch::from_raw(1),
+        lineage: MintLineageOutput::BondPostChange,
+        spendable_height: BlockHeight::from_raw(2_010),
+    }
+}
+
+/// `bonded`, with one funding row in the pool of each slot in `pools`.
+fn pooled(ids: &[PCanonicalId], exited: &[PCanonicalId], pools: &[u32]) -> PScanState {
+    PScanState::new(
+        PScanCursor::at(
+            BlockHeight::from_raw(5_000),
+            [0x11; 32],
+            ArchivalFold::genesis(),
+        ),
+        BTreeMap::new(),
+        exited
+            .iter()
+            .map(|&id| (id, SettlementEpoch::from_raw(9)))
+            .collect(),
+        ids.iter()
+            .map(|&id| BondPostRecord {
+                height: BlockHeight::from_raw(1_000),
+                p_canonical_id: id,
+                post_kind: JOIN,
+            })
+            .collect(),
+        pools
+            .iter()
+            .zip(1u64..)
+            .map(|(&slot, g)| funding(slot, g))
+            .collect(),
+        Vec::new(),
+        BTreeMap::new(),
+    )
+}
+
+fn sealed_drain(id: PCanonicalId, block: &mut PendingPostBlock) {
+    let g = block.generation();
+    assert_eq!(
+        block.seal_drain(
+            PendingDrain {
+                persona: id,
+                tx_bytes: vec![0xDE; 4],
+                funding_gindexes: vec![GlobalOutputIndex::from_raw(900)],
+                state: PendingPostState::Pending,
+                reference_height: BlockHeight::from_raw(1_000_000),
+                terminal: None,
+            },
+            ChainCount::from_raw(5_000),
+            g,
+        ),
+        SealAdmission::Admit
+    );
+}
+
+fn sealed_exit(id: PCanonicalId) -> PendingPostBlock {
+    let mut block = PendingPostBlock::empty();
+    let g = block.generation();
+    assert_eq!(
+        block.seal_release(
+            PendingRelease {
+                persona: id,
+                tx_bytes: vec![0xEE; 4],
+                funding_gindexes: Vec::new(),
+                state: PendingPostState::Pending,
+                reference_height: BlockHeight::from_raw(1_000_000),
+                terminal: None,
+            },
+            ChainCount::from_raw(5_000),
+            g,
+        ),
+        SealAdmission::Admit
+    );
+    block
+}
+
+/// Only the cooldown waits for a settlement close; every refusal a block can
+/// lift is looked at again on the next advance; the rest are faults. Red
+/// edit: classify `SlashSettlementPending` as `NextClose`, and an exit the
+/// watermark admits mid-epoch waits for the close.
+#[test]
+fn only_the_cooldown_waits_for_the_close() {
+    let not_ready = |r| ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(r));
+    assert_eq!(
+        next_look(&not_ready(ReleaseNotReady::CooldownNotElapsed {
+            last_served: ServeAnchor::ServedAt(4),
+            current_settlement_epoch: 5,
+        })),
+        NextLook::NextClose
+    );
+    assert_eq!(
+        next_look(&not_ready(ReleaseNotReady::SlashSettlementPending {
+            last_served: ServeAnchor::ServedAt(4),
+            watermark: SlashWatermark::NothingSettled,
+        })),
+        NextLook::NextAdvance
+    );
+    for e in [
+        ReleaseRequestError::ForegroundHold,
+        ReleaseRequestError::ReleasePending,
+        ReleaseRequestError::BondPostPending,
+        ReleaseRequestError::DaemonSyncing,
+        ReleaseRequestError::InputRaced,
+    ] {
+        assert_eq!(next_look(&e), NextLook::NextAdvance, "{e:?}");
+    }
+    assert_eq!(
+        next_look(&not_ready(ReleaseNotReady::NothingToRelease)),
+        NextLook::Fault
+    );
+    assert_eq!(
+        next_look(&ReleaseRequestError::NoBondRecord),
+        NextLook::Fault
+    );
+}
+
+/// The leg owes an exit to a stopped persona that is still bonded and has no
+/// exit sealed. One with an exit sealed is counted, not owed again; one no
+/// longer bonded has exited and is owed nothing. Red edit: drop the sealing
+/// filter, and a sealed exit is assembled a second time.
+#[test]
+fn a_stopped_persona_is_owed_one_exit() {
+    let stopped: BTreeMap<_, _> = [(5, 1), (2, 2), (7, 3)]
+        .into_iter()
+        .map(|(s, b)| (PSlot::from_raw(s), persona(b)))
+        .collect();
+    // Persona 1 bonded, persona 2 bonded with its exit sealed, persona 3
+    // already exited; persona 4 bonded and never stopped.
+    let pscan = bonded(&[persona(1), persona(2), persona(4)], &[persona(3)]);
+    let block = sealed_exit(persona(2));
+    assert_eq!(
+        release_candidates(&stopped, &pscan, Some(&block)),
+        Candidates {
+            owed: vec![PSlot::from_raw(5)],
+            sealed: 1,
+            ..Candidates::default()
+        }
+    );
+    assert_eq!(
+        release_candidates(&stopped, &pscan, None),
+        Candidates {
+            owed: vec![PSlot::from_raw(2), PSlot::from_raw(5)],
+            sealed: 0,
+            ..Candidates::default()
+        },
+        "lowest slot first"
+    );
+}
+
+/// A stopped persona whose exit is observed and whose pool still holds
+/// funding is owed one sweep, naming its own slot; one with a drain sealed is
+/// counted, not swept again; one with an empty pool, or whose exit is not
+/// observed, is owed none. Red edit: drop the pool filter, and slot 7's empty
+/// pool is swept on every advance.
+#[test]
+fn an_exited_persona_with_funds_is_owed_one_sweep() {
+    let stopped: BTreeMap<_, _> = [(5, 1), (2, 2), (7, 3), (9, 4)]
+        .into_iter()
+        .map(|(s, b)| (PSlot::from_raw(s), persona(b)))
+        .collect();
+    // Personas 1, 2 and 3 exited; 1 and 2 hold funds, 2 has a drain sealed;
+    // persona 4 is neither bonded nor exited (its stop outlived an ended plan).
+    let pscan = pooled(&[], &[persona(1), persona(2), persona(3)], &[5, 2, 9]);
+    let mut block = PendingPostBlock::empty();
+    sealed_drain(persona(2), &mut block);
+    assert_eq!(
+        release_candidates(&stopped, &pscan, Some(&block)),
+        Candidates {
+            drain: vec![(PSlot::from_raw(5), persona(1))],
+            draining: 1,
+            ..Candidates::default()
+        }
+    );
+}
+
+/// A stopped persona's funds are owed back while its exit is observed and its
+/// pool holds funding, sealed drain or not; an empty pool and a persona still
+/// in its cooldown owe nothing yet (`SINGLE_STAKE_ENTRY.md` SV-Q6). Red edit:
+/// count only unsealed drains, and a sealed drain lets the next stake fund.
+#[test]
+fn a_stopped_drain_is_owed_until_it_is_swept() {
+    let stopped: BTreeMap<_, _> = [(PSlot::from_raw(5), persona(1))].into_iter().collect();
+    let owed = |pscan: &PScanState, block: Option<&PendingPostBlock>| {
+        stopped_drain_owed(&stopped, pscan, block)
+    };
+
+    assert!(owed(&pooled(&[], &[persona(1)], &[5]), None), "funds owed");
+    let mut block = PendingPostBlock::empty();
+    sealed_drain(persona(1), &mut block);
+    assert!(
+        owed(&pooled(&[], &[persona(1)], &[5]), Some(&block)),
+        "a sealed drain is still returning the funds"
+    );
+    assert!(
+        !owed(&pooled(&[], &[persona(1)], &[]), None),
+        "an empty pool owes nothing"
+    );
+    assert!(
+        !owed(&pooled(&[persona(1)], &[], &[5]), None),
+        "a persona in its cooldown is still bonded"
+    );
+}
+
+/// `first_stake` refuses while a stopped persona's funds are returning, before
+/// it looks at the slot, and a stopped persona still in its cooldown does not
+/// hold a new stake back (SV-Q6). Red edit: drop the stopped-drain check from
+/// `first_stake`, and the first stake is refused for its slot instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
+    use super::super::super::{StakeError, StakePosture};
+    const AMOUNT: AtomicUnits = AtomicUnits::from_raw(1_000_000_000);
+
+    let (_tmp, arc, _leg, _state) = sealed_staker(3, 61, |id| pooled(&[], &[id], &[3])).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
+        .await
+        .expect_err("the stopped persona's funds are returning");
+    assert!(
+        matches!(err, StakeError::EndedStakeReturning),
+        "got {err:?}"
+    );
+
+    let (_tmp, arc, _leg, _state) = sealed_staker(3, 67, |id| pooled(&[id], &[], &[3])).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
+        .await
+        .expect_err("slot 0 is behind the cursor");
+    assert!(
+        matches!(err, StakeError::WrongSlot { requested: 0, .. }),
+        "a persona in its cooldown does not refuse the stake: got {err:?}"
+    );
+}
+
+/// A sweep the next block can unblock is looked at again on the next
+/// advance; a dust pool with nothing maturing waits for the close; the rest
+/// are faults. Red edit: drop the `maturing` guard, and a dust pool with value
+/// still maturing waits a whole epoch for it.
+#[test]
+fn a_dust_pool_waits_for_the_close_only_when_nothing_matures() {
+    let dust =
+        || DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::SweepDustPool));
+    assert_eq!(drain_next_look(&dust(), false), NextLook::NextClose);
+    assert_eq!(drain_next_look(&dust(), true), NextLook::NextAdvance);
+    for e in [
+        DrainRequestError::DrainPending,
+        DrainRequestError::InputRaced,
+        DrainRequestError::Drain(DrainOrchestrationError::Plan(
+            DrainError::SweepNothingSpendable,
+        )),
+    ] {
+        assert_eq!(drain_next_look(&e, false), NextLook::NextAdvance, "{e:?}");
+    }
+    for e in [
+        DrainRequestError::NotStaker,
+        DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest)),
+    ] {
+        assert_eq!(drain_next_look(&e, false), NextLook::Fault, "{e:?}");
+    }
+}
+
+/// A staker engine whose persona at `slot` holds a confirmed bond in the
+/// sealed P-scan, and the leg over it.
+async fn bonded_staker(
+    slot: u32,
+    seed: u8,
+) -> (
+    tempfile::TempDir,
+    Arc<RwLock<Engine<SoloSigner>>>,
+    impl CadenceLeg,
+    Arc<std::sync::Mutex<ReleaseLegState>>,
+) {
+    sealed_staker(slot, seed, |id| bonded(&[id], &[])).await
+}
+
+/// A staker engine whose sealed P-scan is `scan` of the persona at `slot`'s
+/// id, and the leg over it.
+async fn sealed_staker(
+    slot: u32,
+    seed: u8,
+    scan: impl FnOnce(PCanonicalId) -> PScanState,
+) -> (
+    tempfile::TempDir,
+    Arc<RwLock<Engine<SoloSigner>>>,
+    impl CadenceLeg,
+    Arc<std::sync::Mutex<ReleaseLegState>>,
+) {
+    let (tmp, engine) = staker_engine(slot, seed).await;
+    let id = engine
+        .stake_handle()
+        .expect("staker")
+        .persona_canonical_id(PSlot::from_raw(slot))
+        .await
+        .expect("persona id");
+    let bytes = scan(id).to_postcard_bytes().expect("encode");
+    engine
+        .persistence()
+        .save_pscan_state(engine.state_wrap_key().as_bytes(), &bytes)
+        .expect("seal the bond");
+    let arc = Arc::new(RwLock::new(engine));
+    let state = Arc::new(std::sync::Mutex::new(ReleaseLegState::default()));
+    let leg = StoppedReleaseLeg {
+        engine: Arc::downgrade(&arc),
+        state: Arc::clone(&state),
+    };
+    (tmp, arc, leg, state)
+}
+
+fn tip() -> u64 {
+    10 * shekyl_archival_retention::effective_settlement_epoch_blocks()
+}
+
+/// A bond the user never stopped is never exited by the leg, and a stopped
+/// one is: the stop is the only trigger. Red edit: take every live bond as a
+/// candidate, and the first fire reaches the seam.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_saved_stop_starts_the_exit() {
+    let (_tmp, arc, mut leg, state) = bonded_staker(3, 41).await;
+    leg.fire(tip()).await;
+    assert!(
+        state.lock().expect("state").warned.is_empty(),
+        "no stop: the leg does nothing"
+    );
+
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    leg.fire(tip()).await;
+    assert!(
+        state
+            .lock()
+            .expect("state")
+            .warned
+            .contains_key(&PSlot::from_raw(3)),
+        "the stopped persona's exit reached the seam"
+    );
+}
+
+/// User work always wins (§3): with a user operation registered on the
+/// foreground gauge the leg yields without touching the seam, and the same
+/// fire proceeds once it ends. Red edit: drop the gauge check, and the first
+/// fire reaches the seam.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_exit_yields_while_user_work_is_in_flight() {
+    let (_tmp, arc, mut leg, state) = bonded_staker(3, 43).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    let gate = arc.read().await.pending_gate.clone();
+
+    let user_op = ForegroundSession::enter(UserPendingPost::DrainToPrincipal, &gate);
+    leg.fire(tip()).await;
+    assert!(
+        state.lock().expect("state").warned.is_empty(),
+        "a yielded fire does not reach the seam"
+    );
+    drop(user_op);
+
+    leg.fire(tip()).await;
+    assert!(
+        !state.lock().expect("state").warned.is_empty(),
+        "with the gauge idle the fire reaches the seam"
+    );
+}
+
+/// Quiet until the next close, and only while the stops are the ones the
+/// quiet was set for: a new stop is read at once. Red edit: drop the set
+/// comparison, and the new stop waits for the close.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cooldown_quiets_the_leg_until_the_close_or_a_new_stop() {
+    let (_tmp, arc, mut leg, state) = bonded_staker(3, 47).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    let settled = shekyl_archival_retention::settlement_epoch_at_height(tip());
+
+    state.lock().expect("state").quiet = Some((settled, BTreeSet::from([3])));
+    leg.fire(tip()).await;
+    assert!(
+        state.lock().expect("state").warned.is_empty(),
+        "quiet through this epoch for these stops"
+    );
+
+    state.lock().expect("state").quiet = Some((settled, BTreeSet::from([3, 4])));
+    leg.fire(tip()).await;
+    assert!(
+        !state.lock().expect("state").warned.is_empty(),
+        "the stops changed: the quiet is void"
+    );
+
+    {
+        let mut s = state.lock().expect("state");
+        s.warned.clear();
+        s.quiet = Some((settled.saturating_sub(1), BTreeSet::from([3])));
+    }
+    leg.fire(tip()).await;
+    assert!(
+        !state.lock().expect("state").warned.is_empty(),
+        "a close passed: the quiet is over"
+    );
+}
+
+/// Once the exit is observed the leg returns the funds: a stopped persona
+/// with an empty pool is owed nothing and the leg goes quiet until the close;
+/// one whose pool holds funds reaches the drain, whose fee read on this rig's
+/// unreachable daemon is a wait read again on the next advance. Red edit:
+/// drop the drain step, and the funded pool quiets the leg as if nothing were
+/// owed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_observed_exit_returns_the_funds() {
+    let settled = shekyl_archival_retention::settlement_epoch_at_height(tip());
+
+    let (_tmp, arc, mut leg, state) = sealed_staker(3, 53, |id| pooled(&[], &[id], &[])).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    leg.fire(tip()).await;
+    assert_eq!(
+        state.lock().expect("state").quiet,
+        Some((settled, BTreeSet::from([3]))),
+        "an exited persona with an empty pool is owed nothing"
+    );
+
+    let (_tmp, arc, mut leg, state) = sealed_staker(3, 59, |id| pooled(&[], &[id], &[3])).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .expect("save the stop");
+    leg.fire(tip()).await;
+    let s = state.lock().expect("state");
+    assert_eq!(s.quiet, None, "the funded pool's sweep is owed");
+    assert!(s.warned.is_empty(), "a node that cannot price it is a wait");
+}

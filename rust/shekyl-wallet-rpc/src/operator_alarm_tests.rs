@@ -13,6 +13,7 @@ use shekyl_operator_alarm::cadence::{
 use shekyl_operator_alarm::disk::{self, DiskObservation};
 use shekyl_operator_alarm::serve_health::{self, ServeHealthObservation};
 use shekyl_operator_alarm::serve_set::{self, ServeSetObservation};
+use shekyl_operator_alarm::serving_persona::{self, ServingPersonaObservation};
 use shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator;
 use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_p_host::{ServeCounters, TorPosture, TransportFault};
@@ -68,6 +69,9 @@ fn a_fresh_board_reads_every_row_unreported_on_the_wire() {
         "epoch-claim",
         "claim-forfeiture",
         "pending-funds-integrity",
+        "serve-persona",
+        "serve-start",
+        "serve-awake",
     ]
     .into_iter()
     .map(|condition| {
@@ -110,6 +114,21 @@ async fn every_producers_condition_reaches_the_reply() {
     );
     record_forfeit(&alarms, 2, 111);
     apply_pending_outcomes(&alarms, 1, 0);
+
+    // The open's reading of the record.
+    serving_persona::apply(
+        &alarms,
+        ServingPersonaObservation::Ambiguous { candidates: 2 },
+    );
+
+    // The serving task's start, held, and the sleep under it.
+    shekyl_operator_alarm::serving_start::apply(
+        &alarms,
+        shekyl_operator_alarm::serving_start::ServingStartObservation::Held {
+            cause: shekyl_operator_alarm::HoldCause::NoPeers,
+        },
+    );
+    shekyl_operator_alarm::serving_awake::slept(&alarms, None);
 
     // The serving task's three.
     serve_set::apply(
@@ -160,6 +179,9 @@ async fn every_producers_condition_reaches_the_reply() {
         ("epoch-claim", "epoch-unclaimed"),
         ("claim-forfeiture", "claim-forfeited"),
         ("pending-funds-integrity", "reservation-spent-elsewhere"),
+        ("serve-persona", "serve-persona-ambiguous"),
+        ("serve-start", "serve-held"),
+        ("serve-awake", "serve-slept"),
     ] {
         let at = row(&reply, condition);
         assert_eq!(at["arming"], json!({"armed": null}), "{condition}: {reply}");
@@ -176,6 +198,19 @@ async fn every_producers_condition_reaches_the_reply() {
     assert_eq!(
         row(&reply, "chain-progress")["fault"]["alarm"],
         json!({"chain-progress-stalled": {"height": 40, "age": 900}}),
+    );
+    assert_eq!(
+        row(&reply, "serve-persona")["fault"]["alarm"],
+        json!({"serve-persona-ambiguous": {"persona_count": 2}}),
+    );
+    assert_eq!(
+        row(&reply, "serve-start")["fault"]["alarm"],
+        json!({"serve-held": {"cause": {"peerless": null}}}),
+    );
+    // The epoch is `null` until the wallet has read its node after the wake.
+    assert_eq!(
+        row(&reply, "serve-awake")["fault"]["alarm"],
+        json!({"serve-slept": {"epoch": null}}),
     );
     // Vanguard integrity is unknown while tor is degraded: disarmed, and
     // its fault is `null` because nothing is known, not because it is fine.

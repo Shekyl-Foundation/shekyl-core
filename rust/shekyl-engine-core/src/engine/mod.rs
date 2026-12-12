@@ -214,6 +214,7 @@ pub(crate) mod bond_assembly;
 // The Engine-side bond orchestrator (WI-2 §3.3): a stake request seals a plan
 // (`seal_bond_plan`), persisted before return through an independent
 // `PendingPostStore`; `bond_due` signs it at its due block.
+pub(crate) mod bond_funding_send;
 pub(crate) mod bond_orchestrator;
 // SA-R-6 bond watch: shared `Input::BondPost` lift + merge sighting adoption.
 pub(crate) mod bond_watch;
@@ -352,14 +353,13 @@ pub mod network;
 pub mod output_selector;
 pub(crate) mod ownership;
 // The `P` lane's fees: the floor rate on a transaction's own weight and each
-// leg's weight from its shape (bond post, claim, drain, exit, `stake_in`).
+// leg's weight from its shape (bond post, claim, drain, exit, the funding).
 pub(crate) mod p_lane_fee;
 pub mod payment_requests;
 pub mod pending;
 // Pending-post family coordination: the seal write lock + the foreground
 // gauge the epoch-claim leg yields to (`ENGINE_CADENCE_DRIVER.md` §3).
 pub(crate) mod pending_post_gate;
-pub(crate) mod principal_stake;
 // WI-RPC-3 proof-generation bridge: the crypto bodies behind the
 // [`key_actor::KeyActor`]'s inbound-tx-proof and reserve-proof messages.
 pub(crate) mod proof_bridge;
@@ -507,23 +507,21 @@ pub use submit::SubmitReceipt;
 // handle embedder-held, not engine-held — see `pscan::start`'s docs) can name
 // the types without reaching into the `pub(crate)` pscan internals.
 pub use body_reconcile::{ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill};
-pub use bond_orchestrator::{FirstStakeError, FirstStakeOutcome, StakePosture};
+pub use bond_orchestrator::{StakeError, StakeOutcome, StakePosture};
 pub use holdings_fill::{CompleteTreeFillError, FillFailure};
 // F-D2 aggregate drain-balance read error: two-armed (transient "syncing" vs.
 // non-transient state fault), re-exported flat so the wallet/GUI can match on
 // the arm across the command boundary without reaching into the `pub(crate)`
-// drain-read module (mirrors the `FirstStakeError` re-export just above).
+// drain-read module (mirrors the `StakeError` re-export just above).
 pub use drain_read::DrainBalanceReadError;
 // WI-RPC-5 archival principal staking actions, re-exported flat for the
-// wallet-RPC layer (the same shape as `FirstStakeError` above): the public
-// drain façade's outcome/error pair and the `stake_in` error the handler
-// matches on for its refusal codes.
+// wallet-RPC layer (the same shape as `StakeError` above): the public
+// drain façade's outcome/error pair.
 pub use drain_facade::{DrainOutcome, DrainToPrincipalError};
 /// A group wallet's files and member file (R-30) — only under
 /// `--features multisig`.
 #[cfg(feature = "multisig")]
 pub use group_wallet::{GroupWallet, GroupWalletCreate, GroupWalletError};
-pub use principal_stake::StakeInError;
 pub use pscan::start::{PScanHandle, PScanStartError, DEFAULT_PSCAN_CADENCE};
 pub use refresh::{
     RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent, RefreshSummary,
@@ -990,7 +988,7 @@ impl<
             .field("capability", &self.capability)
             .field("refresh_running", &self.refresh_slot.is_claimed())
             .field("pscan_running", &self.open_slots.pscan.is_claimed())
-            .field("serving_running", &self.open_slots.serving.is_claimed())
+            .field("serving", &self.open_slots.serving)
             .field("refresh", &"<redacted: RefreshEngine>")
             .field("refresh_kind", &std::any::type_name::<R>())
             .field("economics_kind", &std::any::type_name::<E>())

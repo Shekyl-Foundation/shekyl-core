@@ -492,11 +492,26 @@ where
         commit: &C,
     ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send {
         let this = self;
-        async move { this.submit_async(id, seen_gen, commit).await }
+        async move { this.submit_async(id, seen_gen, None, commit).await }
+    }
+
+    fn submit_bound<C: LedgerCommit>(
+        &self,
+        id: ReservationId,
+        seen_gen: u64,
+        bound: TxHash,
+        commit: &C,
+    ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send {
+        let this = self;
+        async move { this.submit_async(id, seen_gen, Some(bound), commit).await }
     }
 
     fn discard(&self, id: ReservationId, reason: DiscardReason) -> Result<(), PendingTxError> {
         self.discard_sync(id, reason)
+    }
+
+    fn watchdog_host(&self) -> Option<&dyn WatchdogHost> {
+        Some(self)
     }
 
     fn outstanding_reservations(&self) -> OutstandingReservations {

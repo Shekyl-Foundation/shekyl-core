@@ -734,7 +734,7 @@ restart re-touches it. Two PR-2 confirmations:
    transition**, not drop-then-derive with a gap. *(Load-bearing and unchanged
    under Model D — rotation switches the active held bundle in one transition.)*
 
-### 10.2 Model D — seed-free actor, bonded-union derive-forward, typed contracts (PR 2c-2a)
+### 10.2 Model D — seed-free actor, bonded-union derive-forward, typed contracts (PR 2c-2a) — rotation AMENDED 2026-12-10 (SV-Q4)
 
 PR 2c-2a wires the inert actor into the lifecycle. The design round rejected the
 "where do we stash the root so it's around at rotation time" trilemma (eager /
@@ -813,6 +813,21 @@ the rotation-wipe path consumes only the `Ephemeral` variant by value
 (`wipe_ephemeral`), so "wipe a persona with a live bond" is uncallable — the
 bonded-union invariant enforced by the type of what wipe can touch, not by a
 remembered check.
+
+**Amendment — no rotation (`SINGLE_STAKE_ENTRY.md` SV-Q4, ruled 2026-12-09,
+built 2026-12-10).** The "rotation" this section describes, an activation that
+switches the active bundle and wipes retired ephemeral personas, is deleted
+with `ActivatePersona`. The actor's `active` slot is the serving slot: set at
+open from the chain (`serving_slot_at_open`, the one bonded persona with no
+matched Release and no persisted stop), set by `BeginServing` when a stake
+comes due, and cleared by `EndServing`. Changing which persona serves wipes
+nothing and does not advance the generation. The only mid-session wipe is the
+retire wipe, which takes a bonded persona whose bond is terminal, and the
+generation advances on it alone, so typed contract #2's stale-handle check
+still holds against that wipe. The bonded union, the lookahead and
+persist-before-use are unchanged; a stake takes the cursor slot from the held
+lookahead (`LookaheadExhausted` is still a reopen). The text above is kept as
+the 2c-2a design.
 
 **Store decision — a new sealed `StakingBlock` in `WalletLedger` (Option C).**
 Staker metadata persists as a new `StakingBlock` inside `WalletLedger`

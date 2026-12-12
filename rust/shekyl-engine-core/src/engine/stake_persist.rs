@@ -197,6 +197,42 @@ impl<
     }
 }
 
+#[allow(private_bounds)]
+impl<
+        S: EngineSignerKind,
+        D: super::traits::DaemonEngine,
+        E: super::traits::EconomicsEngine,
+        R: super::traits::RefreshEngine,
+        P: super::traits::PendingTxEngine,
+        F: PersistenceEngine,
+    > Engine<S, D, LocalLedger, E, R, P, F>
+{
+    /// Durably record that persona `slot` is stopped
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q5): its onion never comes up again, at
+    /// this open or any later one. The save comes before the host is shut
+    /// down, so a crash between the two leaves the onion down at reopen.
+    /// Recording a slot already stopped saves again, so a retry after an
+    /// unconfirmed save can confirm it.
+    ///
+    /// # Errors
+    ///
+    /// [`PersistenceError`] if the save fails or is not confirmed, and the
+    /// caller does not shut the host down: a stop that is not on disk is not
+    /// a stop. A failed save removes a new stop from memory again.
+    pub(crate) fn persist_stop(&self, slot: PSlot) -> Result<(), PersistenceError> {
+        let mut guard = self.ledger.write();
+        let index = slot.index();
+        let added = guard.ledger.staking.stopped_slots.insert(index);
+        let durability = self.save_or_rollback(&mut guard, |state| {
+            if added {
+                state.ledger.staking.stopped_slots.remove(&index);
+            }
+        })?;
+        drop(guard);
+        super::dispatch_durability::require_confirmed(durability)
+    }
+}
+
 /// What one open-time phantom sweep did (SP-R0 **arm #3**).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PhantomSlotSweep {
@@ -311,6 +347,7 @@ pub(crate) fn reconcile_phantom_bonded_slots<E>(
     }
     if !dropped.is_empty() {
         staking.bonded_slots.retain(|s| !dropped.contains(s));
+        staking.stopped_slots.retain(|s| !dropped.contains(s));
     }
     for slot in pruned_sightings {
         staking.bond_sightings.remove(&slot);
@@ -517,6 +554,7 @@ pub(crate) fn reconcile_staking_at_open<E>(
         staking
             .bond_sightings
             .retain(|s, _| !retired_slots.contains(s));
+        staking.stopped_slots.retain(|s| !retired_slots.contains(s));
         let dropped = before - staking.bonded_slots.len();
         if dropped > 0 {
             if staking.bonded_slots.is_empty() {

@@ -779,12 +779,16 @@ The full staking surface is live in interactive `shekyl-cli` (type
 - **Read:** `stake` shows this wallet's posture and what can move back.
   `stake balance` and `stake outputs` are the breakdowns. `stake join`
   names shard ids and does not post until the wallet can send a shard set.
-- **Foundation nodes** are not a prompt command. The startup option
-  `--archival-complete-tree` (with `--wallet-file`) states the terms and
-  requires the phrase. Unbounded disk, no reward.
-- **Principal movement:** `stake add <amount>` adds funds to the staking
-  balance; `stake available` shows what can move back; `stake return <amount>`
-  moves it back (fee and destination are automatic).
+- **Staking:** `stake add <amount>` stakes that amount in one step. It sends
+  the amount, plus a randomized privacy amount that stays yours, to a new
+  staking identity, and the bond is posted automatically once the network
+  confirms the send. Each `stake add` starts a new stake.
+- **Foundation nodes** add `--archival-complete-tree` to `stake add`, which
+  states the terms and requires the phrase `serve without reward`: typed at
+  the prompt, or ending the line as `--archival-acknowledge serve without
+  reward` in a script. Unbounded disk, no reward. No startup option stakes.
+- **Principal movement:** `stake available` shows what can move back;
+  `stake return <amount>` moves it back (fee and destination are automatic).
 - **Release:** `stake release` posts the permanent release and `stake collect`
   returns the released collateral. `stake exit` and `unstake` name `stake release`
   and do not run. The wallet-rpc method is still `unstake`.
@@ -802,7 +806,7 @@ The full staking surface is live in interactive `shekyl-cli` (type
   check its logs.
 
 **Wallet RPC** exposes the same verbs (`stake`, `get_staked_balance`,
-`get_staked_outputs`, `staking_info`, `stake_in`, `drain`,
+`get_staked_outputs`, `staking_info`, `drain`,
 `get_drain_balance`, `unstake`, `collect_unstaked`,
 `acknowledge_staking_outcome`); reward-related reads
 never conflate bonded principal with received rewards. **The desktop GUI**
@@ -1157,12 +1161,13 @@ contract's `x-shekyl-method-registry`):
 - **Sync:** `refresh`, `rescan_blockchain`, `get_height`, `get_version`
 - **Payment requests and URIs:** `create_payment_request`,
   `list_payment_requests`, `make_uri`, `parse_uri`
-- **Staking:** `stake` (activation), `get_staked_balance`,
-  `get_staked_outputs`, `staking_info` (reads); `stake_in`, `drain`,
-  `get_drain_balance` (WI-RPC-5); `unstake` and `collect_unstaked` (the
-  composed exit, PR-C); `acknowledge_staking_outcome` (clears an ending
-  `staking_info` reports). There is no `claim` RPC — emission claims are
-  engine-side automation, and that name is rejected, not reserved.
+- **Staking:** `stake` (funds a new persona and plans its bond in one
+  call), `get_staked_balance`, `get_staked_outputs`, `staking_info`
+  (reads); `drain`, `get_drain_balance` (WI-RPC-5); `unstake` and
+  `collect_unstaked` (the composed exit, PR-C); `acknowledge_staking_outcome`
+  (clears an ending `staking_info` reports). There is no `claim` RPC — emission claims are
+  engine-side automation, and that name is rejected, not reserved. There is
+  no `stake_in` either: `stake` does the funding, and that name is rejected.
 - **Proofs and signing:** `get_tx_proof`, `check_tx_proof`,
   `get_reserve_proof`, `check_reserve_proof`, `sign_message`,
   `verify_message`

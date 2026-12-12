@@ -4,15 +4,15 @@
 // BSD-3-Clause
 
 //! HTTP-level conformance tests for the WI-RPC-5 archival staking actions:
-//! `stake_in`, `get_drain_balance`, `drain`, and `get_balance`'s live
-//! staking-field semantics.
+//! `get_drain_balance`, `drain`, and `get_balance`'s live staking-field
+//! semantics.
 //!
 //! These exercise the full dispatch + JSON wire shape (one seeded wallet,
 //! unreachable daemon). They bite against dispatch wiring, the F-1
 //! `deny_unknown_fields` enforcement, the pinned refusal codes, and
 //! wire-shape drift; they do NOT re-verify the Engine-side drain semantics
-//! (the `drain_facade` / `drain_read` / `principal_stake` unit suites cover
-//! the reserve gate, the two-armed read taxonomy, and the cover draw). The
+//! (the `drain_facade` / `drain_read` / `bond_orchestrator` unit suites
+//! cover the reserve gate, the two-armed read taxonomy, and the cover draw). The
 //! syncing arm of `get_drain_balance` needs a staker whose curve tree lags
 //! its scan — not constructible offline — so its "never a zero" shape is
 //! pinned structurally in `staking_actions::tests` (the syncing variant has
@@ -87,8 +87,7 @@ async fn create_wallet(state: &Arc<AppState>, name: &str) {
 // ---------------------------------------------------------------------------
 
 /// A client steering `drain` with `fee` / `destination` / `p_slot`, or
-/// `stake_in` with `fee`, or sending any key at all on `get_drain_balance`,
-/// is answered `-32602` — the extra key is never silently dropped (the
+/// sending any key at all on `get_drain_balance`, is answered `-32602` — the extra key is never silently dropped (the
 /// anti-fingerprint pin: a caller must not *believe* it steered a drain it
 /// did not). Params parse ahead of the wallet gate, so no wallet is opened.
 #[tokio::test]
@@ -97,7 +96,6 @@ async fn staking_actions_reject_steering_params_with_invalid_params() {
     let state = state(&dir);
 
     for (method, params) in [
-        ("stake_in", json!({ "amount": "5", "fee": "1" })),
         ("drain", json!({ "amount": "5", "fee": "1" })),
         ("drain", json!({ "amount": "5", "destination": "shekyl1x" })),
         ("drain", json!({ "amount": "5", "p_slot": 0 })),
@@ -113,7 +111,6 @@ async fn staking_actions_reject_steering_params_with_invalid_params() {
 
     // And with no wallet open, well-formed params reach the wallet gate.
     for (method, params) in [
-        ("stake_in", json!({ "amount": "5" })),
         ("get_drain_balance", json!({})),
         ("drain", json!({ "amount": "5" })),
     ] {
@@ -126,22 +123,13 @@ async fn staking_actions_reject_steering_params_with_invalid_params() {
 // Refusal codes on a non-staker (offline: both refuse before any daemon I/O)
 // ---------------------------------------------------------------------------
 
-/// The pinned code split for "this wallet has no persona to fund/drain":
-/// `stake_in` reuses `-29500` (`STAKE_NOT_READY`) with its scalar-free
-/// `data.detail`; `drain` refuses `-29507` (`DRAIN_NOT_STAKER`) — the drain
-/// path does not exist on a non-staker.
+/// A wallet with no persona to drain refuses `-29507` (`DRAIN_NOT_STAKER`):
+/// the drain path does not exist on a non-staker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn non_staker_stake_in_is_29500_and_drain_is_29507() {
+async fn non_staker_drain_is_29507() {
     let dir = TempDir::new().expect("tempdir");
     let state = state(&dir);
     create_wallet(&state, "plain").await;
-
-    let stake = rpc(state.clone(), "stake_in", json!({ "amount": "50000" })).await;
-    assert_eq!(stake["error"]["code"], -29500, "{stake}");
-    assert_eq!(
-        stake["error"]["data"]["detail"], "wallet is not staking; no persona to fund",
-        "{stake}"
-    );
 
     let drain = rpc(state.clone(), "drain", json!({ "amount": "50000" })).await;
     assert_eq!(drain["error"]["code"], -29507, "{drain}");
@@ -233,22 +221,27 @@ async fn get_balance_staking_fields_match_the_staked_balance_legs() {
 /// `drain {"amount":"0"}` is `-32602` at the params boundary — before the
 /// wallet gate, the daemon fee round trip, or any engine work. `-29101`'s
 /// "lower the payment" remedy is unsatisfiable at zero (rule 82). The
-/// negative control is load-bearing: `stake_in {"amount":"0"}` must KEEP
+/// negative control is load-bearing: `stake {"amount":"0"}` must KEEP
 /// parsing, so the zero rejection never migrates into the shared amount
 /// parser. A zero stake is refused by the engine's bond gate instead
 /// (`-29546`, `ARCHIVAL_BOND_POST_DELAY.md` §3.7), once a staker's wallet is
 /// open and the fee is known.
 #[tokio::test]
-async fn drain_of_zero_is_invalid_params_and_stake_in_zero_stays_valid() {
+async fn drain_of_zero_is_invalid_params_and_stake_zero_stays_valid() {
     let dir = TempDir::new().expect("tempdir");
     let state = state(&dir);
 
     let r = rpc(state.clone(), "drain", json!({ "amount": "0" })).await;
     assert_eq!(r["error"]["code"], -32602, "{r}");
 
-    // stake_in "0" parses and reaches the wallet gate (-29001: no wallet
+    // stake "0" parses and reaches the wallet gate (-29001: no wallet
     // open) — proving the rejection is drain-local, not parser-wide.
-    let r = rpc(state.clone(), "stake_in", json!({ "amount": "0" })).await;
+    let r = rpc(
+        state.clone(),
+        "stake",
+        json!({ "amount": "0", "password": "pw" }),
+    )
+    .await;
     assert_eq!(r["error"]["code"], -29001, "{r}");
 }
 

@@ -23,7 +23,7 @@ use shekyl_engine_core::Network;
 use shekyl_operator_alarm::cadence::{
     apply_chain_progress, apply_pending_outcomes, ChainProgressObservation,
 };
-use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
+use shekyl_operator_alarm::{AlarmCondition, CheckOwner, OperatorAlarms};
 use shekyl_wallet_rpc::auth::{AuthConfig, BasicCredential};
 use shekyl_wallet_rpc::server::{build_router, AppState};
 use shekyl_wallet_rpc::tenant::TenantState;
@@ -129,7 +129,11 @@ async fn an_unchecked_wallet_reads_every_row_not_checked() {
 
     let reply = rpc(&state, "operator_alarm", json!({})).await;
     let rows = reply["conditions"].as_array().expect("conditions");
-    assert_eq!(rows.len(), 10, "every condition has a row: {reply}");
+    assert_eq!(
+        rows.len(),
+        AlarmCondition::COUNT,
+        "every condition has a row: {reply}"
+    );
     for row in rows {
         assert!(
             row["arming"].get("disarmed").is_some(),
@@ -139,6 +143,10 @@ async fn an_unchecked_wallet_reads_every_row_not_checked() {
     }
     assert_eq!(
         row(&reply, "onion-reachability")["arming"],
+        json!({"disarmed": "unreported"})
+    );
+    assert_eq!(
+        row(&reply, "serve-persona")["arming"],
         json!({"disarmed": "unreported"})
     );
     assert_eq!(reply["unacknowledged"], json!([]));

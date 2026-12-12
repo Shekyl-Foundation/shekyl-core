@@ -277,9 +277,8 @@ impl<
         //
         // A rewind first invalidates every stored sighting at/above the fork:
         // those rows name orphaned blocks, and a stale height would poison
-        // arm #3's height-gated verdict (a re-mined post sits elsewhere) and
-        // wedge the first-stake AlreadyStaked guard on a bond the canonical
-        // chain no longer carries. The re-scan's own sightings — adopted
+        // arm #3's height-gated verdict (a re-mined post sits elsewhere).
+        // The re-scan's own sightings — adopted
         // next — re-insert every surviving post at its canonical height.
         if let Some(fork) = reorg_fork_height {
             let dropped = state.ledger.staking.discard_sightings_at_or_above(fork);

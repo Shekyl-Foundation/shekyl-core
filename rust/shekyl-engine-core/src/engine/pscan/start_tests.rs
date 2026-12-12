@@ -496,7 +496,22 @@ impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
 
     async fn persona_ended(&self, _p_slot: shekyl_types::PSlot) {}
 
+    async fn persona_serving(&self, _p_slot: shekyl_types::PSlot) {}
+
+    fn onion_confirmed(&self, _p_slot: shekyl_types::PSlot) -> bool {
+        false
+    }
+
     async fn slot_retired(&self, _p_slot: shekyl_types::PSlot) {}
+
+    async fn funding_fates(
+        &self,
+        _txs: std::collections::BTreeSet<shekyl_types::TxHash>,
+    ) -> std::collections::BTreeMap<shekyl_types::TxHash, shekyl_engine_state::FundingFate> {
+        std::collections::BTreeMap::new()
+    }
+
+    async fn resend_funding(&self, _tx: shekyl_types::TxHash) {}
 }
 
 /// Records every hand-off it is given and answers each as accepted.

@@ -36,8 +36,8 @@
 
 use serde_json::Value;
 use shekyl_engine_core::{
-    AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, IncidentId, InstanceFault,
-    OperatorAlarm, RaisedAlarm, TransportFault,
+    AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, HoldCause, IncidentId,
+    InstanceFault, OperatorAlarm, RaisedAlarm, TransportFault,
 };
 use shekyl_rpc_types::Nullable;
 
@@ -47,7 +47,7 @@ use crate::tenant::{require_open_engine, TenantState};
 use crate::types::{
     AlarmConditionView, AlarmIncidentView, AlarmOutstandingView, AlarmRowView, AlarmView,
     ArmingView, DisarmedReasonView, OperatorAlarmAcknowledgeParams, OperatorAlarmAcknowledgeResult,
-    OperatorAlarmResult, TransportCauseView,
+    OperatorAlarmResult, ServeHoldCauseView, TransportCauseView,
 };
 
 /// `operator_alarm`: the board as it stands.
@@ -127,6 +127,9 @@ fn condition_view(condition: AlarmCondition) -> AlarmConditionView {
         AlarmCondition::EpochClaim => AlarmConditionView::EpochClaim,
         AlarmCondition::ClaimForfeiture => AlarmConditionView::ClaimForfeiture,
         AlarmCondition::PendingFundsIntegrity => AlarmConditionView::PendingFundsIntegrity,
+        AlarmCondition::ServingPersona => AlarmConditionView::ServePersona,
+        AlarmCondition::ServingStart => AlarmConditionView::ServeStart,
+        AlarmCondition::ServingAwake => AlarmConditionView::ServeAwake,
     }
 }
 
@@ -261,6 +264,21 @@ fn alarm_view(alarm: OperatorAlarm) -> AlarmView {
         OperatorAlarm::OnionUnreachable { cause, age } => AlarmView::OnionUnreachable {
             cause: cause.into(),
             age,
+        },
+        OperatorAlarm::ServingPersonaAmbiguous { candidates } => AlarmView::ServePersonaAmbiguous {
+            persona_count: candidates,
+        },
+        OperatorAlarm::ServingHeld { cause } => AlarmView::ServeHeld {
+            cause: match cause {
+                HoldCause::Offline => ServeHoldCauseView::Offline(()),
+                HoldCause::Degraded => ServeHoldCauseView::Degraded(()),
+                HoldCause::Syncing => ServeHoldCauseView::Behind(()),
+                HoldCause::NoPeers => ServeHoldCauseView::Peerless(()),
+                HoldCause::Unread => ServeHoldCauseView::Unread(()),
+            },
+        },
+        OperatorAlarm::SleptWhileServing { epoch } => AlarmView::ServeSlept {
+            epoch: Nullable::from(epoch),
         },
     }
 }

@@ -63,17 +63,21 @@
 //! Split the way `pscan/` already is: [`task`] is the running loop,
 //! [`tor_config`] is where the wallet's Tor lives and which binary it runs,
 //! [`admission`] is what admits a host's start in this process,
+//! [`lane`] is the wallet's one host at a time,
+//! [`tip_gate`] is what holds a start until the daemon gives a tip, and
 //! [`start`] is the Engine construction site.
 
 pub(crate) mod admission;
 pub(crate) mod daemon_tip;
 pub(crate) mod disk;
 pub(crate) mod health;
+pub(crate) mod lane;
 pub(crate) mod receipt_key;
 #[cfg(test)]
 mod receipt_round_trip_tests;
 pub(crate) mod start;
 pub(crate) mod task;
+pub(crate) mod tip_gate;
 pub(crate) mod tor_config;
 
 pub use start::ServingStartError;

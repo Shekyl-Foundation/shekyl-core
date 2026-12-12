@@ -45,7 +45,7 @@ use super::*;
 use super::helpers::{
     draw_entry_gap_guarded, entry_gap_degeneracy_run, entry_gap_degeneracy_run_is_minimal,
 };
-use super::persona::{ActivatePersona, ActivePersona, MintPersonaHandle};
+use super::persona::{ActivePersona, BeginServing, EndServing, MintPersonaHandle};
 use super::types::PersonaIdentity;
 use crate::engine::bond_assembly::FundingInputContext;
 use crate::engine::emission_claim::self_check_claims;
@@ -71,37 +71,59 @@ fn bond_id_bytes(identity: &PersonaIdentity) -> Vec<u8> {
         .expect("persona bond id is canonical")
 }
 
-/// Mint a handle for `slot` and activate it, returning the public identity.
-/// The common caller flow: a handle authorizes exactly one activation.
-async fn mint_and_activate(
-    handle: &StakeEngineHandle,
-    slot: u32,
-) -> Result<PersonaIdentity, StakeEngineError> {
-    let h = handle.mint_handle(PSlot::from_raw(slot)).await?;
-    handle.activate_persona(h).await
+/// Begin serving `slot`, returning the public identity.
+async fn serve(handle: &StakeEngineHandle, slot: u32) -> Result<PersonaIdentity, StakeEngineError> {
+    handle.begin_serving(PSlot::from_raw(slot)).await
 }
 
-/// GF-2 boundary (the firewall-critical half of `Engine::stake_in`): the
-/// payment destination the actor hands over for the active persona — public
+/// The funding a stake pays goes to the slot its handle names, whatever
+/// persona is active (SV-Q1, SV-Q4): the destination for a handle on slot
+/// `b` is `b`'s keys, not the active slot `a`'s.
+#[tokio::test]
+async fn persona_payment_destination_names_the_handles_slot() {
+    let (a, b) = (3u32, 4u32);
+    let stake = spawn_over(&[a, b], &[], Some(a));
+    let handle = stake.mint_handle(PSlot::from_raw(b)).await.expect("held");
+    let destination = stake
+        .persona_payment_destination(handle)
+        .await
+        .expect("a held persona hands over a payment destination");
+    assert_eq!(
+        destination.spend_pk().as_canonical_bytes(),
+        derive_bundle(b).spend_pk.as_canonical_bytes(),
+        "the funding goes to the handle's slot"
+    );
+    assert_ne!(
+        destination.spend_pk().as_canonical_bytes(),
+        derive_bundle(a).spend_pk.as_canonical_bytes(),
+        "never to the active slot"
+    );
+}
+
+/// GF-2 boundary (the firewall-critical half of a stake's funding): the
+/// payment destination the actor hands over for a handle's persona — public
 /// keys only, taken in-actor, no re-derivation — is one `P`'s own dual-scan
 /// recovers. Construct an output to the handed-over keys, then recover it with
 /// `P`'s secret bundle (the `derive_bundle` oracle — test-side only; production
 /// never re-derives). A wrong handover (wrong keys / wrong persona) fails
 /// recovery.
 #[tokio::test]
-async fn active_persona_payment_destination_is_recovered_by_p_dual_scan() {
+async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
     use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
     use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 
     let slot = 3u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
-    let destination = stake
-        .active_persona_payment_destination()
+    let stake = spawn_over(&[slot], &[], None);
+    let handle = stake
+        .mint_handle(PSlot::from_raw(slot))
         .await
-        .expect("accessor")
-        .expect("an active persona hands over a payment destination");
+        .expect("held");
+    let destination = stake
+        .persona_payment_destination(handle)
+        .await
+        .expect("a held persona hands over a payment destination");
 
-    // The keys `stake_in` pays, used as they are: no address in between.
+    // The keys `first_stake` pays, used as they are: no address in between.
     let x25519_pk =
         ed25519_pk_to_x25519_pk(destination.view_pk().as_canonical_bytes()).expect("montgomery");
 
@@ -145,16 +167,6 @@ async fn active_persona_payment_destination_is_recovered_by_p_dual_scan() {
         &recovered.recovered_spend_key,
         keys.spend_pk.as_canonical_bytes(),
         "the output is owned by P (the handed-over spend key is P's)"
-    );
-
-    // Idle actor hands over nothing (the `NoActivePersona` path).
-    let idle = spawn_over(&[slot], &[], None);
-    assert!(
-        idle.active_persona_payment_destination()
-            .await
-            .expect("accessor")
-            .is_none(),
-        "an idle actor hands over no payment destination"
     );
 }
 
@@ -277,16 +289,14 @@ async fn idle_actor_has_no_active_persona() {
     assert!(active.is_none(), "no initial active slot ⇒ idle");
 }
 
-// §10.1 — activating a held persona projects its public identity, which
+// §10.1 — serving a held persona projects its public identity, which
 // matches the genesis-frozen derivation oracle.
 #[tokio::test]
-async fn activate_returns_genesis_frozen_identity() {
+async fn serve_returns_genesis_frozen_identity() {
     let handle = spawn_over(&[0], &[], None);
     let oracle0 = oracle_bond_id(0);
 
-    let identity = mint_and_activate(&handle, 0)
-        .await
-        .expect("activation of a held persona");
+    let identity = serve(&handle, 0).await.expect("serving a held persona");
     assert_eq!(identity.p_slot, PSlot::from_raw(0));
     assert_eq!(
         bond_id_bytes(&identity),
@@ -298,7 +308,7 @@ async fn activate_returns_genesis_frozen_identity() {
         .active_persona()
         .await
         .expect("active query succeeds")
-        .expect("a persona is active after activation");
+        .expect("a persona serves");
     assert_eq!(active.p_slot, PSlot::from_raw(0));
     assert_eq!(bond_id_bytes(&active), oracle0);
 }
@@ -310,12 +320,12 @@ async fn activate_returns_genesis_frozen_identity() {
 async fn identity_is_deterministic_across_respawn() {
     let first = {
         let handle = spawn_over(&[0], &[], None);
-        bond_id_bytes(&mint_and_activate(&handle, 0).await.expect("activate 0"))
+        bond_id_bytes(&serve(&handle, 0).await.expect("serve 0"))
         // handle (and its actor) drop here
     };
     let second = {
         let handle = spawn_over(&[0], &[], None);
-        bond_id_bytes(&mint_and_activate(&handle, 0).await.expect("activate 0"))
+        bond_id_bytes(&serve(&handle, 0).await.expect("serve 0"))
     };
     assert_eq!(
         first, second,
@@ -410,120 +420,201 @@ async fn mint_unheld_slot_is_lookahead_exhausted() {
     );
 }
 
-// §10.1 robustness #2 — activation replaces the active persona in a single
-// transition: after activating to slot 1, slot 1 is the *only* active persona.
+// SV-Q4 — at most one persona serves: beginning a second while the first
+// serves is refused and names the one serving; once the first ends, the
+// second begins.
 #[tokio::test]
-async fn activation_replaces_active_persona() {
+async fn one_persona_serves_at_a_time() {
     let handle = spawn_over(&[0, 1], &[0, 1], None);
 
-    let id0 = mint_and_activate(&handle, 0).await.expect("activate 0");
-    let id1 = mint_and_activate(&handle, 1)
+    let id0 = serve(&handle, 0).await.expect("serve 0");
+    let err = serve(&handle, 1).await.expect_err("slot 0 still serves");
+    assert!(
+        matches!(err, StakeEngineError::AnotherPersonaServing { serving } if serving == PSlot::from_raw(0)),
+        "expected AnotherPersonaServing{{0}}, got {err:?}"
+    );
+    let serving = handle
+        .active_persona()
         .await
-        .expect("activate slot 1");
+        .expect("active query")
+        .expect("slot 0 serves");
+    assert_eq!(bond_id_bytes(&serving), bond_id_bytes(&id0));
+
+    handle
+        .end_serving(PSlot::from_raw(0))
+        .await
+        .expect("end serving 0");
+    assert!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none(),
+        "none serves once slot 0 ends"
+    );
+    let id1 = serve(&handle, 1).await.expect("serve 1 after 0 ended");
     assert_ne!(
         bond_id_bytes(&id0),
         bond_id_bytes(&id1),
         "distinct slots project distinct personas"
     );
-    assert_eq!(id1.p_slot, PSlot::from_raw(1));
-
-    let active = handle
-        .active_persona()
-        .await
-        .expect("active query")
-        .expect("a persona is active");
-    assert_eq!(active.p_slot, PSlot::from_raw(1));
-    assert_eq!(bond_id_bytes(&active), bond_id_bytes(&id1));
+    assert_eq!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .expect("slot 1 serves")
+            .p_slot,
+        PSlot::from_raw(1)
+    );
 }
 
-// Typed contract #4 — activation wipes the retired *ephemeral* persona: after
-// moving away from a released slot, that slot is no longer held, so a
-// subsequent mint is `LookaheadExhausted`.
+// SV-Q7 — the gap after another persona's stop is drawn only once that one
+// has stopped: while it serves the draw is refused and names it; afterwards
+// the draw lies in the window and begins nothing. An unheld slot is the
+// slot-boundary domain error.
 #[tokio::test]
-async fn activation_wipes_ephemeral_retired() {
-    let handle = spawn_over(&[0, 1], &[], None); // both ephemeral
-
-    mint_and_activate(&handle, 0).await.expect("activate 0");
-    mint_and_activate(&handle, 1)
+async fn the_gap_after_a_stop_is_drawn_only_once_the_other_has_stopped() {
+    let handle = spawn_over(&[0, 1], &[0, 1], Some(0));
+    let err = handle
+        .draw_stop_gap(PSlot::from_raw(1))
         .await
-        .expect("activate slot 1 (wipes ephemeral 0)");
+        .expect_err("slot 0 still serves");
+    assert!(
+        matches!(err, StakeEngineError::AnotherPersonaServing { serving } if serving == PSlot::from_raw(0)),
+        "expected AnotherPersonaServing{{0}}, got {err:?}"
+    );
+
+    handle
+        .end_serving(PSlot::from_raw(0))
+        .await
+        .expect("end serving 0");
+    let gap = handle
+        .draw_stop_gap(PSlot::from_raw(1))
+        .await
+        .expect("slot 0 has stopped");
+    assert!(gap.to_raw() <= DEFAULT_ENTRY_GAP.as_blocks());
+    assert!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none(),
+        "drawing the gap begins nothing"
+    );
 
     let err = handle
-        .mint_handle(PSlot::from_raw(0))
+        .draw_stop_gap(PSlot::from_raw(5))
         .await
-        .expect_err("retired ephemeral slot 0 was wiped");
+        .expect_err("slot 5 is not held");
     assert!(
-        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == PSlot::from_raw(0)),
-        "expected LookaheadExhausted{{0}} after ephemeral wipe, got {err:?}"
+        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == PSlot::from_raw(5)),
+        "expected LookaheadExhausted{{5}}, got {err:?}"
     );
-
-    let active = handle
-        .active_persona()
-        .await
-        .expect("active query")
-        .expect("slot 1 active");
-    assert_eq!(active.p_slot, PSlot::from_raw(1));
 }
 
-// Typed contract #4 — activation keeps a retired *bonded* persona resident:
-// releasing it later stays reachable, so it can be re-activated after a
-// activation that passed over it.
+// Ending a slot that is not the serving one leaves the serving one serving:
+// a late end for a predecessor cannot stop its successor.
 #[tokio::test]
-async fn activation_keeps_bonded_retired() {
-    let handle = spawn_over(&[0, 1], &[0], None); // slot 0 bonded, slot 1 ephemeral
-
-    let id0 = mint_and_activate(&handle, 0).await.expect("activate 0");
-    mint_and_activate(&handle, 1)
+async fn end_serving_another_slot_leaves_the_serving_one() {
+    let handle = spawn_over(&[0, 1], &[0, 1], Some(0));
+    handle
+        .end_serving(PSlot::from_raw(1))
         .await
-        .expect("activate slot 1 (bonded 0 stays)");
-
-    // Slot 0 is still held — re-mintable and re-activatable.
-    let id0_again = mint_and_activate(&handle, 0)
-        .await
-        .expect("bonded slot 0 survived the activation");
+        .expect("ending a slot that does not serve is a no-op");
     assert_eq!(
-        bond_id_bytes(&id0_again),
-        bond_id_bytes(&id0),
-        "re-activated bonded persona is the same identity"
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .expect("slot 0 still serves")
+            .p_slot,
+        PSlot::from_raw(0)
     );
 }
 
-// Typed contract #2 — a handle minted before an activation is stale afterward:
-// the activation advanced the actor's generation, so the retained handle is
-// rejected rather than acting against a possibly-wiped persona.
+// Beginning to serve an unheld slot is the slot-boundary domain error.
 #[tokio::test]
-async fn stale_handle_after_activation_is_rejected() {
-    // Both bonded so the activation cannot wipe — isolating the generation
-    // guard from the membership guard.
-    let handle = spawn_over(&[0, 1], &[0, 1], None);
+async fn serve_an_unheld_slot_is_lookahead_exhausted() {
+    let handle = spawn_over(&[0], &[], None);
+    let err = serve(&handle, 5).await.expect_err("slot 5 is not held");
+    assert!(
+        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == PSlot::from_raw(5)),
+        "expected LookaheadExhausted{{5}}, got {err:?}"
+    );
+}
 
-    // Mint a handle for slot 0 up front, then rotate via a *different*
-    // handle, leaving the slot-0 handle straddling the activation.
-    let stale = handle
+// Serving wipes no persona: a slot that stopped serving stays held, and a
+// handle minted before the change of serving persona stays good, because
+// only a retirement wipes (`retire_bonded_persona`).
+#[tokio::test]
+async fn serving_changes_wipe_no_persona() {
+    let handle = spawn_over(&[0, 1], &[], None); // both ephemeral
+
+    let before = handle
         .mint_handle(PSlot::from_raw(0))
         .await
         .expect("mint slot 0");
-    mint_and_activate(&handle, 1)
+    serve(&handle, 0).await.expect("serve 0");
+    handle
+        .end_serving(PSlot::from_raw(0))
         .await
-        .expect("activate slot 1 (advances generation)");
+        .expect("end serving 0");
+    serve(&handle, 1).await.expect("serve 1");
+
+    handle
+        .persona_payment_destination(before)
+        .await
+        .expect("a handle minted before a change of serving persona is not stale");
+    handle
+        .mint_handle(PSlot::from_raw(0))
+        .await
+        .expect("slot 0 stopped serving and is still held");
+}
+
+// A handle minted before a retirement wipe is stale afterward: the wipe
+// advanced the actor's generation, so the retained handle is refused rather
+// than acting against a persona that may be gone.
+#[tokio::test]
+async fn stale_handle_after_a_retirement_wipe_is_rejected() {
+    let handle = spawn_over(&[0, 1], &[0, 1], None);
+    let stale = handle
+        .mint_handle(PSlot::from_raw(1))
+        .await
+        .expect("mint slot 1");
+    let witness = RetirementWitness::from_confirmed_release(
+        canonical_id(0),
+        SettlementEpoch::from_raw(0),
+        SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
+    )
+    .expect("eligible");
+    assert_eq!(
+        handle
+            .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
+            .await
+            .expect("retire"),
+        RetireOutcome::Retired {
+            slot: PSlot::from_raw(0)
+        }
+    );
 
     let err = handle
-        .activate_persona(stale)
+        .persona_payment_destination(stale)
         .await
-        .expect_err("a handle retained across an activation is stale");
+        .expect_err("a handle retained across a wipe is stale");
     assert!(
         matches!(err, StakeEngineError::StaleHandle),
         "expected StaleHandle, got {err:?}"
     );
 }
 
-// Activating the already-active slot is idempotent (same identity, no error,
-// no generation advance — the handle's generation still matches).
+// Beginning to serve the serving slot again is idempotent (same identity, no
+// error): a plan tick re-begins every posted persona.
 #[tokio::test]
-async fn activate_same_slot_is_idempotent() {
+async fn serve_the_serving_slot_is_idempotent() {
     let handle = spawn_over(&[2], &[], Some(2));
-    let a = mint_and_activate(&handle, 2).await.expect("activate 2");
-    let b = mint_and_activate(&handle, 2).await.expect("re-activate 2");
+    let a = serve(&handle, 2).await.expect("serve 2");
+    let b = serve(&handle, 2).await.expect("re-serve 2");
     assert_eq!(bond_id_bytes(&a), bond_id_bytes(&b));
 }
 
@@ -548,7 +639,8 @@ fn spawn_without_ambient_runtime_panics() {
 fn message_and_reply_types_are_send() {
     fn assert_send<T: Send>() {}
     assert_send::<MintPersonaHandle>();
-    assert_send::<ActivatePersona>();
+    assert_send::<BeginServing>();
+    assert_send::<EndServing>();
     assert_send::<ActivePersona>();
     assert_send::<super::body_store_actor::OpenHeldShard>();
     assert_send::<super::body_store_actor::ReadHeldChunk>();
@@ -581,8 +673,8 @@ impl Message<InjectPanic> for StakeEngine {
 async fn panic_fail_stops_and_calls_are_terminally_unavailable() {
     let handle = spawn_over(&[0], &[], None);
 
-    // Sanity: a live mint+activate works before the panic.
-    assert!(mint_and_activate(&handle, 0).await.is_ok());
+    // Sanity: a live serve works before the panic.
+    assert!(serve(&handle, 0).await.is_ok());
 
     // Inject the panic; on_panic → Break (fail-stop). The panicking ask
     // resolves to a transport error as the actor dies.
@@ -819,9 +911,7 @@ async fn plan_bond_post_slot_mismatch_is_rejected() {
     use crate::engine::stake_persist::PersistedBondTicket;
 
     let handle = spawn_over(&[0, 1], &[], None);
-    mint_and_activate(&handle, 0)
-        .await
-        .expect("activate slot 0");
+    serve(&handle, 0).await.expect("serve slot 0");
     let h0 = handle
         .mint_handle(PSlot::from_raw(0))
         .await
@@ -1174,8 +1264,8 @@ async fn retire_defers_a_funded_persona_then_wipes_once_drained() {
     );
 }
 
-/// The active persona is never wiped mid-use — retire skips it (the next
-/// activation moves `active` away, then the retire re-fires).
+/// The serving persona is never wiped mid-use — retire skips it (the persona
+/// stops serving first, then the retire re-fires).
 #[tokio::test]
 async fn retire_skips_the_active_persona() {
     let handle = spawn_over(&[0], &[0], Some(0)); // persona 0 bonded AND active

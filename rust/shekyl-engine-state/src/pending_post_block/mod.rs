@@ -45,8 +45,8 @@ pub use outcomes::{
 
 mod plan;
 pub use plan::{
-    DrainedEndedPlan, EndedPlan, PendingBondPlan, PlanEnding, PlanWait, PlannedPosture,
-    SignAdmission, StakeStage, WaitingStake, Withdrawal,
+    DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait,
+    PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
 };
 
 /// Schema version of the durable pending-post block. **v13** gives every
@@ -132,8 +132,16 @@ pub use plan::{
 /// computer or an enrolled channel, never a plaintext address that could be
 /// another host (`RPC_CHANNEL.md` RT-W12 D1), so no fill waits on it. The
 /// reasons after it move up one index, and a v16 file is refused.
+/// **v18** seals a plan before its funding is sent
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q2): [`PendingBondPlan`] gains
+/// `funding_tx` and starts with no reserved funding, [`EndedPlan`] gains
+/// `awaiting_funding`, [`PlanEnding`] and [`OutcomeKind`] gain
+/// `Unfunded`, [`PlanWait`] gains `PredecessorServing` (SV-Q4: a due
+/// stake waits while another persona serves), and [`PendingBondPlan`]
+/// gains `entry_gap` (SV-Q7: the gap after that persona's stop). A v17
+/// file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 17;
+pub const PENDING_POST_VERSION: u32 = 18;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the

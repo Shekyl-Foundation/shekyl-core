@@ -34,18 +34,28 @@ use super::types::*;
 /// The `kameo` actor owning the held archival personas (the derive-forward
 /// set), **not** the master seed.
 ///
-/// The single-threaded message loop serializes access to `held`/`active`, so a
-/// activation (install-new-active, then wipe-retired-iff-ephemeral) is atomic with
-/// respect to other messages.
+/// The single-threaded message loop serializes access to `held`/`active`, so
+/// a change of the serving slot, and a retire wipe, are atomic with respect
+/// to other messages.
 pub(crate) struct StakeEngine {
     /// The held derive-forward set, keyed by slot and tagged bonded/ephemeral.
-    /// Activation wipes only the ephemeral retired slot; bonded personas stay
-    /// resident so releasing remains reachable.
+    /// Only the retire wipe removes a slot mid-session, and it takes only a
+    /// bonded persona whose bond is terminal.
     pub(crate) held: BTreeMap<PSlot, HeldPersona>,
-    /// The currently-active slot, or `None` when idle. Always a key of `held`
-    /// when `Some`.
+    /// The slot this wallet serves, or `None` when none serves
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4: at most one onion key is live).
+    /// Always a key of `held` when `Some`. Set at open from the chain
+    /// (`serving_slot_at_open`), by [`BeginServing`] when a stake comes due,
+    /// and cleared by [`EndServing`].
+    ///
+    /// [`BeginServing`]: super::persona::BeginServing
+    /// [`EndServing`]: super::persona::EndServing
     pub(crate) active: Option<PSlot>,
-    /// Activation generation. Advances on every activation that changes `active`,
+    /// `active`, published to the serving host's owner so a persona's onion
+    /// comes up when it begins serving, at its due, and not at the next
+    /// chain advance (SV-Q4). Written only by [`Self::set_active`].
+    pub(crate) serving: tokio::sync::watch::Sender<Option<PSlot>>,
+    /// Wipe generation. Advances on every wipe that removes a held slot,
     /// invalidating every [`PersonaHandle`] minted before it — the mechanism
     /// behind operation-scoped handles (typed contract #2).
     pub(crate) generation: u64,
@@ -77,9 +87,20 @@ pub(crate) struct StakeEngine {
 }
 
 impl StakeEngine {
+    /// Change the serving slot and publish the change; an unchanged slot
+    /// wakes no one.
+    pub(crate) fn set_active(&mut self, slot: Option<PSlot>) {
+        self.active = slot;
+        self.serving.send_if_modified(|published| {
+            let changed = *published != slot;
+            *published = slot;
+            changed
+        });
+    }
+
     /// Validate a presented handle: it must be from the current generation and
-    /// name a still-held slot. A generation mismatch means an activation occurred
-    /// since the handle was minted (operation-scoped contract), so it is stale.
+    /// name a still-held slot. A generation mismatch means a wipe occurred since
+    /// the handle was minted (operation-scoped contract), so it is stale.
     pub(crate) fn validate_handle(&self, handle: &PersonaHandle) -> Result<(), StakeEngineError> {
         if handle.generation != self.generation {
             return Err(StakeEngineError::StaleHandle);
@@ -139,8 +160,8 @@ impl StakeEngine {
     /// earlier, so [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond)
     /// validates the handle and nothing else.
     ///
-    /// This is the **single definition** of a security-relevant sequence — the
-    /// RNG source preflight, the degeneracy guard and the observer emission.
+    /// The RNG preflight and the degeneracy guard are [`draw_gap_from_os`]'s;
+    /// this adds the bond delay's observer emission.
     // `self` carries the GF-7 observer the draw emits to; a build without the
     // hooks reads nothing else of it.
     #[cfg_attr(not(feature = "gf7-hooks"), allow(clippy::unused_self))]
@@ -148,28 +169,7 @@ impl StakeEngine {
         &mut self,
         handle_slot: PSlot,
     ) -> Result<BlockCount, StakeEngineError> {
-        // 3. Preflight the OS entropy source (Round 3 — source failure, fail-loud).
-        //    `GapRng::next_u64` is infallible; a source failure therefore must be
-        //    caught here via `try_fill_bytes` before calling `draw_entry_gap`.
-        //    No silent fallback: source failure → `RngSourceFailed`, not a retry
-        //    on a weaker source.
-        {
-            let mut probe = [0u8; 8];
-            rand_core::OsRng
-                .try_fill_bytes(&mut probe)
-                .map_err(StakeEngineError::RngSourceFailed)?;
-            let _ = probe; // consumed; used only to exercise the source
-        }
-
-        // 4. Entry-gap draw (S4/S5). The helper absorbs an equal pair and
-        //    returns `DegenerateDraw` only when the whole run collided.
-        //    The spread it returns is the placement.
-        let mut rng = OsRngGapAdapter;
-        let spread = draw_entry_gap_guarded(DEFAULT_ENTRY_GAP.as_blocks(), &mut rng)
-            .map_err(|DegenerateDraw| StakeEngineError::RngDegeneracy)?;
-        // S6: the session-level `certify_draw` self-cert (over `OsRngGapAdapter`,
-        // gated, at session start) is wired in `on_start` — see
-        // `run_session_self_cert` and the `conformance` feature.
+        let spread = draw_gap_from_os()?;
 
         // 5. The bond post is due `spread` blocks after its funding's anchor
         //    (BD-Q2). There is no second event to order: only the post is
@@ -218,26 +218,13 @@ impl StakeEngine {
     /// ML-KEM encapsulation keys, taken from the already-live bundle (never
     /// re-derived). The reply type holds public keys only, so **no `P`
     /// secret leaves the actor** (rule 36). The orchestrator uses this only
-    /// to pay a funding transfer *to* `P` (`Engine::stake_in`).
+    /// to pay a stake's funding *to* `P` (`first_stake`).
     pub(crate) fn payment_destination_of(&self, slot: PSlot) -> PersonaDestination {
         self.held
             .get(&slot)
             .expect("payment_destination_of called for a held slot")
             .keys()
             .payment_destination()
-    }
-
-    /// Wipe the retired slot iff it is ephemeral; a bonded persona is left
-    /// resident (typed contract #4 — the wipe path accepts only the ephemeral
-    /// type, so this match is the single place a slot can be removed).
-    pub(crate) fn wipe_retired_if_ephemeral(&mut self, retired: PSlot) {
-        if matches!(self.held.get(&retired), Some(HeldPersona::Ephemeral(_))) {
-            // The `remove` yields the owned `EphemeralPersona`; `wipe_ephemeral`
-            // accepts nothing else, so a `Bonded` variant cannot reach it.
-            if let Some(HeldPersona::Ephemeral(persona)) = self.held.remove(&retired) {
-                wipe_ephemeral(persona);
-            }
-        }
     }
 
     /// SP-R0 arm #1 (DQ-A) watch upkeep — the cheap, in-actor half of the
@@ -478,8 +465,39 @@ impl StakeEngine {
         if let Some(HeldPersona::Bonded(persona)) = self.held.remove(&slot) {
             wipe_bonded(persona);
         }
+        // A slot left the held set, so every handle minted before the wipe is
+        // stale (typed contract #2); `validate_handle` relies on it.
+        self.generation = self.generation.saturating_add(1);
         RetireOutcome::Retired { slot }
     }
+}
+
+/// One draw `s ~ U[0, W]` from the OS source, `W` the entry-gap window: the
+/// single definition of the RNG preflight and the degeneracy guard, shared
+/// by a plan's bond delay (BD-Q2) and the gap after another persona's stop
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7).
+pub(super) fn draw_gap_from_os() -> Result<u64, StakeEngineError> {
+    // Preflight the OS entropy source (Round 3 — source failure, fail-loud).
+    // `GapRng::next_u64` is infallible; a source failure therefore must be
+    // caught here via `try_fill_bytes` before calling `draw_entry_gap`.
+    // No silent fallback: source failure → `RngSourceFailed`, not a retry
+    // on a weaker source.
+    {
+        let mut probe = [0u8; 8];
+        rand_core::OsRng
+            .try_fill_bytes(&mut probe)
+            .map_err(StakeEngineError::RngSourceFailed)?;
+        let _ = probe; // consumed; used only to exercise the source
+    }
+
+    // Entry-gap draw (S4/S5). The helper absorbs an equal pair and returns
+    // `DegenerateDraw` only when the whole run collided. S6: the
+    // session-level `certify_draw` self-cert (over `OsRngGapAdapter`, gated,
+    // at session start) is wired in `on_start` — see `run_session_self_cert`
+    // and the `conformance` feature.
+    let mut rng = OsRngGapAdapter;
+    draw_entry_gap_guarded(DEFAULT_ENTRY_GAP.as_blocks(), &mut rng)
+        .map_err(|DegenerateDraw| StakeEngineError::RngDegeneracy)
 }
 
 /// `P`'s cleartext canonical id from its keys — `cSHAKE256` over the canonical
@@ -593,6 +611,7 @@ impl Actor for StakeEngine {
         Ok(Self {
             held,
             active,
+            serving: tokio::sync::watch::Sender::new(active),
             generation: 0,
             watch_cache: KeyImageWatchSet::new(),
             watch_quarantine: BTreeSet::new(),
@@ -624,7 +643,7 @@ impl Actor for StakeEngine {
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
         // Dropping every held bundle runs each secret field's `ZeroizeOnDrop`.
-        self.active = None;
+        self.set_active(None);
         self.held.clear();
         Ok(())
     }

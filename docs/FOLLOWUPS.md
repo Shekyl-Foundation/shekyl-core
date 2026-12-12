@@ -112,10 +112,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **The performance budget's tooling is missing one piece: the adversarial-block builder** (`DAEMON_REDB_STORE.md` §1.3a rule 7). What exists, under `scripts/bench`: the fsync probe as a harness channel (`fsync_probe.py`, artifact schema v2), the catch-up mode (`drs_catchup.py`), the crash harness's `SIGKILL` trials over all four of PB-S1's points (`drs_crash.py`), and the transaction source its pool point needs (`drs_txsource.py` over `regtest_e2e::bench_source`, real wallet spends through the subject's RPC). The power-loss harness (`drs_powerloss.py`, PB-S2): a `dm-log-writes` capture of a sync and a switch, a mark written right after each tip `get_info` reports and every point after it held to that tip (§1.3a.8), replayed to every flush and FUA boundary and between them, each point reopened by the daemon and judged as PB-S1. The crash and power-loss oracles share one regtest session and one baseline digest walk per chain (`drs_regtest.py`). The builder builds shapes 1–7 of PB-D1's set (§1.3a.7, ruled 2026-11-01); shape 8, the serve-credit bundle, is SO-D12 4b's. The proof-of-work share read (§1.3a.6 item 8) is what the catch-up mode records, and it is required before PB-D2's first run. The power-loss harness runs on a disposable VM with root, claimed in `USAGE.md`, with no fleet daemon on it (design review, 2026-11-01). One PR on the DRS line after the flip, so the first gated release cut after CS-5 has it.
   - Owner: the DRS line — [`DAEMON_REDB_STORE.md`](design/DAEMON_REDB_STORE.md) §1.3a
   - Target: pre-genesis
-- **`stake_in` must refuse an already-bonded active persona (requirement, ruled 2026-10-18).** A persona's funding is a single event under the immutable-bond ruling (decision log 2026-09-20), so `stake_in` refuses an active persona that is bonded instead of building a second funding. Nothing activates a persona in production yet (`StakeEngineHandle::activate_persona` has test callers only), so the refusal lands with the production persona-activation path; reopen when that path gains its first production caller.
-  - Owner: [`ARCHIVAL_BOND_CONSTRUCTION.md`](design/ARCHIVAL_BOND_CONSTRUCTION.md) §10.2 (persona activation, typed contract #2)
-  - Target: pre-genesis
-
 - **An ended plan's drain is recognisable by its fee.** Every `P`-lane spend pays the fee over the `P`-lane weight ceiling (`p_lane_floor_fee`), so the drain that empties a withdrawn, waited-out or unbondable plan's persona is told apart from an ordinary transfer by its fee, and its timing is safe only once it is not. **Blocked on PR A**, the fee on each transaction's own weight (`CEN_I4_INPUT_CAP_DERIVATION.md`'s P-lane fee ruling, 2026-11-23). Falsify by a drain whose fee is the ordinary fee for its own weight.
   - Owner: the bond lane — [`ARCHIVAL_BOND_POST_DELAY.md`](design/ARCHIVAL_BOND_POST_DELAY.md) §3.6
   - Target: pre-genesis
@@ -416,7 +412,8 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.5
 
-- **`release_readiness` query (frozen §2 surface) deferred — blocker: persona addressing.** The exit became reachable with PR-C (the line this one replaces is DISCHARGED: `unstake` + `collect_unstaked` landed on [`StakeFacade`](../rust/shekyl-engine-core/src/engine/stake_facade.rs), wallet-RPC + CLI, 2026-09-03), and its refusals carry the readiness operands (`-29517 data.detail`), so a staker is never blind to WHY an exit refuses. What did NOT land is the standalone pre-flight query `release_readiness(P)` from the frozen §2 surface. The named blocker, not a convenience deferral: the frozen signature is persona-addressed, the RPC surface is forbidden from enumerating personas (`principal_stakes()` is RPC-REJECTED as the P↔principal edge), so the query's wire shape is blocked on a persona-addressing design the multi-slot UX round owns. At genesis scope (single slot) the refusal detail is the same information. [`PRINCIPAL_STAKE_LIFECYCLE.md`](design/PRINCIPAL_STAKE_LIFECYCLE.md) §2.
+- **A stopped persona's exit has no readiness view (`release_readiness`, frozen §2 surface) — blocker: a wire ruling.** Since SV-Q5 (2026-12-10) `unstake` stops the persona and sends nothing; the wallet sends the exit itself once CEN-J16 admits it ([`ENGINE_CADENCE_DRIVER.md`](design/ENGINE_CADENCE_DRIVER.md) leg 6). The premise this row was written on, that `unstake`'s refusal carried the readiness operands (`-29517 data.detail`, now retired), is refuted: nothing on the wire says when a stopped persona's exit will be sent until it is sealed and shows in `staking_info.in_flight`. The old blocker, persona addressing, no longer holds by itself: `unstake` resolves its persona engine-side with no parameters, and a readiness view could too. What remains is the view's wire shape, which is the maintainer's to rule (rule 83). Falsify by `rg 'release_readiness|exit_due' docs/api/wallet_rpc.yaml` returning a SPECIFIED method or field. [`PRINCIPAL_STAKE_LIFECYCLE.md`](design/PRINCIPAL_STAKE_LIFECYCLE.md) §2, [`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md) SV-Q5.
+  - Owner: [`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md)
   - Target: pre-genesis
 
 
@@ -481,7 +478,7 @@ Default. Lands before genesis if it should exist at launch.
 - **Forfeited-claim record does not survive a wallet restart.** The cadence driver's evaluate-and-forfeit (`ENGINE_CADENCE_DRIVER.md` §4) raises `ClaimForfeited` as a session-lifetime alarm; nothing re-detects the forfeit after a restart, so it is the `AlarmLifetime::LatchedRederived` reopening criterion's named third-class candidate — durable acknowledgment state the channel deliberately does not have yet.
   - Target: pre-genesis
 
-- **Drain/claim/release dispatch driver — byte-identical resubmit remains.** The prune half landed as WR-Q3's end-date release (#1109): every kind ends at its end date, and no daemon verdict releases a sent record (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 Rule 2). The retained copy is pruned once no block can include it, which closes the replay channel a terminal `DoubleSpendConflict` on a Release left open (`DAEMON_SUBMIT_VERDICT.md` §8.7.1.1), and `-29522 UNSTAKE_FATE_UNKNOWN` ends there (`staking_info` names the height). What remains is leg 4's resubmit within the lifetime, for a record whose bytes may not have reached the network (cadence driver leg 4, `TerminalRejectSlot`). A seal whose save is unconfirmed sends nothing and is removed under the seal's own guard so its lane reopens (Rick, 2026-11-19; `PendingPostStore::seal_reporting`). The removal is itself a save, and if that save is unconfirmed too, a power loss can bring the seal back. At open such a seal is indistinguishable from a sent one, so whether to send it is the user's decision, never a driver's. A record read back from disk is sent only once a save of the pending records confirmed in this process covers it, and the open saves them once for that (Rick, 2026-11-19; `PendingPostStore::mutate_covering`, `cover_at_open`), so on storage that never confirms a save nothing is sent. The one place a driver still decides is the bond post that comes back: on NTFS, its seal's flush fails, its removal's flush fails too, and power is lost before any confirmed save; the next open's save then confirms, covers the returned `Pending` post, and the dispatch driver sends it. The fix, not built: a sealed → dispatched state, saved and confirmed before the send, so a returned post that never reached that state is not sent by a driver.
+- **Drain/claim/release dispatch driver — byte-identical resubmit remains.** The prune half landed as WR-Q3's end-date release (#1109): every kind ends at its end date, and no daemon verdict releases a sent record (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 Rule 2). The retained copy is pruned once no block can include it, which closes the replay channel a terminal `DoubleSpendConflict` on a Release left open (`DAEMON_SUBMIT_VERDICT.md` §8.7.1.1), and a Release's fate ends there (`staking_info` names the height; `-29522` itself retired 2026-12-10, since `unstake` no longer sends, `SINGLE_STAKE_ENTRY.md` SV-Q5). What remains is leg 4's resubmit within the lifetime, for a record whose bytes may not have reached the network (cadence driver leg 4, `TerminalRejectSlot`). A seal whose save is unconfirmed sends nothing and is removed under the seal's own guard so its lane reopens (Rick, 2026-11-19; `PendingPostStore::seal_reporting`). The removal is itself a save, and if that save is unconfirmed too, a power loss can bring the seal back. At open such a seal is indistinguishable from a sent one, so whether to send it is the user's decision, never a driver's. A record read back from disk is sent only once a save of the pending records confirmed in this process covers it, and the open saves them once for that (Rick, 2026-11-19; `PendingPostStore::mutate_covering`, `cover_at_open`), so on storage that never confirms a save nothing is sent. The one place a driver still decides is the bond post that comes back: on NTFS, its seal's flush fails, its removal's flush fails too, and power is lost before any confirmed save; the next open's save then confirms, covers the returned `Pending` post, and the dispatch driver sends it. The fix, not built: a sealed → dispatched state, saved and confirmed before the send, so a returned post that never reached that state is not sent by a driver.
   - Owner: [`ENGINE_CADENCE_DRIVER.md`](design/ENGINE_CADENCE_DRIVER.md) (§3 leg 4)
   - Target: pre-genesis
 
@@ -495,7 +492,12 @@ Default. Lands before genesis if it should exist at launch.
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).
   - Target: pre-genesis
 
-- **GF-7 `stake_in` change-co-presence residual — shipped with a warning, not closed.**
+- **GF-7 `stake` change-co-presence residual — shipped with a warning, not closed.** The `stake` funding carries the principal's change beside the persona's output, the shape `stake_in` had (`SINGLE_STAKE_ENTRY.md` §3.4). Falsify by a `stake` funding with no change output, or a ruling that it keeps one.
+  - Owner: `GF-7` — [`ARCHIVAL_FIREWALL_GATE6.md`](design/ARCHIVAL_FIREWALL_GATE6.md)
+  - Target: pre-genesis
+
+- **Nothing reopens a staking wallet after a reboot or a wallet-server crash.** The stake engine starts only inside a client's `open_wallet`, so a closed wallet's scan, serving, bond post, claims and exit stop until a person opens it (SWR-F1…SWR-F4). Blocked on the round's open rulings (SWR-Q1, SWR-Q2 and SWR-Q5; SWR-Q3 and SWR-Q4 are ruled; the 2026-10-12 per-user custody ruling stands). Falsify by a shipped start path that reaches `wrap_and_start_tasks` (`shekyl-wallet-rpc/src/lifecycle.rs`) with no `open_wallet` request, exercised by a test that kills the wallet server and finds the staking wallet's persona scan and serving running again with no client call.
+  - Owner: `SWR-Q` — [`STAKING_WALLET_RESTART.md`](design/STAKING_WALLET_RESTART.md)
   - Target: pre-genesis
 
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**
@@ -534,9 +536,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Phase 4b: build concurrency permit stays 1 — raising it is a rule-21 reopen gated on anonymized segment fetch.**
-  - Target: pre-genesis
-
-- **GF4b-2 genesis gate — bond-post funding-input-count leak; `stake_in` single-structured-output funding must land before genesis.**
   - Target: pre-genesis
 
 - **Block-height representation unification at the WI-2 anchoring seam** (surfaced 2026-07-11, WI-2 orchestrator review).
@@ -747,12 +746,12 @@ Default. Lands before genesis if it should exist at launch.
 - **Multisig FROST spend path needs the single-sig spend-path consensus fixes.**
   - Target: pre-genesis
 
-- **Market-bond wallet entry — `first_stake`'s genesis posture cannot earn an emission.**
+- **Market-bond wallet entry — `stake`'s genesis posture cannot earn an emission.**
   - Target: pre-genesis
 
 - **Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.**
   - Target: pre-genesis
-  - Carries: a persona is funded once (decision log 2026-09-20), so when assignment exists the `stake_in` bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7) is sized for the whole assigned set; today it sizes for the cheapest bond, one floor (ruled 2026-11-28).
+  - Carries: a persona is funded once (decision log 2026-09-20), so when assignment exists the `stake` bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7) is sized for the whole assigned set; today it sizes for the cheapest bond, one floor (ruled 2026-11-28).
 
 - **F5 pruning inherits two constraints from the CompleteTree round** (recorded 2026-08-16; `COMPLETETREE_ACTIVATION.md` §10 item 2).
   - Target: pre-genesis

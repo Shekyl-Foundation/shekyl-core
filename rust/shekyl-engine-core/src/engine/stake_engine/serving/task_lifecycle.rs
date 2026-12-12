@@ -19,7 +19,7 @@ use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason};
 use shekyl_p_host::OnionIdentity;
 use shekyl_p_host::{PinReport as HostPinReport, StoreFacts, StoreIdentity};
 
-use crate::engine::refresh::RefreshSlot;
+use crate::engine::stake_engine::serving::lane::{LaneClaim, ServingLane};
 
 /// Longer than any wait in this suite.
 ///
@@ -233,12 +233,36 @@ fn site(store_fs_path: PathBuf) -> ServingSite {
 }
 
 /// [`site`], on an admission the test shares between hosts.
+///
+/// Its tip feed has no producer: the fixture cache is stamped, so the
+/// start is not held, and a case about the hold builds its own feed
+/// ([`site_fed`]).
 fn site_on(store_fs_path: PathBuf, admission: &'static Admission) -> ServingSite {
+    let (_no_producer, tip_feed) = crate::engine::stake_engine::serving::tip_gate::tip_channel();
+    site_fed(store_fs_path, admission, tip_feed)
+}
+
+/// [`site_on`], reading a tip feed the test produces on.
+fn site_fed(
+    store_fs_path: PathBuf,
+    admission: &'static Admission,
+    tip_feed: crate::engine::stake_engine::serving::tip_gate::TipFeed,
+) -> ServingSite {
     ServingSite {
         store_fs_path,
         synced_height: Arc::new(|| shekyl_types::BlockHeight::ZERO),
         admission,
+        tip_feed,
     }
+}
+
+/// The alarm live on the serving-start row.
+fn start_alarm(alarms: &OperatorAlarms) -> Option<shekyl_operator_alarm::OperatorAlarm> {
+    alarms
+        .board()
+        .condition(AlarmCondition::ServingStart)
+        .live()
+        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
 }
 
 /// Whether the serve-set row is armed: the host is up.
@@ -264,10 +288,10 @@ const TOR_UNPROVEN: shekyl_operator_alarm::OperatorAlarm =
         cause: Some(shekyl_operator_alarm::DegradedCause::Unproven),
     };
 
-fn claim() -> SlotGuard {
-    RefreshSlot::new()
-        .try_claim()
-        .expect("fresh slot is claimable")
+fn claim() -> LaneClaim {
+    ServingLane::new()
+        .try_claim(shekyl_types::PSlot::from_raw(0))
+        .expect("a fresh lane is claimable")
 }
 
 async fn settle_until(
@@ -317,6 +341,191 @@ async fn the_board_stops_saying_not_serving_as_soon_as_the_host_is_up() {
          started; nothing would correct it for a whole refresh cadence",
     );
     handle.shutdown().await;
+}
+
+/// **A start is held until the daemon gives a tip, with the reason on the
+/// board, and the hold costs the process nothing** (Rick, 2026-12-11). The
+/// persona's cache has no stamp: the daemon has no peers. No host starts
+/// and the start row says why. The process's admission is still free
+/// during the hold, because the wait sits before the claim. When the
+/// daemon follows the chain the host comes up and the alarm is gone.
+///
+/// Red edit: move the `hold_until_tip` loop in `run_serving_task` after
+/// `start_host` and the host is up while the cache is still unstamped
+/// (the first assertion); move it between the claim and the start and the
+/// admission reads held during the hold.
+#[tokio::test]
+async fn a_start_is_held_until_the_daemon_gives_a_tip() {
+    use crate::engine::stake_engine::serving::daemon_tip::{NotFollowing, TipReading};
+    use crate::engine::stake_engine::serving::tip_gate::tip_channel;
+    use shekyl_operator_alarm::{HoldCause, OperatorAlarm};
+
+    let dir = tempfile::tempdir().expect("tmp");
+    let alarms = Arc::new(OperatorAlarms::new());
+    let admission = Admission::for_test();
+    let (source, feed) = tip_channel();
+    let mut serving = serving_identity();
+    let tip = Arc::new(shekyl_p_host::DaemonTipCache::new(BEYOND_THIS_SUITE));
+    serving.tip = Arc::clone(&tip);
+    source.publish(TipReading::NotFollowing(NotFollowing::NoPeers));
+
+    let handle = spawn_serving_task(
+        churning_tor(&dir),
+        serving,
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site_fed(store_path(), admission, feed),
+        claim(),
+    );
+    let held = OperatorAlarm::ServingHeld {
+        cause: HoldCause::NoPeers,
+    };
+    assert!(
+        settle_until(&alarms, |_| start_alarm(&alarms) == Some(held)).await,
+        "a start with no tip said nothing on the board"
+    );
+    // Long enough for a start to have run here (one takes milliseconds).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ServeSetIntegrity)
+            .arming(),
+        Arming::Disarmed(DisarmedReason::NotServing),
+        "a host started with no tip to gate on"
+    );
+    let (free, predecessor) = admission
+        .claim()
+        .expect("a held start has not claimed the process's admission");
+    free.hand_back(predecessor);
+
+    // The daemon's cause changes while held: the row follows it.
+    source.publish(TipReading::NotFollowing(NotFollowing::NeverSynchronized));
+    let syncing = OperatorAlarm::ServingHeld {
+        cause: HoldCause::Syncing,
+    };
+    assert!(settle_until(&alarms, |_| start_alarm(&alarms) == Some(syncing)).await);
+
+    // The daemon follows the chain: stamped, then told.
+    tip.stamp_synced(BlockHeight::from_raw(9_000));
+    source.publish(TipReading::Synced(BlockHeight::from_raw(9_000)));
+    assert!(
+        host_is_up(&alarms).await,
+        "the host did not start once the daemon gave a tip"
+    );
+    assert_eq!(start_alarm(&alarms), None, "the hold outlived its cause");
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ServingStart)
+            .arming(),
+        Arming::Armed
+    );
+    handle.shutdown().await;
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ServingStart)
+            .arming(),
+        Arming::Disarmed(DisarmedReason::NotServing)
+    );
+}
+
+/// **A start cancelled while held leaves nothing live and the admission
+/// free.** A wallet closed while its daemon is still syncing must not
+/// leave "serving held" on the board, nor cost the process its one
+/// admission: the next wallet opened in this process serves.
+///
+/// Red edit: drop `StartRow` from `run_serving_task` and the alarm stays
+/// live on a disarmed row; move the hold after the claim and the dropped
+/// hold loses the admission.
+#[tokio::test]
+async fn a_start_cancelled_while_held_leaves_the_admission_free() {
+    use crate::engine::stake_engine::serving::tip_gate::tip_channel;
+
+    let dir = tempfile::tempdir().expect("tmp");
+    let alarms = Arc::new(OperatorAlarms::new());
+    let admission = Admission::for_test();
+    let (_source, feed) = tip_channel();
+    let mut serving = serving_identity();
+    serving.tip = Arc::new(shekyl_p_host::DaemonTipCache::new(BEYOND_THIS_SUITE));
+
+    let handle = spawn_serving_task(
+        churning_tor(&dir),
+        serving,
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site_fed(store_path(), admission, feed),
+        claim(),
+    );
+    assert!(
+        settle_until(&alarms, |_| start_alarm(&alarms).is_some()).await,
+        "the start was not held"
+    );
+    handle.shutdown().await;
+    assert_eq!(
+        start_alarm(&alarms),
+        None,
+        "a closed wallet still reads held"
+    );
+    let _admitted = admission
+        .claim()
+        .expect("a cancelled hold cost the process its admission");
+}
+
+/// **The lane holds one host at a time, and reads down only once its host
+/// is proven gone** (`SINGLE_STAKE_ENTRY.md` SV-Q4). A failed start gives
+/// the lane back down; a host that ran gives it back down only after its
+/// shutdown proved its Tor gone.
+///
+/// Red edit: drop the `lane.host_ended(..)` after `hold.settle(..)` in
+/// `run_serving_task` and the lane reads unproven here instead of down.
+#[tokio::test]
+async fn the_lane_is_down_after_a_failed_start_and_after_a_proven_shutdown() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let alarms = Arc::new(OperatorAlarms::new());
+    let admission = Admission::for_test();
+    let lane = ServingLane::new();
+
+    let failed = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(true),
+        Arc::clone(&alarms),
+        immediate(),
+        site_on(store_path(), admission),
+        lane.try_claim(shekyl_types::PSlot::from_raw(0))
+            .expect("a fresh lane is claimable"),
+    );
+    assert!(
+        lane.try_claim(shekyl_types::PSlot::from_raw(0)).is_err(),
+        "a second host may not start while the first task holds the lane"
+    );
+    failed.shutdown().await;
+    assert!(
+        lane.is_down(),
+        "a start that published nothing frees the lane"
+    );
+
+    let served = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site_on(store_path(), admission),
+        lane.try_claim(shekyl_types::PSlot::from_raw(0))
+            .expect("free after the failed start"),
+    );
+    assert!(host_is_up(&alarms).await, "the second host started");
+    assert!(!lane.is_down(), "a serving host holds the lane");
+    served.shutdown().await;
+    assert!(
+        lane.is_down() && !lane.is_unproven(),
+        "a host shut down through its task proves its Tor gone"
+    );
 }
 
 /// **The posture snapshot is the live serving truth, and absent before
@@ -882,4 +1091,4 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
 /// a pinned binary and the network. The first runs in `tor-pin-verify`'s
 /// Unix entries; the second is a registered run on the floor device.
 #[path = "task_live_tor.rs"]
-mod live_tor;
+pub(crate) mod live_tor;

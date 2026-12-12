@@ -592,7 +592,7 @@ mod tests {
         );
     }
 
-    use crate::engine::test_support::{activate_persona, non_staker_engine, staker_engine};
+    use crate::engine::test_support::{non_staker_engine, serve_persona, staker_engine};
 
     /// This suite's deterministic-seed multiplier (`test_support::fixed_seed`).
     const SEED_MULT: u8 = 7;
@@ -665,7 +665,7 @@ mod tests {
         use shekyl_types::PSlot;
 
         let (_tmp, engine) = staker_engine(3, SEED_MULT).await;
-        activate_persona(&engine, 3).await;
+        serve_persona(&engine, 3).await;
         let engine = Arc::new(RwLock::new(engine));
 
         // Seal a live drain for the active persona, exactly as the dispatch

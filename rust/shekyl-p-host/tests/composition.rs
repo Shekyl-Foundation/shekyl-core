@@ -1780,6 +1780,113 @@ async fn prefix_loss_window_prune_is_surfaced_persisted_and_refuses_a_restart() 
     );
 }
 
+/// The status code of a response's first line.
+fn status_of(response: &[u8]) -> u16 {
+    let line_end = response
+        .windows(2)
+        .position(|w| w == b"\r\n")
+        .expect("response has a status line");
+    String::from_utf8_lossy(&response[..line_end])
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("a status line carries a code")
+}
+
+/// **A read after a sleep gets the 503, never a refusal against the tip
+/// from before it** (Rick, 2026-12-11). The persona stamped its daemon's
+/// tip, the machine slept longer than the tip's age bound, and the chain
+/// moved on meanwhile. An honest challenger anchors at the chain as it is
+/// now. A gate still centred on the pre-sleep tip finds that anchor outside
+/// its window and answers 400, a completed exchange the challenger does not
+/// read again. The persona does not know where the chain is, so the answer
+/// is the 503, until its daemon is read again.
+///
+/// Nothing tells the cache of the wake here: the read decides from the
+/// clock. Red edit: take the age in `DaemonTipCache::height` from the awake
+/// ticks alone and the first read after the sleep is a 400.
+#[tokio::test]
+async fn a_read_after_a_sleep_gets_503_not_a_refusal_against_the_stale_tip() {
+    const BEFORE_SLEEP: u64 = 10_000;
+    /// Where the chain is at the wake: far outside the gate centred on the
+    /// pre-sleep tip.
+    const AFTER_SLEEP: u64 = 10_100;
+    const MAX_AGE: Duration = Duration::from_secs(120);
+    const _: () = assert!(AFTER_SLEEP - BEFORE_SLEEP > PASS_ANCHOR_LAG_BLOCKS.to_raw());
+
+    let store = Arc::new(LeafStore::open_ephemeral().expect("open store"));
+    store
+        .append_block_deltas(
+            &segment_entries(),
+            &[],
+            &[],
+            BlockHeight::from_raw(BEFORE_SLEEP),
+        )
+        .expect("freeze segment 0");
+    let pinner = StorePinner::new(
+        Arc::clone(&store),
+        &[0],
+        BlockHeight::from_raw(BEFORE_SLEEP),
+    );
+
+    let clock = shekyl_timing_engine::ManualClock::new(shekyl_timing_engine::Tick::new(0));
+    let tip = Arc::new(DaemonTipCache::on_clock(MAX_AGE, clock.clone()));
+    tip.stamp_synced(BlockHeight::from_raw(BEFORE_SLEEP));
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = PersonaServingHost::start(
+        churning_tor(&dir),
+        PersonaServing {
+            slot: SLOT,
+            identity: identity(),
+            virtual_port: 80,
+            max_streams: 8,
+            key: test_key() as Arc<dyn PassKey>,
+            tip: Arc::clone(&tip),
+            bodies: bodies_holding(&[0]),
+        },
+        &pinner,
+        &PriorityFailures::new(),
+        first(),
+    )
+    .await
+    .expect("start");
+
+    // The control: with the stamped tip the gate is live, and it refuses an
+    // anchor this far from its centre with a 400. That is the answer the
+    // sleep must not produce.
+    assert_eq!(
+        status_of(&fetch(host.serve_addr(), "/shard/0", BEFORE_SLEEP).await),
+        200,
+        "an in-window challenge is served before the sleep"
+    );
+    assert_eq!(
+        status_of(&fetch(host.serve_addr(), "/shard/0", AFTER_SLEEP).await),
+        400,
+        "the fixture's later anchor is outside the gate centred on the stamped tip"
+    );
+
+    // The machine sleeps past the bound. No awake time passes.
+    let slept = MAX_AGE + Duration::from_secs(1);
+    clock.sleep(u64::try_from(slept.as_nanos()).expect("fits u64 nanoseconds"));
+    let after_wake = fetch(host.serve_addr(), "/shard/0", AFTER_SLEEP).await;
+    assert_eq!(
+        status_of(&after_wake),
+        503,
+        "the first read after the wake was judged against the tip from before the sleep"
+    );
+    assert!(is_refused(&after_wake));
+
+    // The daemon is read again: the persona serves the chain as it is now.
+    tip.stamp_synced(BlockHeight::from_raw(AFTER_SLEEP));
+    assert_eq!(
+        status_of(&fetch(host.serve_addr(), "/shard/0", AFTER_SLEEP).await),
+        200,
+        "a persona serves again once its daemon is read after the wake"
+    );
+
+    let _dropped = host.shutdown().await.expect("the instance's run returned");
+}
+
 #[tokio::test]
 async fn the_gate_follows_the_daemon_not_the_principals_scan() {
     // WSS-24, end to end. The defect: `own_height` was the principal's

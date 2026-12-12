@@ -19,6 +19,18 @@ name: nightly/live-daemon-slow-gates
 # on the fixed interval they replaced. The job's timeout is the
 # hosted-runner maximum, so that a long draw is not reported as a red.
 #
+# The GATE_LANE=tor leg runs the walks that wait on a persona's onion being
+# published on the public Tor network (ARMED_TOR): a bond post is sent only
+# once its persona's onion is up (SINGLE_STAKE_ENTRY.md SV-Q4). It stages
+# the pinned Tor bundle as tor-pin-verify.yml does, without that
+# workflow's signature check: `fetch` refuses a tarball whose SHA-256 is
+# not the pin file's, and the pin itself is tor-pin-verify.yml's subject.
+# Tor's publication takes minutes and varies with the network, so the walks
+# have a leg of their own and a slow network reddens it rather than the
+# consensus gates (Rick, 2026-12-10). The walk's failure says which wait it
+# ran out of: the onion never up is a rerun, an onion up with no send is the
+# driver's regression.
+#
 # The persona body-store fill's two walks are the last two gates of the
 # slow leg. Each opens a Chain L snapshot that the lane builds when it
 # reaches that walk, after the consensus gates listed above it
@@ -106,7 +118,7 @@ on:
       lane:
         description: 'The lane to run; the others end green with a notice'
         type: choice
-        options: [all, slow, embargo]
+        options: [all, slow, embargo, tor]
         default: all
       ref:
         description: 'Run over this one ref (a branch or a commit) in place of main and dev. For proving a lane on a branch.'
@@ -193,11 +205,14 @@ jobs:
     # (2026-12-05, a dispatch of the branch that moved them here; their
     # part, Chain L's snapshots and the two walks, about 26 minutes); the
     # embargo leg 43 minutes on its first run (2026-11-22, a dispatch on
-    # this branch). 330 is about twice the slow leg.
+    # this branch). 330 is about twice the slow leg. The tor leg is not yet
+    # measured on a runner; locally its walk took 365 s at a replayed draw
+    # of 12 blocks (2026-12-10, debug), and a real draw adds up to 600
+    # blocks of mining and the walk's own 30-minute bound on Tor.
     timeout-minutes: 330
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs['slow-gates'] || inputs.branch && format('{{"include":[{{"branch":"{0}","lane":"slow"}},{{"branch":"{0}","lane":"embargo"}}]}}', inputs.branch) || '{"include":[{"branch":"main","lane":"slow"},{"branch":"main","lane":"embargo"},{"branch":"dev","lane":"slow"},{"branch":"dev","lane":"embargo"}]}') }}
+      matrix: ${{ fromJSON(needs.plan.outputs['slow-gates'] || inputs.branch && format('{{"include":[{{"branch":"{0}","lane":"slow"}},{{"branch":"{0}","lane":"embargo"}},{{"branch":"{0}","lane":"tor"}}]}}', inputs.branch) || '{"include":[{"branch":"main","lane":"slow"},{"branch":"main","lane":"embargo"},{"branch":"main","lane":"tor"},{"branch":"dev","lane":"slow"},{"branch":"dev","lane":"embargo"},{"branch":"dev","lane":"tor"}]}') }}
     container:
       image: ubuntu:24.04
       env:
@@ -256,6 +271,23 @@ jobs:
       - name: build
         if: steps.lane.outputs.run == 'true'
         run: ${{env.BUILD_LINUX}}
+      - name: stage the pinned Tor
+        # The tor lane only (header). The managed Tor's launcher points the
+        # loader at the staged directory, which carries the bundle's own
+        # libevent and OpenSSL.
+        if: steps.lane.outputs.run == 'true' && matrix.lane == 'tor'
+        shell: bash
+        env:
+          HOST: x86_64-linux-gnu
+        run: |
+          set -euo pipefail
+          dir="$PWD/tor-staged/tor"
+          python3 scripts/release/tor_bundle.py fetch --host "$HOST" --sources tor-sources
+          python3 scripts/release/tor_bundle.py stage --host "$HOST" --sources tor-sources \
+            --dest "$dir" --licenses "${dir%/tor}/tor-licenses"
+          python3 scripts/release/tor_bundle.py verify --host "$HOST" --dir "$dir" \
+            --sources tor-sources
+          echo "SHEKYL_TEST_TOR_BINARY=$dir/tor" >> "$GITHUB_ENV"
       - name: ${{ matrix.lane }} live-daemon gates
         if: steps.lane.outputs.run == 'true'
         # `shell: bash` for the same reason as build.yml's per-PR step: the
@@ -322,6 +354,12 @@ jobs:
             const what = {
               'slow': 'the depth-3 FCMP++ spend, the bonded walks and the body-store fill',
               'embargo': 'the relay embargo walks',
+              'tor': 'the bond post sent once its persona\'s onion is up on the public Tor network',
+            };
+            // What a failed leg is. The tor leg's walk names the wait it ran
+            // out of, and one of them is the public network, not the code.
+            const failedMeans = {
+              'tor': 'Read the walk\'s panic: "the persona\'s onion was never up" is the public Tor network publishing slowly, a rerun; "the onion was up … and the driver never sent" is a regression and blocks release the same as a per-PR red.',
             };
             // A leg is routed by its job's id (nightly_red.py's `key`), never
             // by parsing its name alone: `plan` has no matrix values. A lane
@@ -353,7 +391,7 @@ jobs:
                 const [, branch, lane] = m;
                 title = `nightly ${lane} live-daemon gates RED (${branch})`;
                 how = {
-                  'failed': `The GATE_LANE=${lane} gates failed (${what[lane] || lane}). A red here is a consensus regression and blocks release the same as a per-PR red.`,
+                  'failed': `The GATE_LANE=${lane} gates failed (${what[lane] || lane}). ${failedMeans[lane] || 'A red here is a consensus regression and blocks release the same as a per-PR red.'}`,
                   'timed out': `The leg ran out of time${ran}${said} (${what[lane] || lane}). This is not a test failure. Read the log for the gate it was in when it was cut.`,
                   'cancelled': `The leg was cancelled${ran}${said} (${what[lane] || lane}): not a timeout, and not a test failure. Read the log for what stopped it.`,
                 }[leg.kind];

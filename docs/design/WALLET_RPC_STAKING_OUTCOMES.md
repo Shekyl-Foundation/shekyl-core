@@ -171,7 +171,7 @@ The four kinds live in one sealed block, `PendingPostBlock`
 | Stake (bond post) | `PendingBondPost` (`:138-177`) | the dispatch driver, every sweep tick (`pscan/dispatch.rs:521-842`) | record removed, reservation released, one log line (`dispatch.rs:794-819`) | resent byte-identical on the next due tick (`:820-839`) | resends stop; one log alarm per session (`:601-610`, `:719-735`); record and reservation held |
 | Emission claim | `PendingEmissionClaim` (`:209-224`) | the claim seam, once (`claim_dispatch.rs:422-435`) | **held**: any submit failure leaves the record live | held; never resent | one log alarm per session (`dispatch.rs:566-599`, `:696-717`); held |
 | Drain | `PendingDrain` (`:252-266`) | the drain seam, once (`drain_dispatch.rs:255`) | **held** | held; never resent | as the claim |
-| Exit (`Release`) | `PendingRelease` (`:296-309`) | the release seam, once (`release_dispatch.rs:655-669`) | **removed at the seam** on a definite first-send `RejectedTerminal` (`:304-310`, `:633-669`; #601) | held; never resent (`:728-736` pins `StaleRoot` as held); the user already sees `-29522 UNSTAKE_FATE_UNKNOWN` from `unstake` (`shekyl-wallet-contract/src/error.rs:339`) | as the claim |
+| Exit (`Release`) | `PendingRelease` (`:296-309`) | the release seam, once (`release_dispatch.rs:655-669`) | **removed at the seam** on a definite first-send `RejectedTerminal` (`:304-310`, `:633-669`; #601) | held; never resent (`:728-736` pins `StaleRoot` as held); the user already sees `-29522 UNSTAKE_FATE_UNKNOWN` from `unstake` (`shekyl-wallet-contract/src/error.rs:339`) (`-29522` RETIRED 2026-12-10: `unstake` sends nothing, and the cadence sends the exit, `SINGLE_STAKE_ENTRY.md` SV-Q5) | as the claim |
 
 **Every kind carries a reference, and none re-proves.**
 
@@ -650,7 +650,7 @@ including the empty and the partly spent reservation.
   record reserved nothing. It then reports `rejected` with its reason
   (the zero-fee claim holds none and reports `ended_unconfirmed`).
 
-**The exit's "fate unknown" gets an end.** `unstake`'s
+**The exit's "fate unknown" gets an end** (the code is RETIRED since 2026-12-10, `SINGLE_STAKE_ENTRY.md` SV-Q5)**.** `unstake`'s
 `-29522 UNSTAKE_FATE_UNKNOWN` today has no way to resolve. Its message
 says the record is held "until it settles" and not to retry blindly
 (`shekyl-wallet-contract/src/error.rs:945-949`), and the contract says it
@@ -670,7 +670,7 @@ completed or been withdrawn with its funds returned."
 - `rg -n 'reference_height' rust/shekyl-engine-state/src/pending_post_block/`
   hits on `PendingBondPost`, `PendingEmissionClaim`, `PendingDrain` and
   `PendingRelease`.
-- The `-29522` message names `staking_info`.
+- The `-29522` message names `staking_info`. RETIRED 2026-12-10 with the code (`SINGLE_STAKE_ENTRY.md` SV-Q5).
 - An exit answered `RejectedTerminal` on its first send stays sealed with
   its reservation and reads `refused`; a `PersonaMismatch` refusal
   releases it.
@@ -902,7 +902,7 @@ and the review rulings of 2026-10-17 (§7.3).
   unsent. The field rides this PR's own v13 bump.
 - **`acknowledge_staking_outcome` answers `cleared`**, the number of
   endings cleared; `0` when there were none, so it adds no error code.
-- **`-29521` now means only a refusal before any byte was sent** (the
+- **`-29521` now means only a refusal before any byte was sent** (both `-29521` and `-29522` RETIRED 2026-12-10, `SINGLE_STAKE_ENTRY.md` SV-Q5) (the
   persona-pairing check). A daemon's terminal verdict on a sent exit is
   `-29522`, held to its end date, because the exit seam keeps that record
   (Rule 2).

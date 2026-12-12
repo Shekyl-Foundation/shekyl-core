@@ -71,6 +71,16 @@ fn epoch_of(height: u64, seb: u64) -> u64 {
 /// reading of the chain.
 async fn expected_shard(arc: &Shared, target: ShardId, close_height: u64) -> ExpectedShard {
     let client = arc.read().await.daemon().clone();
+    expected_shard_from(&client, target, close_height).await
+}
+
+/// [`expected_shard`] read through `client`: a walk that holds no engine
+/// reads the chain through its daemon's own client.
+pub(super) async fn expected_shard_from(
+    client: &super::super::DaemonClient,
+    target: ShardId,
+    close_height: u64,
+) -> ExpectedShard {
     let mut cum = ArchivalLength::ZERO;
     let mut first_before = None;
     let mut rows: Vec<TxidParts> = Vec::new();
@@ -424,7 +434,7 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
         &seed,
         SLOT,
         PersonaFunding::OnChain,
-        FixtureStake::FirstStake,
+        FixtureStake::Stake,
         Some(wallet),
     )
     .await;

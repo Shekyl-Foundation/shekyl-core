@@ -131,7 +131,7 @@ fn round_hold_blocks(reorg_depth: BlockCount) -> u64 {
     REFERENCE_MAX_AGE.to_raw() - shekyl_curve_tree::REF_ANCHOR_AGE.to_raw() + reorg_depth.to_raw()
 }
 /// The margin over the derived gap between receipts, as a percentage: the
-/// same 25 % [`DISPATCH_ALARM_HORIZON_BLOCKS`](super::pscan::dispatch::DISPATCH_ALARM_HORIZON_BLOCKS)
+/// same 25 % [`DISPATCH_ALARM_HORIZON_BLOCKS`](super::pscan::dispatch_config::DISPATCH_ALARM_HORIZON_BLOCKS)
 /// takes over its floor. It absorbs the background miner's RPC time on top of
 /// its sleep and up to [`MINER_MAX_CONSECUTIVE_FAILURES`] missed blocks.
 const RECEIPT_GAP_MARGIN_PERCENT: u32 = 25;
@@ -420,6 +420,12 @@ impl SealingSeeder for RoundSeeder {
             }
         }
         false
+    }
+
+    fn sends_without_host(&self, slot: PSlot) -> bool {
+        // The run's personas are `0..PERSONAS_PER_WALLET`. A post on any
+        // other slot is not this measurement's, and needs its onion.
+        usize::try_from(slot.index()).is_ok_and(|index| index < PERSONAS_PER_WALLET)
     }
 }
 

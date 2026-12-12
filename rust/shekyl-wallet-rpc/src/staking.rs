@@ -282,6 +282,7 @@ fn outcome_entry(o: &ReportedOutcome) -> StakingOutcomeEntry {
         OutcomeKind::Withdrawn => "withdrawn",
         OutcomeKind::Unbondable => "unbondable",
         OutcomeKind::WaitedOut => "waited_out",
+        OutcomeKind::Unfunded => "unfunded",
     };
     StakingOutcomeEntry {
         kind: kind_wire(o.kind).to_owned(),

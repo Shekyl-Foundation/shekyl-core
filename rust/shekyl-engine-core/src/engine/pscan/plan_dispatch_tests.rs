@@ -107,9 +107,11 @@ fn a_plan(persona_byte: u8, gindex: u64, draw: u64) -> shekyl_engine_state::Pend
         posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
         draw: BlockCount::from_raw(draw),
         requested_at: ChainCount::from_raw(1_000),
+        funding_tx: shekyl_types::TxHash::from_bytes([persona_byte ^ 0xFF; 32]),
         funding_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(gindex)],
         funded_through: shekyl_types::BlockHeight::from_raw(1_000),
         wait: None,
+        entry_gap: None,
     }
 }
 
@@ -524,4 +526,178 @@ async fn absence_before_the_scan_covers_the_funding_is_not_a_spend() {
         .expect("tick");
     assert_eq!(block_of(&store).plans().len(), 1, "the plan stands");
     assert!(out.retire.is_empty() && signer.ended().is_empty());
+}
+
+// -- SV-Q2: the funding send's windows (SINGLE_STAKE_ENTRY.md) ---------------
+
+/// A plan sealed before its funding send's answer: nothing reserved yet,
+/// waiting on the send `a_plan`'s fixture names for `persona_byte`.
+fn a_plan_awaiting_its_send(persona_byte: u8, draw: u64) -> shekyl_engine_state::PendingBondPlan {
+    shekyl_engine_state::PendingBondPlan {
+        funding_gindexes: Vec::new(),
+        ..a_plan(persona_byte, 0, draw)
+    }
+}
+
+fn send_of(persona_byte: u8) -> shekyl_types::TxHash {
+    a_plan(persona_byte, 0, 0).funding_tx
+}
+
+/// W3: while the send may still land and the scan has not found it, the
+/// plan waits. It is not signed, not ended, and nothing is drained or
+/// retired, however late the tip. Red edit: end a plan whose send is
+/// `Pending` in `resolve_funding`.
+#[tokio::test]
+async fn a_plan_waits_while_its_funding_send_may_land() {
+    let (mut driver, store, broadcast, signer) =
+        driver_with_plans(vec![a_plan_awaiting_its_send(0xA1, 10)], vec![]);
+    for tip in [1_200, 5_000, 50_000] {
+        let out = tick_funded(&mut driver, tip, &BTreeMap::new(), &BTreeSet::new()).await;
+        assert!(out.retire.is_empty(), "tip {tip}: nothing to retire");
+    }
+    let block = block_of(&store);
+    assert_eq!(block.plans().len(), 1, "the plan stands");
+    assert!(block.ended_plans().is_empty());
+    assert!(signer.signed().is_empty() && broadcast.sent().is_empty());
+    assert!(signer.drains().is_empty() && signer.ended().is_empty());
+}
+
+/// The new ending: a send that can no longer land ends the plan
+/// `Unfunded`. Nothing reached the persona, so nothing is drained, the
+/// persona stops being active, and its slot is handed to the scan task to
+/// retire. Red edit: drop the `FundingFate::Unfunded` test from
+/// `resolve_funding`'s endings.
+#[tokio::test]
+async fn a_funding_send_that_cannot_land_ends_the_plan_with_nothing_to_drain() {
+    let (mut driver, store, broadcast, signer) =
+        driver_with_plans(vec![a_plan_awaiting_its_send(0xA1, 10)], vec![]);
+    signer.set_fate(send_of(0xA1), shekyl_engine_state::FundingFate::Unfunded);
+    let out = tick_funded(&mut driver, 2_000, &BTreeMap::new(), &BTreeSet::new()).await;
+    let block = block_of(&store);
+    assert!(block.plans().is_empty());
+    assert_eq!(block.ended_plans()[0].ending, PlanEnding::Unfunded);
+    assert_eq!(block.ended_plans()[0].awaiting_funding, None);
+    assert_eq!(
+        block.outcomes().last().map(|o| o.outcome),
+        Some(OutcomeKind::Unfunded)
+    );
+    assert!(signer.drains().is_empty(), "nothing to drain");
+    assert_eq!(signer.ended(), vec![PSlot::from_raw(0xA1)]);
+    assert_eq!(out.retire.len(), 1, "its slot retires");
+    assert_eq!(out.retire[0].persona(), persona(0xA1));
+    assert!(signer.signed().is_empty() && broadcast.sent().is_empty());
+}
+
+/// W2: a send saved before the daemon's answer is offered again, from its
+/// saved bytes, once in each session that finds it still awaited; never
+/// on every tick. Red edit: drop the `resent_this_session` check.
+#[tokio::test]
+async fn a_saved_funding_send_is_offered_again_once_a_session() {
+    let (mut driver, store, _broadcast, signer) =
+        driver_with_plans(vec![a_plan_awaiting_its_send(0xA1, 10)], vec![]);
+    for tip in [1_200, 1_201, 1_202] {
+        tick_funded(&mut driver, tip, &BTreeMap::new(), &BTreeSet::new()).await;
+    }
+    assert_eq!(signer.resent(), vec![send_of(0xA1)], "once this session");
+
+    let mut reopened = DispatchDriver::new(
+        store.clone(),
+        std::sync::Arc::new(ScriptedBroadcast::scripted(vec![])),
+        signer.clone(),
+        test_config(),
+        test_lock(),
+    );
+    tick_funded(&mut reopened, 1_300, &BTreeMap::new(), &BTreeSet::new()).await;
+    tick_funded(&mut reopened, 1_301, &BTreeMap::new(), &BTreeSet::new()).await;
+    assert_eq!(
+        signer.resent(),
+        vec![send_of(0xA1), send_of(0xA1)],
+        "once more in the next session"
+    );
+}
+
+/// A send the scan has found is not offered again: the plan reserved its
+/// output and awaits nothing, and its due runs from that output (BD-Q2).
+/// Red edits: skip the reservation in `resolve_funding`; resend every
+/// awaited send whatever its fate.
+#[tokio::test]
+async fn a_plan_takes_up_the_funding_the_scan_finds_and_runs_its_due_from_it() {
+    let (mut driver, store, broadcast, signer) =
+        driver_with_plans(vec![a_plan_awaiting_its_send(0xA1, 10)], vec![]);
+    signer.set_fate(
+        send_of(0xA1),
+        shekyl_engine_state::FundingFate::Landed {
+            height: shekyl_types::BlockHeight::from_raw(1_000),
+        },
+    );
+    let funding = one_output();
+    let due = 1_721 + 10;
+    tick_funded(&mut driver, due - 1, &funding, &BTreeSet::new()).await;
+    assert_eq!(
+        block_of(&store).plans()[0].funding_gindexes,
+        vec![shekyl_types::GlobalOutputIndex::from_raw(1)]
+    );
+    assert!(
+        signer.resent().is_empty(),
+        "a found send is not offered again"
+    );
+    assert!(signer.signed().is_empty(), "not before its due");
+    tick_funded(&mut driver, due, &funding, &BTreeSet::new()).await;
+    assert_eq!(signer.signed(), vec![persona(0xA1)]);
+    assert_eq!(broadcast.sent().len(), 1);
+}
+
+/// A plan that comes due while another persona serves waits for that one's
+/// stop, then takes the gap drawn at the first tick that sees it stopped,
+/// and is signed at the gap's end, not at the stop (SV-Q7).
+///
+/// **Scripted, not live:** the signer's answers are scripted
+/// (`ScriptedSigner`); the actor's refusal while another serves, and the
+/// draw once it has stopped, are `bond_due.rs` and the stake engine's.
+#[tokio::test]
+async fn a_plan_due_while_another_serves_signs_after_the_gap_from_its_stop() {
+    let (mut driver, store, broadcast, signer) =
+        driver_with_plans(vec![a_plan(0xA1, 1, 37)], vec![]);
+    let funding = one_output();
+    let due = 1_721 + 37;
+    signer.script.lock().expect("script").extend([
+        PlanAttempt::Wait(PlanWait::PredecessorServing),
+        PlanAttempt::StopGap(BlockCount::from_raw(100)),
+    ]);
+
+    tick_funded(&mut driver, due, &funding, &BTreeSet::new()).await;
+    let plan = block_of(&store).plans()[0].clone();
+    assert_eq!(plan.wait, Some(PlanWait::PredecessorServing));
+    assert_eq!(
+        plan.entry_gap,
+        Some(shekyl_engine_state::EntryGap::AwaitingDrop)
+    );
+
+    let stopped_seen = due + 5;
+    tick_funded(&mut driver, stopped_seen, &funding, &BTreeSet::new()).await;
+    let plan = block_of(&store).plans()[0].clone();
+    let gap_end = stopped_seen + 100;
+    assert_eq!(
+        plan.entry_gap,
+        Some(shekyl_engine_state::EntryGap::Until(ChainCount::from_raw(
+            gap_end
+        )))
+    );
+    assert_eq!(plan.wait, None, "it waits on its own due now");
+    assert!(broadcast.sent().is_empty());
+
+    let attempts = signer.signed().len();
+    tick_funded(&mut driver, gap_end - 1, &funding, &BTreeSet::new()).await;
+    assert_eq!(
+        signer.signed().len(),
+        attempts,
+        "not attempted before the gap ends"
+    );
+    tick_funded(&mut driver, gap_end, &funding, &BTreeSet::new()).await;
+    assert_eq!(signer.signed().len(), attempts + 1);
+    assert_eq!(
+        broadcast.sent().len(),
+        1,
+        "signed and sent at the gap's end"
+    );
 }

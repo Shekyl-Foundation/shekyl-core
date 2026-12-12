@@ -722,7 +722,7 @@ where
         // Brief read borrow: clone the spawn inputs + claim the single-flight slot.
         // Stake is checked first so a non-staker never claims-then-releases; the
         // slot guard is RAII, so any error below releases it on the early return.
-        let (daemon, stake, pending_gate, slot_guard, pscan_path) = {
+        let (daemon, stake, pending_gate, slot_guard, pscan_path, serving_lane) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -753,6 +753,7 @@ where
                 g.pending_gate.clone(),
                 slot_guard,
                 pscan_path,
+                g.open_slots.serving.clone(),
             )
         };
 
@@ -839,7 +840,7 @@ where
             None => (dispatch_config, None),
         };
 
-        let signer = crate::engine::bond_due::LocalBondSigner::new(self_arc.clone());
+        let signer = crate::engine::bond_due::LocalBondSigner::new(self_arc.clone(), serving_lane);
         let dispatch = DispatchDriver::new(
             pending_seal,
             broadcast,

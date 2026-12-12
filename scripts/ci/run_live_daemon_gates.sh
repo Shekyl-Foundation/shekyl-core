@@ -19,8 +19,9 @@
 # (21 lines, 17 attributes) and would silently disagree with the runner.
 #
 # The accounting is the load-bearing ratchet: every ignored test is on
-# exactly one of the five lists below (ARMED, ARMED_SLOW, ARMED_EMBARGO,
-# ACCEPTANCE, DECIDED_DARK), so the undecided set is empty by construction.
+# exactly one of the six lists below (ARMED, ARMED_SLOW, ARMED_EMBARGO,
+# ARMED_TOR, ACCEPTANCE, DECIDED_DARK), so the undecided set is empty by
+# construction.
 #
 # The work splits, and the split is deliberate. The per-name existence checks
 # catch a gate RENAMED OR DELETED -- naming it, and saying the gate is now
@@ -30,7 +31,7 @@
 # direction only and its message is written for that case. Verified by
 # biting it: deleting an armed gate reports the name, not a count mismatch.
 #
-# Four lanes share this script (GATE_LANE, default "pr"):
+# Five lanes share this script (GATE_LANE, default "pr"):
 #   pr    — ARMED, per-PR in build.yml (each gate <= ~3.5 min, measured
 #           2026-09-08 local Release; sum ~20 min).
 #   slow  — ARMED_SLOW, the nightly live-daemon workflow (depth-3 spend
@@ -47,6 +48,15 @@
 #           no fixed bound and would time the slow lane out on a long
 #           draw. A leg of their own keeps a long draw from reddening the
 #           consensus gates.
+#   tor   — ARMED_TOR, its own leg of the nightly live-daemon workflow,
+#           with the pinned bundle staged: the walks whose subject waits
+#           on a persona's onion being published on the public Tor
+#           network (SINGLE_STAKE_ENTRY.md SV-Q4: a bond post is sent
+#           only once its persona's onion is up). Tor's bootstrap and
+#           publication take minutes and vary with the network, so a
+#           slow network reddens this leg and not the consensus gates
+#           (Rick, 2026-12-10). Needs SHEKYL_TEST_TOR_BINARY, the pinned
+#           bundle's tor.
 #   acceptance — ACCEPTANCE, run by hand on a quiet fleet VM under a
 #           USAGE.md claim (Rick, 2026-11-14): the emission walk over Tor,
 #           about thirteen hours, on the public Tor network with the pinned
@@ -336,26 +346,21 @@ ARMED=(
 #     e2e_release_accepted_and_connected — 1 385 s (SEB 32, cap 8).
 #     e2e_unstake_collect_retire_composed_arc — 1 348 s (SEB 8, cap 2;
 #       the 248-block claim window included).
-# The two plan walks (BD-Q3, how a plan ends, ruled 2026-11-26) run the
-# production dispatch driver against the wallet's own node, local debug
-# build, 2026-11-27:
-#   e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six — the
-#     bond-post delay round's falsifier: the production stake entry, the
-#     driver signs at the due block, the first send carries reference age
-#     6 and comes within 8 blocks of the latest the due can be (the
-#     request plus the draw), and the bond lands, its swept funding pruned
-#     and its change found again. It mines toward the plan's real draw
-#     (0–600 blocks at the box's block pace) and stops at that bound so the
-#     driver can prove, so its time moves with the draw. The draw is
-#     logged; SHEKYL_TEST_REPLAY_PLAN_DRAW replays one. Green at the
-#     replayed draw 20 in 392 s (2026-11-28). Red with
-#     `select_reference_height` one block older: the first send carried
-#     age 7. Red before 4b6d7370b6 (mining every round): first sent at
-#     count 450, due by 118.
+# The withdrawn-plan walk (BD-Q3, how a plan ends, ruled 2026-11-26) runs
+# the production dispatch driver against the wallet's own node, local
+# debug build, 2026-11-27. Its plan never reaches its due, so it waits on
+# no onion and stays here; its sibling, the plan signed at its due, is on
+# ARMED_TOR.
 #   e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired — a
 #     withdrawn plan, a reopen between its ending's save and the drain,
 #     one drain to the principal, the persona retired: green 358 s. Red
 #     with `drain_ended_persona` returning before it sends: no drain.
+#   - e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding:
+#     SINGLE_STAKE_ENTRY.md SV-Q2 W1. The wallet's saves are refused after
+#     the funding is built; nothing reaches the pool, no reservation holds,
+#     and the slot stakes once saves work again: green 85 s. Red with the
+#     discard removed from `first_stake`'s `persist_bond_record` arm: one
+#     reservation still held.
 ARMED_SLOW=(
   # The send path's change floor (2026-12-09). A separate miner funds the
   # two wallets, and each build is priced at that wallet's spend-reference
@@ -381,8 +386,8 @@ ARMED_SLOW=(
   engine::regtest_e2e::e2e_drain_wire_shape_matches_a_real_transfer
   engine::regtest_e2e::e2e_release_accepted_and_connected
   engine::regtest_e2e::e2e_unstake_collect_retire_composed_arc
-  engine::regtest_e2e::e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six
   engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired
+  engine::regtest_e2e::e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding
   # Observed red 2026-10-30 (the handed-over span removed from the queue
   # before the door connected it): the joiner stood at one height with the
   # door reporting no room, as the F-B subjects did at 724 of 762.
@@ -457,6 +462,50 @@ ARMED_EMBARGO=(
   engine::regtest_e2e::origin::embargo::an_origin_whose_successor_drops_re_stems_to_its_alternate_and_never_fluffs
 )
 
+# The walks that wait on a persona's onion, in a lane of their own
+# (GATE_LANE=tor) with the pinned bundle staged (the lane note above).
+#   e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six — the
+#     bond-post delay round's falsifier (BD-Q3): the production stake
+#     entry, the cadence driver's serving leg bringing the persona's onion
+#     up on the pinned managed Tor, the dispatch driver signing at the due
+#     block, the first send carrying reference age 6 within 8 blocks of
+#     its due, and the bond landing, its swept funding pruned and its
+#     change found again. The due is read from the sealed plan and the
+#     found funding (`bond_plan::plan_due`): under SV-Q1 the funding comes
+#     after the request, so the due is the funding's sweepable height plus
+#     the draw. The bound this walk held before, "the request plus the
+#     draw", was refuted by SV-Q1 (2026-12-10, replayed draw 12: the walk
+#     stopped mining at that bound, count 83, short of the plan's due, and
+#     the driver never sent). It mines toward the plan's
+#     real draw (0–600 blocks at the box's block pace), so its time moves
+#     with the draw and with Tor's publication. The draw is logged;
+#     SHEKYL_TEST_REPLAY_PLAN_DRAW replays one. Green at the replayed draw
+#     12 in 365 s, local debug build (2026-12-10). Records of the walk on
+#     ARMED_SLOW, before the onion gate: green at the replayed draw 20 in
+#     392 s (2026-11-28); red with `select_reference_height` one block
+#     older, the first send carrying age 7; red before 4b6d7370b6 (mining
+#     every round), first sent at count 450, due by 118.
+#     Its daemon has a peer, because a persona's host starts only under a
+#     daemon that follows the chain (SINGLE_STAKE_ENTRY.md §4.4). After the
+#     bond lands the walk goes on into the tip gate: the peer leaves, the
+#     cadence starts again, and for the launch standoff's bound and
+#     five minutes more (15 min) no host starts and the start row reads held;
+#     the peer returns and the onion comes up only then. That adds the
+#     15 min watch, one standoff draw (0-10 min) and one publication.
+#   tip_gate::a_tor_restart_under_a_fresh_stamp_keeps_answering_reads — a
+#     restart of the persona's Tor does nothing to the tip
+#     (SINGLE_STAKE_ENTRY.md §4.4): a persona serves on the pinned Tor with
+#     a stamped tip and a producer nobody reads on, its onion is confirmed,
+#     its Tor is killed, and the onion is confirmed again on the next Tor;
+#     the stamp stands and no daemon read was asked for. No daemon runs.
+#     Two publications on the public Tor network. Red with the tip watch
+#     given the host's posture again and clearing the cache when a ready
+#     Tor reads starting: the stamp is gone.
+ARMED_TOR=(
+  engine::regtest_e2e::e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six
+  engine::regtest_e2e::tip_gate::a_tor_restart_under_a_fresh_stamp_keeps_answering_reads
+)
+
 # Deliberately never run here, with the reason recorded (rule 23: a decided
 # disposition leaves a grep surface). Removing or renaming one fails the
 # name-check below, so the decision cannot rot silently.
@@ -511,11 +560,32 @@ DECIDED_DARK=(
 #     settled, the claim accepted and paid, and the reward re-discovered by
 #     the wallet's P-scan.
 #     Prior reds: sabotage 2026-09-08 (was ARMED_SLOW).
+#   sv_walk::a_stake_serves_and_a_second_waits_its_turn — the single-stake
+#     walk's serving part, the alpha.13 gate (SINGLE_STAKE_ENTRY.md §5;
+#     Rick, 2026-12-12): one shekyl-wallet-rpc on the pinned Tor, its
+#     daemon with one peer, the production schedule, complete-tree
+#     personas, nothing made by hand. Shard 0 is closed with ordinary
+#     sends; stake A, its funding found, its due, its onion, its post, the
+#     match; shard 0 fetched from A's onion through a Tor the wallet does
+#     not own and checked against the chain; stake B, which waits and says
+#     why; unstake A, whose onion stops answering; B's post not before the
+#     SV-Q7 gap read from the server's log; B's onion serves shard 0.
+#     Two onions published on the public Tor network, each after its
+#     launch standoff: hours.
+#     Red with a second persona let begin while another serves
+#     (stake_engine/persona.rs, BeginServing): B never names its wait.
+#   sv_walk::a_stopped_stake_exits_and_its_funds_come_back — the same
+#     walk, then its tail: the wallet sends the stopped persona's exit
+#     once consensus admits it, sweeps its pool back, collect_unstaked
+#     reads the pool empty, and B still serves. A long run under a quiet
+#     claim; it reports before alpha.14 and does not hold alpha.13.
 ACCEPTANCE=(
   engine::regtest_e2e::e2e_emission_claim_accepted_and_applied
+  engine::regtest_e2e::sv_walk::a_stake_serves_and_a_second_waits_its_turn
+  engine::regtest_e2e::sv_walk::a_stopped_stake_exits_and_its_funds_come_back
 )
 
-for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do
+for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do
   grep -qx "$a: test" "$ignored" || {
     echo "FATAL: listed gate '$a' names no ignored test — it was renamed or deleted, and its disposition is now dangling" >&2
     exit 1
@@ -533,9 +603,9 @@ done
 # its gate twice, and on this step that is minutes of CI spent re-proving one
 # result; a name on two run lanes is run twice across lanes the same way.
 # The name is the thing to delete, so the message says so.
-repeated=$(printf '%s\n' "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}" | sort | uniq -d)
+repeated=$(printf '%s\n' "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}" | sort | uniq -d)
 [ -z "$repeated" ] || {
-  echo "FATAL: repeated across ARMED/ARMED_SLOW/ARMED_EMBARGO/ACCEPTANCE/DECIDED_DARK: $(printf '%s' "$repeated" | tr '\n' ' ')" >&2
+  echo "FATAL: repeated across ARMED/ARMED_SLOW/ARMED_EMBARGO/ARMED_TOR/ACCEPTANCE/DECIDED_DARK: $(printf '%s' "$repeated" | tr '\n' ' ')" >&2
   echo "A repeat inflates the accounting by one and lets an undecided gate balance against it; delete the duplicate line." >&2
   exit 1
 }
@@ -552,10 +622,10 @@ repeated=$(printf '%s\n' "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" 
 # It sums list LENGTHS, which equals the number of distinct names only
 # because the repeat check above rejects duplicates. That check is
 # load-bearing for this arithmetic, not housekeeping.
-accounted=$(( ${#ARMED[@]} + ${#ARMED_SLOW[@]} + ${#ARMED_EMBARGO[@]} + ${#ACCEPTANCE[@]} + ${#DECIDED_DARK[@]} ))
+accounted=$(( ${#ARMED[@]} + ${#ARMED_SLOW[@]} + ${#ARMED_EMBARGO[@]} + ${#ARMED_TOR[@]} + ${#ACCEPTANCE[@]} + ${#DECIDED_DARK[@]} ))
 if [ "$regtest_ignored" -ne "$accounted" ]; then
-  echo "FATAL: $regtest_ignored ignored regtest_e2e tests, but ${#ARMED[@]} armed + ${#ARMED_SLOW[@]} slow + ${#ARMED_EMBARGO[@]} embargo + ${#ACCEPTANCE[@]} acceptance + ${#DECIDED_DARK[@]} dark = $accounted." >&2
-  echo "A new #[ignore]d test must be armed (observe it red first), added to ARMED_SLOW or ARMED_EMBARGO, or decided dark with its reason recorded here." >&2
+  echo "FATAL: $regtest_ignored ignored regtest_e2e tests, but ${#ARMED[@]} armed + ${#ARMED_SLOW[@]} slow + ${#ARMED_EMBARGO[@]} embargo + ${#ARMED_TOR[@]} tor + ${#ACCEPTANCE[@]} acceptance + ${#DECIDED_DARK[@]} dark = $accounted." >&2
+  echo "A new #[ignore]d test must be armed (observe it red first), added to ARMED_SLOW, ARMED_EMBARGO or ARMED_TOR, or decided dark with its reason recorded here." >&2
   exit 1
 fi
 
@@ -612,7 +682,7 @@ for chain_l_index in "${!CHAIN_L_WALKS[@]}"; do
     exit 1
   }
   chain_l_listed=
-  for chain_l_lane_gate in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ACCEPTANCE[@]}"; do
+  for chain_l_lane_gate in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}"; do
     if [ "$chain_l_walk" = "$chain_l_lane_gate" ]; then
       chain_l_listed=1
       break
@@ -674,6 +744,17 @@ chain_l_snapshot_before() {
   done
 }
 
+# A lane whose walks read over Tor through the pinned bundle. Without it the
+# first walk refuses to start its Tor, minutes in (rule 47).
+require_tor_binary() {
+  [ -n "${SHEKYL_TEST_TOR_BINARY:-}" ] && [ -x "$SHEKYL_TEST_TOR_BINARY" ] || {
+    echo "FATAL: SHEKYL_TEST_TOR_BINARY names no executable. Stage the pinned bundle:" >&2
+    echo "  python3 scripts/release/tor_bundle.py fetch --host <triple> --sources <dir>" >&2
+    echo "  python3 scripts/release/tor_bundle.py stage --host <triple> --sources <dir> --dest <stage>/tor --licenses <stage>/tor-licenses" >&2
+    exit 1
+  }
+}
+
 GATE_LANE="${GATE_LANE:-pr}"
 
 case "$GATE_LANE" in
@@ -694,19 +775,16 @@ case "$GATE_LANE" in
     LANE_GATES=("${ARMED_SLOW[@]}")
     ;;
   embargo) LANE_GATES=("${ARMED_EMBARGO[@]}") ;;
+  tor)
+    LANE_GATES=("${ARMED_TOR[@]}")
+    require_tor_binary
+    ;;
   acceptance)
     LANE_GATES=("${ACCEPTANCE[@]}")
-    # The walks read over Tor through the pinned bundle; without it the
-    # first daemon refuses to start its Tor, minutes in (rule 47).
-    [ -n "${SHEKYL_TEST_TOR_BINARY:-}" ] && [ -x "$SHEKYL_TEST_TOR_BINARY" ] || {
-      echo "FATAL: SHEKYL_TEST_TOR_BINARY names no executable. Stage the pinned bundle:" >&2
-      echo "  python3 scripts/release/tor_bundle.py fetch --host <triple> --sources <dir>" >&2
-      echo "  python3 scripts/release/tor_bundle.py stage --host <triple> --sources <dir> --dest <stage>/tor --licenses <stage>/tor-licenses" >&2
-      exit 1
-    }
+    require_tor_binary
     ;;
   *)
-    echo "FATAL: unknown GATE_LANE '$GATE_LANE' (expected 'pr', 'slow', 'embargo' or 'acceptance')" >&2
+    echo "FATAL: unknown GATE_LANE '$GATE_LANE' (expected 'pr', 'slow', 'embargo', 'tor' or 'acceptance')" >&2
     exit 1
     ;;
 esac

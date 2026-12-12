@@ -40,7 +40,7 @@
 //! | [`helpers`] | Shared funding/vout prep, P-secrets, entry-gap draw |
 //! | [`bond_post_assemble`] | Shared prove/sign/encode tail for JoinMarket and Release |
 //! | [`actor`] | `StakeEngine` struct, spawn, inherent methods, Actor |
-//! | [`persona`] | Mint / activate / identity / PlanBondPost |
+//! | [`persona`] | Mint / begin and end serving / identity / PlanBondPost |
 //! | [`bond`] | AssembleBond (credit policy + identity-key slot) |
 //! | [`release`] | AssembleRelease (debit policy + `bond_spend_sk` slot) |
 //! | [`drain`] | AssembleDrain shell |
@@ -160,6 +160,6 @@ pub(crate) use actor::StakeEngine;
 pub(crate) use helpers::derive_p_source_secrets_bundle;
 pub(crate) use release::{AssembleRelease, AssembledReleasePost, ReleaseRecordState};
 pub(crate) use types::{
-    FundedSlots, PSlot, PersonaHandle, RetireOutcome, RetirementWitness, StakeEngineError,
-    ARCHIVAL_PERSONA_LOOKAHEAD, ARCHIVAL_PERSONA_PROBE_WINDOW,
+    FundedSlots, PSlot, PersonaHandle, ReleaseNotReady, RetireOutcome, RetirementWitness,
+    StakeEngineError, ARCHIVAL_PERSONA_LOOKAHEAD, ARCHIVAL_PERSONA_PROBE_WINDOW,
 };

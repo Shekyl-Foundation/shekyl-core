@@ -3,14 +3,16 @@
 **Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1–3 live;
 leg 4 slot registered, body staged per FOLLOWUPS); leg 5, pending
 outcomes, live in #1109; one alarm board per open wallet and its reader,
-2026-11-28; last verified 2026-11-30.**
+2026-11-28; leg 6, a stopped persona's exit, live 2026-12-10
+(`SINGLE_STAKE_ENTRY.md` SV-Q5); last verified 2026-12-10.**
 
 Ruling of record: `.cursor/plans/wallet_rewrite_audit_cbf7c720.plan.md`
 §"Engine cadence driver" (2026-09-07). This document is the contract of
 record for the driver's leg semantics (rule 05: specification first) —
 code comments cite its §3/§4 by section. Index row:
 `IMPLEMENTATION_INDEX.md` §5. Implementation:
-`rust/shekyl-engine-core/src/engine/cadence/` (scheduler in `mod.rs`; legs in `submit.rs` / `serving.rs` / `claim.rs`).
+`rust/shekyl-engine-core/src/engine/cadence/` (scheduler in `mod.rs`; legs in `submit.rs` / `serving.rs` / `claim.rs` /
+`outcomes.rs` / `release.rs`).
 
 ---
 
@@ -31,8 +33,9 @@ surfaces that need one are built and idle:
 - Byte-identical resubmit for the claim/drain/release lanes — unbuilt
   (`docs/FOLLOWUPS.md` "Drain/claim/release dispatch driver" entry). Its
   prune half is the dispatch tick's end-date release
-  (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3), which also ends
-  `-29522 UNSTAKE_FATE_UNKNOWN`.
+  (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3), which also ended
+  `-29522 UNSTAKE_FATE_UNKNOWN` (that code is retired since 2026-12-10:
+  `unstake` sends nothing, and leg 6 sends the exit).
 
 A per-leg scheduler (one timer per concern) is the wrong shape: four
 timers with four ownership stories, four close paths, and four chances
@@ -282,6 +285,18 @@ The predicate shape also makes the leg identical in kind to the
 others (evaluate every tick, may no-op), which keeps the registry
 uniform.
 
+The predicate is also evaluated on every change of the persona the
+wallet serves, without waiting for a tick (`SINGLE_STAKE_ENTRY.md`
+SV-Q4, §4.2; added 2026-12-10). A persona begins serving at its due
+block, and its post is sent only once its onion is Ready. If the host
+waited for the next chain advance, every post would land at least one
+block later than the reference its sign gave it. The stake actor
+publishes the slot it serves on a watch channel, and the leg keeps one
+task that reconciles on each change, taking turns with the tick
+through one lock. Teardown cancels that task and awaits it before
+stopping the host, so a start in flight cannot leave an onion running.
+A *failed* start is still retried only on a tick.
+
 Liveness is read from the serving task's posture channel
 (`ServingHandle::posture`): a dropped sender is a dead task. Restart
 makes the driver the natural owner of the *current* handle, so the
@@ -391,6 +406,32 @@ every fire raises the alarm again after a restart and drops it once the
 outcome is acknowledged or replaced. The leg only reads, so it sits
 outside retire-before-assemble; it is registered after leg 4 and before
 leg 3.
+
+### Leg 6 — a stopped persona's exit (every tick; may no-op) — live 2026-12-10
+
+`unstake` on a live bond saves a stop and takes the persona's onion down
+(`SINGLE_STAKE_ENTRY.md` SV-Q5); nothing more is asked of the user. Leg 6
+(`engine/cadence/release.rs`, `stopped-release`) posts each stopped
+persona's `Release` through `Engine::submit_release` once consensus admits
+it. When it looks again is read off the seam's own refusal:
+
+- the CEN-J16 cooldown not elapsed: the next settlement close, since the
+  cooldown counts settled epochs. When every owed exit waits on its
+  cooldown the leg stays quiet through the settled epoch, and only while
+  the set of stops is unchanged, so a new stop is read on the next tick;
+- a slash through the last-served epoch still settling, a confirming bond
+  post, a syncing daemon, or a raced record: the next advance;
+- a user pending-post operation in flight: the leg yields, checked inside
+  the seal's critical section (`ReleaseRequestError::ForegroundHold`), as
+  leg 3 does;
+- any other refusal is a fault: logged at warn the first time per persona
+  and rendering, at debug after, and tried again on the next advance. No
+  alarm is raised for a repeating fault.
+
+A persona whose exit is already sealed or confirmed is not a candidate. The
+leg is registered after leg 5 and before leg 3: it seals a pending record,
+as leg 3 does, so it runs before the claim's assembly reads the
+reservations.
 
 ## 4. Claim leg policy
 

@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shekyl_types::PSlot;
+
 use shekyl_operator_alarm::serve_set::{apply as report, ServeSetObservation};
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_p_host::{
@@ -25,7 +27,10 @@ use super::disk::{spawn_disk_probe, DISK_HEADROOM_WARN_BYTES};
 use super::health::spawn_health_probe;
 use super::tor_config::TorPlace;
 
-use crate::engine::refresh_slot::SlotGuard;
+use super::lane::LaneClaim;
+use super::tip_gate::{
+    hold_until_tip, spawn_tip_watch, Hold as TipHold, OwesReads, TipFeed, TipWatch,
+};
 use crate::engine::stake_timing::{
     draw_serving_launch_delay, OsRngGapAdapter, DEFAULT_SERVING_LAUNCH_WINDOW,
 };
@@ -182,6 +187,7 @@ pub struct ServingStatus {
 /// dropped handle winds the host down (stopping tor before the listener)
 /// rather than leaking a published onion pointing at a dead port.
 pub struct ServingHandle {
+    p_slot: PSlot,
     cancel_token: CancellationToken,
     join: Option<JoinHandle<()>>,
     posture: watch::Receiver<Option<ServingPosture>>,
@@ -234,6 +240,13 @@ impl ServingHandle {
         }
     }
 
+    /// The slot of the persona this host serves. The cadence liveness leg
+    /// stops a host whose slot no longer serves (`SINGLE_STAKE_ENTRY.md`
+    /// SV-Q4).
+    pub(crate) fn p_slot(&self) -> PSlot {
+        self.p_slot
+    }
+
     /// Whether the serving task is still running.
     ///
     /// Read off the posture channel: the sender lives inside the task's
@@ -276,9 +289,10 @@ impl Drop for ServingHandle {
 /// Spawn the serving lifecycle. Returns immediately; the host itself starts
 /// after the §10.9 standoff.
 ///
-/// `_slot_guard` is the single-flight claim. Held for the task's whole life
-/// and released on exit, so a second `start_serving_if_staker` cannot publish
-/// a second onion against the same identity and Tor data directory.
+/// `lane` is the serving lane's claim (`SINGLE_STAKE_ENTRY.md` SV-Q4). Held
+/// for the task's whole life, so no second `start_serving_if_staker` in this
+/// wallet starts a host beside this one, and ended with what the host's
+/// shutdown settled: whether its Tor was proven gone.
 pub(crate) fn spawn_serving_task<P>(
     tor: TorPlace,
     serving: PersonaServing,
@@ -286,7 +300,7 @@ pub(crate) fn spawn_serving_task<P>(
     alarms: Arc<OperatorAlarms>,
     config: ServingConfig,
     site: ServingSite,
-    slot_guard: SlotGuard,
+    lane: LaneClaim,
 ) -> ServingHandle
 where
     P: ServeSetPinner + Send + Sync + 'static,
@@ -300,6 +314,7 @@ where
     // host: the count of serving threads the platform would not lower is
     // readable whether or not the host ever started (SH-3).
     let priority_failures = PriorityFailures::new();
+    let p_slot = lane.p_slot();
     let join = tokio::spawn(run_serving_task(
         tor,
         serving,
@@ -314,11 +329,13 @@ where
             priority_failures: priority_failures.clone(),
             synced_height: site.synced_height,
             admission: site.admission,
+            tip_feed: site.tip_feed,
         },
         cancel_token.clone(),
-        slot_guard,
+        lane,
     ));
     ServingHandle {
+        p_slot,
         posture: posture_rx,
         cancel_token,
         join: Some(join),
@@ -328,8 +345,8 @@ where
 
 /// Facts about where the wallet was opened, which only
 /// `start_serving_if_staker` knows: the volume the disk probe measures, and
-/// how far the wallet has synced. Bundled so the spawn keeps a readable
-/// arity without a lint suppression.
+/// how far the wallet has synced. Which persona serves is the lane claim's.
+/// Bundled so the spawn keeps a readable arity without a lint suppression.
 pub(crate) struct ServingSite {
     /// The wallet's own directory — the volume the curve-tree store grows
     /// on.
@@ -338,6 +355,9 @@ pub(crate) struct ServingSite {
     pub(crate) synced_height: SyncedHeight,
     /// The holder of what admits the host's start: the process's.
     pub(crate) admission: &'static Admission,
+    /// The tip producer's readings and the request to read now: the start
+    /// is held on them, and a wake asks through them ([`super::tip_gate`]).
+    pub(crate) tip_feed: TipFeed,
 }
 
 /// Everything the task publishes *to*, bundled.
@@ -376,6 +396,8 @@ struct ServingSetup {
     synced_height: SyncedHeight,
     /// The holder of what admits the host's start.
     admission: &'static Admission,
+    /// The tip producer's readings and the request to read now.
+    tip_feed: TipFeed,
 }
 
 async fn run_serving_task<P>(
@@ -385,7 +407,7 @@ async fn run_serving_task<P>(
     reporters: ServingReporters,
     setup: ServingSetup,
     cancel: CancellationToken,
-    _slot_guard: SlotGuard,
+    mut lane: LaneClaim,
 ) where
     P: ServeSetPinner + Send + Sync + 'static,
 {
@@ -399,6 +421,7 @@ async fn run_serving_task<P>(
         priority_failures,
         synced_height,
         admission,
+        mut tip_feed,
     } = setup;
     // The serve-set row is this task's. Disk, health and tor each have
     // their own guard, held by the task that reports them. From the moment
@@ -408,27 +431,59 @@ async fn run_serving_task<P>(
     // after the real reason, so a reported start failure stays a failure.
     let guard = alarms.check_guard(CheckOwner::ServeSet);
     alarms.report_host_down();
+    // Whatever way this task ends, its start is no longer held. Declared
+    // after the guard, so it is dropped first and a panic still reads
+    // check-stopped.
+    let _start_row = StartRow(&alarms);
 
-    let delay = draw_serving_launch_delay(config.launch_window, &mut OsRngGapAdapter);
-    tokio::select! {
-        biased;
-        () = cancel.cancelled() => {
-            guard.defuse();
-            return;
+    // The tip gate, then the standoff, both before the admission is
+    // claimed: a cancel in either drops no hold, so it costs the process
+    // nothing. The standoff is drawn after the daemon gives a tip, not
+    // before. Drawn first, a host whose daemon synced late would publish at
+    // the moment of the sync, and a watcher of the node would see the
+    // onion appear with it (`00-mission` commitment 2). The cache is asked
+    // again after the standoff: a tip that aged out during it holds the
+    // start again, with a fresh draw to follow.
+    let tip = Arc::clone(&serving.tip);
+    loop {
+        match hold_until_tip(&tip, &mut tip_feed, &alarms, &cancel).await {
+            TipHold::Released => {}
+            TipHold::Cancelled => {
+                guard.defuse();
+                return;
+            }
         }
-        () = tokio::time::sleep(delay) => {}
+        let delay = draw_serving_launch_delay(config.launch_window, &mut OsRngGapAdapter);
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                guard.defuse();
+                return;
+            }
+            () = tokio::time::sleep(delay) => {}
+        }
+        if tip.height().is_some() {
+            break;
+        }
     }
 
     // `start_host` has already reported why it failed, and every reason it
     // gives up on is one this task cannot retry (its inputs are consumed).
     // Defuse: that report is the reason, and the guard must not relabel it
     // check-stopped.
-    let Some((host, engine, hold)) =
-        start_host(tor, serving, pinner, &alarms, &priority_failures, admission).await
+    let Some(Started {
+        host,
+        engine,
+        hold,
+        wakes,
+    }) = start_host(tor, serving, pinner, &alarms, &priority_failures, admission).await
     else {
         guard.defuse();
         return;
     };
+    // The dispatch tick sends this persona's bond post only once its onion
+    // is confirmed reachable, and asks the lane (SV-Q4).
+    lane.host_started(host.confirmations());
     // The one warning per host when the OS refused to lower a serving
     // thread (SH-3, rule 82). Own task, for the reason the health probe is
     // one: the refresh below awaits the store actor with no timeout, and a
@@ -459,13 +514,31 @@ async fn run_serving_task<P>(
         cancel.clone().cancelled_owned(),
     );
 
+    // The tip's part of a wake, and the
+    // operator's word that the machine slept while this persona owed reads
+    // ([`super::tip_gate`]). The onion is not this task's: the instance
+    // republishes and checks it.
+    shekyl_operator_alarm::serving_awake::watching(&alarms);
+    let owes = OwesReads::default();
+    let tip_watch = spawn_tip_watch(
+        TipWatch {
+            tip,
+            feed: tip_feed,
+            wakes,
+            owes: owes.clone(),
+            synced_height: Arc::clone(&synced_height),
+        },
+        Arc::clone(&alarms),
+        cancel.clone(),
+    );
+
     let bound = config.staleness_bound;
 
     // The host has pinned, so what it serves is established: publish it in
     // the same breath as the first witness read, for the same reason that
     // read exists — an operator must not see "not serving" while the onion
     // is up.
-    publish_posture(&serving_posture, &host);
+    publish_posture(&serving_posture, &owes, &host);
 
     // The host is live *now*, and the board still says `NotServing` from the
     // standoff. Reporting the start witness immediately closes a window in
@@ -546,7 +619,7 @@ async fn run_serving_task<P>(
                 // changes is not stuck on the start snapshot. The type is the
                 // arm, not the size — a growing prefix does not change what we
                 // publish.
-                publish_posture(&serving_posture, &host);
+                publish_posture(&serving_posture, &owes, &host);
             }
         }
     }
@@ -556,6 +629,10 @@ async fn run_serving_task<P>(
     // the shutdown returns admits the next host in this process, or shows
     // that none can start (`TOR_PERSONA_HOST_ROUND.md` §1.2).
     let tor_gone = hold.settle(host.shutdown().await);
+    // The wallet's own record of the same: a host not proven gone keeps the
+    // lane from reading down, so no gap is drawn and no unstake reads its
+    // onion as dropped (SV-Q5, SV-Q7).
+    lane.host_ended(tor_gone.is_ok());
     // The instance's waits were owned on this engine; its run has returned
     // or was lost, and either way nothing waits on it now.
     drop(engine);
@@ -568,6 +645,9 @@ async fn run_serving_task<P>(
     // The onion producer the same way: cancelled, so it writes not-serving
     // and defuses its guard.
     let _onion = onion.await;
+    // The tip watch gives a wake it told with no epoch the wallet's own
+    // before it goes, so the alarm can still be cleared.
+    let _tip_watch = tip_watch.await;
     // Drain the probes that were spawned, and the priority warning, before
     // disarming. A late measured reading must not overwrite `NotServing`
     // after the host is gone, and a warning already woken must be said
@@ -611,16 +691,27 @@ async fn run_serving_task<P>(
 /// second derivation cannot disagree with the one the serving side uses.
 /// Send failures are ignored: a dropped receiver means the embedder let the
 /// handle go, which is a wallet closing, not a serving fault.
+///
+/// `owes` is written from the same witness: whether the persona owes reads
+/// now. A persona with no bond record reports an empty list and owes none,
+/// so a sleep under it costs nothing and is not told.
 fn publish_posture<P>(
     serving_posture: &watch::Sender<Option<ServingPosture>>,
+    owes: &OwesReads,
     host: &PersonaServingHost<P>,
 ) where
     P: ServeSetPinner,
 {
     let pinned = host.pinned_serve_set();
     let posture = match pinned.serve_set().obligation() {
-        ServeObligation::ShardList(_) => ServingPosture::Market,
-        ServeObligation::CompleteTreePrefix { .. } => ServingPosture::SupportCompleteTree,
+        ServeObligation::ShardList(shards) => {
+            owes.set(!shards.is_empty());
+            ServingPosture::Market
+        }
+        ServeObligation::CompleteTreePrefix { .. } => {
+            owes.set(true);
+            ServingPosture::SupportCompleteTree
+        }
     };
     let _sent = serving_posture.send(Some(posture));
 }
@@ -720,6 +811,30 @@ fn priority_refusal_line(cause: &str) -> String {
     )
 }
 
+/// The serving task's start row, cleared when the task ends by any path
+/// (`serving_start`): a start nobody is making is not held.
+struct StartRow<'a>(&'a OperatorAlarms);
+
+impl Drop for StartRow<'_> {
+    fn drop(&mut self) {
+        shekyl_operator_alarm::serving_start::apply(
+            self.0,
+            shekyl_operator_alarm::serving_start::ServingStartObservation::Ended,
+        );
+    }
+}
+
+/// A started host and what was started with it.
+struct Started<P: ServeSetPinner> {
+    host: PersonaServingHost<P>,
+    /// The timing engine the instance's waits are owned on.
+    engine: EngineService<MonotonicClock>,
+    /// The process's admission, held until the shutdown settles it.
+    hold: Hold,
+    /// Counts the wakes the instance says.
+    wakes: watch::Receiver<u64>,
+}
+
 /// Start the host, reporting whichever condition prevented it.
 ///
 /// **One attempt per start call, deliberately.** `PersonaServingHost::start`
@@ -743,7 +858,7 @@ async fn start_host<P>(
     alarms: &OperatorAlarms,
     priority_failures: &PriorityFailures,
     admission: &'static Admission,
-) -> Option<(PersonaServingHost<P>, EngineService<MonotonicClock>, Hold)>
+) -> Option<Started<P>>
 where
     P: ServeSetPinner + Send + Sync + 'static,
 {
@@ -764,11 +879,19 @@ where
         }
     };
     let engine = EngineService::start(MonotonicClock::new());
-    let tor = tor.into_tor(engine.handle());
+    let (said_wakes, wakes) = watch::channel(0);
+    let tor = tor.into_tor(engine.handle(), said_wakes);
     let started =
         PersonaServingHost::start(tor, serving, pinner, priority_failures, predecessor).await;
     let error = match started {
-        Ok(host) => return Some((host, engine, hold)),
+        Ok(host) => {
+            return Some(Started {
+                host,
+                engine,
+                hold,
+                wakes,
+            })
+        }
         Err(StartFailed { error, predecessor }) => {
             hold.hand_back(predecessor);
             error
@@ -879,4 +1002,4 @@ mod tests {
 
 #[cfg(test)]
 #[path = "task_lifecycle.rs"]
-mod lifecycle_tests;
+pub(crate) mod lifecycle_tests;

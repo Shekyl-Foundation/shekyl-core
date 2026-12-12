@@ -152,6 +152,11 @@ fn lifetime_classification_is_pinned_per_variant() {
         "same window; a tick in which every accept succeeded ends it",
     );
     assert_eq!(
+        OperatorAlarm::ServingPersonaAmbiguous { candidates: 2 }.lifetime(),
+        AlarmLifetime::Episode,
+        "nothing served, so nothing outlives the reading; each open re-derives it",
+    );
+    assert_eq!(
         OperatorAlarm::ServeCapacityFull { refused: 1 }.lifetime(),
         AlarmLifetime::Episode,
         "same window; a tick in which nothing was turned away ends it",
@@ -165,6 +170,20 @@ fn lifetime_classification_is_pinned_per_variant() {
         AlarmLifetime::WhileWatched,
         "a probe that comes back with the directories holding the descriptor ends it, \
          and so does any disarm of its row",
+    );
+    assert_eq!(
+        OperatorAlarm::ServingHeld {
+            cause: crate::HoldCause::Unread
+        }
+        .lifetime(),
+        AlarmLifetime::Episode,
+        "the first reading of a daemon that follows the chain ends it",
+    );
+    assert_eq!(
+        OperatorAlarm::SleptWhileServing { epoch: Some(41) }.lifetime(),
+        AlarmLifetime::Episode,
+        "its epoch settling ends it; NOT LatchedRederived because nothing \
+         re-detects a past sleep after a restart",
     );
 }
 
@@ -250,6 +269,9 @@ fn every_condition_is_listed_once() {
             AlarmCondition::EpochClaim => 7,
             AlarmCondition::ClaimForfeiture => 8,
             AlarmCondition::PendingFundsIntegrity => 9,
+            AlarmCondition::ServingPersona => 10,
+            AlarmCondition::ServingStart => 11,
+            AlarmCondition::ServingAwake => 12,
         }
     }
     for (at, condition) in AlarmCondition::ALL.iter().copied().enumerate() {
@@ -380,11 +402,14 @@ fn host_down_covers_the_serving_rows_only() {
             | AlarmCondition::ServeHealth
             | AlarmCondition::TransportLiveness
             | AlarmCondition::OnionReachability
-            | AlarmCondition::VanguardIntegrity => Arming::Disarmed(DisarmedReason::NotServing),
+            | AlarmCondition::VanguardIntegrity
+            | AlarmCondition::ServingStart
+            | AlarmCondition::ServingAwake => Arming::Disarmed(DisarmedReason::NotServing),
             AlarmCondition::ChainProgress
             | AlarmCondition::EpochClaim
             | AlarmCondition::ClaimForfeiture
-            | AlarmCondition::PendingFundsIntegrity => Arming::Armed,
+            | AlarmCondition::PendingFundsIntegrity
+            | AlarmCondition::ServingPersona => Arming::Armed,
         };
         assert_eq!(arming, expect, "{condition:?}");
     }

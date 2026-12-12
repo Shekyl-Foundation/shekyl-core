@@ -1140,6 +1140,7 @@ where
         &self,
         id: ReservationId,
         seen_gen: u64,
+        bound: Option<TxHash>,
         commit: &C,
     ) -> Result<SubmitReceipt, SubmitError> {
         // --- pre-flight: membership under the state lock, staleness outside it
@@ -1253,6 +1254,27 @@ where
                     reservation_id: id,
                     content_gen,
                 });
+            }
+
+            // A bound submit sends only the id its caller recorded. A
+            // re-anchor (this submit's, or an earlier one) gave the bytes
+            // another id: withhold them, as the content gate does, so the
+            // caller can move its record before anything leaves. The entry
+            // stays `consumer_held` with the re-anchored bytes.
+            if let Some(bound) = bound {
+                let txid = canonical_tx_id(
+                    &state
+                        .consumer_held
+                        .get(&id)
+                        .expect("consumer_held membership established above")
+                        .tx_bytes,
+                );
+                if txid != bound {
+                    return Err(SubmitError::BoundIdChanged {
+                        reservation_id: id,
+                        txid,
+                    });
+                }
             }
 
             // Consent satisfied. Move the entry out of `consumer_held` and flip it

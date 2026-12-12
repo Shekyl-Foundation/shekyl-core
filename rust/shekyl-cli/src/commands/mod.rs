@@ -27,7 +27,7 @@ pub mod scripted;
 mod signing;
 mod staking;
 
-pub use staking::{accept_foundation_terms, post_foundation_stake, FOUNDATION_PHRASE};
+pub use staking::StakePosture;
 mod transfers;
 #[cfg(test)]
 pub(crate) use transfers::listed_tx_id;
@@ -412,11 +412,15 @@ pub fn run(
                 staking::cmd_staked_outputs(&rpc),
                 staking::show_staked_outputs,
             ),
-            ResolvedCommand::StakeIn { amount, yes } => present(
+            ResolvedCommand::StakeAdd {
+                amount,
+                posture,
+                yes,
+            } => present(
                 &presentation,
                 "stake add",
-                staking::cmd_stake_in(&rpc, &presentation, amount, yes),
-                transfers::show_submit,
+                staking::cmd_stake_add(&rpc, &presentation, password, amount, &posture, yes),
+                staking::show_stake_add,
             ),
             ResolvedCommand::DrainBalance => present(
                 &presentation,
@@ -926,21 +930,6 @@ pub fn publish_wallet_open(
         "wallet open",
         lifecycle::open_with_password(rpc, filename, password),
         lifecycle::show_opened,
-    )
-}
-
-/// The `archival-complete-tree` stake, through the same printer.
-/// The command name is the flag: it is not a prompt verb.
-pub fn publish_foundation_stake(
-    presentation: &Presentation,
-    rpc: &RpcSession,
-    password: &str,
-) -> bool {
-    present(
-        presentation,
-        "archival-complete-tree",
-        staking::post_foundation_stake(rpc, password),
-        staking::show_foundation,
     )
 }
 

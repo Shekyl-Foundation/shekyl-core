@@ -193,10 +193,7 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         StakeBalance => bare(id, args, ResolvedCommand::StakedBalance),
         StakeOutputs => bare(id, args, ResolvedCommand::StakedOutputs),
         StakeAvailable => bare(id, args, ResolvedCommand::DrainBalance),
-        StakeAdd => parse_amount_yes(id, args, |amount, yes| ResolvedCommand::StakeIn {
-            amount,
-            yes,
-        }),
+        StakeAdd => parse_stake_add(id, args),
         StakeReturn => parse_amount_yes(id, args, |amount, yes| ResolvedCommand::Drain {
             amount,
             yes,
@@ -899,6 +896,62 @@ fn parse_amount_yes(
     }
 }
 
+/// `stake add <amount> [--archival-complete-tree] [--yes]
+/// [--archival-acknowledge <phrase>]`.
+///
+/// The phrase has spaces and a line is split on them, so
+/// `--archival-acknowledge` takes the rest of the line, words joined by one
+/// space. A quoted argv word is the same phrase.
+fn parse_stake_add(id: CommandId, args: &[&str]) -> ResolvedCommand {
+    let flag = catalog::ARCHIVAL_ACKNOWLEDGE;
+    let at = args
+        .iter()
+        .position(|token| *token == flag || token.starts_with(&format!("{flag}=")));
+    let (head, acknowledge) = match at {
+        None => (args, None),
+        Some(at) => {
+            let mut words: Vec<&str> = Vec::new();
+            if let Some(inline) = args[at].strip_prefix(&format!("{flag}=")) {
+                words.push(inline);
+            }
+            words.extend_from_slice(&args[at + 1..]);
+            let phrase = words.join(" ");
+            if phrase.trim().is_empty() {
+                return diag(format!("{flag} expects the phrase. {}", usage(id)));
+            }
+            (&args[..at], Some(phrase))
+        }
+    };
+    let split = match flags(id, head) {
+        Ok(split) => split,
+        Err(command) => return command,
+    };
+    let complete_tree = split.has(catalog::ARCHIVAL_COMPLETE_TREE);
+    if acknowledge.is_some() && !complete_tree {
+        return diag(format!(
+            "{flag} accepts the terms of {}, which this line does not give.",
+            catalog::ARCHIVAL_COMPLETE_TREE
+        ));
+    }
+    let amount = match split.positional.as_slice() {
+        [one] => match crate::commands::parse_amount(one) {
+            Some(amount) => amount,
+            None => return diag(format!("{}: invalid amount {one:?}", usage(id))),
+        },
+        _ => return diag(usage(id)),
+    };
+    let posture = if complete_tree {
+        crate::commands::StakePosture::CompleteTree { acknowledge }
+    } else {
+        crate::commands::StakePosture::Market
+    };
+    ResolvedCommand::StakeAdd {
+        amount,
+        posture,
+        yes: split.has("--yes"),
+    }
+}
+
 fn parse_yes_only(
     id: CommandId,
     args: &[&str],
@@ -938,7 +991,7 @@ fn parse_stake_join(args: &[&str]) -> ResolvedCommand {
     ResolvedCommand::StakeJoin { shard_ids: ids }
 }
 
-/// The word a person types for each kind of ending, as `stake status`
+/// The word a person types for each kind of ending, as bare `stake`
 /// renders it, onto the wire kind. The user never sees `drain` or `exit`.
 fn parse_stake_acknowledge(word: &str) -> ResolvedCommand {
     let kind = match word {
@@ -1371,7 +1424,7 @@ mod tests {
         ));
     }
 
-    /// The person types the words `stake status` shows; the wire kind is
+    /// The person types the words bare `stake` shows; the wire kind is
     /// the server's. A slot or an unknown word is refused at parse.
     #[test]
     fn stake_acknowledge_maps_the_typed_word_to_the_wire_kind() {
@@ -1435,10 +1488,84 @@ mod tests {
         }
         match parse("stake foundation") {
             ResolvedCommand::Diagnostic { message } => {
-                assert!(message.contains("startup flag"), "{message}");
+                assert!(
+                    message.contains("stake add <amount> --archival-complete-tree"),
+                    "{message}"
+                );
                 assert!(message.contains("no reward"), "{message}");
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// `stake add` is the one way to stake, the Foundation posture is a
+    /// flag on it, and the phrase is the rest of the line. Red edits: drop
+    /// the cut at `--archival-acknowledge`, and the phrase's words are
+    /// read as positionals; drop the posture check, and a phrase with no
+    /// `--archival-complete-tree` stakes on the market.
+    #[test]
+    fn stake_add_carries_the_posture_and_the_phrase() {
+        use crate::commands::StakePosture;
+        assert_eq!(
+            format!("{:?}", parse("stake add 5")),
+            format!(
+                "{:?}",
+                ResolvedCommand::StakeAdd {
+                    amount: 5_000_000_000,
+                    posture: StakePosture::Market,
+                    yes: false,
+                }
+            )
+        );
+        let phrase = Some("serve without reward".to_owned());
+        for line in [
+            "stake add 5 --archival-complete-tree --yes --archival-acknowledge serve without reward",
+            "stake add 5 --yes --archival-complete-tree --archival-acknowledge=serve without reward",
+        ] {
+            match parse(line) {
+                ResolvedCommand::StakeAdd {
+                    amount: 5_000_000_000,
+                    posture: StakePosture::CompleteTree { acknowledge },
+                    yes: true,
+                } => assert_eq!(acknowledge, phrase, "{line}"),
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+        let argv: Vec<String> = [
+            "stake",
+            "add",
+            "5",
+            "--archival-complete-tree",
+            "--archival-acknowledge",
+            "serve without reward",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        match parse_argv(&argv) {
+            ResolvedCommand::StakeAdd {
+                posture: StakePosture::CompleteTree { acknowledge },
+                yes: false,
+                ..
+            } => assert_eq!(acknowledge, phrase),
+            other => panic!("{other:?}"),
+        }
+        match parse("stake add 5 --archival-complete-tree") {
+            ResolvedCommand::StakeAdd {
+                posture: StakePosture::CompleteTree { acknowledge: None },
+                ..
+            } => {}
+            other => panic!("{other:?}"),
+        }
+        for line in [
+            "stake add 5 --archival-acknowledge serve without reward",
+            "stake add 5 --archival-complete-tree --archival-acknowledge",
+            "stake add --archival-complete-tree",
+            "stake add 5 6",
+        ] {
+            assert!(
+                matches!(parse(line), ResolvedCommand::Diagnostic { .. }),
+                "{line}"
+            );
         }
     }
 

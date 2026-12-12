@@ -67,6 +67,11 @@ pub const REJECTED_METHODS: &[(&str, &str)] = &[
         "cold signing is not offered: an FCMP++ spend needs the live curve tree; \
          cold storage is your seed (V3_WALLET_DECISION_LOG.md, 2026-09-07)",
     ),
+    (
+        "stake_in",
+        "staking is one verb: stake funds a new persona and plans its bond in one call \
+         (SINGLE_STAKE_ENTRY.md SV-Q1, REJECTED 2026-12-09)",
+    ),
     ("freeze", USER_FREEZE),
     ("thaw", USER_FREEZE),
     ("frozen", USER_FREEZE),

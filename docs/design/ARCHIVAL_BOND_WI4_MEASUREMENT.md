@@ -794,6 +794,12 @@ valid** (positive `P(link)=0.996 ≥ 0.80`; negative `P(link)=0.102`,
 > must not read as "nothing here": the accurate reading is *one channel here,
 > structural, already gated, not yet closed* (`FOLLOWUPS.md` GF4b-2).
 >
+> **UPDATE 2026-12-10 — that channel CLOSED.** `stake` funds its persona with
+> one structured output (`SINGLE_STAKE_ENTRY.md` SV-Q1; `stake_in` REJECTED
+> 2026-12-09), pinned by a test, and the GF4b-2 row is removed
+> (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.5). The paragraph above is the
+> reading as of its writing.
+>
 > **The entry window converts to an F-W3-pattern provisional sentinel.**
 > `DEFAULT_ENTRY_GAP_WINDOW = 600` was derived as a multi-event horizon over a
 > pipeline whose second event this retirement deleted, so its derivation is

@@ -3,7 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Persona lifecycle messages (mint, activate, identity, PlanBondPost).
+//! Persona lifecycle messages (mint, begin and end serving, identity,
+//! PlanBondPost).
 
 use kameo::message::{Context, Message};
 
@@ -23,8 +24,8 @@ use super::types::*;
 /// Mint a [`PersonaHandle`] for slot `p_slot` — the single slot→handle boundary
 /// (typed contract #2). Succeeds iff the slot is in the held derive-forward set;
 /// an unheld slot is [`StakeEngineError::LookaheadExhausted`] (reopen to extend
-/// the lookahead). The minted handle carries the current activation generation, so
-/// it is valid only until the next activation (operation-scoped).
+/// the lookahead). The minted handle carries the current wipe generation, so it
+/// is valid only until the next wipe (operation-scoped).
 pub(crate) struct MintPersonaHandle {
     pub p_slot: PSlot,
 }
@@ -50,90 +51,161 @@ impl Message<MintPersonaHandle> for StakeEngine {
     }
 }
 
-/// Activate the persona named by `handle`, returning its public identity.
-///
-/// No derivation happens — the bundle is already held (Model D). If a different
-/// slot is active this is an **activation**: a single assignment installs the new
-/// active slot, the retired slot is wiped iff ephemeral (typed contract #4), and
-/// the generation advances (invalidating every prior handle). There is never a
-/// window with two active personas and never a gap with none (§10.1 #2 / §10.9).
-pub(crate) struct ActivatePersona {
-    pub handle: PersonaHandle,
-}
-
-impl Message<ActivatePersona> for StakeEngine {
-    type Reply = Result<PersonaIdentity, StakeEngineError>;
-
-    async fn handle(
-        &mut self,
-        msg: ActivatePersona,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.validate_handle(&msg.handle)?;
-        let target = msg.handle.p_slot;
-
-        // Idempotent: already active for this slot → return its identity, no
-        // activation, no generation advance.
-        if self.active == Some(target) {
-            return Ok(self.identity_of(target));
-        }
-
-        // Single atomic transition: install the new active slot first, then wipe
-        // the retired slot (iff ephemeral). The new persona is already held, so
-        // there is never a moment with two *active* personas and never a gap.
-        let retired = self.active.replace(target);
-        if let Some(retired) = retired {
-            self.wipe_retired_if_ephemeral(retired);
-        }
-        // The active slot changed, so this activation is an operation boundary:
-        // advance the generation to invalidate every handle minted before it
-        // (typed contract #2 — handles are single-activation). The handle just
-        // consumed was validated above against the pre-activation generation, so
-        // the ordering is correct.
-        self.generation = self.generation.saturating_add(1);
-
-        Ok(self.identity_of(target))
-    }
-}
-
-/// Stop the persona at `p_slot` being the active one, if it is: its planned
-/// stake ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
-/// 2026-11-26), so it must never receive a second funding, and staking again
-/// is a new persona. The persona stays held (its drain is signed with its
-/// keys); only the active slot is cleared, and the generation advances
-/// because the active slot changed (typed contract #2). Idempotent: a slot
-/// that is not active changes nothing.
-pub(crate) struct DeactivateEndedPersona {
-    /// The slot whose plan ended.
+/// The ledger persisted a bond record for `p_slot`. An ephemeral hold becomes
+/// bonded so the persona scan finds the funding this session
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q6). Idempotent for a slot already bonded.
+/// An unheld slot is [`StakeEngineError::LookaheadExhausted`].
+pub(crate) struct NotePersistedBond {
+    /// The slot whose bond record was just saved.
     pub p_slot: PSlot,
 }
 
-impl Message<DeactivateEndedPersona> for StakeEngine {
+impl Message<NotePersistedBond> for StakeEngine {
     type Reply = Result<(), StakeEngineError>;
 
     async fn handle(
         &mut self,
-        msg: DeactivateEndedPersona,
+        msg: NotePersistedBond,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let Some(held) = self.held.remove(&msg.p_slot) else {
+            return Err(StakeEngineError::LookaheadExhausted {
+                requested: msg.p_slot,
+            });
+        };
+        self.held.insert(msg.p_slot, held.note_persisted_bond());
+        Ok(())
+    }
+}
+
+/// Make the persona at `p_slot` the one this wallet serves, returning its
+/// public identity (`SINGLE_STAKE_ENTRY.md` SV-Q4). Sent when its stake
+/// comes due: a persona's onion comes up at its due, not at its funding.
+///
+/// At most one persona serves, so this refuses with
+/// [`StakeEngineError::AnotherPersonaServing`] while a different slot is
+/// serving; that one stops first ([`EndServing`]). Idempotent for the slot
+/// already serving. An unheld slot is [`StakeEngineError::LookaheadExhausted`].
+///
+/// Nothing is wiped and the generation does not advance: changing which
+/// persona serves removes no key, so every handle stays valid.
+pub(crate) struct BeginServing {
+    /// The slot whose stake came due.
+    pub p_slot: PSlot,
+}
+
+impl Message<BeginServing> for StakeEngine {
+    type Reply = Result<PersonaIdentity, StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: BeginServing,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        if !self.held.contains_key(&msg.p_slot) {
+            return Err(StakeEngineError::LookaheadExhausted {
+                requested: msg.p_slot,
+            });
+        }
+        match self.active {
+            Some(serving) if serving != msg.p_slot => {
+                Err(StakeEngineError::AnotherPersonaServing { serving })
+            }
+            _ => {
+                self.set_active(Some(msg.p_slot));
+                Ok(self.identity_of(msg.p_slot))
+            }
+        }
+    }
+}
+
+/// Draw the gap after another persona's stop for the plan at `p_slot`
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7): the plan came due while that persona
+/// served, and the gap `U[0, W]` counts from the first tick that sees it
+/// stopped. The check and the draw are one turn of the actor: while another
+/// slot still serves this refuses with
+/// [`StakeEngineError::AnotherPersonaServing`] and draws nothing. An unheld
+/// slot is [`StakeEngineError::LookaheadExhausted`]. Nothing begins serving:
+/// [`BeginServing`] runs at the gap's end.
+pub(crate) struct DrawStopGap {
+    /// The slot whose plan awaited the stop.
+    pub p_slot: PSlot,
+}
+
+impl Message<DrawStopGap> for StakeEngine {
+    type Reply = Result<BlockCount, StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: DrawStopGap,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        if !self.held.contains_key(&msg.p_slot) {
+            return Err(StakeEngineError::LookaheadExhausted {
+                requested: msg.p_slot,
+            });
+        }
+        match self.active {
+            Some(serving) if serving != msg.p_slot => {
+                Err(StakeEngineError::AnotherPersonaServing { serving })
+            }
+            _ => super::actor::draw_gap_from_os().map(BlockCount::from_raw),
+        }
+    }
+}
+
+/// Stop the persona at `p_slot` being the one this wallet serves, if it is:
+/// its planned stake ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md`
+/// BD-Q3 as ruled 2026-11-26), so it must never receive a second funding,
+/// and staking again is a new persona. The persona stays held (its drain is
+/// signed with its keys); the serving host for it is shut down by the
+/// cadence driver's serving-liveness leg, which sees the serving slot gone.
+/// Idempotent: a slot that is not serving changes nothing.
+pub(crate) struct EndServing {
+    /// The slot whose plan ended.
+    pub p_slot: PSlot,
+}
+
+impl Message<EndServing> for StakeEngine {
+    type Reply = Result<(), StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: EndServing,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         if self.active == Some(msg.p_slot) {
-            self.active = None;
-            self.generation = self.generation.saturating_add(1);
+            self.set_active(None);
         }
         Ok(())
     }
 }
 
+/// Subscribe to the serving slot (`SINGLE_STAKE_ENTRY.md` SV-Q4): the
+/// receiver sees each change of the slot this wallet serves, so the serving
+/// host's owner brings a persona's onion up when it begins serving, at its
+/// due. The receiver holds no persona key and does not keep the actor alive;
+/// it closes when the actor stops.
+pub(crate) struct SubscribeServing;
+
+impl Message<SubscribeServing> for StakeEngine {
+    type Reply = Result<tokio::sync::watch::Receiver<Option<PSlot>>, StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        _msg: SubscribeServing,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.serving.subscribe())
+    }
+}
+
 /// Report the public identity of the **held** persona at `p_slot` — a pure
-/// projection, like [`ActivePersona`]: no activation, no retired-slot wipe, no
-/// generation advance, so every outstanding handle stays valid. The claim
-/// request path (CB-3) uses this to derive the claimant's canonical id from
-/// actor-held state without the lifecycle side effects of
-/// [`ActivatePersona`] — a claim is a read-and-sign operation, and activating
-/// on it would both invalidate any in-flight operation's handles and wipe a
-/// retired ephemeral persona as a side effect of an unrelated request.
-/// An unheld slot is [`StakeEngineError::LookaheadExhausted`], exactly as
-/// at the mint boundary.
+/// projection, like [`ActivePersona`]: the serving slot is unchanged. The
+/// claim request path (CB-3) uses this to derive the claimant's canonical id
+/// from actor-held state; a claim is a read-and-sign operation and changes
+/// nothing about which persona serves. An unheld slot is
+/// [`StakeEngineError::LookaheadExhausted`], exactly as at the mint boundary.
 pub(crate) struct PersonaIdentityOf {
     pub p_slot: PSlot,
 }
@@ -175,8 +247,7 @@ impl Message<PersonaIdentityOf> for StakeEngine {
 /// the expanded bytes *is* the persona on the network, so every copy is named
 /// where it is made.
 ///
-/// A read-only projection like [`PersonaIdentityOf`]: no activation, no
-/// retired-slot wipe, no generation advance. An unheld slot is
+/// A read-only projection like [`PersonaIdentityOf`]. An unheld slot is
 /// [`StakeEngineError::LookaheadExhausted`], as at every other slot boundary.
 pub(crate) struct PersonaOnionIdentityOf {
     pub p_slot: PSlot,
@@ -279,8 +350,8 @@ impl Message<ReceiptKeyIsBuilt> for StakeEngine {
     }
 }
 
-/// Report the public identity of the currently-active persona, or `None` when
-/// idle. Inspection only — never the secret bundle.
+/// Report the public identity of the persona this wallet serves, or `None`
+/// when none serves. Inspection only — never the secret bundle.
 pub(crate) struct ActivePersona;
 
 impl Message<ActivePersona> for StakeEngine {
@@ -295,22 +366,26 @@ impl Message<ActivePersona> for StakeEngine {
     }
 }
 
-/// The currently-active persona's payment destination, or `None` when idle —
-/// the funding side of `Engine::stake_in`. The reply holds public keys only
-/// (rule 36) and is taken **in-actor** from the live bundle. Distinct from
-/// [`ActivePersona`], which reports the *identity* (`bond_id`, a signing
-/// key), not where a payment to the persona goes.
-pub(crate) struct ActivePersonaPaymentDestination;
+/// The payment destination of the persona a handle names: where a stake's
+/// funding goes (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q4: the funding is paid
+/// to the slot being staked, not to whichever persona serves). The reply
+/// holds public keys only (rule 36) and is taken **in-actor** from the live
+/// bundle.
+pub(crate) struct PersonaPaymentDestination {
+    /// Proves the slot is held at the generation the message was minted for.
+    pub handle: PersonaHandle,
+}
 
-impl Message<ActivePersonaPaymentDestination> for StakeEngine {
-    type Reply = Result<Option<PersonaDestination>, StakeEngineError>;
+impl Message<PersonaPaymentDestination> for StakeEngine {
+    type Reply = Result<PersonaDestination, StakeEngineError>;
 
     async fn handle(
         &mut self,
-        _msg: ActivePersonaPaymentDestination,
+        msg: PersonaPaymentDestination,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(self.active.map(|slot| self.payment_destination_of(slot)))
+        self.validate_handle(&msg.handle)?;
+        Ok(self.payment_destination_of(msg.handle.p_slot))
     }
 }
 
@@ -331,8 +406,7 @@ impl Message<ActivePersonaPaymentDestination> for StakeEngine {
 /// draws a run of pairs. An equal pair is drawn again inside the guard. The
 /// handler rejects only when the whole run collided, which is a stuck source.
 ///
-/// Does **not** advance the activation generation — this path does not change
-/// the active slot or wipe any persona.
+/// Does **not** advance the generation — this path wipes no persona.
 ///
 /// # Caller workflow
 ///

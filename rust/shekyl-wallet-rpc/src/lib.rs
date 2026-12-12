@@ -55,7 +55,7 @@ pub use server::{DIR_PREFIX, LOCK_FILE, SOCKET_FILE};
 // Re-exported so in-process hosts (shekyl-cli) can name the network a
 // spawned server binds to without a direct shekyl-engine-core dependency.
 pub use shekyl_engine_core::Network;
-// Part of the `stake_in` contract surface: the funded transfer carries
+// Part of the `stake` contract surface: the funding transfer carries
 // `amount + cover` with the cover strictly under
 // `archival_params().bond_floor_atomic`. Clients that disclose the debit
 // before confirmation (the CLI does; wrappers should) render the bound from

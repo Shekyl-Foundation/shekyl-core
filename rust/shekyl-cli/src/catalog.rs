@@ -304,6 +304,16 @@ impl Flag {
 
 const NO_FLAGS: &[Flag] = &[];
 const YES: &[Flag] = &[Flag::switch("--yes")];
+/// `--archival-acknowledge` is the rest of the line (the phrase has
+/// spaces), so it comes last; `grammar::parse_stake_add` cuts it off before
+/// the other flags are read.
+pub(crate) const ARCHIVAL_ACKNOWLEDGE: &str = "--archival-acknowledge";
+pub(crate) const ARCHIVAL_COMPLETE_TREE: &str = "--archival-complete-tree";
+const STAKE_ADD_FLAGS: &[Flag] = &[
+    Flag::switch(ARCHIVAL_COMPLETE_TREE),
+    Flag::switch("--yes"),
+    Flag::value(ARCHIVAL_ACKNOWLEDGE),
+];
 const SEND_FLAGS: &[Flag] = &[
     Flag::one_of("--priority", &FeePriority::NAMES),
     Flag::switch("--yes"),
@@ -582,7 +592,12 @@ fn meta(id: CommandId) -> Meta {
         StakeBalance => child("balance", "stake balance", Stake),
         StakeOutputs => child("outputs", "stake outputs", Stake),
         StakeAvailable => child("available", "stake available", Stake),
-        StakeAdd => flagged("add", "stake add <amount> [--yes]", Stake, YES),
+        StakeAdd => flagged(
+            "add",
+            "stake add <amount> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]",
+            Stake,
+            STAKE_ADD_FLAGS,
+        ),
         StakeReturn => flagged("return", "stake return <amount> [--yes]", Stake, YES),
         StakeRelease => flagged("release", "stake release [--yes]", Stake, YES),
         StakeCollect => flagged("collect", "stake collect [--yes]", Stake, YES),
@@ -1133,14 +1148,11 @@ const RETIRED: &[Retired] = &[
     Retired {
         tokens: &["stake", "foundation"],
         redirect: Redirect::Say(
-            "stake foundation → not a prompt command. CompleteTree is a startup flag \
-             (--archival-complete-tree): unbounded disk, no reward.",
+            "stake foundation → stake add <amount> --archival-complete-tree: \
+             unbounded disk, no reward.",
         ),
     },
 ];
-
-const COMPLETE_TREE_FLAG: &str =
-    "--archival-complete-tree → startup option, not a command word. Unbounded disk, no reward.";
 
 fn longest_retired(tokens: &[&str]) -> Option<&'static Retired> {
     RETIRED
@@ -1165,11 +1177,6 @@ fn retired_omits_history(retired: &Retired) -> bool {
 
 /// Diagnostic for a retired line, if `tokens` begins with one.
 pub fn retired_message(tokens: &[&str]) -> Option<String> {
-    if tokens.iter().any(|token| {
-        *token == "--archival-complete-tree" || token.starts_with("--archival-complete-tree=")
-    }) {
-        return Some(COMPLETE_TREE_FLAG.to_owned());
-    }
     longest_retired(tokens).map(retired_text)
 }
 
