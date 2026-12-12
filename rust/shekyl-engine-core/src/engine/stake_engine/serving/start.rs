@@ -206,11 +206,18 @@ where
         // stamped, or known unstampable, before a caller can observe a started
         // persona. A failure is not fatal — the refresher retries on its
         // cadence and an unstamped cache refuses, which is the safe direction.
-        let _first_reading = daemon_tip::refresh_tip_once(&claim_rpc, &tip).await;
+        //
+        // It is also the read "at once on a start": the serving task holds
+        // the host's start until the cache answers (`tip_gate`), and a
+        // daemon already following the chain releases it here, with no
+        // polling interval to wait out.
+        let (tip_source, tip_feed) = super::tip_gate::tip_channel();
+        tip_source.publish(daemon_tip::refresh_tip_once(&claim_rpc, &tip).await);
         tokio::spawn(daemon_tip::run_daemon_tip_refresher(
             claim_rpc.clone(),
             std::sync::Arc::downgrade(&tip),
             daemon_tip::tip_refresh_interval(block_target),
+            tip_source,
         ));
 
         let pinner = crate::engine::stake_engine::serve_set_source::EngineServeSetPinner::new(
@@ -268,6 +275,7 @@ where
                 // ledger without holding the engine.
                 synced_height,
                 admission: super::admission::Admission::of_process(),
+                tip_feed,
             },
             lane,
         )))

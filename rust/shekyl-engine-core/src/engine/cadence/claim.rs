@@ -326,6 +326,11 @@ where
         let state = Arc::clone(&self.state);
         Box::pin(async move {
             let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
+            // A sleep while serving stands until the epoch the machine woke
+            // in has settled, and this leg is what sees epochs close. Before
+            // the once-per-close return, and with no engine: the alarm's
+            // own epoch decides.
+            shekyl_operator_alarm::serving_awake::epoch_reached(&alarms, settled);
             {
                 let s = state.lock().expect("claim leg state lock");
                 // Once per close — unless the last fire faulted or yielded,

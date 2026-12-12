@@ -295,7 +295,7 @@ where
 }
 
 /// Poll the daemon's tip on `interval` for as long as anyone can still read
-/// the cache.
+/// the cache, and at once whenever the serving task asks.
 ///
 /// # Why a `Weak` and not a cancellation token
 ///
@@ -313,10 +313,20 @@ where
 /// share the serving cancellation token — would add a transport type
 /// parameter to the serving lifecycle in exchange for a bound the `Weak`
 /// already gives.
+///
+/// # The interval counts awake time, so a wake asks
+///
+/// The ticker is tokio's, which stops while the machine is suspended: after
+/// a wake the next tick is still up to one interval away, and the cache
+/// refuses every stamp from before the wake. `source` carries the serving
+/// task's request to read now ([`TipSource::reread`]), made at a wake and
+/// when the persona's Tor is started again. Every reading is published on
+/// it, so a held start wakes on the reading and does not poll.
 pub(crate) async fn run_daemon_tip_refresher<R>(
     rpc: R,
     tip: Weak<DaemonTipCache>,
     interval: Duration,
+    source: super::tip_gate::TipSource,
 ) where
     R: WalletChainReader,
 {
@@ -325,9 +335,13 @@ pub(crate) async fn run_daemon_tip_refresher<R>(
     // reads: the tip is a level, not a stream, and only the latest matters.
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        ticker.tick().await;
+        tokio::select! {
+            _ = ticker.tick() => {}
+            () = source.asked() => {}
+        }
         let Some(tip) = tip.upgrade() else { return };
-        let _reading = refresh_tip_once(&rpc, &tip).await;
+        let reading = refresh_tip_once(&rpc, &tip).await;
+        source.publish(reading);
     }
 }
 

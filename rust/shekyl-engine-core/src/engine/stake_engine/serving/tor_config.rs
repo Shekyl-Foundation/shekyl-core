@@ -51,7 +51,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use shekyl_p_host::{LineLevel, PersonaLine, PersonaLines, PersonaTor, PinSource};
+use shekyl_p_host::{LineKind, LineLevel, PersonaLine, PersonaLines, PersonaTor, PinSource};
 use shekyl_timing_engine::{Handle, MonotonicClock};
 
 /// Why a staker could not be given a Tor configuration.
@@ -204,23 +204,41 @@ impl TorPlace {
     /// What the serving host starts its Tor instance with: this place, the
     /// serving task's timing engine, the serving store's free-space probe
     /// and the wallet's log.
-    pub(crate) fn into_tor(self, engine: Handle<MonotonicClock>) -> PersonaTor {
+    ///
+    /// `wakes` counts the wakes the instance says: the serving task's tip
+    /// watch reads it ([`super::tip_gate`]).
+    pub(crate) fn into_tor(
+        self,
+        engine: Handle<MonotonicClock>,
+        wakes: tokio::sync::watch::Sender<u64>,
+    ) -> PersonaTor {
         PersonaTor {
             root: self.root,
             pin: self.pin,
             engine,
             free_space: super::disk::free_bytes_available,
-            lines: Arc::new(LoggedLines),
+            lines: Arc::new(LoggedLines { wakes }),
         }
     }
 }
 
 /// The wallet's log, for its Tor instance's lines. A line is a fixed
 /// sentence and a level: nothing of the persona is in it (`WSS-20`).
-struct LoggedLines;
+///
+/// One line is also a signal: the instance saying this machine slept
+/// ([`LineKind::Resumed`]) is the wake the tip watch acts on. The wake is
+/// read from that line and from nothing else: a moved onion reading is not
+/// one.
+struct LoggedLines {
+    wakes: tokio::sync::watch::Sender<u64>,
+}
 
 impl PersonaLines for LoggedLines {
     fn line(&self, line: PersonaLine) {
+        if line.kind == LineKind::Resumed {
+            self.wakes
+                .send_modify(|wakes| *wakes = wakes.wrapping_add(1));
+        }
         let words = line.kind.words();
         match line.level {
             LineLevel::Debug => tracing::debug!("the staking service's Tor: {words}"),
