@@ -197,7 +197,8 @@ impl AlarmBoard {
     /// Faults whose condition has cleared but which have not been acknowledged.
     ///
     /// Only [`AlarmLifetime::LatchedRederived`] alarms reach here — an
-    /// [`AlarmLifetime::Episode`] leaves the board when its condition clears.
+    /// [`AlarmLifetime::Episode`] or [`AlarmLifetime::WhileWatched`] leaves
+    /// the board when its condition clears.
     /// Ordered oldest incident first: this is a queue a human works through, and
     /// the fault they have been unaware of longest is the one to show first.
     #[must_use]
@@ -277,9 +278,9 @@ impl OperatorAlarms {
     /// that wants it must implement muting, not tell the board an operator
     /// handled something they did not.
     ///
-    /// [`AlarmLifetime::Episode`] alarms are never acknowledgeable for the same
-    /// structural reason: they leave the board when their condition clears, so
-    /// they never enter the queue.
+    /// [`AlarmLifetime::Episode`] and [`AlarmLifetime::WhileWatched`] alarms
+    /// are never acknowledgeable for the same structural reason: they leave
+    /// the board when their condition clears, so they never enter the queue.
     pub fn acknowledge(&self, incident: IncidentId) -> bool {
         let mut applied = false;
         self.board.send_if_modified(|board| {
@@ -496,11 +497,16 @@ impl OperatorAlarms {
 /// named for them: a guard is the owner, not a list.
 ///
 /// A clean exit calls [`Self::defuse`] after it has written the real reason,
-/// or `settle` when the reason is "still armed means this". A row
-/// already disarmed keeps its reason, and a live alarm stays, because a check
-/// that stopped observed nothing being fixed. Dropping a guard that was
-/// neither settled nor defused writes [`DisarmedReason::CheckStopped`] on
-/// every row of its that is still armed — the panic and abort path.
+/// or [`Self::settle`], which writes the reason on each row still armed. A
+/// row already disarmed keeps the reason it was given. What a live alarm
+/// does is its lifetime. An [`AlarmLifetime::Episode`] or a
+/// [`AlarmLifetime::LatchedRederived`] stays, because a check that stopped
+/// observed nothing being fixed. An [`AlarmLifetime::WhileWatched`] finding
+/// leaves with the watch, because it is only true while the check can look,
+/// and a frozen age would read as a standing fault. Dropping a guard that
+/// was neither settled nor defused writes [`DisarmedReason::CheckStopped`]
+/// on every row of its that is still armed — the panic and abort path —
+/// and that disarm is the one those lifetimes answer.
 #[must_use = "defuse or settle a clean exit; dropping the guard writes CheckStopped"]
 #[derive(Debug)]
 pub struct CheckGuard {
@@ -514,8 +520,9 @@ pub struct CheckGuard {
 
 impl CheckGuard {
     /// The check ended cleanly. Each row still armed takes `reason`; a row
-    /// already disarmed keeps the reason it was given. Drop then writes
-    /// nothing.
+    /// already disarmed keeps the reason it was given. A live
+    /// [`AlarmLifetime::WhileWatched`] finding on a row still armed leaves
+    /// with that disarm. Drop then writes nothing.
     pub(crate) fn settle(mut self, reason: DisarmedReason) {
         self.disarm_armed(reason);
         self.settled = true;

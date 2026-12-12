@@ -901,8 +901,12 @@ change in review.
    - A probe that could not be dialed is not a cause. It returns the core's
      probe to idle with no verdict (`core/probe.rs:776–783`), and the verdict
      stands as it was.
-6. **The lifetime.** An `Episode`. It ends when the onion is reachable again,
-   or on a disarm reason.
+6. **The lifetime.** `AlarmLifetime::WhileWatched`. It ends when the onion
+   is reachable again, or on a disarm reason: no route, the first check
+   pending, the host down, the check stopped. An `Episode` stays live
+   across a disarm, so it cannot be this row's class: a finding whose age
+   no longer moves would read as a standing fault beside the reason the
+   row is not being checked.
 7. **No identifier, on any surface.** The record and its words carry no onion
    address, no service id, and no time on any clock but the age. The wallet
    lane holds every row on the board, and its RPC object, to that.
@@ -935,7 +939,9 @@ below answer them, and **Rick ruled the first two** (§0.3 item 5).
    - **The row**, by state:
      - **Armed and clean:** only a `Reachable` verdict younger than
        `VERDICT_FRESH`.
-     - **Live:** `Unreachable`, at any age. It is an episode until reachable.
+     - **Live:** `Unreachable`, at any age, while the row stays armed.
+       `WhileWatched` (item 6): it ends when the onion is reachable again,
+       or when the row is disarmed.
      - **Disarmed**, with a new reason (proposed "the first check is
        pending"): a route's stretch with no finding (no verdict yet,
        `NotOffered`, or `Publishing`) younger than the bound. The stretch
