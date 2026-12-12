@@ -972,8 +972,8 @@ fn refuse(arrival: Parsed, refused: InvalidBlock) -> Next {
 }
 
 /// Carry out a switch an arrival made due. The plan is formed through
-/// [`form_plan`]: one cache per run of blocks under the same seed, and
-/// none for a run whose hashes are all on record. `None` when the service
+/// [`form_plan`]: one `Chain` permit a block, one cache per run of blocks
+/// under the same seed, and none for a block whose hash is on record. `None` when the service
 /// stopped or failed.
 async fn carry_out<P: Pow>(
     shared: &Arc<Shared<P>>,
