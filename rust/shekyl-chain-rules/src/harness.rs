@@ -621,7 +621,7 @@ mod price;
 mod proof_share;
 mod staker_pool;
 
-pub use proof_share::proofs_verify;
+pub use proof_share::listed_proof;
 
 pub use staker_pool::{burned_staker_chain, StakerPoolChain};
 

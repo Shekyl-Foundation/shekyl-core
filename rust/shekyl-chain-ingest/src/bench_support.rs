@@ -187,11 +187,13 @@ pub struct Claimed {
     references: ReferenceClaims,
 }
 
-/// Where [`BlockPath::connect`]'s time went, in seconds: the write's
+/// Where [`BlockPath::connect_phased`]'s write went, in seconds: the
 /// opening (admission and the engine's write transaction), the view-bound
 /// stage (`validate_with_memo`), `WriteBatch::connect`, and the commit (the
 /// batch's completion: the engine's commit and its flush at production
-/// durability). The four sum to the call's time.
+/// durability). The four sum to the write, from the call's entry through
+/// the commit. The driver's record of the connected block's identity
+/// follows the commit and is not one of them.
 #[derive(Clone, Copy, Debug)]
 pub struct ConnectPhases {
     /// Admission and the engine's write transaction, before the batch runs.
@@ -202,6 +204,19 @@ pub struct ConnectPhases {
     pub connect_s: f64,
     /// The batch's completion: the commit and its flush.
     pub commit_s: f64,
+}
+
+/// The edges of the write [`ConnectPhases`] splits. The instruction-count
+/// connect passes a mark that does nothing, so those rows do not take a
+/// clock; the wall-clock connect stamps each edge.
+enum ConnectEdge {
+    /// The closure holds the batch: admission and the transaction are done.
+    Opened,
+    /// `validate_with_memo` has returned.
+    Validated,
+    /// `WriteBatch::connect` has returned. The commit is what follows the
+    /// closure.
+    Connected,
 }
 
 /// A store with a chain connected into it, and what the next block's
@@ -412,37 +427,47 @@ impl BlockPath {
 
     /// The view-bound stage and the write: `validate_with_memo` over the
     /// batch's view, `WriteBatch::connect`, and the commit, as the
-    /// connector's `Apply` runs them, at production durability. Returns
-    /// where the time went ([`ConnectPhases`]), read off the bench's own
-    /// clock around and inside the write; the store and the validator
-    /// carry no timer.
+    /// connector's `Apply` runs them, at production durability. The store
+    /// and the validator carry no timer. The wall-clock split is
+    /// [`Self::connect_phased`].
     ///
     /// # Panics
     ///
     /// The block is refused or the store faults: a stale fixture.
-    pub fn connect(&mut self, formed: StructurallyValid, claimed: &Claimed) -> ConnectPhases {
-        let trust = self.rules.trust();
-        let memo = &mut self.memo;
+    pub fn connect(&mut self, formed: StructurallyValid, claimed: &Claimed) {
+        let block = self.write_block(formed, claimed, |_| {});
+        record(&mut self.targets, &mut self.hashes, claimed, &block);
+    }
+
+    /// [`Self::connect`], with where the write's time went. The four phases
+    /// sum to the write. The record of the block's identity follows them.
+    ///
+    /// # Panics
+    ///
+    /// The block is refused or the store faults: a stale fixture.
+    #[must_use]
+    pub fn connect_phased(
+        &mut self,
+        formed: StructurallyValid,
+        claimed: &Claimed,
+    ) -> ConnectPhases {
         let began = Instant::now();
-        let (block, opened, validated, connected) = self
-            .store
-            .write(
-                |batch| -> Result<_, shekyl_chain_store::store::StoreError> {
-                    let opened = Instant::now();
-                    let view = batch.chain_view();
-                    let valid = judged(
-                        validate_with_memo(formed, &view, &claimed.rule_set, &trust, Some(memo)),
-                        claimed.height,
-                    );
-                    let validated = Instant::now();
-                    let block = valid.block().block().clone();
-                    batch.connect(valid, claimed.rule_set)?;
-                    Ok((block, opened, validated, Instant::now()))
-                },
-            )
-            .expect("the bench store connects the block");
+        let mut opened = None;
+        let mut validated = None;
+        let mut connected = None;
+        let block = self.write_block(formed, claimed, |edge| {
+            let now = Instant::now();
+            match edge {
+                ConnectEdge::Opened => opened = Some(now),
+                ConnectEdge::Validated => validated = Some(now),
+                ConnectEdge::Connected => connected = Some(now),
+            }
+        });
         let committed = Instant::now();
         record(&mut self.targets, &mut self.hashes, claimed, &block);
+        let opened = opened.expect("the write opened");
+        let validated = validated.expect("the block was validated");
+        let connected = connected.expect("the block was connected");
         ConnectPhases {
             begin_s: opened.duration_since(began).as_secs_f64(),
             validate_s: validated.duration_since(opened).as_secs_f64(),
@@ -451,16 +476,46 @@ impl BlockPath {
         }
     }
 
+    /// `validate_with_memo`, `WriteBatch::connect` and the commit. `mark`
+    /// sees each edge. The caller records the connected block.
+    fn write_block(
+        &mut self,
+        formed: StructurallyValid,
+        claimed: &Claimed,
+        mut mark: impl FnMut(ConnectEdge),
+    ) -> shekyl_wire::Block {
+        let trust = self.rules.trust();
+        let memo = &mut self.memo;
+        self.store
+            .write(
+                |batch| -> Result<_, shekyl_chain_store::store::StoreError> {
+                    mark(ConnectEdge::Opened);
+                    let view = batch.chain_view();
+                    let valid = judged(
+                        validate_with_memo(formed, &view, &claimed.rule_set, &trust, Some(memo)),
+                        claimed.height,
+                    );
+                    mark(ConnectEdge::Validated);
+                    let block = valid.block().block().clone();
+                    batch.connect(valid, claimed.rule_set)?;
+                    mark(ConnectEdge::Connected);
+                    Ok(block)
+                },
+            )
+            .expect("the bench store connects the block")
+    }
+
     /// The time `form` spends on `candidate`'s proofs, judged apart:
     /// every listed transaction's proofs as `form` judges them at its slot
-    /// ([`shekyl_chain_rules::harness::proofs_verify`]: CEN-I15's FCMP++
+    /// ([`shekyl_chain_rules::harness::listed_proof`]: CEN-I15's FCMP++
     /// membership verify, with J26 and J27's verify half), on the claims
     /// `form` reads, in seconds. A second verify of the same proofs, so it
     /// runs outside a row's timed region; `form`'s own time includes it.
+    /// `Ok(None)` is a stale fixture: the proof was not judged.
     ///
     /// # Panics
     ///
-    /// A proof does not verify: a stale fixture.
+    /// A listed transaction has no verified proof: a stale fixture.
     #[cfg(feature = "harness")]
     #[must_use]
     pub fn proofs_s(&self, candidate: &Candidate, claimed: &Claimed) -> f64 {
@@ -468,8 +523,11 @@ impl BlockPath {
         let started = Instant::now();
         for (n, tx) in candidate.transactions.iter().enumerate() {
             assert!(
-                shekyl_chain_rules::harness::proofs_verify(tx, n, network, &claimed.references),
-                "the proofs of listed transaction {n} at {} do not verify",
+                matches!(
+                    shekyl_chain_rules::harness::listed_proof(tx, n, network, &claimed.references),
+                    Ok(Some(_))
+                ),
+                "listed transaction {n} at {} has no verified proof",
                 claimed.height
             );
         }

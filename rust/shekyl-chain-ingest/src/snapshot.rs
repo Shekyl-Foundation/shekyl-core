@@ -18,7 +18,9 @@
 //!   cannot pass, then recomputes the tables digest over the copy and holds
 //!   it to the digest the chain's *pinned trace* carries at the event. The
 //!   seal sits beside the file, so it catches damage; the trace is what an
-//!   edit of both cannot satisfy.
+//!   edit of both cannot satisfy. A cache hit in [`ensure`] is held to that
+//!   same seal before it is reported ready: a seal file beside other bytes
+//!   is damage, and it is refused there rather than served.
 //! - **Consumed by copy.** A consumer opens its own copy; the cached file
 //!   is never opened for writing.
 //! - **Held to its seal alone on a floor device.** [`open_copy_sealed`]
@@ -398,7 +400,11 @@ pub struct Ready {
 }
 
 /// `key`'s snapshot under `root`, built by [`build`] if no process has.
-/// Concurrent callers wait on one lock, so one of them replays.
+/// Concurrent callers wait on one lock, so one of them replays. A hit is
+/// held to its seal ([`check_seal`]) before it is ready: a seal file whose
+/// store is missing or is not the sealed bytes is [`SnapshotFault`], the
+/// same refusal an open makes, so a capture cannot report the hit as a
+/// snapshot.
 ///
 /// # Errors
 ///
@@ -423,6 +429,8 @@ pub async fn ensure(
         }
         build(files, &dir, key, hashers).await?;
     }
+    // The seal file's presence is what `sealed` saw. The bytes are this.
+    check_seal(&dir, key)?;
     drop(lock);
     Ok(Ready { dir, waited, built })
 }

@@ -22,13 +22,16 @@
 #            their own before the connect: the section's share as its two
 #            calls take it (Rick, 2026-12-06)
 #
-# Each pass makes three rounds per block, every block on a fresh copy, and
-# in `whole` the measured block and its control alternate which goes first.
-# A reading is the median and the spread over every run and round; the
-# shares are read off the medians, and the medians by position (first or
-# second in a round) show a warm-up or an order effect. A control whose
-# median is slower than its measured block's is flagged: what is in the
-# timing is found before any figure is recorded (Rick, 2026-12-11).
+# Each pass makes an even number of rounds per block, every block on a fresh
+# copy, and in `whole` the measured block and its control alternate which
+# goes first. Each block is therefore timed equally often in each position,
+# so a constant cost of going first sits in both medians and the section's
+# share, the difference of those medians, does not carry it. The positions
+# are read per block: a bucket that pooled the two blocks would report the
+# section as an order effect. A pass whose blocks were not timed equally
+# often in each position is refused. A control whose median is slower than
+# its measured block's is flagged: what is in the timing is found before
+# any figure is recorded (Rick, 2026-12-11).
 #
 # No chain-forge work runs on the floor device (Rick, 2026-12-11). The
 # snapshots are built on a build host or the forge runner (`snapshots`,
@@ -126,7 +129,8 @@ VERIFY_BUDGET_S = 40.0
 # judged again apart (`proofs_s`); the connect's write opening, the
 # view-bound stage, `WriteBatch::connect` and the commit (ConnectPhases).
 PHASES = ("form_s", "proofs_s", "begin_s", "validate_s", "batch_connect_s", "commit_s")
-# Two runs of each pass, three rounds each: a reading is a median and a spread.
+# Two runs of each pass, and an even number of rounds (the bench's `ROUNDS`):
+# a reading is a median and a spread.
 RUNS = 2
 PASSES = ("whole", "section")
 FEATURES = "bench-internals,harness,forged-snapshot"
@@ -228,24 +232,28 @@ def stats(values):
 
 def readings(runs):
     """Per event: the measured block's, its control's and the section's
-    median and spread over every run and round, the shares read off the
-    medians, the medians by position (first or second in a round), and
-    whether the control's median is the slower.
+    median and spread over every run and round, the section as the
+    difference of the two medians and as its share of the measured median,
+    the medians by block and position, and whether the control's median is
+    the slower.
 
-    `runs` is a list of {"whole": [rows], "section": [rows]}."""
+    `runs` is a list of {"whole": [rows], "section": [rows]}. Positions are
+    kept per block. Pooling them mixes the measured block and its control,
+    and with an odd round count that mix is unequal."""
     events = {}
     for run in runs:
         for row in run["whole"]:
             event = events.setdefault(row["event"], {"height": row["height"], "measured": [],
                                                      "control": [], "section": [],
-                                                     "position": {}, "resident": [],
+                                                     "by_position": {}, "resident": [],
                                                      "phases": {"measured": {},
                                                                 "control": {}}})
             event[row["block"]].append(row["block_s"])
             for phase in PHASES:
                 if phase in row:
                     event["phases"][row["block"]].setdefault(phase, []).append(row[phase])
-            event["position"].setdefault(str(row["position"]), []).append(row["block_s"])
+            event["by_position"].setdefault(row["block"], {}).setdefault(
+                str(row["position"]), []).append(row["block_s"])
             event["resident"].append(row)
         for row in run["section"]:
             events[row["event"]]["section"].append(row["section_s"])
@@ -254,10 +262,12 @@ def readings(runs):
     for name, event in events.items():
         measured = stats(event["measured"])
         control = stats(event["control"])
+        difference = measured["median"] - control["median"]
         reading = {"height": event["height"], "measured": measured, "control": control,
-                   "by_position": {p: stats(v) for p, v in sorted(event["position"].items())},
-                   "share_by_difference": (measured["median"] - control["median"])
-                   / measured["median"],
+                   "by_position": {block: {p: stats(values) for p, values in sorted(positions.items())}
+                                   for block, positions in sorted(event["by_position"].items())},
+                   "difference_s": difference,
+                   "share_by_difference": difference / measured["median"],
                    "control_slower": control["median"] > measured["median"],
                    "timed_peak_rss_kB": max(r["rss_peak_kB"] for r in event["resident"]),
                    "timed_start_rss_kB": max(r["rss_start_kB"] for r in event["resident"]),
@@ -273,6 +283,32 @@ def readings(runs):
     return out
 
 
+def position_balance_refusal(rows):
+    """Why a whole pass's rows cannot support a section share, or None
+    when every block was timed equally often in each position.
+
+    An unequal count puts a constant cost of going first into one block's
+    median. The edit that makes a balanced pass red is dropping one row of
+    one position.
+    """
+    counts = {}
+    for row in rows:
+        if row.get("pass") != "whole":
+            continue
+        per_block = counts.setdefault(row["event"], {}).setdefault(row["block"], {})
+        position = str(row["position"])
+        per_block[position] = per_block.get(position, 0) + 1
+    for event, blocks in counts.items():
+        for block, positions in blocks.items():
+            seen = set(positions.values())
+            if set(positions) != {"1", "2"} or len(seen) != 1:
+                return (f"{event} {block} was timed {positions}, not equally often "
+                        "in each position")
+    if not counts:
+        return "the whole pass timed no block"
+    return None
+
+
 def _spread(st):
     return (f"median {st['median']:.3f} s ({st['min']:.3f} to {st['max']:.3f}, "
             f"n {st['n']})")
@@ -284,12 +320,13 @@ def text(events):
     for name, event in events.items():
         lines.append(f"{name} at {event['height']}: block {_spread(event['measured'])}; "
                      f"control {_spread(event['control'])}; section by difference "
-                     f"{event['share_by_difference']:.1%}")
+                     f"{event['difference_s']:.3f} s ({event['share_by_difference']:.1%})")
         if "section" in event:
             lines.append(f"  section {_spread(event['section'])}, "
                          f"{event['section_share']:.1%} of the block")
-        lines.append("  by position: " + "; ".join(
-            f"{p} {_spread(st)}" for p, st in event["by_position"].items()))
+        for block, positions in event["by_position"].items():
+            lines.append(f"  {block} by position: " + "; ".join(
+                f"{p} {_spread(st)}" for p, st in positions.items()))
         for block, by in event.get("phases", {}).items():
             if by:
                 lines.append(f"  {block} by phase (medians): " + "; ".join(
@@ -400,6 +437,11 @@ def run_pass(pass_name, work, run, log, bench_bin):
               "ended without its process peak",
               file=sys.stderr)
         return None
+    if pass_name == "whole":
+        if refusal := position_balance_refusal(rows):
+            print(f"pb_d1_floor: the {pass_name} pass, run {run}: {refusal}",
+                  file=sys.stderr)
+            return None
     samples = fsync_probe.read(probe_out)
     if refusal := probe_refusal(samples):
         print(f"pb_d1_floor: the {pass_name} pass, run {run}: {refusal}", file=sys.stderr)
@@ -731,38 +773,67 @@ def _selftest():
 
     out = 'snapshot ready\n{"event":"max-bundle-1","x":1}\nnot json\n'
     check("rows_of keeps the JSON lines", rows_of(out), [{"event": "max-bundle-1", "x": 1}])
-    def row(block, position, block_s):
-        return {"event": "max-bundle-1", "height": 900, "block": block, "position": position,
-                "block_s": block_s, "form_s": block_s - 1.0, "connect_s": 1.0,
-                "rss_start_kB": 900_000, "rss_peak_kB": 1_200_000}
+    def row(block, position, block_s, **phases):
+        one = {"pass": "whole", "event": "max-bundle-1", "height": 900, "block": block,
+               "position": position, "block_s": block_s, "form_s": block_s - 1.0,
+               "connect_s": 1.0, "rss_start_kB": 900_000, "rss_peak_kB": 1_200_000}
+        one.update(phases)
+        return one
 
     def section(section_s):
-        return {"event": "max-bundle-1", "section_s": section_s, "filing_s": 0.0,
-                "judging_s": section_s, "bundles": 2, "draws": 584,
+        return {"pass": "section", "event": "max-bundle-1", "section_s": section_s,
+                "filing_s": 0.0, "judging_s": section_s, "bundles": 2, "draws": 584,
                 "rss_start_kB": 950_000, "rss_peak_kB": 1_100_000}
 
-    # Three rounds, the order alternating: M C, C M, M C.
+    # Two rounds of each order: each block twice in each position. One
+    # measured sample is 30 s, so the spread keeps an outlier while the
+    # median stays 6 s. The counts match.
     run = {"whole": [row("measured", 1, 6.0), row("control", 2, 4.0),
-                     row("control", 1, 4.5), row("measured", 2, 5.5),
-                     row("measured", 1, 30.0), row("control", 2, 4.25)],
+                     row("control", 1, 4.0), row("measured", 2, 6.0),
+                     row("measured", 1, 30.0), row("control", 2, 4.0),
+                     row("control", 1, 4.0), row("measured", 2, 6.0)],
            "section": [section(3.0), section(2.0), section(4.0)]}
     one = readings([run])["max-bundle-1"]
     check("the measured median", one["measured"]["median"], 6.0)
     check("the measured spread", (one["measured"]["min"], one["measured"]["max"]),
-          (5.5, 30.0))
-    check("the control median", one["control"]["median"], 4.25)
-    check("the share by difference reads the medians", one["share_by_difference"],
-          (6.0 - 4.25) / 6.0)
+          (6.0, 30.0))
+    check("the control median", one["control"]["median"], 4.0)
+    check("the difference of the medians", one["difference_s"], 2.0)
+    check("the share by difference reads the medians", one["share_by_difference"], 2.0 / 6.0)
     check("the section median", one["section"]["median"], 3.0)
     check("the section share reads the medians", one["section_share"], 3.0 / 6.0)
-    check("first in a round", one["by_position"]["1"]["median"], 6.0)
-    check("second in a round", one["by_position"]["2"]["median"], 4.25)
+    check("the measured block's positions are its own",
+          (one["by_position"]["measured"]["1"]["median"],
+           one["by_position"]["measured"]["2"]["median"]), (18.0, 6.0))
+    check("the control's positions are its own",
+          one["by_position"]["control"]["1"]["median"], 4.0)
     check("a faster control is not flagged", one["control_slower"], False)
     check("one slow round is not over", one["over_floor_budget"], False)
     check("the timed regions' peak", one["timed_peak_rss_kB"], 1_200_000)
     check("the most held as a region began", one["timed_start_rss_kB"], 950_000)
     check("the timed peak is in the summary", "peak resident set 1200000 kB" in text(
         {"max-bundle-1": one}), True)
+    check("the difference is in the summary", "section by difference 2.000 s" in text(
+        {"max-bundle-1": one}), True)
+    # Going first costs 2 s. Both medians rise by 1 s, and the difference
+    # stays 2 s. A pooled position bucket would move the difference.
+    ordered = {"whole": [row("measured", 1, 8.0), row("control", 2, 4.0),
+                         row("control", 1, 6.0), row("measured", 2, 6.0)],
+               "section": [section(3.0)]}
+    order = readings([ordered])["max-bundle-1"]
+    check("an order effect stays out of the difference", order["difference_s"], 2.0)
+    check("the measured block shows the order effect",
+          order["by_position"]["measured"]["1"]["median"]
+          - order["by_position"]["measured"]["2"]["median"], 2.0)
+    check("the control shows the same order effect",
+          order["by_position"]["control"]["1"]["median"]
+          - order["by_position"]["control"]["2"]["median"], 2.0)
+    check("equal counts in each position pass",
+          position_balance_refusal(ordered["whole"]), None)
+    check("an unequal position count is refused",
+          position_balance_refusal(ordered["whole"][:-1]) is not None, True)
+    check("a pass that timed nothing is refused", position_balance_refusal([]),
+          "the whole pass timed no block")
     check("a pass's rows and its process peak",
           pass_rows([{"pass": "whole", "a": 1}, {"process_peak_rss_kB": 7}]),
           ([{"pass": "whole", "a": 1}], 7))
@@ -795,7 +866,8 @@ def _selftest():
           "proofs 3.000 s; commit 0.500 s" in text(
               {"max-bundle-1": readings([phased])["max-bundle-1"]}), True)
     two = readings([run, run])["max-bundle-1"]
-    check("runs pool their rounds", two["measured"]["n"], 6)
+    check("runs pool their rounds", two["measured"]["n"], 8)
+    check("the spread fixture is balanced", position_balance_refusal(run["whole"]), None)
     samples = [(100.0, 2.0), (101.0, 1600.0), (102.0, 2.0), (103.0, 2.0)]
     row = probed({"event": "e", "from": 100.0, "to": 103.5}, samples)
     check("a stall in the window is noted", row["probe_note"] is not None and "stall" in

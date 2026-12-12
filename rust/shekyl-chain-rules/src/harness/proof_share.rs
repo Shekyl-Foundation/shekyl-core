@@ -9,30 +9,35 @@
 //! stateless stage. A bench times it apart from `form`, to read the
 //! membership proof's share of a block (PB-D1's phase split, Rick
 //! 2026-12-11); `form` itself carries no timer. Not a production API.
+//!
+//! The return is the verdict [`judge_slot_stateless`](crate::judge_slot_stateless)
+//! gets from `judge_proofs` at that slot. `Ok(None)` means the proof was
+//! not judged: no proof row, a null CT, a missing claim, or a depth the
+//! verifier will not size. A caller that is timing the verify refuses that
+//! arm. Returning a bool would count it as verified.
 
 use shekyl_network::NetworkId;
 use shekyl_wire::Transaction;
 
-use crate::block::ReferenceClaims;
+use crate::block::{ReferenceClaims, VerifiedReference};
 use crate::coverage::RuleCoverage;
 use crate::rules::proofs::judge_proofs;
 use crate::rules::TxContext;
-use crate::verdict::TxSlot;
+use crate::verdict::{TxSlot, Verdict};
 
 /// The proofs of the transaction at listed slot `n`, judged against
-/// `claims` on `network`, as `form` judges them. `true` when they verify
-/// (or the transaction carries none to verify against a claim), `false`
-/// when `form` would refuse the slot on them.
-#[must_use]
-pub fn proofs_verify(
+/// `claims` on `network`, as `form` judges them.
+///
+/// `Ok(Some(_))` was verified. `Ok(None)` was not judged. `Err` is the
+/// refusal `form` would raise at the slot, including a transaction that
+/// does not classify.
+pub fn listed_proof(
     tx: &Transaction,
     n: usize,
     network: NetworkId,
     claims: &ReferenceClaims,
-) -> bool {
+) -> Verdict<Option<VerifiedReference>> {
     let mut coverage = RuleCoverage::EMPTY;
-    let Ok(cx) = TxContext::derive(tx, TxSlot::Listed(n), &mut coverage) else {
-        return false;
-    };
-    judge_proofs(&cx.on_network(network), claims, &mut coverage).is_ok()
+    let cx = TxContext::derive(tx, TxSlot::Listed(n), &mut coverage)?.on_network(network);
+    judge_proofs(&cx, claims, &mut coverage)
 }

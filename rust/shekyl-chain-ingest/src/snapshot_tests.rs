@@ -99,6 +99,36 @@ async fn a_snapshot_opens_and_one_changed_byte_is_refused() {
     fs::write(&store, &original).expect("restores");
 }
 
+/// A seal file is not a snapshot. `ensure` used to treat the file's
+/// presence as a hit and return it; the flipped store is the edit that
+/// makes this red.
+#[tokio::test]
+async fn a_cache_hit_whose_store_is_not_the_sealed_bytes_is_refused() {
+    let root = tempfile::tempdir().expect("a directory");
+    let event = key("event");
+    let dir = root.path().join(event.name());
+    fs::create_dir(&dir).expect("the snapshot directory");
+    let (_digest, rules) = sealed_store(&dir, settled_epoch()).await;
+    let store = dir.join(STORE_FILE);
+    let mut bytes = fs::read(&store).expect("reads");
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(&store, &bytes).expect("writes");
+    // The corpus and the trace are unread on a hit. A path that rebuilt
+    // would try to replay this file and fail for a different reason.
+    let files = ChainFiles {
+        corpus: &store,
+        trace: &store,
+        record: SequenceNo::FIRST,
+        rules,
+    };
+    let refused = ensure(root.path(), files, &event, NonZeroUsize::MIN).await;
+    assert!(
+        matches!(refused, Err(SnapshotFault::FileChanged { .. })),
+        "{refused:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_snapshot_is_held_to_the_traces_digest_and_its_own_key() {
     let dir = tempfile::tempdir().expect("a directory");

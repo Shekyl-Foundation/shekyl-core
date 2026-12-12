@@ -16,25 +16,30 @@
 //!
 //! - `whole`: each measured block's `form`, then its `validate_with_memo`,
 //!   `WriteBatch::connect` and commit (`BlockPath::form`,
-//!   `BlockPath::connect`), and its control's, the same block without the
+//!   `BlockPath::connect_phased`), and its control's, the same block without the
 //!   section, offered beside it at its height. The measured block's sum is
-//!   the row; the difference from the control's is the section's share,
-//!   read directly. Each row splits the connect by phase
-//!   (`ConnectPhases`: the write's opening, `validate_with_memo`,
-//!   `WriteBatch::connect`, the commit) and carries `proofs_s`, the time
-//!   `form` spends on the block's proofs, judged again after the timed
-//!   region (`BlockPath::proofs_s`): `form` itself carries no timer
+//!   the row; the difference of the two medians is the section's share.
+//!   Each row splits the write by phase (`ConnectPhases`: the write's
+//!   opening, `validate_with_memo`, `WriteBatch::connect`, the commit).
+//!   `connect_s` is that sum. The driver's record of the block's identity
+//!   follows the commit and is outside it. `proofs_s` is the time `form`
+//!   spends on the block's proofs, judged again after the timed region
+//!   (`BlockPath::proofs_s`): `form` itself carries no timer, and a listed
+//!   transaction whose proof was not judged refuses the row
 //!   (Rick, 2026-12-11).
 //! - `section`: each measured block, with its section judged on its own
 //!   before the connect (`BlockPath::connect_judging_section`): the
 //!   section's share as its two calls take it (Rick, 2026-12-06).
 //!
 //! Each pass makes `ROUNDS` rounds per measured block, every block on a
-//! fresh copy of its snapshot. In `whole` the measured block and its
-//! control alternate which goes first, round by round, and each row
-//! carries its round and position, so the runner reads a median and a
-//! spread and sees a warm-up or an order effect as a difference by
-//! position (Rick, 2026-12-11).
+//! fresh copy of its snapshot. `ROUNDS` is even. In `whole` the measured
+//! block and its control alternate which goes first, so each block is
+//! timed equally often in each position. A constant cost of going first
+//! then sits in both medians, and the section's share, the difference of
+//! those medians, does not carry it. Each row carries its round and
+//! position. The runner reads the positions per block: a bucket that
+//! pooled the two blocks would report the section as an order effect
+//! (Rick, 2026-12-11).
 //!
 //! Each row also carries the process's resident set over its timed region
 //! alone (`rss_start_kB`, `rss_peak_kB`): the kernel's high-water mark is
@@ -127,9 +132,17 @@ impl Pass {
 }
 
 /// The rounds each pass makes per measured block, each on a fresh copy
-/// of its snapshot: a reading is a median and a spread, never one block
-/// (Rick, 2026-12-11).
-const ROUNDS: u32 = 3;
+/// of its snapshot. Even, so the alternation below times each block once
+/// in each position for every pair of rounds. An odd count would put a
+/// constant cost of going first into one block's median and leave it out
+/// of the other's (Rick, 2026-12-11).
+const ROUNDS: u32 = 2;
+
+const _: () = assert!(
+    ROUNDS.is_multiple_of(2),
+    "an odd round count assigns a position penalty to one block"
+);
+const _: () = assert!(ROUNDS >= 2, "one round cannot time both orders");
 
 /// The two blocks the `whole` pass times at each height.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -285,9 +298,10 @@ fn whole(chain: &mut BlockPath, candidate: Candidate, pow: &ProductionPow) -> Ti
     let started = Instant::now();
     let formed = chain.form_hashed(candidate, &claimed, &hashed);
     let form_s = started.elapsed().as_secs_f64();
-    let started = Instant::now();
-    let phases = chain.connect(formed, &claimed);
-    let connect_s = started.elapsed().as_secs_f64();
+    let phases = chain.connect_phased(formed, &claimed);
+    // The write, not the call: the driver's record of the block follows
+    // the commit and is outside the phases.
+    let connect_s = phases.begin_s + phases.validate_s + phases.connect_s + phases.commit_s;
     let to = wall();
     let resident = Resident::end(start_kb);
     // The proofs' share of `form`, judged again outside the timed region:
@@ -498,10 +512,9 @@ fn main() {
         for round in 1..=ROUNDS {
             match pass {
                 Pass::Whole => {
-                    // The measured block and its control alternate which
-                    // goes first, round by round, so a warm-up or an order
-                    // effect shows as a difference by position, not as the
-                    // section's share.
+                    // One round of each order across an even count, so each
+                    // block occupies each position equally often. The
+                    // runner reads those positions per block.
                     let order = if round % 2 == 1 {
                         [Block::Measured, Block::Control]
                     } else {

@@ -193,20 +193,11 @@ pub struct ClosedAt {
 
 /// A sealed snapshot in the cache. A store is opened only through a copy
 /// ([`ForgedEvent::open`], or [`ForgedEvent::open_sealed`] on a floor
-/// device); the directory is named so a build host can copy it, store and
-/// seal, to one.
+/// device). The directory stays private: a build host copies the cache
+/// directory the root names, store and seal together.
 #[derive(Clone, Debug)]
 pub struct CachedSnapshot {
     dir: PathBuf,
-}
-
-impl CachedSnapshot {
-    /// The snapshot's directory in the cache: its store and its seal, what
-    /// a build host copies to a floor device.
-    #[must_use]
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
 }
 
 /// What [`ForgedEvent::ensure`] made ready: the sealed snapshot, whether
