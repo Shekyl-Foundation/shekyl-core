@@ -1,0 +1,532 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Installs and removes the node as a Windows service (RT-W14,
+//! `docs/design/RPC_CHANNEL_RT_W14_PREFLIGHT.md` D2, D3).
+//!
+//! An install runs in this order, refusing, never repairing, at each step:
+//! it refuses unless elevated, and refuses an install directory anyone but
+//! the platform can write; it registers the service, with its quoted
+//! command line, its virtual account, a restricted service SID, one
+//! required privilege, restart on failure and a delayed automatic start,
+//! and reads every setting back; it creates the data home and the
+//! network's registry subkey with their final descriptors in the create
+//! call, and reads them back; then it starts the service and waits for
+//! `SERVICE_RUNNING`. Enrolling the installing person is `shekyl-cli`'s,
+//! over the console pipe, once the service runs.
+//!
+//! A failure after the registration undoes what this install created, in
+//! reverse, so a second install starts from the same place as the first. A
+//! data home found in place that is not exactly the installer's is moved
+//! aside and reported, never adopted and never deleted.
+//!
+//! This half of the crate is the policy, the same on every platform and
+//! tested on each: the names, the command line, the descriptors and the
+//! wait. The calls are Windows' (`windows.rs`).
+
+#![deny(unsafe_code)]
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use shekyl_network::Network;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{prepare, remove, start};
+
+/// The node's service name for a network is this, then the network's name
+/// (D3: one service, account, directory and subkey per network).
+pub const DAEMON_SERVICE_PREFIX: &str = "shekyld-";
+
+/// The privileges the service's token keeps, and no others (D2):
+/// traversing a directory it cannot list, which its data home's path needs.
+pub const PRIVILEGES: &[&str] = &["SeChangeNotifyPrivilege"];
+
+/// How long the service manager waits before each restart after a failure,
+/// in turn; the last repeats.
+pub const RESTART_DELAYS: [Duration; 3] = [
+    Duration::from_secs(10),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
+
+/// A day without a failure counts the restarts afresh.
+pub const FAILURE_RESET: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long an install waits for the service to report `SERVICE_RUNNING`,
+/// which it does only once its rendezvous record is published (D1).
+pub const START_WITHIN: Duration = Duration::from_secs(120);
+
+/// How long a removal waits for the service to stop.
+pub const STOP_WITHIN: Duration = Duration::from_secs(120);
+
+/// How often a wait reads the service's state.
+pub const POLL: Duration = Duration::from_millis(500);
+
+/// `HKLM\SOFTWARE\Shekyl`, the installer's key.
+pub const SHEKYL_KEY: &str = r"SOFTWARE\Shekyl";
+
+/// `HKLM\SOFTWARE\Shekyl\Rendezvous`, which holds one subkey per network.
+pub const RENDEZVOUS_KEY: &str = r"SOFTWARE\Shekyl\Rendezvous";
+
+/// `NT SERVICE\ALL SERVICES`: every service SID's group.
+const ALL_SERVICES: &str = "S-1-5-80-0";
+
+/// `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE`: list, traverse and read a
+/// directory's descriptor, and change nothing.
+const READ_AND_TRAVERSE: &str = "0x1200a9";
+
+/// `KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_ENUMERATE_SUB_KEYS | KEY_NOTIFY |
+/// READ_CONTROL`: a service's own subkey, its record written and removed,
+/// and nothing else.
+const RECORD_WRITER: &str = "0x2001b";
+
+/// The data home's root, `%ProgramData%\shekyl`: owned by Administrators,
+/// full control for Administrators and SYSTEM, and read and traverse, on
+/// the root alone, for every service, so a node can check the root above
+/// its own directory. One descriptor whatever networks are installed, so an
+/// upgrade compares it exactly (ruling 6).
+#[must_use]
+pub fn root_sddl() -> String {
+    format!("O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;{READ_AND_TRAVERSE};;;{ALL_SERVICES})")
+}
+
+/// A network's data directory: protected, admitting only its own service's
+/// SID, Administrators and SYSTEM (D3).
+#[must_use]
+pub fn network_dir_sddl(service_sid: &str) -> String {
+    format!("O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{service_sid})")
+}
+
+/// `SOFTWARE\Shekyl` and `SOFTWARE\Shekyl\Rendezvous`, when this install
+/// creates them: owned by Administrators, full control for Administrators
+/// and SYSTEM, read for every account.
+#[must_use]
+pub fn parent_key_sddl() -> String {
+    "O:BAG:BAD:P(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)".to_owned()
+}
+
+/// A network's rendezvous subkey: [`parent_key_sddl`], and its own
+/// service's SID may write its record (D3; `RendezvousKey::check`'s rule).
+#[must_use]
+pub fn network_key_sddl(service_sid: &str) -> String {
+    format!(
+        "O:BAG:BAD:P(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;{RECORD_WRITER};;;{service_sid})(A;CI;KR;;;BU)"
+    )
+}
+
+/// The subkey of `rendezvous_key` that holds `network`'s record.
+#[must_use]
+pub fn network_key(rendezvous_key: &str, network: Network) -> String {
+    format!(r"{rendezvous_key}\{}", network.name())
+}
+
+/// A service's DACL with Authenticated Users granted `SERVICE_QUERY_STATUS`
+/// (`LC`), so every client can read whether the service runs (pre-flight
+/// §3.1); `None` when an allow entry for Authenticated Users already grants
+/// it. `dacl` is the OS's canonical SDDL of the DACL alone (`D:...`).
+#[must_use]
+pub fn with_status_for_all(dacl: &str) -> Option<String> {
+    if aces(dacl).any(|ace| {
+        let fields: Vec<&str> = ace.split(';').collect();
+        fields.len() == 6 && fields[0] == "A" && fields[5] == "AU" && grants_query_status(fields[2])
+    }) {
+        return None;
+    }
+    Some(format!("{dacl}(A;;LC;;;AU)"))
+}
+
+/// The entries of a DACL's SDDL, each without its parentheses.
+fn aces(dacl: &str) -> impl Iterator<Item = &str> {
+    dacl.split('(')
+        .skip(1)
+        .filter_map(|rest| rest.split_once(')').map(|(ace, _)| ace))
+}
+
+/// Whether an SDDL rights field grants `SERVICE_QUERY_STATUS` (`LC`, 0x4):
+/// two-letter rights, or a number.
+fn grants_query_status(rights: &str) -> bool {
+    const SERVICE_QUERY_STATUS: u32 = 0x4;
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    if let Some(hex) = rights
+        .strip_prefix("0x")
+        .or_else(|| rights.strip_prefix("0X"))
+    {
+        return u32::from_str_radix(hex, 16)
+            .is_ok_and(|mask| mask & (SERVICE_QUERY_STATUS | GENERIC_ALL | GENERIC_READ) != 0);
+    }
+    rights
+        .as_bytes()
+        .chunks(2)
+        .any(|pair| matches!(pair, b"LC" | b"GA" | b"GR"))
+}
+
+/// What one install or removal is about. [`Plan::daemon`] names the
+/// node's; a test names its own, so it never touches a real service.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    /// The service's name, and its virtual account's.
+    pub name: String,
+    /// The name the service manager shows.
+    pub display_name: String,
+    /// The network the service runs.
+    pub network: Network,
+    /// The node's executable.
+    pub exe: PathBuf,
+    /// Tor, beside it, checked when it is there.
+    pub tor: PathBuf,
+    /// The data home's root.
+    pub root: PathBuf,
+    /// The network's data directory in it: the daemon's own default.
+    pub data_dir: PathBuf,
+    /// The key that holds one subkey per network.
+    pub rendezvous_key: String,
+    /// The key above it, created when missing.
+    pub shekyl_key: String,
+}
+
+impl Plan {
+    /// The node's service for `network`: `exe` is the installed
+    /// `shekyld.exe`, `root` the service's data home and `data_dir` the
+    /// daemon's default data directory in it (`paths::data_dir_default`).
+    #[must_use]
+    pub fn daemon(network: Network, exe: PathBuf, root: PathBuf, data_dir: PathBuf) -> Self {
+        let tor = exe.with_file_name("tor").join("tor.exe");
+        Self {
+            name: format!("{DAEMON_SERVICE_PREFIX}{}", network.name()),
+            display_name: format!("Shekyl node ({})", network.name()),
+            network,
+            exe,
+            tor,
+            root,
+            data_dir,
+            rendezvous_key: RENDEZVOUS_KEY.to_owned(),
+            shekyl_key: SHEKYL_KEY.to_owned(),
+        }
+    }
+
+    /// The service's virtual account.
+    #[must_use]
+    pub fn account(&self) -> String {
+        format!(r"NT SERVICE\{}", self.name)
+    }
+
+    /// The command line the service manager runs: the executable's path
+    /// quoted (an unquoted path with a space in it is the classic service
+    /// hijack), then `--service --network <n>` and nothing else, so the
+    /// daemon takes its default data directory and log file.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Path`] for a path that holds a double quote, which no
+    /// quoting can carry.
+    pub fn command_line(&self) -> Result<String, Refusal> {
+        let exe = self.exe.display().to_string();
+        if exe.contains('"') {
+            return Err(Refusal::Path {
+                path: self.exe.clone(),
+                found: "its name holds a double quote".to_owned(),
+            });
+        }
+        Ok(format!(
+            "\"{exe}\" --service --network {}",
+            self.network.name()
+        ))
+    }
+
+    /// The network's rendezvous subkey.
+    #[must_use]
+    pub fn network_key(&self) -> String {
+        network_key(&self.rendezvous_key, self.network)
+    }
+
+    /// Each path the service runs from, with what is judged on it: the
+    /// executable and Tor's, the directory holding each, and every
+    /// directory above them to the volume's root.
+    #[must_use]
+    pub fn path_checks(&self, tor_present: bool) -> Vec<(PathBuf, Judged)> {
+        let mut checks = Vec::new();
+        let mut files = vec![self.exe.as_path()];
+        if tor_present {
+            files.push(self.tor.as_path());
+        }
+        for file in files {
+            checks.push((file.to_path_buf(), Judged::File));
+            let mut holder = true;
+            for dir in file.ancestors().skip(1) {
+                if dir.as_os_str().is_empty() {
+                    break;
+                }
+                let judged = if holder {
+                    Judged::Holder
+                } else {
+                    Judged::Above
+                };
+                holder = false;
+                if let Some(seen) = checks.iter_mut().find(|(path, _)| path == dir) {
+                    // The install directory holds the executable and is
+                    // above Tor's: the stricter judgement stands.
+                    if judged == Judged::Holder {
+                        seen.1 = Judged::Holder;
+                    }
+                    continue;
+                }
+                checks.push((dir.to_path_buf(), judged));
+            }
+        }
+        checks
+    }
+}
+
+/// What a path's writers are judged on (`shekyl_win_sec::install::Entry`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judged {
+    /// A file the service runs.
+    File,
+    /// The directory holding one.
+    Holder,
+    /// A directory above that.
+    Above,
+}
+
+/// A service's state, as the wait reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceState {
+    /// Stopped, with its Win32 and service-specific exit codes.
+    Stopped {
+        /// The Win32 exit code.
+        win32: u32,
+        /// The daemon's own code, when `win32` is
+        /// `ERROR_SERVICE_SPECIFIC_ERROR`.
+        specific: u32,
+    },
+    /// Starting.
+    StartPending,
+    /// Running: its rendezvous record is published.
+    Running,
+    /// Stopping, paused, or another state.
+    Other,
+}
+
+/// `ERROR_SERVICE_SPECIFIC_ERROR`: the service stopped with its own code.
+pub const ERROR_SERVICE_SPECIFIC_ERROR: u32 = 1066;
+
+/// Wait for a service to run: read its state every `poll` until it runs,
+/// stops, or `within` passes, counting each wait `sleep` makes.
+///
+/// # Errors
+///
+/// [`Refusal::Start`], saying how the start ended, or the read's failure.
+pub fn wait_running(
+    mut read: impl FnMut() -> std::io::Result<ServiceState>,
+    mut sleep: impl FnMut(Duration),
+    poll: Duration,
+    within: Duration,
+) -> Result<(), Refusal> {
+    let mut waited = Duration::ZERO;
+    loop {
+        match read().map_err(|error| Refusal::Os {
+            step: "reading the service's state",
+            error: error.to_string(),
+        })? {
+            ServiceState::Running => return Ok(()),
+            ServiceState::Stopped { win32, specific } => {
+                return Err(Refusal::Start(StartEnd::Stopped { win32, specific }))
+            }
+            ServiceState::StartPending | ServiceState::Other => {}
+        }
+        if waited >= within {
+            return Err(Refusal::Start(StartEnd::NotRunningWithin(within)));
+        }
+        sleep(poll);
+        waited += poll;
+    }
+}
+
+/// How a start that did not reach `SERVICE_RUNNING` ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartEnd {
+    /// The service stopped.
+    Stopped {
+        /// Its Win32 exit code.
+        win32: u32,
+        /// Its own code, when `win32` is [`ERROR_SERVICE_SPECIFIC_ERROR`].
+        specific: u32,
+    },
+    /// It was still not running after this long.
+    NotRunningWithin(Duration),
+}
+
+/// Why an install or a removal stopped, each with its own code and the
+/// words a person acts on (rule 82).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// This platform installs the node as a service through its package.
+    NotWindows,
+    /// The process is not elevated.
+    NotElevated,
+    /// The node's executable is not where the install expects it.
+    NoExecutable(PathBuf),
+    /// A path the service runs from is unsafe.
+    Path {
+        /// The path.
+        path: PathBuf,
+        /// What is wrong with it.
+        found: String,
+    },
+    /// A path the service runs from can be written by these accounts.
+    Writable {
+        /// The path.
+        path: PathBuf,
+        /// The accounts, by SID.
+        writers: Vec<String>,
+    },
+    /// The service is already installed.
+    Installed(String),
+    /// No service of that name is installed, and nothing of it is left.
+    NotInstalled(String),
+    /// A registry key this install would create already exists.
+    KeyExists(String),
+    /// A registry key this install relies on carries another descriptor.
+    KeyDescriptor(String),
+    /// What the service manager or the file system holds is not what was
+    /// asked for.
+    Mismatch {
+        /// The object.
+        what: String,
+        /// What was asked.
+        asked: String,
+        /// What was read back.
+        found: String,
+    },
+    /// A step failed in the operating system.
+    Os {
+        /// The step.
+        step: &'static str,
+        /// The error.
+        error: String,
+    },
+    /// The service did not reach `SERVICE_RUNNING`.
+    Start(StartEnd),
+}
+
+impl Refusal {
+    /// The refusal's code: one per kind, for a script.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotWindows => "service.platform",
+            Self::NotElevated => "service.elevation",
+            Self::NoExecutable(_) => "service.executable",
+            Self::Path { .. } | Self::Writable { .. } => "service.path",
+            Self::Installed(_) => "service.installed",
+            Self::NotInstalled(_) => "service.not-installed",
+            Self::KeyExists(_) | Self::KeyDescriptor(_) => "service.registry",
+            Self::Mismatch { .. } => "service.read-back",
+            Self::Os { .. } => "service.os",
+            Self::Start(_) => "service.start",
+        }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotWindows => f.write_str(
+                "On this platform the node runs as a service through its package: the \
+                 systemd unit on Linux, the rc.d script on FreeBSD, shekyld-install on macOS.",
+            ),
+            Self::NotElevated => f.write_str(
+                "Installing or removing the node's service needs an administrator. Run this \
+                 from a terminal opened with \"Run as administrator\".",
+            ),
+            Self::NoExecutable(path) => write!(
+                f,
+                "The node's program is not at {}. Run this shekyl-cli from the folder Shekyl \
+                 is installed in.",
+                path.display()
+            ),
+            Self::Path { path, found } => write!(f, "{}: {found}.", path.display()),
+            Self::Writable { path, writers } => write!(
+                f,
+                "{} can be changed by {}, so anyone with that access could run code as the \
+                 node's service. Install Shekyl where only administrators can write, such as \
+                 Program Files.",
+                path.display(),
+                writers.join(", ")
+            ),
+            Self::Installed(name) => write!(
+                f,
+                "The service {name} is already installed. To install it again, remove it \
+                 first with: shekyl-cli service daemon remove"
+            ),
+            Self::NotInstalled(name) => write!(f, "No service {name} is installed."),
+            Self::KeyExists(key) => write!(
+                f,
+                "HKEY_LOCAL_MACHINE\\{key} already exists, and an install never takes over \
+                 a key it did not make. Delete it as an administrator, then install again."
+            ),
+            Self::KeyDescriptor(key) => write!(
+                f,
+                "HKEY_LOCAL_MACHINE\\{key} has permissions an install did not give it. \
+                 Delete it as an administrator, then install again."
+            ),
+            Self::Mismatch { what, asked, found } => write!(
+                f,
+                "{what} was read back as {found}, not {asked}. The install was undone."
+            ),
+            Self::Os { step, error } => write!(f, "{step} failed: {error}."),
+            Self::Start(StartEnd::Stopped { win32, specific }) => {
+                if *win32 == ERROR_SERVICE_SPECIFIC_ERROR {
+                    write!(
+                        f,
+                        "The service is installed but stopped at its start, with the node's \
+                         code {specific}. Its log file, in its data directory, says why."
+                    )
+                } else {
+                    write!(
+                        f,
+                        "The service is installed but stopped at its start (Windows error \
+                         {win32}). Its log file, in its data directory, says why."
+                    )
+                }
+            }
+            Self::Start(StartEnd::NotRunningWithin(within)) => write!(
+                f,
+                "The service is installed but was not running after {} s. Check it with: \
+                 sc query, and its log file in its data directory.",
+                within.as_secs()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// What an install did besides what it was asked: each data home it found
+/// in place and moved aside, from where to where.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// Each path moved aside, and where it went.
+    pub moved_aside: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Where a path found in place goes: beside it, named for the moment.
+#[must_use]
+pub fn aside(path: &Path, unix_seconds: u64) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(std::ffi::OsStr::to_os_string)
+        .unwrap_or_default();
+    name.push(format!(".untrusted-{unix_seconds}"));
+    path.with_file_name(name)
+}
+
+#[cfg(test)]
+mod tests;

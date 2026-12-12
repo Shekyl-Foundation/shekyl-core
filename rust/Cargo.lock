@@ -4722,6 +4722,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-service-install"
+version = "3.1.0"
+dependencies = [
+ "shekyl-network",
+ "shekyl-win-sec",
+]
+
+[[package]]
 name = "shekyl-shard-source"
 version = "3.1.0"
 dependencies = [
