@@ -761,6 +761,10 @@ pub enum AlarmConditionView {
     PendingFundsIntegrity,
     /// The wallet's record names at most one persona to serve.
     ServePersona,
+    /// The serving host's start is going ahead, not held for the daemon.
+    ServeStart,
+    /// This computer has stayed awake while its persona served.
+    ServeAwake,
 }
 
 /// Why a condition is not being checked right now (`operator_alarm`).
@@ -982,6 +986,38 @@ pub enum AlarmView {
         /// How many personas it names.
         persona_count: u64,
     },
+    /// The serving host's start is held until the wallet's node is
+    /// following the chain, so the staking address is down.
+    ServeHeld {
+        /// What the node last said, or that it could not be read.
+        cause: ServeHoldCauseView,
+    },
+    /// This computer slept while its persona was bonded and serving.
+    /// Stands until `epoch` has settled.
+    ServeSlept {
+        /// The settlement epoch the computer woke in, or `null` until the
+        /// wallet has read its node again.
+        epoch: Nullable<u64>,
+    },
+}
+
+/// Why the serving host's start is held (`operator_alarm`, `serve-held`):
+/// one key, its value `null`. `offline` and `degraded` are `daemon_status`'s
+/// words, `behind` is `sync_status`'s and `peerless` is `tx_alarm`'s, each
+/// for the same fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServeHoldCauseView {
+    /// The node runs with its network off.
+    Offline(()),
+    /// The node knows it is not on the heaviest chain it has seen.
+    Degraded(()),
+    /// The node has not caught up with the chain.
+    Behind(()),
+    /// The node has no peer.
+    Peerless(()),
+    /// The wallet could not read its node.
+    Unread(()),
 }
 
 /// A fault and the incident it belongs to (`operator_alarm`).

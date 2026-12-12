@@ -70,6 +70,8 @@ fn a_fresh_board_reads_every_row_unreported_on_the_wire() {
         "claim-forfeiture",
         "pending-funds-integrity",
         "serve-persona",
+        "serve-start",
+        "serve-awake",
     ]
     .into_iter()
     .map(|condition| {
@@ -118,6 +120,15 @@ async fn every_producers_condition_reaches_the_reply() {
         &alarms,
         ServingPersonaObservation::Ambiguous { candidates: 2 },
     );
+
+    // The serving task's start, held, and the sleep under it.
+    shekyl_operator_alarm::serving_start::apply(
+        &alarms,
+        shekyl_operator_alarm::serving_start::ServingStartObservation::Held {
+            cause: shekyl_operator_alarm::HoldCause::NoPeers,
+        },
+    );
+    shekyl_operator_alarm::serving_awake::slept(&alarms, None);
 
     // The serving task's three.
     serve_set::apply(
@@ -169,6 +180,8 @@ async fn every_producers_condition_reaches_the_reply() {
         ("claim-forfeiture", "claim-forfeited"),
         ("pending-funds-integrity", "reservation-spent-elsewhere"),
         ("serve-persona", "serve-persona-ambiguous"),
+        ("serve-start", "serve-held"),
+        ("serve-awake", "serve-slept"),
     ] {
         let at = row(&reply, condition);
         assert_eq!(at["arming"], json!({"armed": null}), "{condition}: {reply}");
@@ -189,6 +202,15 @@ async fn every_producers_condition_reaches_the_reply() {
     assert_eq!(
         row(&reply, "serve-persona")["fault"]["alarm"],
         json!({"serve-persona-ambiguous": {"persona_count": 2}}),
+    );
+    assert_eq!(
+        row(&reply, "serve-start")["fault"]["alarm"],
+        json!({"serve-held": {"cause": {"peerless": null}}}),
+    );
+    // The epoch is `null` until the wallet has read its node after the wake.
+    assert_eq!(
+        row(&reply, "serve-awake")["fault"]["alarm"],
+        json!({"serve-slept": {"epoch": null}}),
     );
     // Vanguard integrity is unknown while tor is degraded: disarmed, and
     // its fault is `null` because nothing is known, not because it is fine.

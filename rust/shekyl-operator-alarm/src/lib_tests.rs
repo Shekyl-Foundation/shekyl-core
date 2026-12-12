@@ -170,6 +170,20 @@ fn lifetime_classification_is_pinned_per_variant() {
         AlarmLifetime::Episode,
         "a probe that comes back with the directories holding the descriptor ends it",
     );
+    assert_eq!(
+        OperatorAlarm::ServingHeld {
+            cause: crate::HoldCause::Unread
+        }
+        .lifetime(),
+        AlarmLifetime::Episode,
+        "the first reading of a daemon that follows the chain ends it",
+    );
+    assert_eq!(
+        OperatorAlarm::SleptWhileServing { epoch: Some(41) }.lifetime(),
+        AlarmLifetime::Episode,
+        "its epoch settling ends it; NOT LatchedRederived because nothing \
+         re-detects a past sleep after a restart",
+    );
 }
 
 /// Serve health is its own row, not a serve-set reading: a persona can
@@ -255,6 +269,8 @@ fn every_condition_is_listed_once() {
             AlarmCondition::ClaimForfeiture => 8,
             AlarmCondition::PendingFundsIntegrity => 9,
             AlarmCondition::ServingPersona => 10,
+            AlarmCondition::ServingStart => 11,
+            AlarmCondition::ServingAwake => 12,
         }
     }
     for (at, condition) in AlarmCondition::ALL.iter().copied().enumerate() {
@@ -385,7 +401,9 @@ fn host_down_covers_the_serving_rows_only() {
             | AlarmCondition::ServeHealth
             | AlarmCondition::TransportLiveness
             | AlarmCondition::OnionReachability
-            | AlarmCondition::VanguardIntegrity => Arming::Disarmed(DisarmedReason::NotServing),
+            | AlarmCondition::VanguardIntegrity
+            | AlarmCondition::ServingStart
+            | AlarmCondition::ServingAwake => Arming::Disarmed(DisarmedReason::NotServing),
             AlarmCondition::ChainProgress
             | AlarmCondition::EpochClaim
             | AlarmCondition::ClaimForfeiture

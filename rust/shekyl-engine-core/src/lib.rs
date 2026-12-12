@@ -112,8 +112,8 @@ pub use shekyl_operator_alarm::tor_posture;
 /// [just below](tor_posture).
 pub use shekyl_operator_alarm::{
     AlarmBoard, AlarmCondition, AlarmLifetime, Arming, ConditionState, DegradedCause,
-    DisarmedReason, IncidentId, InstanceFault, OperatorAlarm, OperatorAlarms, RaisedAlarm,
-    TransportFault,
+    DisarmedReason, HoldCause, IncidentId, InstanceFault, OperatorAlarm, OperatorAlarms,
+    RaisedAlarm, TransportFault,
 };
 
 /// **Not part of the public API.** Re-exports otherwise-`pub(crate)`

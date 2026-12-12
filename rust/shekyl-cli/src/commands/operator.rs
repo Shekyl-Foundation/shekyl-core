@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use shekyl_rpc_types::Nullable;
 use shekyl_wallet_rpc::types::{
     AlarmConditionView, AlarmView, ArmingView, DisarmedReasonView, OperatorAlarmAcknowledgeResult,
-    OperatorAlarmResult, TransportCauseView,
+    OperatorAlarmResult, ServeHoldCauseView, TransportCauseView,
 };
 
 use super::{format_amount, require_open};
@@ -155,6 +155,8 @@ fn condition_name(condition: AlarmConditionView) -> &'static str {
         AlarmConditionView::ClaimForfeiture => "Expired staking rewards",
         AlarmConditionView::PendingFundsIntegrity => "Funds reserved for staking",
         AlarmConditionView::ServePersona => "Which stake is serving",
+        AlarmConditionView::ServeStart => "Starting to serve your stake",
+        AlarmConditionView::ServeAwake => "This computer staying awake",
     }
 }
 
@@ -295,6 +297,30 @@ fn alarm_sentence(alarm: &AlarmView, serving_full: bool) -> String {
              serving two at once would show they belong to one wallet. This should not happen; \
              report it."
         ),
+        AlarmView::ServeHeld { cause } => format!(
+            "serving held: the daemon isn't following the chain ({}). Your staking address \
+             stays down until it is, and checks of your stake are missed meanwhile.",
+            serve_hold_cause(cause)
+        ),
+        // Rick's words, 2026-12-11. The epoch is the wire's, for a program;
+        // the sentence does not need it.
+        AlarmView::ServeSlept { .. } => "This machine slept while serving. Reads during the \
+            sleep and just after it are missed, and missed reads can cost an epoch's reward."
+            .to_owned(),
+    }
+}
+
+/// What the daemon last said while the serving start is held, or that the
+/// wallet could not read it.
+fn serve_hold_cause(cause: ServeHoldCauseView) -> &'static str {
+    match cause {
+        ServeHoldCauseView::Offline(()) => "its network is switched off",
+        ServeHoldCauseView::Degraded(()) => {
+            "it is on a chain it knows is not the longest; its own log says what to do"
+        }
+        ServeHoldCauseView::Behind(()) => "it is still catching up",
+        ServeHoldCauseView::Peerless(()) => "it has no connection to other nodes",
+        ServeHoldCauseView::Unread(()) => "the wallet cannot read it; check that it is running",
     }
 }
 
