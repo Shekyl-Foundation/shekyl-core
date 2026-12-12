@@ -109,6 +109,20 @@ impl ConditionState {
     pub fn live(self) -> Option<RaisedAlarm> {
         self.live
     }
+
+    /// Disarm the row for `reason`. A live
+    /// [`AlarmLifetime::WhileWatched`] alarm leaves with the watch; any
+    /// other stays. Whether the row changed.
+    fn disarm(&mut self, reason: DisarmedReason) -> bool {
+        let ended = self
+            .live
+            .take_if(|live| live.lifetime() == AlarmLifetime::WhileWatched)
+            .is_some();
+        let disarmed = Arming::Disarmed(reason);
+        let moved = self.arming != disarmed;
+        self.arming = disarmed;
+        ended || moved
+    }
 }
 
 /// The operator-visible snapshot: every condition with its arming and its live
@@ -283,14 +297,18 @@ impl OperatorAlarms {
         applied
     }
 
-    /// Whether this condition currently has a live alarm.
+    /// The alarm live on this condition, if any.
     ///
-    /// For producers that must distinguish "continue the open incident" from
-    /// "open one" without disturbing the incident's payload — see
-    /// [`tor_posture`](crate::tor_posture), where a translator attaching mid-episode has no failure
-    /// to report but must not leave the board reading healthy.
-    pub(crate) fn is_live(&self, condition: AlarmCondition) -> bool {
-        self.board.borrow().condition(condition).live.is_some()
+    /// For producers that must tell "continue the open incident" from
+    /// "open one" without disturbing the incident's payload: see
+    /// [`tor_posture`](crate::tor_posture), where a cause this build does not
+    /// know keeps the cause the running instance named for the same episode.
+    pub(crate) fn live_alarm(&self, condition: AlarmCondition) -> Option<OperatorAlarm> {
+        self.board
+            .borrow()
+            .condition(condition)
+            .live
+            .map(RaisedAlarm::alarm)
     }
 
     /// A guard that disarms every row [`CheckOwner`] covers, as
@@ -362,11 +380,7 @@ impl OperatorAlarms {
     pub(crate) fn disarm_if_armed(&self, condition: AlarmCondition, reason: DisarmedReason) {
         self.board.send_if_modified(|board| {
             let state = board.entry(condition);
-            if state.arming != Arming::Armed {
-                return false;
-            }
-            state.arming = Arming::Disarmed(reason);
-            true
+            state.arming == Arming::Armed && state.disarm(reason)
         });
     }
 
@@ -380,8 +394,10 @@ impl OperatorAlarms {
     /// Does **not** touch the acknowledgment queue, and cannot: a latched fault
     /// does not live on the condition's row, so losing the ability to re-observe
     /// a condition can no longer discard the record of what it already did.
+    /// A live [`AlarmLifetime::WhileWatched`] alarm leaves with the watch.
     pub(crate) fn disarm(&self, condition: AlarmCondition, reason: DisarmedReason) {
-        self.set_arming(condition, Arming::Disarmed(reason));
+        self.board
+            .send_if_modified(|board| board.entry(condition).disarm(reason));
     }
 
     /// Report a condition as live.
@@ -436,7 +452,8 @@ impl OperatorAlarms {
 
     /// Report a condition as no longer live.
     ///
-    /// An [`AlarmLifetime::Episode`] alarm leaves the board. A
+    /// An [`AlarmLifetime::Episode`] or [`AlarmLifetime::WhileWatched`]
+    /// alarm leaves the board. A
     /// [`AlarmLifetime::LatchedRederived`] one moves to the acknowledgment
     /// queue: the producer saying "it is fine now" is exactly the moment the
     /// evidence disappears, so it is the last moment at which dropping the
@@ -448,7 +465,7 @@ impl OperatorAlarms {
                 return false;
             };
             match live.lifetime() {
-                AlarmLifetime::Episode => true,
+                AlarmLifetime::Episode | AlarmLifetime::WhileWatched => true,
                 AlarmLifetime::LatchedRederived => {
                     // Queue order is incident order, and incidents are minted
                     // monotonically, so pushing keeps oldest-first.
