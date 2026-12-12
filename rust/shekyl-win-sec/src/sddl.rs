@@ -283,6 +283,13 @@ impl OwnerOnlyDescriptor {
     pub fn attributes_ptr(&self) -> *const SECURITY_ATTRIBUTES {
         &raw const self.attributes
     }
+
+    /// The descriptor itself, for a call that takes a descriptor rather
+    /// than attributes (`SetServiceObjectSecurity`); valid while `self` is
+    /// borrowed, as [`Self::attributes_ptr`] is.
+    pub(crate) fn descriptor_ptr(&self) -> *mut c_void {
+        self.attributes.lpSecurityDescriptor
+    }
 }
 
 impl OwnerOnlyDescriptor {

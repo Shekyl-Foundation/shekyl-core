@@ -323,8 +323,56 @@ mod tests {
             state(&alarms).arming(),
             Arming::Disarmed(DisarmedReason::NotServing)
         );
-        // Teardown disarms and does not clear: a stopped host is not a
-        // reachable one.
-        assert!(live(&alarms).is_some());
+        // The finding leaves with the watch: the row says the host is not
+        // serving, not an age that no longer moves.
+        assert_eq!(live(&alarms), None);
+    }
+
+    /// **A finding lasts only while the row is watched** (lift round §7
+    /// item 6: it ends on a disarm reason). After a finding, each reading in
+    /// which the check cannot look (no route, the first check pending, a
+    /// probe back alone) leaves the row disarmed with nothing live, and so
+    /// does each disarm from outside the producer: the host's not-serving
+    /// report, and a check that stopped. Fails if the operator keeps "check
+    /// this computer's internet connection" beside "first check pending"
+    /// after Tor's network came back, or keeps one host's finding under the
+    /// next host's row.
+    #[test]
+    fn a_finding_ends_when_its_row_is_disarmed() {
+        let network_down = OnionReading::Unreachable {
+            cause: InboundCause::NetworkDown,
+            age: 40,
+        };
+        for (reading, reason) in [
+            (OnionReading::NoRoute, DisarmedReason::TransportNotReady),
+            (OnionReading::Pending, DisarmedReason::FirstCheckPending),
+            (OnionReading::ProbeAlone, DisarmedReason::FirstCheckPending),
+        ] {
+            let alarms = OperatorAlarms::new();
+            apply(&alarms, network_down);
+            assert!(live(&alarms).is_some());
+            apply(&alarms, reading);
+            assert_eq!(state(&alarms).arming(), Arming::Disarmed(reason));
+            assert_eq!(live(&alarms), None, "{reading:?} left the finding live");
+        }
+
+        let alarms = OperatorAlarms::new();
+        apply(&alarms, network_down);
+        alarms.report_host_down();
+        assert_eq!(
+            state(&alarms).arming(),
+            Arming::Disarmed(DisarmedReason::NotServing)
+        );
+        assert_eq!(live(&alarms), None, "the host-down report");
+
+        let alarms = Arc::new(OperatorAlarms::new());
+        let guard = alarms.check_guard(CheckOwner::Onion);
+        apply(&alarms, network_down);
+        drop(guard);
+        assert_eq!(
+            state(&alarms).arming(),
+            Arming::Disarmed(DisarmedReason::CheckStopped)
+        );
+        assert_eq!(live(&alarms), None, "a check that stopped");
     }
 }

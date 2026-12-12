@@ -109,6 +109,20 @@ impl ConditionState {
     pub fn live(self) -> Option<RaisedAlarm> {
         self.live
     }
+
+    /// Disarm the row for `reason`. A live
+    /// [`AlarmLifetime::WhileWatched`] alarm leaves with the watch; any
+    /// other stays. Whether the row changed.
+    fn disarm(&mut self, reason: DisarmedReason) -> bool {
+        let ended = self
+            .live
+            .take_if(|live| live.lifetime() == AlarmLifetime::WhileWatched)
+            .is_some();
+        let disarmed = Arming::Disarmed(reason);
+        let moved = self.arming != disarmed;
+        self.arming = disarmed;
+        ended || moved
+    }
 }
 
 /// The operator-visible snapshot: every condition with its arming and its live
@@ -183,7 +197,8 @@ impl AlarmBoard {
     /// Faults whose condition has cleared but which have not been acknowledged.
     ///
     /// Only [`AlarmLifetime::LatchedRederived`] alarms reach here — an
-    /// [`AlarmLifetime::Episode`] leaves the board when its condition clears.
+    /// [`AlarmLifetime::Episode`] or [`AlarmLifetime::WhileWatched`] leaves
+    /// the board when its condition clears.
     /// Ordered oldest incident first: this is a queue a human works through, and
     /// the fault they have been unaware of longest is the one to show first.
     #[must_use]
@@ -263,9 +278,9 @@ impl OperatorAlarms {
     /// that wants it must implement muting, not tell the board an operator
     /// handled something they did not.
     ///
-    /// [`AlarmLifetime::Episode`] alarms are never acknowledgeable for the same
-    /// structural reason: they leave the board when their condition clears, so
-    /// they never enter the queue.
+    /// [`AlarmLifetime::Episode`] and [`AlarmLifetime::WhileWatched`] alarms
+    /// are never acknowledgeable for the same structural reason: they leave
+    /// the board when their condition clears, so they never enter the queue.
     pub fn acknowledge(&self, incident: IncidentId) -> bool {
         let mut applied = false;
         self.board.send_if_modified(|board| {
@@ -283,14 +298,18 @@ impl OperatorAlarms {
         applied
     }
 
-    /// Whether this condition currently has a live alarm.
+    /// The alarm live on this condition, if any.
     ///
-    /// For producers that must distinguish "continue the open incident" from
-    /// "open one" without disturbing the incident's payload — see
-    /// [`tor_posture`](crate::tor_posture), where a translator attaching mid-episode has no failure
-    /// to report but must not leave the board reading healthy.
-    pub(crate) fn is_live(&self, condition: AlarmCondition) -> bool {
-        self.board.borrow().condition(condition).live.is_some()
+    /// For producers that must tell "continue the open incident" from
+    /// "open one" without disturbing the incident's payload: see
+    /// [`tor_posture`](crate::tor_posture), where a cause this build does not
+    /// know keeps the cause the running instance named for the same episode.
+    pub(crate) fn live_alarm(&self, condition: AlarmCondition) -> Option<OperatorAlarm> {
+        self.board
+            .borrow()
+            .condition(condition)
+            .live
+            .map(RaisedAlarm::alarm)
     }
 
     /// A guard that disarms every row [`CheckOwner`] covers, as
@@ -362,11 +381,7 @@ impl OperatorAlarms {
     pub(crate) fn disarm_if_armed(&self, condition: AlarmCondition, reason: DisarmedReason) {
         self.board.send_if_modified(|board| {
             let state = board.entry(condition);
-            if state.arming != Arming::Armed {
-                return false;
-            }
-            state.arming = Arming::Disarmed(reason);
-            true
+            state.arming == Arming::Armed && state.disarm(reason)
         });
     }
 
@@ -380,8 +395,10 @@ impl OperatorAlarms {
     /// Does **not** touch the acknowledgment queue, and cannot: a latched fault
     /// does not live on the condition's row, so losing the ability to re-observe
     /// a condition can no longer discard the record of what it already did.
+    /// A live [`AlarmLifetime::WhileWatched`] alarm leaves with the watch.
     pub(crate) fn disarm(&self, condition: AlarmCondition, reason: DisarmedReason) {
-        self.set_arming(condition, Arming::Disarmed(reason));
+        self.board
+            .send_if_modified(|board| board.entry(condition).disarm(reason));
     }
 
     /// Report a condition as live.
@@ -436,7 +453,8 @@ impl OperatorAlarms {
 
     /// Report a condition as no longer live.
     ///
-    /// An [`AlarmLifetime::Episode`] alarm leaves the board. A
+    /// An [`AlarmLifetime::Episode`] or [`AlarmLifetime::WhileWatched`]
+    /// alarm leaves the board. A
     /// [`AlarmLifetime::LatchedRederived`] one moves to the acknowledgment
     /// queue: the producer saying "it is fine now" is exactly the moment the
     /// evidence disappears, so it is the last moment at which dropping the
@@ -448,7 +466,7 @@ impl OperatorAlarms {
                 return false;
             };
             match live.lifetime() {
-                AlarmLifetime::Episode => true,
+                AlarmLifetime::Episode | AlarmLifetime::WhileWatched => true,
                 AlarmLifetime::LatchedRederived => {
                     // Queue order is incident order, and incidents are minted
                     // monotonically, so pushing keeps oldest-first.
@@ -479,11 +497,16 @@ impl OperatorAlarms {
 /// named for them: a guard is the owner, not a list.
 ///
 /// A clean exit calls [`Self::defuse`] after it has written the real reason,
-/// or `settle` when the reason is "still armed means this". A row
-/// already disarmed keeps its reason, and a live alarm stays, because a check
-/// that stopped observed nothing being fixed. Dropping a guard that was
-/// neither settled nor defused writes [`DisarmedReason::CheckStopped`] on
-/// every row of its that is still armed — the panic and abort path.
+/// or `settle`, which writes the reason on each row still armed. A
+/// row already disarmed keeps the reason it was given. What a live alarm
+/// does is its lifetime. An [`AlarmLifetime::Episode`] or a
+/// [`AlarmLifetime::LatchedRederived`] stays, because a check that stopped
+/// observed nothing being fixed. An [`AlarmLifetime::WhileWatched`] finding
+/// leaves with the watch, because it is only true while the check can look,
+/// and a frozen age would read as a standing fault. Dropping a guard that
+/// was neither settled nor defused writes [`DisarmedReason::CheckStopped`]
+/// on every row of its that is still armed — the panic and abort path —
+/// and that disarm is the one those lifetimes answer.
 #[must_use = "defuse or settle a clean exit; dropping the guard writes CheckStopped"]
 #[derive(Debug)]
 pub struct CheckGuard {
@@ -497,8 +520,9 @@ pub struct CheckGuard {
 
 impl CheckGuard {
     /// The check ended cleanly. Each row still armed takes `reason`; a row
-    /// already disarmed keeps the reason it was given. Drop then writes
-    /// nothing.
+    /// already disarmed keeps the reason it was given. A live
+    /// [`AlarmLifetime::WhileWatched`] finding on a row still armed leaves
+    /// with that disarm. Drop then writes nothing.
     pub(crate) fn settle(mut self, reason: DisarmedReason) {
         self.disarm_armed(reason);
         self.settled = true;
