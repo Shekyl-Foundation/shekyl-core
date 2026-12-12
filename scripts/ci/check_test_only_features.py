@@ -187,6 +187,15 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "generation, so the feature never reaches a normal edge. Inherited with the crate when it "
     "became first-party (2026-12-04)",
     (
+        "shekyl-processor-budget",
+        "test-support",
+    ): "testing::HeldElsewhere: a permit held on a thread of its own, for "
+    "tests that hold one while the code under test asks. A thread holds at "
+    "most one permit (OWNERSHIP_ROUND.md OW-R7), so a holder on its own "
+    "thread is how a test fills the budget. Enabled from the dev edges of "
+    "shekyl-hasher, shekyl-chain-ingest, shekyl-chain-sync-runtime and "
+    "shekyl-node; a shipped build has no use for a thread that only holds",
+    (
         "shekyl-os-account",
         "test-fixture",
     ): "where a test keeps a daemon's data directory: ~/.shekyl-test/<pid>-<name>, "
@@ -772,6 +781,7 @@ PERMANENT: dict[tuple[str, str], str] = {
 GOVERNED_OWNERS: frozenset[str] = frozenset(
     {
         "shekyl-win-sec",
+        "shekyl-processor-budget",
         "shekyl-rpc-transport",
         "shekyl-wire",
         "shekyl-archival-retention",

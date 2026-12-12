@@ -575,7 +575,7 @@ async fn pow_waits_for_a_hasher_permit_in_its_class() {
             hashing: Bytes(mined[1].template.block.pow_blob()),
             seed: None,
         };
-        let held = budget.acquire(Class::Chain);
+        let held = shekyl_processor_budget::testing::HeldElsewhere::acquire(&budget, Class::Chain);
         std::thread::scope(|scope| {
             let asked = scope.spawn(|| pow(&facts, &request, false, &hash_budget()));
             let started = std::time::Instant::now();

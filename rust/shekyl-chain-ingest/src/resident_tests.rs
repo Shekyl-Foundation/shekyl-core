@@ -160,8 +160,8 @@ async fn a_fresh_store_derives_the_null_seed_and_block_zeros_and_keeps_one() {
 /// promoted one when it arrived, and the plan carries those records, so
 /// the forming asks for no job (`plan_form` module docs).
 ///
-/// Red edit: in `plan_form::form_plan`, take the `lend` arm for every
-/// run: the switch borrows a cache, and under an unranked seed builds
+/// Red edit: in `plan_form::form_one`, take the `run` arm for every
+/// block: the switch borrows a cache, and under an unranked seed builds
 /// one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_switch_whose_blocks_carry_recorded_hashes_builds_nothing() {

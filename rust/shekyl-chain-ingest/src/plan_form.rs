@@ -23,14 +23,24 @@
 //! # One cache per run of the same seed
 //!
 //! The plan's blocks, in its order, are split into contiguous runs that
-//! claim the same seed (`RANDOMX_CACHE_ACTOR.md` §5.3). A run with a block
-//! whose claimed seed is not the one its hash was recorded under is one
-//! [`Pow::lend`] job on that seed, at the chain's class: a recorded hash
-//! takes no permit, and a miss takes one for its hash. A run whose every
-//! block was recorded under the seed it claims asks for no job and no
-//! cache ([`Pow::unlent`]): RandomX reached there is a fault, never a
-//! build. A switch whose blocks all carry their recorded hashes therefore
-//! builds nothing.
+//! claim the same seed (`RANDOMX_CACHE_ACTOR.md` §5.3), and each run is
+//! formed before the next, so the switch needs one seed's cache at a time.
+//!
+//! # One permit per block
+//!
+//! A run's blocks are formed on at most [`Pow::permits`] threads, and each
+//! block's whole `form` holds one `Chain` permit: its signatures and proofs
+//! keep a core busy whether or not it hashes (`OWNERSHIP_ROUND.md`
+//! `OW-R7`). A block whose hash was recorded under the seed it claims is
+//! formed under a bare permit ([`Pow::hold_permit`]) over no cache
+//! ([`Pow::unlent`]): RandomX reached there is a fault, never a build. Any
+//! other block is one [`Pow::run`] job on its seed, which holds its permit
+//! and the cache and hashes under that one permit. A switch whose blocks
+//! all carry their recorded hashes therefore builds nothing and asks for
+//! no job.
+//!
+//! The thread that calls [`form_plan`] holds nothing while its threads
+//! wait: each thread takes its own permit, one block at a time.
 //!
 //! [`Reorganize`]: crate::connector::Reorganize
 
@@ -44,7 +54,7 @@ use shekyl_hasher::Class;
 use shekyl_types::BlockHash;
 
 use crate::connector::{PlannedBlock, SwitchPlan};
-use crate::pow::{LendJob, Pow};
+use crate::pow::Pow;
 use crate::schedule::ChainRules;
 use crate::substrate::Recalled;
 
@@ -96,12 +106,14 @@ fn recorded_under_claim(at: &PlannedBlock) -> bool {
 
 /// `work`, split into contiguous runs that claim the same seed, each with
 /// the index of its first block in the whole order.
-fn seed_runs(work: Vec<Work>) -> Vec<(usize, BlockHash, Vec<Work>)> {
-    let mut runs: Vec<(usize, BlockHash, Vec<Work>)> = Vec::new();
+fn seed_runs(work: Vec<Work>) -> Vec<(usize, Vec<Work>)> {
+    let mut runs: Vec<(usize, Vec<Work>)> = Vec::new();
     for (index, item) in work.into_iter().enumerate() {
         match runs.last_mut() {
-            Some((_, seed, run)) if *seed == item.1.seed => run.push(item),
-            _ => runs.push((index, item.1.seed, vec![item])),
+            Some((_, run)) if run.last().is_some_and(|last| last.1.seed == item.1.seed) => {
+                run.push(item);
+            }
+            _ => runs.push((index, vec![item])),
         }
     }
     runs
@@ -137,25 +149,8 @@ pub fn form_plan<P: Pow>(
     let mut formed = Vec::with_capacity(work.len());
     // The runs are formed in plan order and the first stop ends the plan,
     // so a refusal in an earlier run is the first in plan order.
-    for (start, seed, run) in seed_runs(work) {
-        let recorded: Vec<_> = run
-            .iter()
-            .map(|(_, at, _)| (at.hash, at.recorded.seed(), at.recorded.pow()))
-            .collect();
-        let all_recorded = run.iter().all(|(_, at, _)| recorded_under_claim(at));
-        let form_run = |job: &LendJob<'_, P::Fault>| {
-            let recalled = Recalled::new(job, recorded);
-            form_all(run, start, rules, &recalled, threads)
-        };
-        let blocks = if all_recorded {
-            pow.unlent(form_run)
-        } else {
-            let Some(blocks) = pow.lend(Class::Chain, seed, stop, form_run) else {
-                return Err(PlanStop::Stopped);
-            };
-            blocks
-        };
-        match blocks {
+    for (start, run) in seed_runs(work) {
+        match form_all(run, start, rules, pow, stop, threads) {
             Ok(blocks) => formed.extend(blocks),
             Err(Stop::Refused {
                 index,
@@ -168,6 +163,7 @@ pub fn form_plan<P: Pow>(
                     refused,
                 }))
             }
+            Err(Stop::Stopped) => return Err(PlanStop::Stopped),
             Err(Stop::Substrate(fault)) if P::stopped(&fault) => return Err(PlanStop::Stopped),
             Err(Stop::Substrate(fault)) => return Err(PlanStop::Substrate(fault)),
         }
@@ -187,6 +183,8 @@ enum Stop<F> {
         refused: InvalidBlock,
     },
     Substrate(F),
+    /// The stop was set before a block's permit or job was granted.
+    Stopped,
 }
 
 impl<F> Stop<F> {
@@ -195,24 +193,55 @@ impl<F> Stop<F> {
     const fn rank(&self) -> usize {
         match self {
             Self::Refused { index, .. } => *index,
-            Self::Substrate(_) => 0,
+            Self::Substrate(_) | Self::Stopped => 0,
         }
     }
 }
 
+/// `form` one block under one `Chain` permit held for the whole form
+/// (module docs, *One permit per block*). `None` when `stop` was set
+/// before the permit or the job was granted.
+fn form_one<P: Pow>(
+    pow: &P,
+    stop: &AtomicBool,
+    rules: ChainRules,
+    (candidate, at, references): Work,
+) -> Option<Result<Result<StructurallyValid, InvalidBlock>, P::Fault>> {
+    let recorded = [(at.hash, at.recorded.seed(), at.recorded.pow())];
+    let rule_set = rules.in_force(at.height);
+    let claims = FormClaims {
+        rule_set: &rule_set,
+        seed: at.seed,
+        target: at.target,
+        references: &references,
+        network: rules.trust().network_id(),
+    };
+    let formed = |job: &(dyn Substrate<Fault = P::Fault> + '_)| {
+        form(
+            candidate,
+            &claims,
+            &Recalled::new(job, recorded),
+            FormAttempt::FIRST,
+        )
+    };
+    if recorded_under_claim(&at) {
+        pow.hold_permit(Class::Chain, stop, || pow.unlent(|job| formed(job)))
+    } else {
+        pow.run(Class::Chain, at.seed, stop, |job| formed(job))
+    }
+}
+
 /// `form` every item of one seed run, in order, across `threads` contiguous
-/// chunks. `first` is the run's first index in the whole plan.
-fn form_all<S>(
+/// chunks, one block at a time under its own permit ([`form_one`]).
+/// `first` is the run's first index in the whole plan.
+fn form_all<P: Pow>(
     work: Vec<Work>,
     first: usize,
     rules: ChainRules,
-    substrate: &S,
+    pow: &P,
+    stop: &AtomicBool,
     threads: usize,
-) -> Result<Vec<StructurallyValid>, Stop<S::Fault>>
-where
-    S: Substrate + Sync + ?Sized,
-    S::Fault: Send,
-{
+) -> Result<Vec<StructurallyValid>, Stop<P::Fault>> {
     let chunk = work.len().div_ceil(threads).max(1);
     let mut chunks = Vec::new();
     let mut rest = work;
@@ -230,28 +259,19 @@ where
             .map(|(start, chunk)| {
                 scope.spawn(move || {
                     let mut formed = Vec::with_capacity(chunk.len());
-                    for (local, (candidate, at, references)) in chunk.into_iter().enumerate() {
-                        match form(
-                            candidate,
-                            &FormClaims {
-                                rule_set: &rules.in_force(at.height),
-                                seed: at.seed,
-                                target: at.target,
-                                references: &references,
-                                network: rules.trust().network_id(),
-                            },
-                            substrate,
-                            FormAttempt::FIRST,
-                        ) {
-                            Ok(Ok(valid)) => formed.push(valid),
-                            Ok(Err(refused)) => {
+                    for (local, item) in chunk.into_iter().enumerate() {
+                        let hash = item.1.hash;
+                        match form_one(pow, stop, rules, item) {
+                            Some(Ok(Ok(valid))) => formed.push(valid),
+                            Some(Ok(Err(refused))) => {
                                 return Err(Stop::Refused {
                                     index: start + local,
-                                    hash: at.hash,
+                                    hash,
                                     refused,
                                 })
                             }
-                            Err(fault) => return Err(Stop::Substrate(fault)),
+                            Some(Err(fault)) => return Err(Stop::Substrate(fault)),
+                            None => return Err(Stop::Stopped),
                         }
                     }
                     Ok(formed)
@@ -259,7 +279,7 @@ where
             })
             .collect();
         let mut formed = Vec::new();
-        let mut stop: Option<Stop<S::Fault>> = None;
+        let mut stop: Option<Stop<P::Fault>> = None;
         for handle in handles {
             match handle.join().expect("a forming thread does not panic") {
                 Ok(blocks) => formed.extend(blocks),
@@ -274,3 +294,7 @@ where
         stop.map_or(Ok(formed), Err)
     })
 }
+
+#[cfg(test)]
+#[path = "plan_form_tests.rs"]
+mod plan_form_tests;
