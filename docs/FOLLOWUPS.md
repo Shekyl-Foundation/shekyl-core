@@ -1244,10 +1244,6 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`P2P_3_CHAIN_SYNC_BRIEF.md`](design/P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q3
   - Target: pre-genesis
 
-- **A body response is decoded up to 100 MB before the 8 MiB budget is charged.** `CAP_RESPONSE_BODIES` is `SECTION_ENVELOPE` (100,000,000, the inherited packet limit's value; there is no packet limit). The form rule then charges `BODIES_RESPONSE_BYTES`. A peer can make a receiver decode a payload that size before the session closes. A derived decode cap is the larger of the largest legal body and `BODIES_RESPONSE_BYTES`, plus the two hash lists. The largest legal body is its block and transactions, which `ArrivalBound` bounds at the tip, plus its bundle section, which has no byte bound at arrival: the count cap rides on the epoch's `D`, which a node that has not connected the epoch's opening block does not hold. The section's bound is SO-D12's; 2015 and 2017 wait on the same bound. Falsify by `CAP_RESPONSE_BODIES` in `rust/shekyl-levin/src/payload/sync.rs` no longer equalling `SECTION_ENVELOPE`.
-  - Owner: [`P2P_3_CHAIN_SYNC_BRIEF.md`](design/P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q3
-  - Target: pre-genesis
-
 - **Rename the curve tree's own segment so it cannot read as a shard: `SEGMENT_LAYER_J` → `TREE_SEGMENT_LAYER`, `leaves_per_segment()` → `leaves_per_tree_segment()`, `SegmentId` → `TreeSegmentId`, the freeze tier's names following the prefix, with `check_segment_freeze_sites.sh` and `check_consensus_invariants.sh` updated in the same commit (names approved 2026-10-04; behaviour-identical, tests unchanged; falsify by `rg 'SEGMENT_LAYER_J|leaves_per_segment\b' rust/ scripts/` returning a hit after it lands).**
   - Owner: [`ARCHIVAL_SHARD_COUNT_CUTOVER.md`](design/ARCHIVAL_SHARD_COUNT_CUTOVER.md) §B family 2, class C
   - Target: pre-genesis (event-driven: its own PR once the curve-tree worktrees open on 2026-10-04 have merged; Rick names the window)

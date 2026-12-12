@@ -327,8 +327,8 @@ impl BucketReader {
         &self.cache[self.read_pos..]
     }
 
-    /// Bytes held by this reader and counted toward the ceiling in force
-    /// ([`Self::buffer_ceiling`]): buffered-but-unparsed input plus the
+    /// Bytes held by this reader and counted toward the buffer ceiling in
+    /// force: buffered-but-unparsed input plus the
     /// fragment reassembly buffer. The consumed-but-not-yet-compacted prefix
     /// is not charged — it is already accounted for by delivered messages.
     ///

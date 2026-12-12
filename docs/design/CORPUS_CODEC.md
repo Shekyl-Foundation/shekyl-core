@@ -125,6 +125,7 @@ corpus writes after the chain switched to an offered branch, which is the
 chain it extends from then on. An `extend` whose parent is neither is
 refused (`ExtendUnfollowed`, the `lineage` module). The corpus still never
 says the chain switched; an `extend` on an offered block that did not
-become the tip is refused by the replay, its parent not being the tip. The section-blob ceiling (`MAX_SECTION_BLOB`)
-is the bundle-body packet ceiling; the ingest adapter's corpus tests hold
-the two equal.
+become the tip is refused by the replay, its parent not being the tip. A section blob (a bundle reference or body) has
+no length ceiling of its own, and its claimed length never sizes an
+allocation: the reader takes at most that many bytes and the blob grows
+with what it reads, so a length past the input's end is an early end.
