@@ -303,13 +303,23 @@ impl Rig {
             .cloned()
     }
 
-    /// Whether the wallet's scan holds a confirmed bond for `slot`.
-    fn bonded(&self, slot: u32) -> bool {
-        self.server.ok("get_staked_outputs", json!({}))["staked_outputs"]
-            .as_array()
-            .expect("staked_outputs is a list")
-            .iter()
-            .any(|output| output["p_slot"] == slot && output["confirmed"] == true)
+    /// How many confirmed live bonds the wallet's scan holds: its confirmed
+    /// bonded principal, in bond floors.
+    ///
+    /// `get_staked_outputs` cannot say this. It lists what the persona scan
+    /// holds, and a persona's funding is there, confirmed, before its bond
+    /// is posted.
+    fn bonds_confirmed(&self) -> u64 {
+        let info = self.staking_info();
+        amount(&info["balance"], "bonded_principal_confirmed") / crate::ARCHIVAL_BOND_FLOOR_ATOMIC
+    }
+
+    /// Whether the stake the walk is following has been matched: it is no
+    /// longer in flight and no bond principal is pending.
+    fn stake_matched(&self) -> bool {
+        let info = self.staking_info();
+        self.stake_in_flight().is_none()
+            && amount(&info["balance"], "bonded_principal_pending") == 0
     }
 
     /// The persona at `slot`, from the walk's own seed: where a requester
@@ -643,7 +653,7 @@ async fn from_funding_to_bond(rig: &Rig, slot: u32, not_before: Option<u64>) -> 
                 .log_text()
                 .get(log_from..)
                 .is_some_and(|said| said.contains(PERSONA_TOR_LINE));
-        if sent(&entry) || at_due || rig.bonded(slot) {
+        if sent(&entry) || at_due || rig.stake_matched() {
             break;
         }
         if mined >= limit {
@@ -660,7 +670,7 @@ async fn from_funding_to_bond(rig: &Rig, slot: u32, not_before: Option<u64>) -> 
         rig.daemon.height().await
     );
     let mut nudged = Instant::now();
-    while !sent(&rig.stake_in_flight()) && !rig.bonded(slot) {
+    while !sent(&rig.stake_in_flight()) && !rig.stake_matched() {
         if at_due.elapsed() >= posted_at_due_budget() {
             rig.fail(&format!(
                 "slot {slot}'s post did not go out within {:?} of its due: an onion the public \
@@ -699,7 +709,7 @@ async fn from_funding_to_bond(rig: &Rig, slot: u32, not_before: Option<u64>) -> 
     // It lands and the wallet's scan matches it, a scan lag later.
     mine_until_pool_drains(&rig.daemon, "the bond post", 1).await;
     let mut mined = 0u64;
-    while !rig.bonded(slot) {
+    while !rig.stake_matched() {
         if mined >= scan_lag() + BLOCK_MARGIN {
             rig.fail(&format!(
                 "the wallet's scan did not match slot {slot}'s bond {mined} blocks after it"
@@ -709,8 +719,8 @@ async fn from_funding_to_bond(rig: &Rig, slot: u32, not_before: Option<u64>) -> 
         mined += MINE_BATCH;
     }
     assert!(
-        rig.stake_in_flight().is_none(),
-        "a matched bond is no longer in flight: {}",
+        rig.bonds_confirmed() >= 1,
+        "a stake that left flight with nothing pending is a confirmed bond: {}",
         rig.staking_info()
     );
     let Some(bond) = rig.bond_of(&persona, from).await else {
@@ -990,7 +1000,7 @@ async fn a_stopped_stake_exits_and_its_funds_come_back() {
             .is_some_and(|said| said.contains(line))
     };
     let mut mined = 0u64;
-    while !(said(EXIT_SENT_LINE) && !rig.bonded(served.a.slot)) {
+    while !(said(EXIT_SENT_LINE) && rig.bonds_confirmed() == 1) {
         if mined >= limit {
             rig.fail(&format!(
                 "A's exit did not go out and confirm in {mined} blocks of the tail"
@@ -1040,7 +1050,7 @@ async fn a_stopped_stake_exits_and_its_funds_come_back() {
         mined += MINE_BATCH;
     }
     assert!(
-        rig.bonded(served.b.slot),
+        rig.bonds_confirmed() == 1,
         "B is still bonded: {}",
         rig.staking_info()
     );
