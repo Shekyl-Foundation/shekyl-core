@@ -18,13 +18,13 @@
 
 use std::sync::Arc;
 
-use shekyl_chain_ingest::chain_l_snapshot::{self, ChainLEvent};
+use shekyl_chain_ingest::forged_snapshot::{self, ForgedEvent, CHAIN_L};
 
 use super::*;
 
 /// The schedule levers the snapshot was built under. The wallet process
 /// arms the same pair the daemon is spawned with.
-pub(super) fn schedule_of(at: &ChainLEvent) -> RegtestSchedule {
+pub(super) fn schedule_of(at: &ForgedEvent) -> RegtestSchedule {
     RegtestSchedule {
         seb: at.settlement_epoch_blocks(),
         reorg_cap: at.reorg_cap_blocks(),
@@ -39,8 +39,8 @@ pub(super) fn schedule_of(at: &ChainLEvent) -> RegtestSchedule {
 /// Prints how long the snapshot took to be ready and whether this run
 /// replayed it: a warm cache copies, a cold one (an empty cache, or a
 /// consensus source change, which moves the key) replays from genesis.
-pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ChainLEvent>) {
-    let at = Arc::new(chain_l_snapshot::event(event));
+pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ForgedEvent>) {
+    let at = Arc::new(forged_snapshot::event(CHAIN_L, event));
     assert_eq!(
         at.fixed_difficulty(),
         Some(1),

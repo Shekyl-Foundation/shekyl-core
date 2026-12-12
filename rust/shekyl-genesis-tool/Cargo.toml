@@ -18,6 +18,10 @@ shekyl-wire = { path = "../shekyl-wire" }
 # The genesis block header and coinbase txid leave `shekyl-wire` typed
 # (`BlockHash`, `CurveTreeRoot`, `SectionRoot`, `TxHash`; RTN-7).
 shekyl-types = { path = "../shekyl-types" }
+# One checked amount sum (`AtomicUnits::checked_sum`). The recipients file
+# and a ceremony cohort both call it, so the two doors cannot disagree
+# about overflow.
+shekyl-units = { path = "../shekyl-units" }
 # Output construction (deterministic KEM), account derivation (gen-wallets),
 # BIP-39 helpers, Edwards→Montgomery map for the recipient X25519 key.
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }

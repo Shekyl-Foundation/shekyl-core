@@ -754,7 +754,6 @@ impl Rpc for TestDaemon {
     /// read first.
     fn post(
         &self,
-        _route: &str,
         body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
         let state = self.state.clone();

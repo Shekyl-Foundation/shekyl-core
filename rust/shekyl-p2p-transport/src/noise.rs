@@ -277,6 +277,9 @@ impl ResponderReady {
         msg.extend_from_slice(&epub);
         self.sym.mix_hash(&epub);
         let shared = responder_dh(&eph, &self.remote_e);
+        // The ephemeral's last use: it is wiped here (`StaticSecret` zeroizes
+        // on drop), not at the end of the handshake.
+        drop(eph);
         if !shared.was_contributory() {
             return Err(HandshakeError::Decrypt);
         }
@@ -405,14 +408,14 @@ mod tests {
         let (ini, m1) = Initiator::new(&nid()).unwrap();
         assert!(m1.for_network(&nid()));
         assert_eq!(m1.message().len(), MESSAGE1_LEN);
-        let before = RESPONDER_DH.with(|count| count.get());
+        let before = RESPONDER_DH.with(Cell::get);
         let (resp, m2) = Responder::new(&nid())
             .read_message1(m1.message())
             .unwrap()
             .write_message2()
             .unwrap();
         assert_eq!(
-            RESPONDER_DH.with(|count| count.get()),
+            RESPONDER_DH.with(Cell::get),
             before + 1,
             "a successful message 2 runs the responder Diffie-Hellman once"
         );
@@ -479,13 +482,13 @@ mod tests {
     fn a_malformed_encapsulation_key_is_rejected_before_diffie_hellman() {
         let mut bad = vec![0u8; MESSAGE1_LEN];
         bad[32..].fill(0xff);
-        let before = RESPONDER_DH.with(|count| count.get());
+        let before = RESPONDER_DH.with(Cell::get);
         assert!(matches!(
             Responder::new(&nid()).read_message1(&bad),
             Err(HandshakeError::Kem)
         ));
         assert_eq!(
-            RESPONDER_DH.with(|count| count.get()),
+            RESPONDER_DH.with(Cell::get),
             before,
             "a rejected key must not reach the responder Diffie-Hellman"
         );
@@ -501,13 +504,17 @@ mod tests {
 
         let (mut a_send, mut a_recv) = ini.split();
         let (mut b_send, mut b_recv) = resp.split();
+        // Each record's body is the low byte of its index: the bodies vary,
+        // and the pinned record below is unchanged.
         for i in 0..REKEY_NONCES / 2 {
-            let ct = a_send.seal(&[i as u8]).unwrap();
-            assert_eq!(b_recv.open_one(&ct).unwrap().0, vec![i as u8]);
+            let body = [i.to_le_bytes()[0]];
+            let ct = a_send.seal(&body).unwrap();
+            assert_eq!(b_recv.open_one(&ct).unwrap().0, body);
         }
         for i in 0..REKEY_NONCES / 2 {
-            let ct = b_send.seal(&[i as u8]).unwrap();
-            assert_eq!(a_recv.open_one(&ct).unwrap().0, vec![i as u8]);
+            let body = [i.to_le_bytes()[0]];
+            let ct = b_send.seal(&body).unwrap();
+            assert_eq!(a_recv.open_one(&ct).unwrap().0, body);
         }
         let record = a_send.seal(&[0x42]).unwrap();
         assert_eq!(

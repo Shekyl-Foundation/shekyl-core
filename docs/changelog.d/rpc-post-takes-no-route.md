@@ -1,0 +1,1 @@
+- **An RPC transport no longer takes a route.** The daemon serves JSON-RPC at `POST /json_rpc` alone (RW-Q2), so `shekyl_rpc_client::Rpc::post` takes only the body, and every leg posts to `JSON_RPC_PATH`: the owner's socket or pipe, the channel, and the view reader. `JSON_RPC_ROUTE` and `json_rpc_route()` are deleted.

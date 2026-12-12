@@ -42,7 +42,6 @@ Phase 4b: build concurrency permit stays 1 — raising it is a rule-21 reopen ga
 Block-height representation unification at the WI-2 anchoring seam
 External cryptographic review of the `FcmpMembershipOnly` soundness [`completed/FCMP_MEMBERSHIP_ONLY.md`](./completed/FCMP_MEMBERSHIP_ONLY.md)
 Emission leg: verify reward→identity binding is structural, not [`design/ARCHIVAL_FIREWALL_GATE6.md`](./design/ARCHIVAL_FIREWALL_GATE6.md)
-FCMP++ circuit: confirm `incomplete_add_pub` need not constrain `c` [`completed/SHEKYL_OXIDE_UNVENDOR.md`](./completed/SHEKYL_OXIDE_UNVENDOR.md)
 Corpus-freeze guards: align `address_derivation_freeze` error message [`rust/shekyl-crypto-pq/src/archival_p_freeze.rs`](../rust/shekyl-crypto-pq/src/archival_p_freeze.rs)
 Block-height-only `unlock_time`: native `Timelock`, a pruned-safe context-free ingestion validator, and daemon-side enforcement (flagged 2026-06-23, `feat/scan-refresh-wire-migration`).
 Repo-wide `RingCT`/`rct`/`RCT` → `CT` semantic sweep — a Shekyl tx is simply a confidential transaction (flagged 2026-06-22).
@@ -199,7 +198,6 @@ Stage 5 — `ArchivalEngine` native actor build (simulation- gated).
 [Shard-visual floor re-run trigger](V3_SHARD_VISUALIZATION.md) — STANDING, never "done".
 Transport selection for the staker-archival path (gate 6 / networking; forward consideration, NOT yet scheduled).
 Soundness pass step 0: pin retrieval SLA per class (gate 4–6; soundness pass — upstream of L15).
-Foundation genesis-enumeration — legal / regulatory disclosure (gate 4–6; pre-genesis).
 Archiver seeding-path transport relaxation (gate 6 / firewall; soundness pass step 2).
 L14 read-credit soundness: per-(holder, shard), never shard-global (gate 4 / consensus crypto; soundness pass step 3).
 L15 diversity under location-hiding (gate 4–6 / architecture; soundness pass step 1 — conditional on step 0).
@@ -215,7 +213,6 @@ Daemon shard-fetch client (`SF-` round): sub-PR 1 BUILT 2026-09-13 as one PR sta
 `ChainView` has no recorded-body accessor (`PDM-Q3`'s instrument)
 Hardware-offload wallet capability.
 PQC multisig hardware-wallet integration / BIP-39 derivation parity.
-`monero-oxide` un-pin / 40-commit upstream merge.
 Offline schema-aware prune/copy tooling (rule-21 reversion clause).
 Horizontal scaling via stateless actor pools / signed actor-patch over staker P2P.
 Transaction replacement / fee-bump (RBF/CPFP-equivalent).

@@ -98,7 +98,7 @@ use crate::scenario_shard::{
 };
 use crate::schedule::ChainRules;
 use crate::support_trees::{drive_support_trees, price_trees_claim};
-use shekyl_harness_spender::{Owner, Recipient, Spender};
+use shekyl_harness_spender::{Linked, Owner, Recipient, Spender};
 use shekyl_network::{Network, NetworkId};
 
 use shekyl_daemon_rpc::submit::SubmitCaller;
@@ -159,7 +159,10 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         1,
     );
     mine_to(&mut scenario, &mut mined, join_height).await;
-    let linked: Vec<_> = prefix.iter().map(chain_l::PrefixBlock::linked).collect();
+    let linked: Vec<_> = prefix
+        .iter()
+        .map(|at| Linked::new(&at.block, &at.listed))
+        .collect();
     let mut spender = Spender::on(scenario.network_id(), &linked);
     for block in &mined {
         spender.push(block);

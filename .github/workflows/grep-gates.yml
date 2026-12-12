@@ -155,10 +155,11 @@ jobs:
             python3 scripts/ci/check_job_timeouts.py
           # The upstream watch's rules, on a local repository (no network):
           # the weekly run itself is upstream-watch.yml. Then this tree:
-          # every crate carrying the monero-oxide stamp is mapped.
+          # every crate carrying an upstream's stamp is mapped, and every
+          # pinned post-quantum dependency is locked at a version read.
           run_one "The upstream watch reads what it should (selftest)" \
             python3 scripts/ci/upstream_watch.py --selftest
-          run_one "Every crate ported from monero-oxide is watched" \
+          run_one "Every ported crate and pinned PQ dependency is watched" \
             python3 scripts/ci/upstream_watch.py --stamps
           # A merge to dev must not cancel the dev run before it in the
           # workflows whose runs outlast the gap between merges; only a

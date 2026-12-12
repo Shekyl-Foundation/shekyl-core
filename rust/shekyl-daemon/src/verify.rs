@@ -74,17 +74,11 @@ pub(crate) fn walk(
         owner_socket::service_rendezvous(config, platform).map_err(one)?
     };
     // A service's data home is the service manager's or the installer's,
-    // checked and never created (Rick, 2026-11-14): the given data
-    // directory, or the service's root the default one sits in.
-    let explicit = matches!(
-        resolved.source("data-dir"),
-        Some(Source::Cli | Source::File { .. })
-    )
-    .then_some(config.data_dir.as_path());
+    // checked and never created (Rick, 2026-11-14): the service's root the
+    // data directory sits in.
     shekyl_daemon_config::paths::check_service_data_home(
         platform,
         config.run_mode,
-        explicit,
         &config.data_dir,
     )
     .map_err(one)?;
@@ -661,8 +655,24 @@ mod tests {
                 );
             }
         }
-        let mut a = offline_regtest(&d.path().join("data"), &d.path().join("shekyld.log"));
-        a.push(OsString::from("--service"));
+        // The machine's rendezvous directory, with the data home this test's.
+        let platform = Platform {
+            service_parent: Some(d.path().to_path_buf()),
+            ..platform
+        };
+        let log = d.path().join("shekyld.log");
+        let a = args(&[
+            "--config-verify",
+            "--service",
+            "--network",
+            "regtest",
+            "--clearnet",
+            "off",
+            "--tor",
+            "off",
+            "--log-file",
+            log.to_str().unwrap(),
+        ]);
         let cli = read_cli(&TABLE, a[1..].to_vec()).unwrap();
         let loaded = after_file(cli, &platform, None).unwrap();
         let ds = walk(&loaded.config, &loaded.resolved, &platform)
@@ -670,7 +680,7 @@ mod tests {
             .expect("the service start is refused");
         assert_eq!(ds.len(), 1);
         assert_eq!(ds[0].code, Code::ServiceRendezvous, "{}", ds[0].render());
-        assert!(!d.path().join("data").exists(), "nothing was created");
+        assert!(!d.path().join("shekyl").exists(), "nothing was created");
     }
 
     /// A console-key reset does not need the service's rendezvous
@@ -690,9 +700,14 @@ mod tests {
         if me == 0 {
             return;
         }
-        let data = d.path().join("data");
-        std::fs::create_dir(&data).unwrap();
-        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // The service's data home and its network directory, as the
+        // service manager and an earlier start leave them.
+        let home = d.path().join("shekyl");
+        let data = home.join("regtest");
+        for dir in [&home, &data] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let platform = Platform {
             home: Some(d.path().to_path_buf()),
             service_parent: Some(d.path().to_path_buf()),
@@ -708,8 +723,6 @@ mod tests {
             "off",
             "--tor",
             "off",
-            "--data-dir",
-            data.to_str().unwrap(),
             "--log-file",
             log.to_str().unwrap(),
         ];

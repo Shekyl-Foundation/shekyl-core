@@ -187,6 +187,24 @@ impl OwnerOnlyPipeListener {
         })
     }
 
+    /// [`Self::bind`] at Low integrity, for a test only
+    /// ([`OwnerOnlyDescriptor::low_label_for_testing`]): a stand-in that a
+    /// client's peer check refuses after it opens, so the test can count
+    /// the connections made to something that is not this account's node.
+    #[cfg(feature = "test-utils")]
+    pub fn bind_low_label_for_testing(name: String) -> Result<Self, PipeBindError> {
+        let owner = current_user_sid()?;
+        let logon = current_logon_sid()?;
+        let descriptor = OwnerOnlyDescriptor::low_label_for_testing(&owner, &logon)?;
+        let first = create_instance(&name, &descriptor, true).map_err(PipeBindError::Create)?;
+        Ok(Self {
+            name,
+            descriptor,
+            waiting: Some(first),
+            live: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
     /// Create the first instance of a service's console pipe at `name`:
     /// the console's descriptor ([`OwnerOnlyDescriptor::console_pipe`]),
     /// refusing a name that is already held. Its clients are the service

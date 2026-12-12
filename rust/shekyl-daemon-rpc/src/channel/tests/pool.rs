@@ -44,10 +44,7 @@ async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
     for _ in 0..2 {
         let mut lent = pool.lend().await.expect("a session");
         lent.session()
-            .post(
-                shekyl_rpc_types::endpoint::JSON_RPC_ROUTE,
-                br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#.to_vec(),
-            )
+            .post(br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#.to_vec())
             .await
             .expect("an answer");
         pool.give_back(lent);
@@ -374,33 +371,46 @@ async fn relay_without_half_close(mut client: TcpStream) -> std::io::Result<()> 
     Ok(())
 }
 
-/// A route, `/slow`, that the node answers only once the test adds a permit.
-fn slow_route() -> (Arc<Semaphore>, axum::Router) {
+/// The body of a call the node answers only once the test adds a permit.
+const SLOW_CALL: &[u8] = b"slow";
+
+/// A layer around the node's router that holds each [`SLOW_CALL`] until the
+/// test adds a permit to the semaphore it returns; every other call goes to
+/// the router.
+fn slow_calls() -> (Arc<Semaphore>, impl FnOnce(axum::Router) -> axum::Router) {
     let answer = Arc::new(Semaphore::new(0));
-    let route = {
-        let answer = Arc::clone(&answer);
-        axum::Router::new().route(
-            "/slow",
-            axum::routing::post(move || {
-                let answer = Arc::clone(&answer);
+    let held = Arc::clone(&answer);
+    let layer = move |router: axum::Router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let answer = Arc::clone(&held);
                 async move {
-                    drop(answer.acquire_owned().await);
-                    "answered"
+                    let (parts, body) = request.into_parts();
+                    let body = axum::body::to_bytes(body, usize::MAX)
+                        .await
+                        .expect("the call's body");
+                    if body.as_ref() == SLOW_CALL {
+                        drop(answer.acquire_owned().await);
+                        return axum::response::IntoResponse::into_response("answered");
+                    }
+                    let request =
+                        axum::extract::Request::from_parts(parts, axum::body::Body::from(body));
+                    next.run(request).await
                 }
-            }),
-        )
+            },
+        ))
     };
-    (answer, route)
+    (answer, layer)
 }
 
-/// A call outlives its bound on a route the node answers only when the test
+/// A call outlives its bound: a call the node answers only when the test
 /// lets it, and the pool abandons it. Three more lends fill the cap, and a
 /// fifth waits rather than being refused: the node is still answering the
 /// abandoned call, and counts that session until it has answered, read the
 /// wallet's close, and closed its end. Once the node answers, the waiting
 /// lend is served inside the cap. `proxy`, when given, carries the leg.
 async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
-    let (answer, slow) = slow_route();
+    let (answer, slow) = slow_calls();
     let served = Served::start_with(
         false,
         shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
@@ -427,7 +437,7 @@ async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
     // call's alone.
     pool.open_kept().await.expect("the kept session");
     assert_eq!(
-        pool.post("slow", Vec::new(), Duration::from_millis(500))
+        pool.post(SLOW_CALL.to_vec(), Duration::from_millis(500))
             .await
             .expect_err("the call outlives its bound"),
         client::ChannelFault::Budget
@@ -594,7 +604,7 @@ async fn the_node_closes_a_sessions_connection_only_once_it_has_left_the_count()
     let served = Served::start_on(
         false,
         shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
-        axum::Router::new(),
+        |router| router,
         |inner, channel| Counting {
             inner,
             sessions: Arc::clone(&channel.sessions),
@@ -696,7 +706,7 @@ impl client::EndWrites for Watched {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_streams_connection_is_read_until_the_node_has_closed() {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let (answer, slow) = slow_route();
+    let (answer, slow) = slow_calls();
     let served = Served::start_with(
         false,
         shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
@@ -729,7 +739,7 @@ async fn a_failed_streams_connection_is_read_until_the_node_has_closed() {
     .await
     .expect("http");
     session
-        .post("slow", Vec::new())
+        .post(SLOW_CALL.to_vec())
         .await
         .expect_err("the stream fails at its idle, under the call");
     drop(session);

@@ -535,11 +535,7 @@ mod fetch {
     }
 
     impl Rpc for Scripted {
-        fn post(
-            &self,
-            _route: &str,
-            body: Vec<u8>,
-        ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+        fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
             let request: serde_json::Value = serde_json::from_slice(&body).expect("a request");
             let heights = request["params"]["height"]
                 .as_array()

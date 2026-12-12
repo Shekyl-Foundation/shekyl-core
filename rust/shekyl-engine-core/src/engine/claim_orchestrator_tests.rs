@@ -203,7 +203,6 @@ mod end_to_end {
         /// status reply and refuse the whole lane.
         fn post(
             &self,
-            route: &str,
             body: Vec<u8>,
         ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
             let is_status = crate::engine::test_support::requested_method(&body)
@@ -223,14 +222,7 @@ mod end_to_end {
                 (*self.0).clone()
             };
             let reply = serde_json::to_vec(&json!({ "result": result })).expect("fixture encodes");
-            let ok = route == shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
-            async move {
-                if ok {
-                    Ok(reply)
-                } else {
-                    Err(RpcError::InternalError("unexpected route".into()))
-                }
-            }
+            async move { Ok(reply) }
         }
     }
 

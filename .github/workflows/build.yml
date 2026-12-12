@@ -546,9 +546,10 @@ jobs:
             exit 1
           }
 
-      # The redb crates' tests below (shard-fill's readers in
-      # shekyl-chain-store) need the hosted shard-fill chain, as on Linux
-      # (rust_scoped_tests.sh). Keyed by the pin file, so a runner pulls the
+      # The redb crates' tests below need two hosted chains, as on Linux
+      # (rust_scoped_tests.sh): shard-fill for its readers in
+      # shekyl-chain-store, Chain L for shekyl-chain-ingest's
+      # network-identity test. Keyed by the pin file, so a runner pulls the
       # pinned digest once; the fetch checks every layer against the pin
       # whether it pulled or found it here (CHAIN_FORGE.md §10.4). The
       # script installs the pinned oras for Windows (its zip and oras.exe).
@@ -559,9 +560,13 @@ jobs:
             rust/shekyl-chain-forge/chains/*/hosted
             ${{ runner.temp }}/shekyl-oras
           key: test-chains-windows-${{ hashFiles('rust/shekyl-chain-forge/chains/hosted.toml') }}
-      - name: Fetch the hosted shard-fill chain
+      - name: Fetch the hosted shard-fill chain and Chain L
         shell: pwsh
-        run: python scripts/ci/fetch_test_chain.py shard-fill
+        run: |
+          python scripts/ci/fetch_test_chain.py shard-fill
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/ci/fetch_test_chain.py chain-l
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # DC-F39 / DC-F40 / DC-F42 (DAEMON_CONFIG_CUTOVER.md §11): the daemon
       # crates' tests on MSVC, the RPC crate among them (review 3 §3). Nothing ran them here before, and the first Windows

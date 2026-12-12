@@ -1057,6 +1057,46 @@ impl<P: Pow> Scenario<P> {
         self.next_tx_secret = ADOPTED_STORE_TX_SECRETS;
     }
 
+    /// A sibling of the block `facts` is for: the template listing `listed`
+    /// at `now`, built as this driver builds its own and taking the next
+    /// counter, with its commitment the counter's (no witness draw), and
+    /// not connected. The chain forge's control beside a measured block:
+    /// the same parent, the same bodies, no section (`CHAIN_FORGE.md`
+    /// `CF-7`).
+    ///
+    /// # Errors
+    ///
+    /// [`TemplateError`]: the production builder's refusal.
+    pub fn sibling_template(
+        &mut self,
+        facts: &ChainFacts,
+        now: Timestamp,
+        listed: &[Transaction],
+    ) -> Result<Template, TemplateError> {
+        let counter = self.next_tx_secret;
+        self.next_tx_secret += 1;
+        build_template(
+            self.rules,
+            &self.params,
+            &self.miner,
+            counter,
+            facts,
+            now,
+            listed,
+            None,
+        )
+    }
+
+    /// Continue the template counter after `tip`, the counter the adopted
+    /// chain's tip was built with: a forging resumed from a snapshot of its
+    /// own chain mines the blocks a forging from genesis mines from there
+    /// (`CHAIN_FORGE.md` `CF-7`). Only such a forging calls it; any other
+    /// adopted store keeps [`Self::adopt_store`]'s counter, above every
+    /// one its chain used.
+    pub fn continue_templates_after(&mut self, tip: u64) {
+        self.next_tx_secret = tip + 1;
+    }
+
     /// Every table of the store as stored bytes (`TableRows`), for a
     /// differential against another driver's store.
     pub async fn table_rows(

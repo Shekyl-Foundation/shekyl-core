@@ -1411,7 +1411,7 @@ plan/phase:
   wallet rewrite.**
 
 **Rationale.** The audit report
-([`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md))
+([`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md))
 identifies these as different operations and explicitly recommends
 treating them differently. Conflating them is the trap.
 
@@ -1471,7 +1471,7 @@ Phases 1–3 (expected) or must precede Phase 1 (only if a public type
 signature changes in a way the wallet would compose against).
 
 **Cross-link.** PR 0.4 audit
-[`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md);
+[`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md);
 PR 0.6 vendor-bump in the rewrite plan
 [`.cursor/plans/shekyl_v3_wallet_rust_rewrite_3ecef1fb.plan.md`](../.cursor/plans/shekyl_v3_wallet_rust_rewrite_3ecef1fb.plan.md);
 un-pin follow-up
@@ -1492,7 +1492,7 @@ turned out to be strictly metadata-only at the shekyl-core level. Phase 1
 
 **Review-gate findings (per the five-item checklist in the rewrite plan).**
 
-1. **PR 0.4 vendor-status (`docs/MONERO_OXIDE_VENDOR_STATUS.md`).**
+1. **PR 0.4 vendor-status (`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`).**
    Confirmed the Operation A / Operation B split is the correct
    decomposition. Operation A (5 commits, only `182b648` carries content
    delta) is cheap; Operation B (40 commits including the cypherstack
@@ -1583,7 +1583,7 @@ and can be turned around in minutes once the audit confirms which paths
 actually changed.
 
 **Cross-link.**
-[`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md)
+[`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md)
 §"PR 0.6 vendor-bump execution (2026-04-25)";
 [`docs/CHANGELOG.md`](CHANGELOG.md) `[Unreleased]`/Changed entry for
 PR 0.6;
@@ -7786,3 +7786,82 @@ never be mined.
 `scanned_pool_txs` (`TxMetaBlock`) was provisioned for the same actor. It
 stays, because the tx-key retention check and invariant I-2 read it, but
 nothing writes it.
+
+## 2026-12-09 — Genesis funds the Foundation seed nodes' archival bonds
+
+**Decision** (Rick, 2026-12-09). Genesis on mainnet, stagenet and testnet
+pays each of the Foundation's six seed nodes 60 SHEKYL, beside the five
+20,000 SHEKYL founder allocations: 100,360 SHEKYL in all. Each seed node
+posts a CompleteTree archival bond from its first blocks. The genesis tool
+takes the allocation from its recipients file and fixes no count or amount
+of its own; the transaction's 16-output ceiling is the only limit it adds.
+Testnet and stagenet regenesis (NI-R5 amended, `NETWORK_IDENTITY.md`), and
+mainnet's provisional pin moves with them.
+
+**Why.** Every daemon discards a shard's transaction bodies two epochs after
+the shard closes (10,000-block epochs, so from block 20,000). After that only
+an archival server holds them, and a CompleteTree server that bonds after the
+first discard cannot serve what it never held. A bond needs funds, and a seed
+node cannot mine enough in time, so genesis pays them. A CompleteTree bond
+lists no shards, so it is valid before the first shard exists.
+
+**Reopen** only if shard bodies stop being discarded, or if something other
+than a funded bond can hold the earliest shards.
+
+## 2026-12-09 — Rate-triggered cleanup and the economic filter are REJECTED
+
+**Decision** (Rick, 2026-12-09, on #1785). REJECTED: adding inputs because
+the fee rate is low. The rejected shape is the research's cleanup arm: a
+gate, a public fee reference the gate compares the served rate with, up to
+two of the smallest economic outputs, and a trigger of more than 24
+economic outputs. No code symbol and no FOLLOWUPS row. The quirk in which
+those extra inputs did not count toward the cover goes with the arm.
+
+REJECTED, same day: an economic filter that withholds an output worth no
+more than one input's marginal fee when the other outputs can cover. Under
+largest-first the filter is inert. The replay's filter arm equalled
+largest-first in every cell, and the live gate stayed green with the
+filtered pass skipped. No code symbol and no FOLLOWUPS row.
+
+**Reopen** the filter only if the cover stops being largest-first.
+**Reopen** the cleanup only if stressnet shows uneconomic outputs per wallet
+still growing across an alpha with the change floor in place.
+
+A send does one other thing, and it does not consult whether the rate is
+low. A change worth less than one input's marginal fee, at the rung the
+send pays, takes one more input, the largest remaining, when that output
+lifts the change to the floor. A remainder that leaves the change short of
+the floor is not taken, and no smaller remainder is tried. The marginal fee
+is the difference of two `converge_fee` quotes for the same outputs. The
+floor sits above `OutputSelector`, whose surface stays as ruled. An output
+below the floor is still spendable, and the balance is unchanged.
+
+The floor's first threshold was the high rung. At the neutral state the
+ladder's high is 66_666 and its standard is 1_332 (`ladder.rs`), about
+50×, which put the floor near 34 SKL. The floor is the rung the send pays.
+## 2026-12-09 — The genesis foundation identity set is rejected
+
+**Decision** (Rick, 2026-12-09). REJECTED: the genesis foundation identity set
+(`completed/FOUNDATION_GENESIS_IDENTITY_SET.md`). This was a genesis list of
+Foundation persona keys, three active and nine reserve, and only a listed
+`CompleteTree` holder counted toward `durability_count`. Genesis enumerates no
+archiver identity. Any bonded, good-standing `CompleteTree` record covers every
+shard. The Foundation's seed nodes post ordinary `CompleteTree` bonds, and a
+seed node rotates its persona the way any archiver does. Genesis funds those
+bonds (the entry above); the amount and the addresses live only in
+`GENESIS_ALLOCATIONS.md` and are not restated here. The CompleteTree posture
+warning loses its fifth item ("durability credit is genesis-gated"), which described
+this gate to users, and its reinstatement sentence says a fresh `CompleteTree`
+bond under a new persona.
+
+**Why.** "I hate carveouts." The set was designed before `CompleteTree` was
+built, as an exception for named identities. The `CompleteTree` bond on chain
+now names the persona and its holdings, and that is all anyone needs. No code
+ever implemented the set, so the warning told users about a rule the chain does
+not have. Counting any `CompleteTree` bond buys an attacker no reward: the bond
+earns nothing, costs one floor bond plus the whole archive's storage, and is
+challenged over the entire frozen corpus.
+
+**Reopen** only if `durability_count` comes to drive something an attacker
+could profit from, such as a reward or a pruning decision. A bonded
+`CompleteTree` record would then need a cost that scales with that profit.

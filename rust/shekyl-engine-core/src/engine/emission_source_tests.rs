@@ -426,7 +426,6 @@ async fn a_refusal_is_an_error_not_an_empty_source() {
     impl Rpc for NotReady {
         fn post(
             &self,
-            _route: &str,
             _body: Vec<u8>,
         ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
             let reply = serde_json::to_vec(&json!({
@@ -560,7 +559,6 @@ impl Rpc for ClaimDaemon {
 
     fn post(
         &self,
-        _route: &str,
         body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
         use crate::engine::test_support::{method_name, requested_method, requested_params};
@@ -675,7 +673,6 @@ async fn a_target_refusal_does_not_ask_for_the_record() {
     impl Rpc for Counting {
         fn post(
             &self,
-            _route: &str,
             _body: Vec<u8>,
         ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
             self.calls.fetch_add(1, Ordering::SeqCst);

@@ -61,7 +61,13 @@ with the same event. This gate holds each pair to that shape:
     `job.workflow_sha`), a matrix the call sets, or an earlier job's
     output;
   - a body called more than once keys its concurrency group on the call
-    (`inputs.branch`): the calls share the run's id and `github.ref`.
+    (`inputs.branch`): the calls share the run's id and `github.ref`;
+  - no other workflow schedules itself. A `schedule` belongs to a caller,
+    unless the workflow is named in `SELF_SCHEDULED` with the reason its own
+    schedule is right. The upstream watch scheduled itself three days after
+    #1523 moved every other cron into a caller, and nothing refused it: on a
+    default branch that did not yet carry it, it never ran. A named workflow
+    that no longer schedules itself, or is gone, leaves the list (rule 47).
 
 The pairs are held in this tree and in `origin/main`'s, which is where the
 schedule runs: a caller on `main` that calls `@dev` is held to this tree's
@@ -78,7 +84,8 @@ and a later change keys a job on the value the live caller can already
 pass.
 
 Rule 47: the bodies and the refs they are called at are named
-(`CALLED_AT`). A tree in which one is called at none of its refs, a tree
+(`CALLED_AT`), and so are the workflows that keep their own schedule
+(`SELF_SCHEDULED`). A tree in which one is called at none of its refs, a tree
 whose caller calls a body that is not named, or a tree with no pair at
 all, fails.
 
@@ -107,8 +114,9 @@ USES = re.compile(r"^" + re.escape(REPOSITORY) + r"/\.github/workflows/([A-Za-z0
 INPUTS = ("branch", "cadence")
 # Each body the schedule runs, and the refs that run calls it at. The set
 # is exact: a missing ref never runs, an extra ref runs a branch this
-# schedule did not name. Five run on main and dev; fuzz, chain-forge and
-# FreeBSD run on dev, which is the tree they test.
+# schedule did not name. Five run on main and dev; fuzz and FreeBSD run on
+# dev, which is the tree they test; the upstream watch runs on dev, where
+# pins move and reviews are recorded.
 CALLED_AT = {
     "nightly.yml": frozenset({"main", "dev"}),
     "nightly-live-daemon-slow.yml": frozenset({"main", "dev"}),
@@ -116,8 +124,21 @@ CALLED_AT = {
     "randomx-v2-differential.yml": frozenset({"main", "dev"}),
     "randomx-v2-adversarial-ratio.yml": frozenset({"main", "dev"}),
     "fuzz-nightly.yml": frozenset({"dev"}),
-    "chain-forge.yml": frozenset({"dev"}),
     "freebsd-nightly.yml": frozenset({"dev"}),
+    "upstream-watch.yml": frozenset({"dev"}),
+}
+# The workflows that schedule themselves, each with the reason its own
+# schedule is right. Each checks out with no ref, so its schedule runs
+# main's copy of it over main's tree: the file and the tree it tests are the
+# same commit, which is the crossover #1523 removed, absent. Any other
+# workflow with a `schedule` is refused: its cron belongs in a caller.
+SELF_SCHEDULED = {
+    "codeql.yml": "the weekly run analyses the default branch's whole tree, under that branch's "
+                  "own file; dev is analysed on each push (ruled 2026-11-16)",
+    "depends.yml": "the daily run cross-compiles the default branch under that branch's own "
+                   "file; pull requests run the legs their change selects",
+    "weekly-os.yml": "the weekly Arch Linux and MSYS2 canary builds the default branch under that "
+                     "branch's own file; it is no merge gate",
 }
 LEVELS = {"none": 0, "read": 1, "write": 2}
 _CADENCE_COMPARISON = re.compile(
@@ -406,17 +427,41 @@ def ref_gaps(called: dict[str, set[str]], called_at: dict[str, frozenset[str]]) 
     return problems
 
 
+def self_schedule_problems(docs: dict[str, object], named: dict[str, str]) -> list[str]:
+    """A workflow that schedules itself and is not a caller, unless it is
+    named; and a named one that no longer schedules itself, or is gone."""
+    problems = []
+    for name, doc in sorted(docs.items()):
+        if not crons(doc) or calls(doc) or name in named:
+            continue
+        problems.append(
+            f"{name}: schedules itself ({crons(doc)}) and is not a caller: a schedule runs the default "
+            f"branch's copy of a workflow over the default branch's tree. Move the cron into "
+            f"schedule-{name}, calling this file at each branch it reads, or name it in SELF_SCHEDULED "
+            "with the reason its own schedule is right"
+        )
+    for name in sorted(named):
+        if name not in docs:
+            problems.append(f"{name}: named in SELF_SCHEDULED, and no such workflow exists: drop it (rule 47)")
+        elif not crons(docs[name]) or calls(docs[name]):
+            problems.append(f"{name}: named in SELF_SCHEDULED, and it does not schedule itself: drop it "
+                            "(rule 47)")
+    return problems
+
+
 def check_trees(
     here: dict[str, str],
     main: dict[str, str] | None,
     called_at: dict[str, frozenset[str]] | None = None,
+    self_scheduled: dict[str, str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Problems, and the lines naming what was held.
 
-    `called_at` defaults to `CALLED_AT`. A selftest passes the contract of
-    the tree it planted.
+    `called_at` defaults to `CALLED_AT`, and `self_scheduled` to
+    `SELF_SCHEDULED`. A selftest passes the contract of the tree it planted.
     """
     called_at = CALLED_AT if called_at is None else called_at
+    self_scheduled = SELF_SCHEDULED if self_scheduled is None else self_scheduled
     problems: list[str] = []
     said: list[str] = []
     docs = {}
@@ -464,10 +509,11 @@ def check_trees(
         if body in docs:
             problems += body_problems(body, docs[body], calls_of[body])
     problems += ref_gaps(called, called_at)
+    problems += self_schedule_problems(docs, self_scheduled)
     if not held:
         problems.append("no scheduled caller calls a body in this tree: nothing was held (rule 47)")
     said.append(f"this tree: {held} calls from {len({c for c, *_ in pairs(docs)})} callers into "
-                f"{len(callers_of)} bodies")
+                f"{len(callers_of)} bodies, and {len(self_scheduled)} named workflows schedule themselves")
 
     # origin/main, where the schedule runs: `@main` is main's body, `@dev`
     # this tree's. Each call is held to that body, cadence included.
@@ -567,6 +613,22 @@ def _caller(*refs: str, cadence: str = _PLANTED_CADENCE) -> str:
 
 _CALLER = _caller("main", "dev")
 
+# A workflow that schedules itself and calls nothing: the upstream watch's shape before its caller.
+_SELF_SCHEDULING = """\
+name: watch
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+"""
+
 
 # The planted body's contract: called at main and dev, unless a case says otherwise.
 _BOTH = {"body.yml": frozenset({"main", "dev"})}
@@ -583,8 +645,10 @@ def selftest() -> int:
         want: bool,
         says: str = "",
         called_at: dict[str, frozenset[str]] | None = None,
+        self_scheduled: dict[str, str] | None = None,
     ):
-        got, _ = check_trees(here, main, _BOTH if called_at is None else called_at)
+        got, _ = check_trees(here, main, _BOTH if called_at is None else called_at,
+                             {} if self_scheduled is None else self_scheduled)
         if bool(got) != want or (says and not any(says in p for p in got)):
             bad.append(f"{label}: want problem={want}{f' naming {says!r}' if says else ''}, got {got}")
         else:
@@ -664,6 +728,16 @@ def selftest() -> int:
     run("main's live @dev call passing a cadence the dev body does not compare fails",
         renamed, {"schedule-body.yml": _CALLER, "body.yml": _BODY}, True,
         f"{MAIN}:schedule-body.yml: `dev`: body.yml compares `inputs.cadence` with `nightly`")
+    planted = dict(good, **{"watch.yml": _SELF_SCHEDULING})
+    run("a workflow that schedules itself and is not a caller fails", planted, {}, True,
+        "watch.yml: schedules itself")
+    run("the same workflow, named with its reason, holds", planted, {}, False,
+        self_scheduled={"watch.yml": "planted"})
+    run("a named workflow that no longer schedules itself fails",
+        dict(good, **{"watch.yml": _SELF_SCHEDULING.replace('  schedule:\n    - cron: "41 4 * * 1"\n', "")}),
+        {}, True, "does not schedule itself", self_scheduled={"watch.yml": "planted"})
+    run("a named workflow that is gone fails", good, {}, True, "no such workflow exists",
+        self_scheduled={"watch.yml": "planted"})
     if bad:
         for b in bad:
             print(f"SELFTEST FAIL: {b}")
@@ -673,8 +747,9 @@ def selftest() -> int:
           "passing another branch, no secrets, short permissions, no cadence, an unnamed cron, another "
           "trigger, a cadence one call does not pass, a cron left in a body, a checkout of the caller's "
           "commit, a shared concurrency group, an extra input, two callers, a missing ref, an extra ref, "
-          "an unnamed body, and main's live @dev call against a dev body keyed on a cadence that call "
-          "does not pass each fail")
+          "an unnamed body, main's live @dev call against a dev body keyed on a cadence that call "
+          "does not pass, a workflow scheduling itself unnamed, and a named one that no longer schedules "
+          "itself or is gone each fail; a named one holds")
     return 0
 
 

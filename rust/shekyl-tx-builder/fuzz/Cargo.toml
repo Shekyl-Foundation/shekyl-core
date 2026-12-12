@@ -32,7 +32,7 @@ bench = false
 
 [workspace]
 
-# Rule 45. This crate is outside the workspace, so it carries the workspace's
+# Rule 145. This crate is outside the workspace, so it carries the workspace's
 # `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
 [lints.rust]
 unsafe_code = "deny"

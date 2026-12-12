@@ -1,9 +1,17 @@
 # The daemon's configuration directory (INPUT_GRAMMAR.md IG-Q64, IG-F13):
 # root's, readable by the daemon's group and by no one else. Installed as
 # /usr/lib/tmpfiles.d/shekyl.conf by the .deb and the .rpm and applied by
-# their post-install script. The data and log directories are not here:
-# the unit's StateDirectory and LogsDirectory create them.
+# their post-install script.
 d /etc/shekyl 0750 root shekyl -
+
+# The service's data home (INPUT_GRAMMAR.md IG-Q105; Rick, 2026-12-11):
+# the daemon's account's alone, which the daemon checks and never creates.
+# tmpfiles sets this one directory's owner and mode at install and at every
+# boot and never recurses into it, so a home an earlier package left root's
+# at 0755 is the account's at 0700 before the upgraded unit starts. Each
+# network's data directory inside it, and the log directories, are the
+# unit's StateDirectory and LogsDirectory.
+d /var/lib/shekyl 0700 shekyl shekyl -
 
 # The RPC tunnel's configuration directory (Rick, 2026-11-21): root's,
 # readable by the tunnel's group and by no one else. The tunnel's

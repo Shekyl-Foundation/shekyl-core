@@ -248,6 +248,26 @@ and **fails the peer check** is a hard stop: reported as a security
 failure, never retried, never routed around (R0 RT-6: a fallback after a
 failed check is a downgrade oracle).
 
+**One latch per target (Rick, 2026-12-08).** "Never retried" is a latch on
+the target: a failed peer check, or a service found at this computer, is
+kept by the client, and every later call on that target by any holder of
+the client returns it without a dial
+(`shekyl-rpc-transport` `local::LocalRpc`). A program that reads the target
+from more than one place, such as the GUI's node manager and the engine it
+opens, shares one client, so a refusal met by either stops the other. The
+program's own looks at whether its node answers (`LocalRpc::dial`) meet
+the latch as a call does and never clear it. Only the program's node
+manager clears it (`local::LatchKeeper`), and only through a passing peer
+check on a fresh dial to the same target: after it has started its node
+again, or on the person's "Connect again". Never the engine, never a timer,
+never a state change alone. Dials end in no set order. Every dial that
+ends spends its place: a refusal is stored only when no later dial has
+already finished, a keeper's pass clears only then, and a dial that ended
+without a refusal leaves a standing refusal while stopping an older
+refusal from landing after it. A re-check whose own refusal lost to a
+newer pass reports the clear latch. A client with no keeper (the wallet
+RPC, the CLI) keeps its latch for its life.
+
 **A wallet that starts its own daemon (GS-C3, ruled 2026-11-12).** The
 GUI's child holds an **owning connection** for its life
 ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) IG-Q106): one end of a connected
@@ -2012,9 +2032,10 @@ a demonstrated operator recovery need returns it as a ruled capability.
   leg at its fixed name in the data directory. The service record's TCP
   address is not the console's way in; it serves every other local client.
 - **A service's data home (Rick, 2026-11-14, amending IG-Q36 and §7.1).**
-  A fixed root per platform: `/var/lib/shekyl` on Linux (the unit's
-  `StateDirectory=shekyl` with `StateDirectoryMode=0700`; the unit passes
-  no `data-dir`), `/var/db/shekyl` on FreeBSD (the rc.d script's prestart
+  A fixed root per platform: `/var/lib/shekyl` on Linux (the package's
+  `tmpfiles.d` entry, the account's at mode 0700; the unit passes no
+  `data-dir`, and its `StateDirectory=shekyl/%i` is the network's data
+  directory inside the home), `/var/db/shekyl` on FreeBSD (the rc.d script's prestart
   makes it at mode 0700; the script passes no `data-dir`) and on macOS
   (the installer's), `%ProgramData%\shekyl` on Windows (the service
   account and Administrators only). The launch-recipe
@@ -2023,7 +2044,9 @@ a demonstrated operator recovery need returns it as a ruled capability.
   checks it and never creates it: it exists, is not a link, is owned by
   the daemon's account, has mode 0700 (on Windows that ACL), and the
   daemon is not root; otherwise `config.service.root` names the
-  condition. An explicit `data-dir` with `service` gets the same checks.
+  condition. A service takes no `data-dir` (Rick, 2026-12-11): its data
+  directory is always `<network>` in this home, so its clients find its
+  console where the daemon's own paths put it.
 - **The channel listener is off by default (Rick, 2026-11-14).**
   `rpc-listen` is `none` unless the operator gives it: no channel port is
   ruled. A service always publishes its machine-wide rendezvous (§7.1;
@@ -2279,7 +2302,9 @@ client never reaches the wrong network's node.
   started with an explicit instance name publishes its rendezvous under
   that name instead and is reached only by a client told the same name. It
   never answers for "this computer" and is never chosen by a client that
-  did not ask for it, so RT-15's single target holds.
+  did not ask for it, so RT-15's single target holds. A service takes no
+  name: it is its machine's one node of the network, at its fixed data
+  directory (Rick, 2026-12-11).
 
   **A name is a label for a second node, not the second node.**
   A named instance needs everything a node owns, and none of it is
@@ -2358,7 +2383,14 @@ A small Shekyl binary on the consumer's host:
   when the daemon closes it; a request beyond the cap waits for a session,
   bounded by the handshake deadline; extra sessions close after
   `EXTRA_SESSION_IDLE` (30 s, an Assumption: 2.16 ms per 30 s is 0.0072 %
-  of a core per extra); RT-P10 measures it under load.
+  of a core per extra); RT-P10 measures it under load. **A local
+  connection beyond the cap waits; it is never closed** (Rick,
+  2026-12-11). The tunnel serves one local connection per session, and it
+  takes a session's place before it accepts the next connection, so a
+  fifth waits in the kernel's accept queue and the tunnel holds nothing for
+  it; the consumer's own timeout bounds that wait, which runs from its
+  connect. Every local listener keeps this order: a Windows pipe's next
+  instance is created only once a place is free.
 
 Any local user on the consumer's host can use its loopback port. Where the
 consumer can speak to a socket, the tunnel offers one (R0 §1.1's

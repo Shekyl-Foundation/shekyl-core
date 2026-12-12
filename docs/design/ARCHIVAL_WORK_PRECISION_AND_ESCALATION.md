@@ -1254,8 +1254,8 @@ re-fetch is **absorbed**. An earlier draft modelled single-strike; the correctio
 re-conflate.** For a **`ShardSetCompact`** record (the *market* archiver modelled
 here) a failed challenge on shard `s` slashes ***shard `s`'s bond*; other shards
 stay bonded**, post-slash holding *"still bonded on remaining shards"*
-(`FOUNDATION_GENESIS_IDENTITY_SET.md` §3.2, per-shard bonds). Only the
-foundation's **`CompleteTree`** kind takes the *whole* bond ("floor-or-whole").
+(`ARCHIVAL_BOND_GATE4.md` §4.2, per-shard bonds). Only the
+**`CompleteTree`** kind takes the *whole* bond ("floor-or-whole").
 The record-level bad interval `[E_slash, ∞)` is the **serve-credit** consequence
 (it blocks `good_through` until `Reinstate`) — **not** the collateral scope; the two
 are separate. **This correction is aggregate-neutral for the margin**, and the

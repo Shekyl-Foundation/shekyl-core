@@ -71,7 +71,7 @@ schemes 1 and 2 and refuses 3 by its discriminant
 | Crates | `fn-dsa`, `fn-dsa-comm`, `fn-dsa-kgen`, `fn-dsa-sign`, `fn-dsa-vrfy`, all `=0.4.0` |
 | Why five pins | `fn-dsa` depends on each sub-crate as `0.4` (caret). Pinning the wrapper alone would let a sub-crate move under it; the four are named in `shekyl-crypto-pq`'s manifest only to pin them |
 | Licence | `Unlicense` in every manifest; the packages ship no licence file. The workspace has **no machine licence policy** (no `deny.toml`), so this is recorded, not checked (`FND-7`) |
-| MSRV | 1.82. The workspace toolchain is pinned at 1.94.0 |
+| MSRV | 1.82. The workspace toolchain is pinned at 1.97.1 |
 | Transitive dependencies | `rand_core` 0.6 and `zeroize` 1.x (both already in the lock, same versions), and `cpufeatures` 0.2 on x86 only (already in the lock). The lock gained the five `fn-dsa*` packages and nothing else |
 | Hashing | The crate carries its own SHAKE and SHA-3 (`fn-dsa-comm/src/shake.rs`), including a four-way AVX2 SHAKE. It does not use `sha3` |
 | Features | `default = []` on all five. Not enabled: `no_avx2`, `small_context`, `div_emu`, `sqrt_emu` |
@@ -89,6 +89,16 @@ lands with this increment:
 - `FOLLOWUPS.md` carries the row to move the crate and regenerate the
   vectors when FIPS 206 is final and the crate reaches 1.0;
 - a genesis build on a pre-1.0 lock is refused (§4).
+
+**Watched releases.** The five packages are pinned dependencies of the
+upstream watch (`rust/UPSTREAM_WATCH.toml`, `[[dependency]]`). A release
+after the one read fails the weekly run until it is read and recorded here,
+and the lock may not hold a version newer than the one read (the grep
+gates). That release is the trigger for the FIPS 206 move `FOLLOWUPS.md`
+holds. Moving the pin re-runs `CA-3` §3.1's registered timing on the floor
+device and on x86, and the branch gate on every target
+([`CRYPTO_AUDIT.md`](CRYPTO_AUDIT.md), the standing checks). Read: 0.4.0,
+2026-10-09 (this section).
 
 **API used.** `KeyPairGenerator1024::keygen`, `SigningKey1024::{decode,
 sign}`, `VerifyingKey1024::{decode, verify}`, the three `*_size` constant

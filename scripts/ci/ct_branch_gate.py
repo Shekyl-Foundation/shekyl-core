@@ -30,8 +30,10 @@ ARCH: x86_64 | aarch64 | x86_64-pe (windows-gnu) | x86_64-msvc | x86_64-macho | 
 Omitting --subject selects the release set. Each subject carries a role — enforce,
 report, or caller — and that run enforces the first and reports the second. A
 caller-judged subject is absent from the set: the frame that inlined it is judged.
-A subject that names its binaries (`ca7-spend`: the wallet's two) is absent from
-the release set of any other binary, by the binary's file name.
+Every binary's release run gates every subject, wherever its region appears. A subject names
+the binaries that must contain it (`ca7-spend`: the three that build a spend, the GUI wallet's
+included), by file name; elsewhere a subject with no branch is not a failure, and a branch it does
+have is judged like any other.
 --report-only requires --subject; passing it alone is an error, so one flag cannot
 narrow a release run. A caller that names --subject owns its set (the tunnel gates
 fips203 only).
@@ -77,32 +79,49 @@ class Subject:
     `pattern` is the compiled regex addr2line paths are matched against.
     `role` is a Role. A string cannot stand in for one: constructing a subject
     is where a new region chooses how the release run treats it.
-    `binaries` names the shipped binaries that link the region, by file name
-    without `.exe`; None is every binary. The release set for a binary leaves
-    out a subject it does not link, because an enforcing subject with no branch
-    fails: that failure must mean the region is missing from a binary that
-    should carry it, never that it was gated where it cannot be.
+    `required_in` names the shipped binaries that must contain the region, by
+    file name without `.exe`: a non-empty subset of SHIPPED_BINARIES for an
+    enforcing or reporting subject, None for a caller-judged one (it is never
+    in the release set). Every shipped binary's release run gates the subject
+    wherever its region appears. In a binary it names, an enforcing subject
+    with no branch fails: the region is missing from a binary that must carry
+    it (rule 47). Elsewhere no branch is not a failure, and a branch the region
+    does have is judged as in any binary.
     """
 
     pattern: re.Pattern
     role: Role
-    binaries: frozenset = None
+    required_in: frozenset = None
 
     def __post_init__(self):
         if not isinstance(self.pattern, re.Pattern):
             raise TypeError(f"a subject's pattern is a compiled regex, not {type(self.pattern).__name__}")
         if not isinstance(self.role, Role):
             raise TypeError(f"a subject's role is a Role, not {type(self.role).__name__}")
-        if self.binaries is not None and not (
-            isinstance(self.binaries, frozenset)
-            and self.binaries
-            and all(isinstance(b, str) and b and not b.endswith(".exe") for b in self.binaries)
+        if self.role is Role.CALLER:
+            if self.required_in is not None:
+                raise TypeError("a caller-judged subject has no required_in: it is not in the release set")
+        elif not (
+            isinstance(self.required_in, frozenset)
+            and self.required_in
+            and self.required_in <= SHIPPED_BINARIES
         ):
-            raise TypeError("a subject's binaries are None or a non-empty frozenset of names without .exe")
+            raise TypeError(
+                "a release subject's required_in is a non-empty frozenset of SHIPPED_BINARIES names"
+            )
 
-    def links_into(self, binary):
-        """Whether the release run of `binary` (a file name, or None for every binary) gates this subject."""
-        return self.binaries is None or binary is None or binary in self.binaries
+    def required(self, binary):
+        """Whether the shipped binary `binary` (its file name without `.exe`) must contain this region."""
+        return self.required_in is not None and binary in self.required_in
+
+
+# The shipped binaries, by file name without `.exe` (binary_name): the release plan's four and the
+# GUI wallet's executable (`shekyl-wallet`, shekyl-gui-wallet's release job). A release run names a
+# binary by its file name, so a name outside this set has no subject it must contain, and the gate
+# refuses it rather than pass it on whatever regions it happens to hold.
+SPEND_BINARIES = frozenset({"shekyl-cli", "shekyl-wallet-rpc", "shekyl-wallet"})
+CRYPTO_BINARIES = SPEND_BINARIES | {"shekyld"}
+SHIPPED_BINARIES = CRYPTO_BINARIES | {"shekyl-rpc-tunnel"}
 
 
 # Secret-handling source regions, by the path addr2line reports. The role is the
@@ -110,41 +129,49 @@ class Subject:
 # role is the order of the release set; roles are not interleaved in that set.
 SUBJECTS = {
     # HelioseleneField's arithmetic (red256/red512/red1, Sub, invert, pow, sqrt) and its wrappers.
-    "helioselene-field": Subject(re.compile(r"helioselene/src/field/"), Role.ENFORCE),
+    "helioselene-field": Subject(re.compile(r"helioselene/src/field/"), Role.ENFORCE, CRYPTO_BINARIES),
     # Field25519 (shekyl-ed25519's FieldElement over fiat-crypto's curve25519_64), Helios's base field
     # and Selene's scalar field, and the rest of that crate's wrappers; fiat-crypto's own code, inlined.
-    "field25519": Subject(re.compile(r"/shekyl-ed25519/src/|fiat-crypto-[0-9.]+/src/"), Role.ENFORCE),
+    "field25519": Subject(
+        re.compile(r"/shekyl-ed25519/src/|fiat-crypto-[0-9.]+/src/"), Role.ENFORCE, CRYPTO_BINARIES
+    ),
     # ML-KEM (fips203): decapsulation's K-PKE decrypt/encrypt, NTT, compress/decompress, the compare.
-    "fips203": Subject(re.compile(r"fips203[^ ]*/src/"), Role.ENFORCE),
+    # The RPC tunnel carries it too (the connection's KEM).
+    "fips203": Subject(re.compile(r"fips203[^ ]*/src/"), Role.ENFORCE, SHIPPED_BINARIES),
     # ML-DSA (fips204): the coefficient helpers its fork made branch-free.
     # A git dependency (the Shekyl fork) sits at `fips204-<hash>/<rev>/src/`, a registry one at
     # `fips204-<version>/src/`.
-    "fips204-helpers": Subject(re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"), Role.ENFORCE),
+    "fips204-helpers": Subject(
+        re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"), Role.ENFORCE, CRYPTO_BINARIES
+    ),
     # shekyl-ec-divisors (FCMP++'s divisor code: `Divisor::merge`, the polynomial arithmetic). Its own
     # selects go through `subtle`; this subject counts the branches its source lines carry.
-    "divisors": Subject(re.compile(r"/shekyl-ec-divisors/src/"), Role.ENFORCE),
+    "divisors": Subject(re.compile(r"/shekyl-ec-divisors/src/"), Role.ENFORCE, CRYPTO_BINARIES),
     # ff's batch inversion (inlined copies of the field arithmetic).
-    "ff-batch": Subject(re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"), Role.ENFORCE),
+    "ff-batch": Subject(re.compile(r"/ff-0\.13[^/]*/src/batch\.rs"), Role.ENFORCE, CRYPTO_BINARIES),
     # The prover: the proof system (shekyl-gbp) and its circuit abstraction and EC gadgets, and the
     # FCMP++ membership proof.
     "prover": Subject(
-        re.compile(r"/shekyl-(?:gbp|gbp-circuit|ec-gadgets|fcmp-membership)/src/"), Role.ENFORCE
+        re.compile(r"/shekyl-(?:gbp|gbp-circuit|ec-gadgets|fcmp-membership)/src/"),
+        Role.ENFORCE,
+        CRYPTO_BINARIES,
     ),
     # ML-DSA signing (fips204), all of it (the `fips204-helpers` subject is its old, narrower form).
-    "fips204": Subject(re.compile(r"fips204[^ ]*/src/"), Role.ENFORCE),
+    "fips204": Subject(re.compile(r"fips204[^ ]*/src/"), Role.ENFORCE, CRYPTO_BINARIES),
     # shekyl-multiexp (serai's multi-scalar multiplication, first-party): the prover's constant-time
     # multiexps over secret openings run its `multiexp`/straus/pippenger; its `*_vartime` forms run on
     # public data, or on the inner-product argument's masked vectors (CA-5, CRYPTO_AUDIT.md §5).
-    "multiexp": Subject(re.compile(r"/shekyl-multiexp/src/"), Role.ENFORCE),
+    "multiexp": Subject(re.compile(r"/shekyl-multiexp/src/"), Role.ENFORCE, CRYPTO_BINARIES),
     # subtle, when inlined under a subject (ct_ne, conditional_assign): judged by its caller's frame.
     # CA-7's spend-path selection (CRYPTO_AUDIT.md §7): the pass over every held capture body
     # (store/held.rs), the open leaf chunk's slice of the held tail (client/open_tail.rs), and each
-    # layer's fixed-width selection, the leaf layer's included (assemble_width.rs). Only the wallet
-    # binaries assemble a spend's path.
+    # layer's fixed-width selection, the leaf layer's included (assemble_width.rs). It is gated in
+    # every binary; the binaries that build a spend must contain it: the CLI, the wallet RPC server and
+    # the GUI wallet (`shekyl-wallet`, shekyl-gui-wallet's executable).
     "ca7-spend": Subject(
         re.compile(r"shekyl-curve-tree/src/(?:store/held|client/open_tail|assemble_width)\.rs"),
         Role.ENFORCE,
-        frozenset({"shekyl-cli", "shekyl-wallet-rpc"}),
+        SPEND_BINARIES,
     ),
     "subtle": Subject(re.compile(r"subtle-[0-9.]+/src/"), Role.CALLER),
 }
@@ -572,12 +599,15 @@ def classify(branches, where, subjects, allowed, want_list=False, report_only=()
     return tally, unclassified, examples, listing
 
 
-def verdict(tally, unclassified, examples, listing, subjects, report_only, out=print):
+def verdict(tally, unclassified, examples, listing, subjects, report_only, out=print, optional=()):
     """Print the tallies and return the exit code: unclassified branches in an enforcing subject,
-    or an enforcing subject with no branch at all, fail."""
+    or an enforcing subject with no branch at all, fail. `optional` names subjects this binary need
+    not contain: no branch there is not a failure."""
     for s in subjects:
         t = tally[s]
         mode = " (report-only)" if s in report_only else ""
+        if s in optional and sum(t.values()) == 0:
+            mode += " (not in this binary)"
         out(f"  {s:<17} loop={t['loop']} panic={t['panic']} allowed={t['allowed']} UNCLASSIFIED={t['UNCLASSIFIED']}{mode}")
     for (subject, key, fn), n in sorted(unclassified.items(), key=lambda x: (-x[1], x[0])):
         ex = examples[(subject, key)]
@@ -586,7 +616,7 @@ def verdict(tally, unclassified, examples, listing, subjects, report_only, out=p
     for row in listing:
         out("  list " + " ".join(map(str, row)))
     enforcing = [s for s in subjects if s not in report_only]
-    missing = [s for s in enforcing if sum(tally[s].values()) == 0]
+    missing = [s for s in enforcing if sum(tally[s].values()) == 0 and s not in optional]
     if missing:
         out(f"FAIL: no branch attributed to subject(s) {missing}: is the subject in this binary?")
         return 1
@@ -598,7 +628,7 @@ def verdict(tally, unclassified, examples, listing, subjects, report_only, out=p
 
 
 def binary_name(path):
-    """A binary's name as `Subject.binaries` spells it: the file name without `.exe`."""
+    """A binary's name as `Subject.required_in` spells it: the file name without `.exe`."""
     name = os.path.basename(path)
     return name[:-4] if name.endswith(".exe") else name
 
@@ -607,20 +637,29 @@ class SubjectSelectionError(Exception):
     """The flags do not name a usable subject set."""
 
 
-def release_subjects(binary=None):
+def release_subjects():
     """Return (names, report_only) for a run that names no --subject.
 
     `names` is every ENFORCE subject, then every REPORT subject, each group in
-    SUBJECTS order, less any subject `binary` does not link (None: every
-    subject). CALLER subjects are absent. `report_only` is the REPORT names.
+    SUBJECTS order: every binary's release run gates all of them. CALLER
+    subjects are absent. `report_only` is the REPORT names.
     """
-    linked = {name: s for name, s in SUBJECTS.items() if s.links_into(binary)}
-    enforcing = [name for name, subject in linked.items() if subject.role is Role.ENFORCE]
-    report = [name for name, subject in linked.items() if subject.role is Role.REPORT]
+    enforcing = [name for name, subject in SUBJECTS.items() if subject.role is Role.ENFORCE]
+    report = [name for name, subject in SUBJECTS.items() if subject.role is Role.REPORT]
     return enforcing + report, set(report)
 
 
-def select_subjects(named, report_only, binary=None):
+def optional_subjects(named, binary):
+    """The release-set subjects `binary` need not contain (a file name; None: none is optional).
+
+    A subject a caller names with --subject is required: the caller asked for it.
+    """
+    if named is not None:
+        return set()
+    return {name for name in release_subjects()[0] if not SUBJECTS[name].required(binary)}
+
+
+def select_subjects(named, report_only):
     """Return (subjects, report_only) for a run.
 
     `named` is the --subject list, or None when the caller passed none.
@@ -638,7 +677,7 @@ def select_subjects(named, report_only, binary=None):
                 "--report-only names a caller's own set; pass --subject, "
                 "or omit both for the release set"
             )
-        subjects, report = release_subjects(binary)
+        subjects, report = release_subjects()
     else:
         named = list(named)
         subjects = named + [name for name in report_only if name not in named]
@@ -713,16 +752,43 @@ def selftest():
             continue
         by_role[subject.role].append(name)
     got_names, got_report = select_subjects(None, [])
-    daemon_names, _ = select_subjects(None, [], "shekyld")
-    wallet_names, _ = select_subjects(None, [], "shekyl-wallet-rpc")
-    named_daemon, _ = select_subjects(["ca7-spend"], [], "shekyld")
+    # The shipped binaries that must contain each release subject, by file name, spelled here
+    # independently of SUBJECTS, as release_names is (Rick, 2026-12-10: the named list is the
+    # binaries that must contain the region; every binary that contains it is gated). The binaries
+    # that build a spend: the CLI, the wallet RPC server and the GUI wallet's executable. The
+    # daemon carries every other subject; the RPC tunnel carries ML-KEM alone.
+    spend_binaries = frozenset({"shekyl-cli", "shekyl-wallet-rpc", "shekyl-wallet"})
+    crypto_binaries = spend_binaries | {"shekyld"}
+    shipped = crypto_binaries | {"shekyl-rpc-tunnel"}
+    expected_required_in = {
+        name: (spend_binaries if name == "ca7-spend" else shipped if name == "fips203" else crypto_binaries)
+        for name in release_names
+    }
+    optional_by_binary = {b: optional_subjects(None, b) for b in sorted(shipped)}
+    named_daemon_optional = optional_subjects(["ca7-spend"], "shekyld")
     bad_binaries = []
-    for binaries in (frozenset(), {"shekyl-cli"}, frozenset({"shekyl-cli.exe"})):
+    for binaries in (None, frozenset(), {"shekyl-cli"}, frozenset({"shekyl-cli.exe"}),
+                     frozenset({"shekyl-cli", "renamed-copy"})):
         try:
             Subject(re.compile("x"), Role.ENFORCE, binaries)
             bad_binaries.append(False)
         except TypeError:
             bad_binaries.append(True)
+    caller_with_binaries = False
+    try:
+        Subject(re.compile("x"), Role.CALLER, shipped)
+    except TypeError:
+        caller_with_binaries = True
+    unlisted_status = None
+    unlisted_err = io.StringIO()
+    with contextlib.redirect_stderr(unlisted_err):
+        try:
+            unlisted_status = main(["dir/renamed-copy.exe", "x86_64"])
+        except SystemExit as err:
+            unlisted_status = err.code
+        except Exception:
+            # The name was not refused, and the run went on to read a binary.
+            unlisted_status = None
     named_subjects, named_report = select_subjects(["fips203"], [])
     added_subjects, added_report = select_subjects(["helioselene-field"], ["prover"])
     empty_text = None
@@ -767,12 +833,21 @@ def selftest():
          and frozenset(by_role[Role.CALLER]) == caller_judged
          and set(SUBJECTS) == set(release_names) | set(caller_judged)),
         ("a subject role is a Role", bad_role),
-        ("a subject's binaries are None or a non-empty frozenset of bare names", all(bad_binaries)),
-        ("a binary's release set leaves out a subject it does not link",
-         "ca7-spend" not in daemon_names
-         and daemon_names == [n for n in release_names if n != "ca7-spend"]
-         and wallet_names == list(release_names)),
-        ("a named subject is gated whatever the binary", named_daemon == ["ca7-spend"]),
+        ("a release subject's required_in is a non-empty set of shipped binary names", all(bad_binaries)),
+        ("a caller-judged subject names no binaries", caller_with_binaries),
+        ("the shipped binaries are the release plan's four and the GUI wallet's",
+         SHIPPED_BINARIES == shipped),
+        ("each release subject names the binaries that must contain it",
+         {n: SUBJECTS[n].required_in for n in release_names} == expected_required_in),
+        ("the spend path must be in every binary that builds a spend, the GUI wallet's included",
+         SUBJECTS["ca7-spend"].required_in == spend_binaries),
+        ("a subject is optional only in a binary it does not name",
+         all(optional_by_binary[b] == set() for b in spend_binaries)
+         and optional_by_binary["shekyld"] == {"ca7-spend"}
+         and optional_by_binary["shekyl-rpc-tunnel"] == set(release_names) - {"fips203"}),
+        ("the release set refuses a binary that is not shipped, before reading it",
+         unlisted_status == 2 and "renamed-copy is not a shipped binary" in unlisted_err.getvalue()),
+        ("a named subject is required whatever the binary", named_daemon_optional == set()),
         ("a binary's name drops .exe and its directory",
          binary_name("C:/x/shekyl-cli.exe") == "shekyl-cli" and binary_name("a/b/shekyld") == "shekyld"),
         ("omitting --subject leaves the flag unset",
@@ -808,10 +883,10 @@ def selftest():
         fr = lambda n: [("red512", f"{redp}:{n}")]
         subj = ["helioselene-field"]
 
-        def run(branches, where, allow=allowed, report_only=(), subjects=subj, symbol_names=True):
+        def run(branches, where, allow=allowed, report_only=(), subjects=subj, symbol_names=True, optional=()):
             res = classify(branches, where, subjects, allow, report_only=set(report_only),
                            symbol_names=symbol_names)
-            return verdict(*res, subjects, set(report_only), out=lambda *_: None)
+            return verdict(*res, subjects, set(report_only), out=lambda *_: None, optional=set(optional))
 
         cases = [
             ("a carry jump on an unreviewed line fails", run([(1, "f", False, False, "jb")], {1: fr(2)}) == 1),
@@ -820,6 +895,10 @@ def selftest():
             ("a reviewed key whose text changed fails",
              run([(1, "f", True, False, "jne")], {1: fr(3)}, {key(3): {"000000000000": "stale"}}) == 1),
             ("an enforcing subject with no branch fails", run([], {}) == 1),
+            ("a subject the binary need not contain passes with no branch",
+             run([], {}, optional=subj) == 0),
+            ("a subject the binary need not contain still fails on an unreviewed branch",
+             run([(1, "f", False, False, "jb")], {1: fr(2)}, optional=subj) == 1),
             ("a report-only subject's unclassified branch does not fail",
              run([(1, "f", True, False, "jne")], {1: fr(3)}) == 0
              and run([(2, "g", False, False, "jb")], {2: [("p", "/x/shekyl-fcmp-membership/src/lib.rs:9")]},
@@ -915,9 +994,16 @@ def main(argv=None):
     if not a.binary or not a.arch:
         command.error("BINARY and ARCH are required")
     try:
-        subjects, report_only = select_subjects(a.subject, a.report_only, binary_name(a.binary))
+        subjects, report_only = select_subjects(a.subject, a.report_only)
     except SubjectSelectionError as err:
         command.error(str(err))
+    if a.subject is None and binary_name(a.binary) not in SHIPPED_BINARIES:
+        command.error(
+            f"{binary_name(a.binary)} is not a shipped binary ({', '.join(sorted(SHIPPED_BINARIES))}): "
+            "the release set reads which subjects a binary must contain from its file name; "
+            "name the subjects with --subject"
+        )
+    optional = optional_subjects(a.subject, binary_name(a.binary))
     allowed = load_allowlist(a.allow)
     functions = disassemble(a.binary, a.arch)
     if a.arch == "x86_64-msvc":
@@ -944,7 +1030,7 @@ def main(argv=None):
     print(f"{a.arch} {os.path.basename(a.binary)}")
     res = classify(branches, where, subjects, allowed, a.list, report_only,
                    symbol_names=a.arch != "x86_64-msvc")
-    return verdict(*res, subjects, report_only)
+    return verdict(*res, subjects, report_only, optional=optional)
 
 
 if __name__ == "__main__":

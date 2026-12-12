@@ -3,15 +3,16 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Track-2 end-to-end FAKECHAIN regtest: C++↔Rust FCMP++ verify parity.
+//! Track-2 end-to-end FAKECHAIN regtest: a wallet-built FCMP++ spend against the daemon.
 //!
 //! These tests spawn a real `shekyld --network regtest` daemon and drive the production
 //! [`Engine`] against it over the real RPC transport ([`DaemonClient`] /
 //! [`DaemonTransport`]). Unlike the rest of the engine test suite (which uses
 //! the in-memory `TestDaemon` mock), the point here is the **submit/verify
 //! direction**: a wallet-built FCMP++ proof, serialized into a tx and sent over
-//! the wire, must be accepted by the daemon's consensus `shekyl_fcmp_verify`
-//! against the daemon's own per-height curve-tree root.
+//! the wire, must be accepted by the daemon's consensus rule CEN-I15
+//! (`I15::verify` in `shekyl-chain-rules`) against the daemon's own
+//! per-height curve-tree root.
 //!
 //! The ingest/reconstruct direction is already proven offline by
 //! `shekyl-curve-tree`'s `recon_kat.rs` (Tier-A, generated from a live regtest):
@@ -931,14 +932,13 @@ pub(super) enum ControlRpc {
 impl Rpc for ControlRpc {
     fn post(
         &self,
-        route: &str,
         body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, shekyl_rpc_client::RpcError>>
     {
         async move {
             match self {
-                Self::Owner(rpc) => rpc.post(route, body).await,
-                Self::Released(rpc) => rpc.post(route, body).await,
+                Self::Owner(rpc) => rpc.post(body).await,
+                Self::Released(rpc) => rpc.post(body).await,
             }
         }
     }
@@ -2866,7 +2866,7 @@ pub(super) async fn raw_call(
     }))
     .expect("a request encodes");
     let reply = rpc
-        .post(shekyl_rpc_client::json_rpc_route(), body)
+        .post(body)
         .await
         .unwrap_or_else(|e| panic!("{method}: {e:?}"));
     serde_json::from_slice(&reply).unwrap_or_else(|e| panic!("{method} reply: {e}"))
@@ -8695,3 +8695,6 @@ mod sync;
 
 #[path = "regtest_e2e_tor.rs"]
 mod tor;
+
+#[path = "regtest_e2e_dust.rs"]
+mod dust;

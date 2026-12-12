@@ -250,15 +250,11 @@ jobs:
         for bin in $full shekyl-rpc-tunnel; do
           b="$rel/$bin$ext"
           case "$arch" in *-macho) dsymutil "$b" -o "$b.dSYM" ;; esac
-          if [ "$bin" = shekyl-rpc-tunnel ]; then
-            # The release link keeps only ML-KEM's code in the tunnel.
-            # shellcheck disable=SC2086
-            python3 scripts/ci/ct_branch_gate.py "$b" "$arch" --subject fips203 $allow || status=1
-          else
-            # No --subject: the script's release set, one owner.
-            # shellcheck disable=SC2086
-            python3 scripts/ci/ct_branch_gate.py "$b" "$arch" $allow || status=1
-          fi
+          # No --subject: the script's release set, one owner. A subject is gated in every
+          # binary that contains its region (the MinGW tunnel keeps more than ML-KEM's), and
+          # required in the binaries it names.
+          # shellcheck disable=SC2086
+          python3 scripts/ci/ct_branch_gate.py "$b" "$arch" $allow || status=1
         done
         exit $status
     # The divisor path under Memcheck (about an hour): the release gate and toolchain bumps only,

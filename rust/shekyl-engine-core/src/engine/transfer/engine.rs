@@ -44,7 +44,7 @@ use super::super::transaction_submitter::{SubmitSuccess, SubmitterError, Transac
 use super::super::tx_counts::{InputCount, OutputCount};
 use super::super::tx_fee_model::build_fee_directive;
 
-use super::super::fee_convergence::{converge_selection, Converged};
+use super::super::fee_convergence::{converge_transfer, Converged, DustRules, TransferFault};
 use super::super::fee_variant::selection_target;
 use super::candidates::{CandidatePartition, SelectionFunds};
 use super::dispatch::DispatchFacts;
@@ -388,7 +388,8 @@ where
         // candidate set is a selector-contract violation.
         let resolve_insufficiency =
             |needed_raw: u64| -> SendError { partition.refusal(needed_raw, horizon) };
-        let max_inputs = transfer_input_limit(request.recipients.len(), layers);
+        let group_payees = request.group_payee_sizes();
+        let max_inputs = transfer_input_limit(request.recipients.len(), layers, &group_payees);
         let map_select_err =
             |err: OutputSelectorError, needed_raw: u64| -> (SendError, BuildErrorKind) {
                 match err {
@@ -429,7 +430,6 @@ where
 
         let ledger_snapshot = self.ledger.with_ledger_block(LedgerSnapshot::from_ledger);
         let payment_count = request.recipients.len();
-        let group_payees = request.group_payee_sizes();
         let rate = fee_snapshot.rate(request.priority);
 
         // A spend depth prices the fee. No spend depth is the formula's
@@ -454,36 +454,49 @@ where
                 .map_err(|err| map_fee_estimator_error(&err.into()))
         };
 
-        // The send path's convergence (`converge_selection`): select at one
-        // input's fee, price the count selected, and select again while the
-        // fee rises. It returns a selection that covers its own fee, or the
-        // shortfall as this path's insufficiency.
+        // The change floor, above the selector: a change under one input's
+        // marginal fee at the rung this send pays takes one more input when
+        // that input lifts the change to the floor. The fault is this path's
+        // error and diagnostic.
+        let rules = DustRules::for_transfer(
+            &rate,
+            OutputCount::clamped(payment_count.saturating_add(1)),
+            fee_layers,
+            &group_payees,
+        )
+        .ok_or_else(|| {
+            fail_build_after_attempted(
+                self.sink.as_ref(),
+                SendError::BuildInvariant {
+                    reason: "the fee does not fit in u64",
+                },
+            )
+        })?;
         let Converged {
             selection: selected,
             fee,
             ..
-        }: Converged<SelectedOutputs> = converge_selection(
-            |input_count| {
-                estimate(input_count, payment_count.saturating_add(1))
-                    .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))
-            },
-            |fee| {
-                selection_target(total_amount, fee)
-                    .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))
-            },
-            |needed| {
-                self.output_selector
-                    .select_outputs(candidates, needed, max_inputs)
-                    .map_err(|err| {
-                        let (mapped, kind) = map_select_err(err.into(), needed.to_raw());
-                        emit_pending_tx_diagnostic(
-                            self.sink.as_ref(),
-                            PendingTxDiagnostic::BuildFailed { kind },
-                        );
-                        mapped
-                    })
-            },
-            |required| {
+        } = converge_transfer(
+            candidates,
+            total_amount,
+            max_inputs,
+            rules,
+            |input_count| estimate(input_count, payment_count.saturating_add(1)),
+            &self.output_selector,
+        )
+        .map_err(|fault| match fault {
+            TransferFault::Fee(err) | TransferFault::Target(err) => {
+                fail_build_after_attempted(self.sink.as_ref(), err)
+            }
+            TransferFault::Selector { error, target } => {
+                let (mapped, kind) = map_select_err(error, target.to_raw());
+                emit_pending_tx_diagnostic(
+                    self.sink.as_ref(),
+                    PendingTxDiagnostic::BuildFailed { kind },
+                );
+                mapped
+            }
+            TransferFault::Short(required) => {
                 let err = resolve_insufficiency(required.to_raw());
                 emit_pending_tx_diagnostic(
                     self.sink.as_ref(),
@@ -492,8 +505,8 @@ where
                     },
                 );
                 err
-            },
-        )?;
+            }
+        })?;
 
         let fee_directive = build_fee_directive(
             &rate,

@@ -140,12 +140,18 @@ defer is right** — both as I first framed them are wrong:
   or (b) the cold-start/cover analysis shows the scan-timing channel meaningfully narrows
   `P`'s anonymity set beyond what the **network** and **funder-scope** seams already cover.
   Filed, named, swappable — not silently dropped.
+- **REOPENED 2026-12-08 by criterion (a)** (Rick's ruling, `CRYPTO_AUDIT.md` §8, `CA-8c`). T8
+  (`THREAT_MODEL_WALLET.md`, 2026-12-03) defines the attacker who times the wallet's CPU without
+  reading its files or memory, so timing without memory is in scope. The persona scan's discovery
+  work becomes fixed-work under `CA-8c`, owned by the wallet lane with this design. The
+  constant-rate ownership work the same ruling chose for the principal scan (`CA-8a`) is the pattern:
+  the scan queues, and fixed slots do the work.
 
 So 2d-1 reuses the scanner's primitives (`GuaranteedViewPair`, `Scanner`,
 `scan_output_recover`) with `P`'s keys; isolates **state and the fetch layer** (per-`P`
-fetch-everything `BlockSource`); does the **CT compare + the swappable extractor seam**;
-and defers constant-time-everything behind that seam. This is the boundary the rest
-derives from.
+fetch-everything `BlockSource`); does the **CT compare + the swappable extractor seam**,
+behind which the discovery work is fixed-work (`CA-8c`, the reopening above); and defers
+execution isolation. This is the boundary the rest derives from.
 
 ### DQ2 — the two readers are *not* the same scan (split confirmed at source)
 
@@ -322,7 +328,7 @@ residency, its funding outputs out of the re-scan set. Two things to pin:
 | --- | --- | --- |
 | **SP-0** | The **per-`P` `BlockSource` trait** (fetch-everything; *no* selective-request or shared-buffer method exists) — the DQ1 keystone | 2d-1 ships a local impl; 2d-2 swaps Arti underneath, untouched |
 | **SP-1** | `GuaranteedViewPair`-from-`ArchivalPKeys` adapter + a `P`-scan over the scanner's pure primitives | reuse `GuaranteedScanner`/`scan_output_recover`; **immune variant** (DQ7); no scanner fork |
-| **SP-1a** | The **CT ownership compare** + the per-output **extractor seam** (trait; CT-no-early-exit impl is a drop-in swap) | DQ1 third option — do the cheap part now, defer the perf tax behind the seam |
+| **SP-1a** | The **CT ownership compare** + the per-output **extractor seam** (trait; CT-no-early-exit impl is a drop-in swap) | DQ1 third option, the cheap part first; the discovery work behind the seam is fixed-work (`CA-8c`, reopened 2026-12-08; the wallet lane's, `CRYPTO_AUDIT.md` §8) |
 | **SP-2** | The sealed `P`-scan **cursor** (StakingBlock-class; new version const) | DQ4; separate from `BlockchainTip`; no rollback path (DQ2 c1) |
 | **SP-3** | **Dual extractor** over one block-iteration: view-key funding outputs (a) + public bond-post match (b) | DQ2; cursor at reconcile-grade finality |
 | **SP-4** | The **per-epoch `P`-earnings-inflow accrual** (reader-a output `C_min` consumes) — from **confirmed** outputs only | DQ3/DQ7; `AccrualRecord`-modeled |
@@ -331,9 +337,11 @@ residency, its funding outputs out of the re-scan set. Two things to pin:
 | **SP-7** | The **funding-side completeness gate** — a typed `CoverDiscovery` so cold-start re-fund is gated on header-root-verified absence, never on a withheld block | closes `TM-3`; root-anchored cursor; surface, don't auto-re-fund |
 
 **Scan-timing posture (DQ1, resolved — the third option, not a Round-1 binary):** Round 1
-does the **CT ownership compare** + the **swappable no-early-exit extractor seam** (SP-1a),
-and **defers** constant-time-everything + execution isolation behind that seam under a
-rule-21 reopen (shared-cloud staking-as-a-service, or a cover/cold-start anonymity finding).
+does the **CT ownership compare** + the **swappable no-early-exit extractor seam** (SP-1a).
+Behind that seam the discovery work is **fixed-work**: `CA-8c` reopened the deferral by
+criterion (a) on 2026-12-08 (`CRYPTO_AUDIT.md` §8), with `CA-8a`'s constant-rate ownership
+work as the pattern. **Execution isolation** stays deferred under a rule-21 reopen
+(shared-cloud staking-as-a-service, or a cover/cold-start anonymity finding).
 The catastrophic side-channel family (signing) is separately verified CT-and-guarded, so no
 2d-1 action there.
 
@@ -495,29 +503,29 @@ pub trait OutputExtractor {
 /// `recovered_spend.ct_eq(&self.primary_spend)` (subtle), replacing the plain `!=`.
 pub struct FaFastExtractor { /* GuaranteedViewPair-backed */ }
 
-/// DEFERRED (rule-21 reopen): runs the full per-output path on EVERY output (no
-/// early exit) — closes the pre-filter timing channel at the all-wallet perf cost.
-/// Satisfies the SAME trait — a one-line swap, no caller change.
-// pub struct CtNoEarlyExitExtractor { ... }   // not built until a co-tenancy target reopens
+/// REQUIRED by CA-8c (reopened 2026-12-08, CRYPTO_AUDIT.md §8): the discovery work is
+/// fixed-work — the full per-output path on EVERY output (no early exit), closing the
+/// pre-filter timing channel at the all-wallet perf cost. Satisfies the SAME trait — a
+/// one-line swap, no caller change. Not yet built: the wallet lane's, with the seam.
+// pub struct CtNoEarlyExitExtractor { ... }
 ```
 
 **Enforcement point:** two. (a) `GuaranteedViewPair` is the only type the `P`-scan's
 constructor accepts — variant choice by construction. (b) The CT *compare* is unconditional
-(no argument for a variable-time `!=` on a secret bit); the CT *everything* impl is gated
-behind the trait, so the deferral is a swap, and the architecture (the thing expensive to
+(no argument for a variable-time `!=` on a secret bit); the fixed-work impl sits behind
+the trait, so moving to it is a swap, and the architecture (the thing expensive to
 retrofit) is pinned today.
 
 **Build status (refines the seam decision):** SP-1 (the `GuaranteedViewPair`-only adapter)
 landed in PR #195 and the **CT compare** in PR #194 (`subtle::ct_eq` in the shared scanner).
-The **`OutputExtractor` seam itself is deferred *with* the CT-everything impl it exists to
-enable** (rule-21) — not built now. Reasoning: the seam is a refactor of the *shared*
-scanner's per-output path whose only purpose is to make a **rule-21-deferred** swap cheap;
-building it now is pre-provisioning flexibility for a maybe-never trigger, which
+The **`OutputExtractor` seam is not built ahead of the impl it exists to enable**: the seam
+is a refactor of the *shared* scanner's per-output path whose only purpose is that swap, and
+building it for a trigger that had not fired would pre-provision flexibility, which
 [`21-reversion-clause-discipline`](../../.cursor/rules/21-reversion-clause-discipline.mdc)
 and [`170-modular-consensus`](../../.cursor/rules/170-modular-consensus.mdc) (no speculative
-scaffolding) say to avoid. When a co-tenancy target reopens the CT-everything tax, the seam
-and its impl land together — the re-architecture cost is real but paid against a real target,
-not pre-paid. The CT compare (the correct-now half) did *not* wait on the seam.
+scaffolding) say to avoid. `CA-8c` is the real target (criterion (a), 2026-12-08): the seam
+and the fixed-work impl land together, owned by the wallet lane (`CRYPTO_AUDIT.md` §8). The CT
+compare (the correct-now half) did *not* wait on the seam.
 
 ---
 
@@ -1231,9 +1239,9 @@ not as work for it.
 
 ### What stays deferred (seam in place)
 
-- **Constant-time-everything** (the `CtNoEarlyExitExtractor` impl behind SP-1a) +
-  **execution isolation** — rule-21 reopen on a shared-cloud staking-as-a-service target or
-  a cover/cold-start anonymity finding (Round 0 DQ1).
+- **Execution isolation** — rule-21 reopen on a shared-cloud staking-as-a-service target or
+  a cover/cold-start anonymity finding (Round 0 DQ1). The fixed-work discovery behind SP-1a
+  (the `CtNoEarlyExitExtractor` impl) is not deferred: `CA-8c` requires it (§SP-1a above).
 - **The Arti transport** behind `BlockSource` (SP-0 interface pinned; impl is 2d-2).
 - **The `bonded_slots`/`p_slot` GC action** (2d-2 consumes `PReconcileSet`).
 - **The `archival_reorg_depth_blocks` funding-visibility lag** as a cold-start sequencing

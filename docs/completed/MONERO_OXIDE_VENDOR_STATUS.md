@@ -1,5 +1,8 @@
 # Monero-oxide vendor status
 
+**Status:** SUPERSEDED (2026-06-25), CLOSED-as-record; archived to `docs/completed/`
+2026-12-11. A historical audit, kept for the record.
+
 > **⚠️ SUPERSEDED (2026-06-25) — historical audit, retained for the record.**
 > This was a point-in-time freshness audit (PR 0.4/0.6, pin `3933664`) of a tree
 > that no longer exists in this shape. Two things changed it:
@@ -16,11 +19,11 @@
 >
 > The three-upstream confusion this audit documented is resolved to one honest
 > lineage. Current source of truth:
-> [`SHEKYL_OXIDE_VENDORING.md`](SHEKYL_OXIDE_VENDORING.md) (the upstream watch)
-> and [`completed/SHEKYL_OXIDE_UNVENDOR.md`](completed/SHEKYL_OXIDE_UNVENDOR.md).
+> [`SHEKYL_OXIDE_VENDORING.md`](../SHEKYL_OXIDE_VENDORING.md) (the upstream watch)
+> and [`completed/SHEKYL_OXIDE_UNVENDOR.md`](SHEKYL_OXIDE_UNVENDOR.md).
 
 Audit produced for **PR 0.4** of the `shekyl_v3_wallet_rust_rewrite` plan
-(see [`docs/design/WALLET_REWRITE_PLAN.md`](design/WALLET_REWRITE_PLAN.md)
+(see [`docs/design/WALLET_REWRITE_PLAN.md`](../design/WALLET_REWRITE_PLAN.md)
 Phase 0; in-repo continuation of the original Cursor plan).
 Vendor-bump portion executed by **PR 0.6** on the same day; see
 "PR 0.6 vendor-bump execution" below.

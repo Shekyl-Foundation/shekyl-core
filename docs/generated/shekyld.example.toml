@@ -5,15 +5,17 @@
 
 # This node's name, for a second node of the same network on this machine:
 # 1 to 16 lower-case letters, digits or hyphens. Unset is the default
-# instance. A named instance needs its own data-dir.
+# instance. A named instance needs its own data-dir. Not with service: a
+# service is the machine's one node of its network.
 # instance = "<name>"
 
-# The data directory. An explicit path is used as given.
-# Default: the daemon's root and the network's subdirectory.
+# The data directory. An explicit path is used as given. Not with service:
+# a service's data directory is always its root's <network>.
+# Default: the daemon's root, <network>.
 # data-dir = "/path"
 
 # The log file.
-# Default: the daemon's root, logs/shekyld-<network>.log.
+# Default: the daemon's root, <network>/shekyld-<network>.log.
 # log-file = "/path"
 
 # The log level: error, warn, info, debug or trace.

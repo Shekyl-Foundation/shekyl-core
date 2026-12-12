@@ -43,7 +43,6 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use shekyl_rpc_types::endpoint::JSON_RPC_PATH;
 use shekyl_wallet_rpc::{InProcessHandle, InProcessListen, Network};
 use zeroize::Zeroizing;
 
@@ -679,8 +678,7 @@ fn http_post_over<S: Read + Write>(
     stream: &mut S,
     payload: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, RpcError> {
-    shekyl_rpc_transport::local::post_over(stream, JSON_RPC_PATH, payload)
-        .map_err(RpcError::Transport)
+    shekyl_rpc_transport::local::post_over(stream, payload).map_err(RpcError::Transport)
 }
 
 /// The accepted `wallet-rpc-endpoint` forms.

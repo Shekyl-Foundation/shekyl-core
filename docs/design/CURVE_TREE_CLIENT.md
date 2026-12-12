@@ -398,7 +398,7 @@ member matches the batch to the intent it signs once, in `SpendPaths::new`
 intent's inputs).
 
 **CT-4 design round (pinned at source).** The membership-path format is the
-FCMP++ prover's `Path` (`shekyl-oxide/crypto/fcmps/src/prover/mod.rs`; canonical
+FCMP++ prover's `Path` (`shekyl-fcmp-membership/src/prover/mod.rs`; canonical
 builder `random_path`, `tests.rs`). With `C::C1 = Selene`, `C::C2 = Helios`,
 `C::OC = Ed25519`: `c1`/`c2` are **scalars (node x-coordinates),
 not points**, each layer the **full chunk including the path node** (siblings

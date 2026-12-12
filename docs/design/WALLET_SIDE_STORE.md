@@ -747,7 +747,8 @@ prover, which knows its own leaf. The two sides need different things: the
 and the header commits to it); the **prover** needs only **its own output's
 path** — the full child chunk at each layer from its leaf to the root, plus
 the root. That is pinned to the FCMP++ prover's `Path` type at
-`assemble.rs:18-35` (`shekyl-oxide/crypto/fcmps/src/prover/mod.rs`): the
+`shekyl-curve-tree`'s `assemble.rs` module doc, "Path layout"
+(`shekyl-fcmp-membership/src/prover/mod.rs`): the
 prover consumes `c1_layers` / `c2_layers` chunks and a `tree_root`, and
 nothing else.
 
