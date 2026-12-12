@@ -528,6 +528,72 @@ fn a_held_fetchs_acceptance_extends_its_hold() {
     );
 }
 
+/// A hold whose answer window ends while the machine is awake is forgotten
+/// at its end, with no check open, so a later wake does not start it again:
+/// only a window still running when the machine slept restarts from the
+/// wake. Red edit: leave the holds out of the core's deadline, and the wake
+/// revives the ended hold for a whole answer window.
+#[test]
+fn a_hold_that_ended_before_the_sleep_stays_ended() {
+    let (mut core, end) = held_under_the_statement();
+    directories::drive(&mut core, end, &mut None, &directories::ours());
+    let woke = end + secs(60);
+    core.on(slept(), woke);
+    assert!(
+        !core.fetch_is_held(directories::hsdir(1), woke),
+        "the hold ended before the sleep, and the wake does not restart it"
+    );
+}
+
+/// A hold still running when the machine slept restarts a whole answer
+/// window from the wake, as an open check's windows do: Tor slept too, and
+/// its answer can still come. The core's clock leaves the sleep out, so the
+/// wake comes before the hold's old end. Red edit: drop the holds from the
+/// wake, and the hold ends at its old end.
+#[test]
+fn a_hold_running_at_the_sleep_restarts_from_the_wake() {
+    let (mut core, end) = held_under_the_statement();
+    let woke = end - secs(1);
+    directories::drive(&mut core, woke, &mut None, &directories::ours());
+    core.on(slept(), woke);
+    let hsdir = directories::hsdir(1);
+    let within = duration_ns(policy().probe_within);
+    assert!(
+        core.fetch_is_held(hsdir, woke + within - secs(1)),
+        "the hold runs a whole window from the wake"
+    );
+    assert!(
+        !core.fetch_is_held(hsdir, woke + within),
+        "and ends with it"
+    );
+}
+
+/// A wait that returned an hour late: the machine slept.
+fn slept() -> Input {
+    Input::Resumed {
+        late_by: std::time::Duration::from_secs(3_600),
+    }
+}
+
+/// A probe whose bound passed under Tor's network statement, with the
+/// fetch its check sent held, and the statement still standing, so no
+/// check is open. Returns the core and the hold's end.
+fn held_under_the_statement() -> (Core, u64) {
+    let (mut core, minted) = probe_with_a_fetch_still_out();
+    super::replied(&mut core, minted);
+    let hsdir = directories::hsdir(1);
+    core.on(Input::DirectoryFetchAccepted { hsdir }, minted + secs(10));
+    core.on(Input::ExternalBlocked, minted + secs(11));
+    let bound = minted + duration_ns(policy().probe_within);
+    directories::drive(&mut core, bound, &mut None, &directories::ours());
+    assert!(core.directories.is_none(), "the statement stands: no check");
+    let end = core
+        .holds_due()
+        .expect("the held fetch's window has an end");
+    assert!(end > bound, "the hold outlives the probe's bound");
+    (core, end)
+}
+
 /// A probe's check with a fetch sent and not answered, dropped by Tor's
 /// network statement and its clear: the fetch is held. Returns the core
 /// and the clear's moment.

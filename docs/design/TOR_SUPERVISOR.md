@@ -1181,7 +1181,9 @@ the statement, a republish, or a probe that could not be dialed. That
 answer does not count for the next check, and the next check does not ask
 that directory until the answer arrives or its window ends; the window runs
 from Tor's acceptance of the old fetch when that came later, and from the
-wake after a sleep. The next check's fetch then goes at its own drawn
+wake when it was still running at a sleep. A window that ended is forgotten
+at its end, with or without a check open, so a later wake does not start it
+again. The next check's fetch then goes at its own drawn
 moment, never earlier. `Reachable` returns with that check and not before.
 No republish is sent while the statement stands, whatever asks for one: the
 overdue check, a retry the backoff owes, or a send already queued, which is

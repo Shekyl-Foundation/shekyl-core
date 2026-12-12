@@ -1310,6 +1310,9 @@ impl Core {
         if self.probe.due().is_some_and(|at| now >= at) {
             items.extend(self.on_probe_deadline(now));
         }
+        if self.holds_due().is_some_and(|at| now >= at) {
+            self.forget_ended_holds(now);
+        }
         if self.directories_due().is_some_and(|at| now >= at) {
             items.extend(self.on_directories_deadline(now));
         }
@@ -1361,6 +1364,7 @@ impl Core {
             self.probe.due(),
             self.round_due(),
             self.overdue_due(),
+            self.holds_due(),
             self.directories_due(),
             self.republish_due(),
             self.path_due(),

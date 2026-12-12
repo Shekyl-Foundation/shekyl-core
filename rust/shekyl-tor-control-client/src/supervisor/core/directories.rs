@@ -750,6 +750,14 @@ impl super::Core {
         }
     }
 
+    /// When the first hold's window ends. A hold is one of the core's own
+    /// waits, with its own deadline: it is forgotten when it ends, whether
+    /// or not a check is open, so the holds kept between passes are the
+    /// ones still running.
+    pub(super) fn holds_due(&self) -> Option<u64> {
+        self.retired_fetches.iter().map(|row| row.until).min()
+    }
+
     /// Forget the holds whose window has passed.
     pub(super) fn forget_ended_holds(&mut self, now: u64) {
         self.retired_fetches.retain(|row| row.until > now);
@@ -762,7 +770,9 @@ impl super::Core {
     }
 
     /// The machine slept (§5). A held fetch's answer window is this node's
-    /// own wait, as an open check's is: it runs again from the wake.
+    /// own wait, as an open check's is: it runs again from the wake. Every
+    /// hold here was still running when the wait began, since one that
+    /// ended was forgotten at its own deadline ([`Self::holds_due`]).
     pub(super) fn holds_resumed(&mut self, now: u64) {
         let until = now.saturating_add(super::duration_ns(self.policy.probe_within));
         for row in &mut self.retired_fetches {
