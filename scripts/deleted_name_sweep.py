@@ -5,9 +5,9 @@
 # BSD-3-Clause
 """Names a merge deleted or retired, read again at a later tip (RT-W13's sweep).
 
-Every tracked file but the documentation and the rules is read (`PATHS`): the sources,
-the scripts in every language (PowerShell included), the workflows and the
-launch recipes. For each merge, against its first parent, a name is one of:
+Every tracked file but the documentation, the rules and the sweep's own two
+files is read (`PATHS`, `scope`): the sources, the scripts in every language
+(PowerShell included), the workflows and the launch recipes. For each merge, against its first parent, a name is one of:
 
 - **gone**: an identifier of six or more characters, or a quoted hyphenated
   option name, on the merge's removed lines (comments aside) that the tree
@@ -24,8 +24,16 @@ launch recipes. For each merge, against its first parent, a name is one of:
   `"name"`, a `name =` key), since the bare word is prose.
 
 Each use of a name at the tip is sorted as a refusal row, a comment, a
-test (a test file, or a Rust file's lines after its first `#[cfg(test)]`)
-or a reader; every name used at the tip is listed with its sorts.
+test (a test file, or the item a Rust file gates with `#[cfg(test)]`) or a
+reader; every name used at the tip is listed with its sorts. A gated item
+is its one line when that line ends it (`mod tests;`), and otherwise runs
+to the first line that is the item's indentation and `}`, where rustfmt,
+which CI holds every Rust file to, closes it. A gated item with no such
+line is not test code, so a use there is a reader: what the sweep cannot
+place, a person judges.
+
+The sweep does not read itself or the judgment file it is given: their
+names are its instruments, not readers.
 
 A reader is a path a person still has to judge: it may read what was
 deleted, or it may be the same word used for something else. The judgment
@@ -84,7 +92,18 @@ def strip_rev(rev, line):
     return path, rest
 
 
-def word_uses(repo, rev, names):
+def scope(repo, *own):
+    """`PATHS` without `own`, the sweep's files, where they lie in `repo`."""
+    base = os.path.realpath(repo)
+    excluded = []
+    for path in own:
+        relative = os.path.relpath(os.path.realpath(path), base)
+        if relative != os.pardir and not relative.startswith(os.pardir + os.sep):
+            excluded.append(f":(exclude){relative}")
+    return PATHS + excluded
+
+
+def word_uses(repo, rev, names, paths):
     """Each name's uses as a word at `rev`, and their files, from one grep."""
     times = collections.Counter()
     files = collections.defaultdict(set)
@@ -93,7 +112,7 @@ def word_uses(repo, rev, names):
     with tempfile.NamedTemporaryFile("w", suffix=".pat", delete=False) as pat:
         pat.write("\n".join(sorted(names)) + "\n")
     try:
-        out = git(repo, "grep", "-I", "-o", "-w", "-F", "-f", pat.name, rev, *PATHS)
+        out = git(repo, "grep", "-I", "-o", "-w", "-F", "-f", pat.name, rev, *paths)
     finally:
         os.unlink(pat.name)
     for line in out.splitlines():
@@ -117,29 +136,46 @@ def declared_at(repo, rev, names):
     return found
 
 
-def changed(repo, merge):
-    """The merge's removed and added lines, comments aside, with their files."""
+def parse_diff(text):
+    """A unified diff's removed and added lines, comments aside, each with
+    its file. A file's header runs from its `diff --git` line to its first
+    hunk, and only there is a `---` or `+++` line a file name: a removed
+    line reading `-- x` is `--- x` in a hunk. A removed line is the old
+    file's (`--- a/`), so a deleted file's lines keep its name past
+    `+++ /dev/null`; an added line is the new file's (`+++ b/`)."""
     removed, added = [], []
-    path = ""
-    for line in git(repo, "diff", f"{merge}^1", merge, *PATHS).splitlines():
-        if line.startswith("--- "):
+    old = new = ""
+    header = False
+    for line in text.splitlines():
+        if line.startswith("diff --git "):
+            header, old, new = True, "", ""
             continue
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else path
+        if header:
+            if line.startswith("--- "):
+                old = line[6:] if line.startswith("--- a/") else ""
+            elif line.startswith("+++ "):
+                new = line[6:] if line.startswith("+++ b/") else ""
+            elif line.startswith("@@"):
+                header = False
             continue
         body = line[1:]
         if body.lstrip().startswith(COMMENT):
             continue
         if line.startswith("-"):
-            removed.append((path, body))
+            removed.append((old, body))
         elif line.startswith("+"):
-            added.append((path, body))
+            added.append((new, body))
     return removed, added
 
 
-def kinds(repo, merge):
+def changed(repo, merge, paths):
+    """The merge's removed and added lines, comments aside, with their files."""
+    return parse_diff(git(repo, "diff", f"{merge}^1", merge, *paths))
+
+
+def kinds(repo, merge, paths):
     """The merge's gone, undeclared and retired names."""
-    removed, added = changed(repo, merge)
+    removed, added = changed(repo, merge, paths)
     words = set()
     declared = set()
     for path, body in removed:
@@ -150,8 +186,8 @@ def kinds(repo, merge):
     declared -= COMMON
     retired = {n for _, body in added for n in REFUSAL.findall(body)}
     retired -= {n for _, body in removed for n in REFUSAL.findall(body)}
-    before, _ = word_uses(repo, f"{merge}^1", words)
-    after, _ = word_uses(repo, merge, words | declared)
+    before, _ = word_uses(repo, f"{merge}^1", words, paths)
+    after, _ = word_uses(repo, merge, words | declared, paths)
     gone = {n for n in words if before[n] and not after[n]}
     undeclared = {n for n in declared - declared_at(repo, merge, declared) if after[n]} - gone
     return {"gone": gone, "undeclared": undeclared, "retired": retired}
@@ -164,18 +200,46 @@ def option_forms(name):
     return re.compile(rf'--{re.escape(name)}(?![A-Za-z0-9_-])|"{re.escape(name)}"|^\s*#?\s*{re.escape(name)}\s*=')
 
 
+def test_spans(lines):
+    """The 1-based `(first, last)` line spans of the items `lines`, a
+    rustfmt-formatted Rust file, gates with `#[cfg(test)]`, the attribute
+    included. The item is the next line that is not an attribute; it ends
+    on that line when the line ends it (`;`, or a `}` closing every brace
+    it opened), and otherwise at the first later line that is its
+    indentation and `}`. A gated item with no such line has no span."""
+    spans = []
+    for at, raw in enumerate(lines):
+        if raw.strip() != "#[cfg(test)]":
+            continue
+        item = at + 1
+        while item < len(lines) and lines[item].lstrip().startswith("#["):
+            item += 1
+        if item == len(lines):
+            continue
+        head = lines[item].rstrip()
+        if head.endswith(";") or (head.endswith("}") and head.count("{") == head.count("}")):
+            spans.append((at + 1, item + 1))
+            continue
+        indent = head[: len(head) - len(head.lstrip())]
+        close = next(
+            (n for n in range(item + 1, len(lines)) if lines[n].rstrip() in (indent + "}", indent + "};")),
+            None,
+        )
+        if close is not None:
+            spans.append((at + 1, close + 1))
+    return spans
+
+
 def in_tests(repo, rev, path, number, cache):
-    """Whether line `number` of `path` is test code: a test file, or a Rust
-    file's line after its first `#[cfg(test)]`."""
+    """Whether line `number` of `path` is test code: a test file, or an item
+    a Rust file gates with `#[cfg(test)]` (`test_spans`)."""
     if re.search(r"(^|/)tests?(/|\.rs$)|_tests?\.rs$|\.test\.tsx?$", path):
         return True
     if not path.endswith(".rs"):
         return False
     if path not in cache:
-        text = git(repo, "show", f"{rev}:{path}").splitlines()
-        cache[path] = next((i + 1 for i, l in enumerate(text) if l.strip() == "#[cfg(test)]"), None)
-    start = cache[path]
-    return start is not None and number > start
+        cache[path] = test_spans(git(repo, "show", f"{rev}:{path}").splitlines())
+    return any(first <= number <= last for first, last in cache[path])
 
 
 def word_form(name):
@@ -183,13 +247,13 @@ def word_form(name):
     return re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
 
 
-def sorted_uses(repo, rev, name, forms):
+def sorted_uses(repo, rev, name, forms, paths):
     """`name`'s uses at `rev` written as `forms`, sorted as a refusal row, a
     comment, a test or a reader; and the readers' files."""
     sorts = collections.Counter()
     files = set()
     cache = {}
-    out = git(repo, "grep", "-I", "-n", "-F", "-e", name, rev, *PATHS)
+    out = git(repo, "grep", "-I", "-n", "-F", "-e", name, rev, *paths)
     for line in out.splitlines():
         path, rest = strip_rev(rev, line)
         number, _, text = rest.partition(":")
@@ -279,15 +343,16 @@ def main(argv):
         sys.exit(__doc__)
     repo, tip, judged_path, key, merges = argv[1], argv[2], argv[3], argv[4], argv[5:]
     judged = load_judged(judged_path, key)
+    paths = scope(repo, __file__, judged_path)
     found = set()
     names = set()
     empty = []
     for merge in merges:
-        named = kinds(repo, merge)
+        named = kinds(repo, merge, paths)
         if not set().union(*named.values()):
             empty.append(merge)
         names |= set().union(*named.values())
-        times, _files = word_uses(repo, tip, named["gone"] | named["undeclared"])
+        times, _files = word_uses(repo, tip, named["gone"] | named["undeclared"], paths)
         read = []
         sorted_out = []
         for kind in ("gone", "undeclared", "retired"):
@@ -295,7 +360,7 @@ def main(argv):
                 if kind != "retired" and not times[name]:
                     continue
                 forms = option_forms(name) if kind == "retired" else word_form(name)
-                sorts, where = sorted_uses(repo, tip, name, forms)
+                sorts, where = sorted_uses(repo, tip, name, forms, paths)
                 sorted_out.append(
                     f"{kind} {name} ({', '.join(f'{k} {v}' for k, v in sorted(sorts.items())) or 'no use'})"
                 )
@@ -361,8 +426,74 @@ def selftest():
         except ValueError:
             continue
         raise SystemExit(f"accepted a judgment file that cannot be read: {bad!r}")
-    print("selftest: judgment file and reader verdict")
+    selftest_scan()
+    print("selftest: judgment file, reader verdict, diff files, test spans, own files")
     return 0
+
+
+def selftest_scan():
+    """What the sweep reads. Red edits: name a removed line by the file
+    before it, end the test code at the end of the file, or read the
+    sweep's own files."""
+    diff = "\n".join(
+        [
+            "diff --git a/kept.rs b/kept.rs",
+            "--- a/kept.rs",
+            "+++ b/kept.rs",
+            "@@ -1 +1 @@",
+            "-fn kept_old() {}",
+            "+fn kept_new() {}",
+            "diff --git a/gone.rs b/gone.rs",
+            "deleted file mode 100644",
+            "--- a/gone.rs",
+            "+++ /dev/null",
+            "@@ -1,2 +0,0 @@",
+            "-pub struct GoneType;",
+            "--- not a header",
+            "diff --git a/born.rs b/born.rs",
+            "new file mode 100644",
+            "--- /dev/null",
+            "+++ b/born.rs",
+            "@@ -0,0 +1 @@",
+            "+pub struct BornType;",
+        ]
+    )
+    removed, added = parse_diff(diff)
+    assert removed == [
+        ("kept.rs", "fn kept_old() {}"),
+        ("gone.rs", "pub struct GoneType;"),
+        ("gone.rs", "-- not a header"),
+    ], removed
+    assert added == [("kept.rs", "fn kept_new() {}"), ("born.rs", "pub struct BornType;")], added
+
+    rust = [
+        "pub mod a;",
+        "#[cfg(test)]",
+        "mod tests;",
+        "pub fn reader() {}",
+        "#[cfg(test)]",
+        "mod inline {",
+        "    fn x() {",
+        '        let s = "{";',
+        "    }",
+        "}",
+        "pub fn after() {}",
+        "#[cfg(test)]",
+        "#[allow(dead_code)]",
+        "fn one_line() {}",
+        "pub fn last() {}",
+        "#[cfg(test)]",
+        "mod unclosed {",
+        "    fn y() {}",
+    ]
+    assert test_spans(rust) == [(2, 3), (5, 10), (12, 14)], test_spans(rust)
+
+    with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as away:
+        inside = os.path.join(repo, "scripts", "sweep.py")
+        outside = os.path.join(away, "judged.tsv")
+        assert scope(repo, inside, outside) == PATHS + [f":(exclude){os.path.join('scripts', 'sweep.py')}"], scope(
+            repo, inside, outside
+        )
 
 
 if __name__ == "__main__":
