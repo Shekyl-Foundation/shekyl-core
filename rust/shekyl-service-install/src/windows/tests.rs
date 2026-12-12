@@ -26,6 +26,11 @@ struct Scratch {
 
 impl Scratch {
     fn new(test: &str) -> Self {
+        assert!(
+            is_elevated().expect("this process's token"),
+            "this test registers a service and writes under HKEY_LOCAL_MACHINE; run it from \
+             an elevated session (CI's runner is one)"
+        );
         let tag = format!("{test}-{}", std::process::id());
         let base = std::env::temp_dir().join(format!("shekyl-install-{tag}"));
         std::fs::create_dir_all(&base).expect("the test's directory");
