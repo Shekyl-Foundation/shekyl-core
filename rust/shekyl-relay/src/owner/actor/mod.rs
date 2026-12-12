@@ -176,7 +176,7 @@ pub struct RelayHandle {
     /// half-written; and every shipped build aborts on panic, so only a
     /// test can poison it. Skipping the write would freeze every reader on
     /// a stale snapshot; panicking on the read would turn one panic into
-    /// another. The same rule holds `origins` (`OW-F14`).
+    /// another. The same rule applies to `origins` (`OW-F14`).
     snapshot: Arc<Mutex<Arc<RelaySnapshot>>>,
     /// This node's origin arm times. Not a field of [`RelaySnapshot`]:
     /// that snapshot is what health projects, and a transaction id does
