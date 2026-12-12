@@ -229,6 +229,32 @@ impl Enroll {
     }
 }
 
+/// The words that install this computer's node as a Windows service and
+/// remove it (`INPUT_GRAMMAR.md` IG-Q123; `RPC_CHANNEL_RT_W14_PREFLIGHT.md`
+/// D2). They run before any session: an installer runs them, and an install
+/// needs no wallet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Service {
+    /// `service daemon install [--rpc-client-fingerprint <fingerprint>]`:
+    /// the fingerprint, when given, is enrolled with the `wallet` preset
+    /// once the service runs.
+    DaemonInstall { fingerprint: Option<String> },
+    /// `service daemon remove [--data]`: with `--data`, the network's data
+    /// directory goes too.
+    DaemonRemove { data: bool },
+}
+
+impl Service {
+    /// The words, as the person typed them.
+    #[must_use]
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::DaemonInstall { .. } => "service daemon install",
+            Self::DaemonRemove { .. } => "service daemon remove",
+        }
+    }
+}
+
 /// A fully-resolved command ready for execution.
 #[derive(Debug)]
 pub enum ResolvedCommand {
@@ -420,6 +446,8 @@ pub enum ResolvedCommand {
     /// reached on its own leg, never the plaintext listener
     /// (`RPC_CHANNEL.md` §5; [`crate::enroll`]).
     Enroll(Enroll),
+    /// A service word (IG-Q123), run before any session ([`Service`]).
+    Service(Service),
 
     // -- Proofs (WI-RPC-3 surface) --
     GetTxProof {

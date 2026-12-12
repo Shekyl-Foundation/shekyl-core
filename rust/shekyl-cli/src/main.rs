@@ -185,6 +185,27 @@ fn verify(options: &Options) {
 /// conversation.
 fn session(options: &Options, logging: shekyl_logging::Config, words: Vec<String>) {
     let scripted = presentation_for(false, options.json, options.debug);
+    if let Some(word) = service_word(&words) {
+        // An installer runs a service word elevated: it needs no wallet
+        // server, no account data root and no probe of a daemon, so it runs
+        // before any session (`shekyl_cli::service`).
+        let ended = shekyl_cli::service::run(options.network, &word);
+        let _shown = shekyl_cli::outcome::present(&scripted, word.label(), ended.result, |text| {
+            shekyl_cli::out_line!("{text}");
+        });
+        if ended.status != 0 {
+            std::process::exit(ended.status);
+        }
+        return;
+    }
+    if let Some(word) = enroll_word(&words) {
+        // An enrollment word picks its own leg and reads this client's key
+        // (`shekyl_cli::enroll`): it needs no wallet server and no probe of
+        // a daemon, so it runs before any session. An installer's elevated
+        // `rpc client add` leaves nothing in the account's home.
+        run_enroll(&scripted, options, logging, &word);
+        return;
+    }
     let source = if words.is_empty() {
         match &options.script_file {
             Some(path) => match std::fs::read_to_string(path) {
@@ -212,6 +233,73 @@ fn session(options: &Options, logging: shekyl_logging::Config, words: Vec<String
     );
     if let Err(error) = run_session(&presentation, options, logging, source) {
         stop(&presentation, "session", refusal(error.to_string()));
+    }
+}
+
+/// The one-shot's words, when they are a service word.
+fn service_word(words: &[String]) -> Option<shekyl_cli::resolve::Service> {
+    if words.is_empty() {
+        return None;
+    }
+    match shekyl_cli::grammar::parse_argv(words) {
+        shekyl_cli::resolve::ResolvedCommand::Service(word) => Some(word),
+        _ => None,
+    }
+}
+
+/// The one-shot's words, when they are an enrollment word.
+fn enroll_word(words: &[String]) -> Option<shekyl_cli::resolve::Enroll> {
+    if words.is_empty() {
+        return None;
+    }
+    match shekyl_cli::grammar::parse_argv(words) {
+        shekyl_cli::resolve::ResolvedCommand::Enroll(word) => Some(word),
+        _ => None,
+    }
+}
+
+/// An enrollment one-shot: the word on its own leg, said as a session
+/// would say it, the daemon endpoint disclosed when the leg is another
+/// host's. A failed word exits [`EXIT_FAILED`].
+fn run_enroll(
+    presentation: &Presentation,
+    options: &Options,
+    logging: shekyl_logging::Config,
+    word: &shekyl_cli::resolve::Enroll,
+) {
+    let _guard = match shekyl_logging::init(logging) {
+        Ok(guard) => guard,
+        Err(error) => stop(presentation, word.label(), refusal(error.to_string())),
+    };
+    if let Some(remote) = &options.enroll_remote {
+        disclose_daemon(&remote.leg);
+    }
+    let enroll = enroll_options(options);
+    let ok = shekyl_cli::outcome::present(
+        presentation,
+        word.label(),
+        shekyl_cli::enroll::run(&enroll, word).map_err(refusal),
+        |text| shekyl_cli::out_line!("{text}"),
+    );
+    if !ok {
+        std::process::exit(EXIT_FAILED);
+    }
+}
+
+/// What the enrollment words take from the options.
+fn enroll_options(options: &Options) -> shekyl_cli::enroll::EnrollOptions {
+    shekyl_cli::enroll::EnrollOptions {
+        network: options.network,
+        remote: options.enroll_remote.clone(),
+        key_file: options.rpc_key_file.clone(),
+    }
+}
+
+/// The §1 operator statement for a daemon leg; "this computer" is no
+/// network path and says nothing.
+fn disclose_daemon(leg: &shekyl_rpc_transport::channel::Leg) {
+    for warning in leg.disclosures("daemon endpoint") {
+        shekyl_cli::err_line!("{warning}");
     }
 }
 
@@ -261,7 +349,7 @@ fn disclose_network_posture(options: &Options, endpoints: &Endpoints) {
 
     // "This computer" is no network path: nothing to disclose.
     if let DaemonTarget::Channel { node, .. } = endpoints.daemon() {
-        say(node.leg.disclosures("daemon endpoint"));
+        disclose_daemon(&node.leg);
     }
 }
 
@@ -366,10 +454,15 @@ fn run_session(
     // F1 at startup (CLI_USABILITY.md §CU-5): a dead local daemon is the
     // most common first-run state; disclose it now rather than at the first
     // command that needs it. This computer only — probing a remote daemon
-    // at startup would spend a Tor circuit on a courtesy check.
+    // at startup would spend a Tor circuit on a courtesy check. The probe
+    // reads the account key and never makes one: with none, it says the
+    // node was not reached and why.
     if daemon_client.on_this_computer() {
         if let Err(e) = daemon_client.daemon_status() {
-            if matches!(e, daemon::DaemonError::ConnectionRefused { .. }) {
+            if matches!(
+                e,
+                daemon::DaemonError::ConnectionRefused { .. } | daemon::DaemonError::NoKey(_)
+            ) {
                 shekyl_cli::err_line!("Note: {e}");
             }
         }
@@ -380,11 +473,7 @@ fn run_session(
         None => rpc,
     };
 
-    let enroll = shekyl_cli::enroll::EnrollOptions {
-        network,
-        remote: options.enroll_remote.clone(),
-        key_file: options.rpc_key_file.clone(),
-    };
+    let enroll = enroll_options(options);
     commands::run(
         rpc,
         Some(&daemon_client),

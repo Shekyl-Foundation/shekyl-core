@@ -74,6 +74,10 @@ pub(crate) enum CommandId {
     RpcKey,
     RpcKeyCreate,
     RpcKeyShow,
+    Service,
+    ServiceDaemon,
+    ServiceDaemonInstall,
+    ServiceDaemonRemove,
     Option,
     OptionSet,
     OptionShow,
@@ -233,6 +237,10 @@ const IDS: &[CommandId] = &[
     CommandId::RpcKey,
     CommandId::RpcKeyCreate,
     CommandId::RpcKeyShow,
+    CommandId::Service,
+    CommandId::ServiceDaemon,
+    CommandId::ServiceDaemonInstall,
+    CommandId::ServiceDaemonRemove,
     CommandId::Option,
     CommandId::OptionSet,
     CommandId::OptionShow,
@@ -324,6 +332,8 @@ const COINBASE_SUM_FLAGS: &[Flag] = &[Flag::value("--from"), Flag::value("--to")
 const TXPOOL_LIST_FLAGS: &[Flag] = &[Flag::switch("--short")];
 const BAN_ADD_FLAGS: &[Flag] = &[Flag::value("--duration")];
 const CEILING_FLAGS: &[Flag] = &[Flag::list("--ceiling")];
+const SERVICE_INSTALL_FLAGS: &[Flag] = &[Flag::value("--rpc-client-fingerprint")];
+const SERVICE_REMOVE_FLAGS: &[Flag] = &[Flag::switch("--data")];
 const PEER_LIST_FLAGS: &[Flag] = &[
     Flag::switch("--white"),
     Flag::switch("--gray"),
@@ -506,6 +516,20 @@ fn meta(id: CommandId) -> Meta {
         RpcKey => interior("key", "rpc key", Some(Rpc)),
         RpcKeyCreate => child("create", "rpc key create", RpcKey),
         RpcKeyShow => child("show", "rpc key show", RpcKey),
+        Service => interior("service", "service", None),
+        ServiceDaemon => interior("daemon", "service daemon", Some(Service)),
+        ServiceDaemonInstall => flagged(
+            "install",
+            "service daemon install [--rpc-client-fingerprint <fingerprint>]",
+            ServiceDaemon,
+            SERVICE_INSTALL_FLAGS,
+        ),
+        ServiceDaemonRemove => flagged(
+            "remove",
+            "service daemon remove [--data]",
+            ServiceDaemon,
+            SERVICE_REMOVE_FLAGS,
+        ),
         Option => interior("option", "option", None),
         OptionSet => child("set", "option set <name> <value>", Option),
         OptionShow => child("show", "option show [<name>]", Option),
@@ -1301,6 +1325,13 @@ const HELP_GROUPS: &[(&str, &[CommandId])] = &[
             CommandId::RpcBundleShow,
             CommandId::RpcKeyCreate,
             CommandId::RpcKeyShow,
+        ],
+    ),
+    (
+        "This computer's node as a Windows service (as an administrator)",
+        &[
+            CommandId::ServiceDaemonInstall,
+            CommandId::ServiceDaemonRemove,
         ],
     ),
     (

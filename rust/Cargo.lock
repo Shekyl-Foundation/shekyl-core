@@ -3103,6 +3103,7 @@ dependencies = [
  "shekyl-rpc-rendezvous",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
+ "shekyl-service-install",
  "shekyl-shard-visual",
  "shekyl-spawn",
  "shekyl-tor-status",
@@ -4642,7 +4643,10 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "serde_json",
+ "shekyl-address",
  "shekyl-cli",
+ "shekyl-crypto-pq",
  "shekyl-daemon",
  "shekyl-daemon-config",
  "shekyl-logging",
@@ -4733,6 +4737,14 @@ dependencies = [
  "shekyl-multiexp",
  "std-shims",
  "zeroize",
+]
+
+[[package]]
+name = "shekyl-service-install"
+version = "3.1.0"
+dependencies = [
+ "shekyl-network",
+ "shekyl-win-sec",
 ]
 
 [[package]]

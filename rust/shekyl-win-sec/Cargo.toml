@@ -45,6 +45,9 @@ windows-sys = { version = "0.61", features = [
     # A service's rendezvous record, a value under HKLM\SOFTWARE\Shekyl
     # (`registry`).
     "Win32_System_Registry",
+    # The service manager: an install registers, configures, starts and
+    # removes a service, and a client reads its state (RT-W14, `service`).
+    "Win32_System_Services",
     # `NtQueryVolumeInformationFile` with `FileFsDeviceInformation`, whose
     # `FILE_REMOTE_DEVICE` makes a network drive's replace unconfirmed
     # (`replace`).

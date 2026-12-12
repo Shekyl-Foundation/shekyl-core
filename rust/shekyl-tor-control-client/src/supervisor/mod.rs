@@ -27,7 +27,7 @@ pub use core::{
     Action, Acts, Core, Counted, DirectoryAnswer, DirectoryFetch, DirectoryPlan, DirectoryReport,
     Exclusion, GuardFault, Input, Launch, LaunchDirectory, ManagedRunning, OnionPath, OpenUploads,
     PathReading, Policy, Produced, Report, RoundTally, RunState, SayAsk, Step, CHECK_LONGEST,
-    CHECK_SPACING, DESCRIPTOR_LIFETIME, READING_WAIT, REPLY_BOUND, VERDICT_FRESH,
+    CHECK_SPACING, DESCRIPTOR_LIFETIME, READING_WAIT, REPLY_BOUND, VERDICT_FRESH, WAKE_FLOOR,
 };
 pub use events::{
     clock_evidence_of, directory_content_input_of, directory_input_of, input_of, round_inputs,

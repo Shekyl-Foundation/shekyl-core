@@ -14,7 +14,7 @@ use crate::catalog::{self, split_flags, usage, CommandId, Split, Walk};
 use crate::resolve::{
     diag, parse_flag_str, parse_invoice_expiry, raw_remainder, reject_removed_command,
     reject_removed_flags, unix_now, BlockRef, Enroll, FeePriority, FlagValue, RequestFilter,
-    ResolvedCommand, View,
+    ResolvedCommand, Service, View,
 };
 use shekyl_rpc_types::wire::rpc::CeilingWord;
 
@@ -155,6 +155,8 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         RpcBundleShow => bare(id, args, ResolvedCommand::Enroll(Enroll::BundleShow)),
         RpcKeyCreate => bare(id, args, ResolvedCommand::Enroll(Enroll::KeyCreate)),
         RpcKeyShow => bare(id, args, ResolvedCommand::Enroll(Enroll::KeyShow)),
+        ServiceDaemonInstall => parse_service_install(args),
+        ServiceDaemonRemove => parse_service_remove(args),
         DaemonStop => bare(id, args, ResolvedCommand::Daemon(View::DaemonStop)),
         TxRelay => one_word(id, args, parse_tx_relay),
         Version => bare(id, args, ResolvedCommand::Version),
@@ -226,7 +228,9 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         // the match exhaustive if that ever changes.
         Tx | Request | Uri | Shard | ShardList | Operator | Mine | Prove | Check | Block
         | BlockHeader | Peer | P2p | Sync | Daemon | Txpool | ChainCoinbase | Ban | Option
-        | Rpc | RpcClient | RpcBundle | RpcKey => diag(catalog::need_verb(id)),
+        | Rpc | RpcClient | RpcBundle | RpcKey | Service | ServiceDaemon => {
+            diag(catalog::need_verb(id))
+        }
     }
 }
 
@@ -321,6 +325,35 @@ fn parse_tx_relay(word: &str) -> ResolvedCommand {
         Ok(hash) => ResolvedCommand::Daemon(View::TxRelay { hash }),
         Err(_) => diag(format!("{word:?} is not a hash")),
     }
+}
+
+fn parse_service_install(args: &[&str]) -> ResolvedCommand {
+    let split = match flags(CommandId::ServiceDaemonInstall, args) {
+        Ok(split) => split,
+        Err(command) => return command,
+    };
+    if !split.positional.is_empty() {
+        return diag(usage(CommandId::ServiceDaemonInstall));
+    }
+    let fingerprint = match split.value("--rpc-client-fingerprint").map(parse_hash) {
+        None => None,
+        Some(Ok(fingerprint)) => Some(fingerprint),
+        Some(Err(message)) => return diag(message),
+    };
+    ResolvedCommand::Service(Service::DaemonInstall { fingerprint })
+}
+
+fn parse_service_remove(args: &[&str]) -> ResolvedCommand {
+    let split = match flags(CommandId::ServiceDaemonRemove, args) {
+        Ok(split) => split,
+        Err(command) => return command,
+    };
+    if !split.positional.is_empty() {
+        return diag(usage(CommandId::ServiceDaemonRemove));
+    }
+    ResolvedCommand::Service(Service::DaemonRemove {
+        data: split.has("--data"),
+    })
 }
 
 fn parse_txpool_list(args: &[&str]) -> ResolvedCommand {
@@ -1114,6 +1147,52 @@ mod tests {
         ] {
             assert!(
                 !matches!(parse(&invalid), ResolvedCommand::Enroll(_)),
+                "{invalid}"
+            );
+        }
+    }
+
+    /// The service words (IG-Q123): install takes an optional fingerprint,
+    /// a hash, checked here so a bad one refuses before anything is made;
+    /// remove takes the `--data` switch; neither takes a positional. Red
+    /// edit: keep the fingerprint's text unchecked, and `not-a-hash` parses.
+    #[test]
+    fn the_service_words_take_a_hash_and_a_switch() {
+        let fingerprint = "ab".repeat(32);
+        let service = |line: &str| match parse(line) {
+            ResolvedCommand::Service(word) => word,
+            other => panic!("{line}: {other:?}"),
+        };
+        assert_eq!(
+            service(&format!(
+                "service daemon install --rpc-client-fingerprint {fingerprint}"
+            )),
+            Service::DaemonInstall {
+                fingerprint: Some(fingerprint.clone()),
+            }
+        );
+        assert_eq!(
+            service("service daemon install"),
+            Service::DaemonInstall { fingerprint: None }
+        );
+        assert_eq!(
+            service("service daemon remove --data"),
+            Service::DaemonRemove { data: true }
+        );
+        assert_eq!(
+            service("service daemon remove"),
+            Service::DaemonRemove { data: false }
+        );
+        for invalid in [
+            "service daemon install --rpc-client-fingerprint not-a-hash",
+            "service daemon install testnet",
+            "service daemon remove --data now",
+            "service daemon install --data",
+            "service daemon",
+            "service",
+        ] {
+            assert!(
+                !matches!(parse(invalid), ResolvedCommand::Service(_)),
                 "{invalid}"
             );
         }

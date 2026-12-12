@@ -580,8 +580,8 @@ pub enum DisarmedReason {
 ///
 /// `#[non_exhaustive]` **deliberately**, and this is the one place it is a
 /// prediction rather than a hedge: the reopening criterion on
-/// [`AlarmLifetime::LatchedRederived`] names a third class that is expected to
-/// arrive with the serving conditions. An embedder that matches exhaustively
+/// [`AlarmLifetime::LatchedRederived`] names a further class, durable
+/// acknowledgment, that is expected to arrive with the serving conditions. An embedder that matches exhaustively
 /// today would break in its own repository, where nothing in this workspace's
 /// gates would warn it.
 #[non_exhaustive]
@@ -592,6 +592,13 @@ pub enum AlarmLifetime {
     /// incident in place, so one fault is one incident however many times it is
     /// observed.
     Episode,
+    /// An [`Self::Episode`] about what its check sees **now**, so it also
+    /// leaves the board when its row is disarmed, whatever disarms it: the
+    /// producer, the host's not-serving report, or a check that stopped.
+    /// Once the check cannot look, the finding is about a moment that has
+    /// passed, and a live alarm whose age no longer moves would read as a
+    /// standing fault. The disarm reason is then what the row says.
+    WhileWatched,
     /// The observable can clear while the consequence stands, so the alarm is
     /// **held** after the producer reports the condition gone, until an
     /// operator acknowledges it — **and** the producer re-detects the condition
@@ -978,9 +985,6 @@ impl OperatorAlarm {
             | Self::ServeLookupsFailing { .. }
             | Self::ServeListenerFailing { .. }
             | Self::ServeCapacityFull { .. }
-            // Ends when a probe comes back through the onion with the
-            // directories holding its descriptor, or on a disarm reason.
-            | Self::OnionUnreachable { .. }
             // Nothing was damaged: the wallet served neither persona. Each
             // open re-derives it from the sealed record, and the reading
             // after a stop is persisted clears it.
@@ -991,6 +995,11 @@ impl OperatorAlarm {
             // re-detects a past sleep at a start, so it cannot latch (see
             // the variant).
             | Self::SleptWhileServing { .. } => AlarmLifetime::Episode,
+            // Ends when a probe comes back through the onion with the
+            // directories holding its descriptor, or on a disarm reason
+            // (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 6): no route, the
+            // first check pending, the host down, the check stopped.
+            Self::OnionUnreachable { .. } => AlarmLifetime::WhileWatched,
         }
     }
 

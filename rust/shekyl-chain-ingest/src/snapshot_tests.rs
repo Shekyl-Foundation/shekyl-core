@@ -99,6 +99,36 @@ async fn a_snapshot_opens_and_one_changed_byte_is_refused() {
     fs::write(&store, &original).expect("restores");
 }
 
+/// A seal file is not a snapshot. `ensure` used to treat the file's
+/// presence as a hit and return it; the flipped store is the edit that
+/// makes this red.
+#[tokio::test]
+async fn a_cache_hit_whose_store_is_not_the_sealed_bytes_is_refused() {
+    let root = tempfile::tempdir().expect("a directory");
+    let event = key("event");
+    let dir = root.path().join(event.name());
+    fs::create_dir(&dir).expect("the snapshot directory");
+    let (_digest, rules) = sealed_store(&dir, settled_epoch()).await;
+    let store = dir.join(STORE_FILE);
+    let mut bytes = fs::read(&store).expect("reads");
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(&store, &bytes).expect("writes");
+    // The corpus and the trace are unread on a hit. A path that rebuilt
+    // would try to replay this file and fail for a different reason.
+    let files = ChainFiles {
+        corpus: &store,
+        trace: &store,
+        record: SequenceNo::FIRST,
+        rules,
+    };
+    let refused = ensure(root.path(), files, &event, NonZeroUsize::MIN).await;
+    assert!(
+        matches!(refused, Err(SnapshotFault::FileChanged { .. })),
+        "{refused:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_snapshot_is_held_to_the_traces_digest_and_its_own_key() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -128,6 +158,59 @@ async fn a_snapshot_is_held_to_the_traces_digest_and_its_own_key() {
         matches!(refused, Err(SnapshotFault::WrongKey { .. })),
         "{refused:?}"
     );
+}
+
+#[tokio::test]
+async fn a_floor_copy_is_held_to_its_seal_without_the_digest() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (digest, rules) = sealed_store(dir.path(), settled_epoch()).await;
+    let out = tempfile::tempdir().expect("a directory");
+
+    // The seal alone: the copy is the sealed file, byte for byte, and its
+    // tables digest is the one the full open holds it to.
+    let copy = out.path().join("floor.redb");
+    open_copy_sealed(dir.path(), &key("event"), &copy).expect("the sealed store copies");
+    assert_eq!(
+        fs::read(&copy).expect("reads"),
+        fs::read(dir.path().join(STORE_FILE)).expect("reads"),
+        "the floor copy is the sealed file"
+    );
+    let opened = ChainStore::with_horizons(
+        &copy,
+        ApplyPolicy::default(),
+        horizons(&rules).expect("the horizons"),
+    )
+    .expect("the floor copy opens");
+    let read = opened.begin_read().expect("a snapshot");
+    assert_eq!(read.tables_digest_v1().expect("the digest"), digest);
+
+    // Its own key, and one changed byte, are refused as the full open
+    // refuses them, and nothing is copied.
+    let refused = open_copy_sealed(
+        dir.path(),
+        &key("another-event"),
+        &out.path().join("wrong.redb"),
+    );
+    assert!(
+        matches!(refused, Err(SnapshotFault::WrongKey { .. })),
+        "{refused:?}"
+    );
+    let store = dir.path().join(STORE_FILE);
+    let original = fs::read(&store).expect("reads");
+    let mut flipped = original.clone();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 1;
+    fs::write(&store, &flipped).expect("writes");
+    let refused = open_copy_sealed(dir.path(), &key("event"), &out.path().join("flipped.redb"));
+    assert!(
+        matches!(refused, Err(SnapshotFault::FileChanged { .. })),
+        "{refused:?}"
+    );
+    assert!(
+        !out.path().join("flipped.redb").exists(),
+        "a refused snapshot is not copied"
+    );
+    fs::write(&store, &original).expect("restores");
 }
 
 /// Every part of the key moves its name.

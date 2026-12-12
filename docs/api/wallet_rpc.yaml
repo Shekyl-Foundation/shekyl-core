@@ -717,7 +717,7 @@ info:
   # is split from install-defect, and socks-missing and the transport's
   # guards-refused are gone. The onion-reachability row is
   # checked: its alarm is onion-unreachable {cause, age}, whose cause is
-  # daemon_status's onion cause object with unchecked beside the seven,
+  # daemon_status's onion cause object with unchecked beside the eight,
   # and its disarm reason before the first check comes back is
   # first-check-pending. serve-health gains serve-capacity-full {count}.
   # A client that matched the old cause keys must read the new ones; an
@@ -3085,11 +3085,14 @@ components:
         one key, daemon_status's onion cause object: probe-missed,
         uploads-refused, descriptor-missing, published-elsewhere (a second
         process holds this wallet's seed and serves its onion),
-        guards-refused, guards-unfilled (value null), clock-behind (value
-        seconds), and unchecked (value null): no check has come back
-        within the bound a healthy instance keeps, so whether the onion
-        can be reached is unknown; never render it as unreachable. A key
-        this build does not know is a cause to render as unknown. age is
+        guards-refused, guards-unfilled and network-down (Tor says it
+        cannot reach its network from this computer, so the checks cannot
+        reach the onion until it does), each with value null;
+        clock-behind (value seconds); and unchecked (value null): no check
+        has come back within the bound a healthy instance keeps, so
+        whether the onion can be reached is unknown; never render it as
+        unreachable. A key this build does not know is a cause to render
+        as unknown. age is
         how long it has stood. The object carries no onion address, no
         service id and no time but age.
       additionalProperties: true

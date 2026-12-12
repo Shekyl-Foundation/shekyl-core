@@ -12,8 +12,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use shekyl_daemon_config::announce::effective_configuration;
+use shekyl_daemon_config::resolve::{chosen_network, resolve};
 use shekyl_daemon_config::{load_table, logging_to_named_file, paths, Platform, Resolved, RunMode};
-use shekyl_options::{read_cli_then_words, Code, Diagnostic, Source, Value};
+use shekyl_options::{read_cli_then_words, Cli, Code, Diagnostic, Source, Value};
 use shekyl_rpc_transport::channel::PeerRoute;
 use shekyl_rpc_transport::DaemonTarget;
 use shekyl_wallet_rpc::config::{daemon_of, proxy_without_endpoint, socks_addr, socks_of};
@@ -122,6 +123,13 @@ where
     if verify && !words.is_empty() {
         return Err(vec![conflict("config-verify", "a command is given")]);
     }
+    // A service one-shot is an installer: it needs the network and nothing
+    // of the account. The file is read only when this command names it.
+    // The default file, the wallet directory and the daemon are not, so a
+    // missing home or a broken wallet setting does not refuse the install.
+    if service_oneshot(&words) {
+        return service_run(cli, words, platform);
+    }
     let loaded = load_table(&TABLE, TABLE.binary, cli, platform)?;
     let effective = effective_configuration(&TABLE, &loaded.resolved, &loaded.config_file);
     let mut faults = Vec::new();
@@ -162,6 +170,55 @@ where
         }),
         _ => Err(faults),
     }
+}
+
+/// The words are one service command, the installer's one-shot.
+fn service_oneshot(words: &[String]) -> bool {
+    !words.is_empty()
+        && matches!(
+            crate::grammar::parse_argv(words),
+            crate::resolve::ResolvedCommand::Service(_)
+        )
+}
+
+/// A service one-shot, from the command line and, when one is named, its
+/// file. No account root is read. The daemon and the wallet are not built:
+/// the word does not use them.
+fn service_run(
+    cli: Cli,
+    words: Vec<String>,
+    platform: &Platform,
+) -> Result<Action, Vec<Diagnostic>> {
+    let network = chosen_network(&cli);
+    let named_file = cli.given.iter().any(|g| g.row.name == "config-file");
+    let resolved = if named_file {
+        load_table(&TABLE, TABLE.binary, cli, platform)?.resolved
+    } else {
+        resolve(&TABLE, network, cli, Vec::new())?
+    };
+    Ok(Action::Run {
+        options: Box::new(Options {
+            network,
+            wallet_dir: None,
+            wallet: None,
+            daemon: DaemonTarget::ThisComputer {
+                network,
+                key_file: None,
+            },
+            wallet_rpc: None,
+            socks: None,
+            enroll_remote: None,
+            rpc_key_file: None,
+            debug: resolved.switch("debug"),
+            json: resolved.switch("json"),
+            password: None,
+            script_file: None,
+            tor_file: TorFile::discover(),
+            effective: String::new(),
+        }),
+        logging: Box::new(shekyl_logging::Config::default()),
+        words,
+    })
 }
 
 /// How standard input stands for a password on this run.
@@ -556,6 +613,38 @@ mod tests {
             panic!("not a run");
         };
         assert!(options.wallet_dir.is_none());
+    }
+
+    /// A service one-shot reads no account root: a missing home does not
+    /// refuse it, and a network named on the command line is the one it
+    /// installs. Red edit: send it through the wallet-directory load, and
+    /// the first case is `config.path.no-home`.
+    #[test]
+    fn a_service_word_needs_no_home_and_keeps_its_network() {
+        let no_home = Platform::default();
+        let remove = load(
+            ["service", "daemon", "remove"].map(std::ffi::OsString::from),
+            &no_home,
+            false,
+        )
+        .expect("a service word needs no home");
+        let Action::Run { options, words, .. } = remove else {
+            panic!("not a run");
+        };
+        assert_eq!(words, ["service", "daemon", "remove"]);
+        assert_eq!(options.network, Network::Mainnet);
+        assert!(options.wallet_dir.is_none());
+
+        let install = load(
+            ["--network", "testnet", "service", "daemon", "install"].map(std::ffi::OsString::from),
+            &no_home,
+            false,
+        )
+        .expect("the named network");
+        let Action::Run { options, .. } = install else {
+            panic!("not a run");
+        };
+        assert_eq!(options.network, Network::Testnet);
     }
 
     /// Options end at the first word: a word's own flags are the catalog's,

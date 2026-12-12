@@ -167,8 +167,9 @@ fn lifetime_classification_is_pinned_per_variant() {
             age: 1,
         }
         .lifetime(),
-        AlarmLifetime::Episode,
-        "a probe that comes back with the directories holding the descriptor ends it",
+        AlarmLifetime::WhileWatched,
+        "a probe that comes back with the directories holding the descriptor ends it, \
+         and so does any disarm of its row",
     );
     assert_eq!(
         OperatorAlarm::ServingHeld {

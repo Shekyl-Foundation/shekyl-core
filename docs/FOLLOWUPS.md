@@ -524,6 +524,10 @@ Default. Lands before genesis if it should exist at launch.
 
 
 
+- **On Linux, FreeBSD and macOS one `shekyl` account runs every network's node (RT-W14 D3).** So a compromised testnet daemon can write mainnet's rendezvous record and data. Windows has one service, account, directory and registry subkey per network (ruled 2026-12-10); the Unix half is not in RT-W14. Falsify by a testnet daemon whose account cannot write mainnet's record or data directory.
+  - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D3
+  - Target: pre-genesis
+
 - **The Windows installer does not create the daemon's machine-wide root (`INPUT_GRAMMAR.md` IG-F13).** IG-13 says only the installer creates `%ProgramData%\shekyl\`, and it creates it when the daemon runs as a Windows service. That waits on RT-W14 (`INPUT_GRAMMAR.md` §22, IG-Q64). The Linux half is built: the packages declare `/etc/shekyl/`. Falsify by a Windows install with `service` that leaves `%ProgramData%\shekyl\`.
   - Owner: [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) IG-Q64
   - Target: pre-genesis
@@ -568,9 +572,9 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the submit lifecycle — [`DAEMON_SUBMIT_VERDICT.md`](design/DAEMON_SUBMIT_VERDICT.md) §5.3
   - Target: pre-genesis
 
-- **The embargo follows the transaction's shape, derived once with the lane wait (`POOL_OWNER_ROUND.md` `RV-Q1`, A6; ruled 2026-11-29).** Every embargo timer is priced at the 1-input genesis shape. Each hop prices its embargo from the transaction's inputs and depth, from `shekyl-relay-privacy`'s per-shape verification table, and the floor's verification term takes the wait in the owner's relayed lane at design load. Everything derived from the embargo moves with it: the wallet's failed-send wait (2,411 s today) first. One derivation from one floor-device session. Named blocker: the lane wait is measured on the built owner, which lands with #1581.
+- **The embargo follows the transaction's shape, derived once with the lane wait (`POOL_OWNER_ROUND.md` `RV-Q1`, A6; ruled 2026-11-29), and the release waits for it (Rick, 2026-12-12).** Every embargo timer is priced at the 1-input genesis shape. Each hop prices its embargo from the transaction's inputs and depth, from `shekyl-relay-privacy`'s per-shape verification table, and the floor's verification term takes the wait in the owner's relayed lane at design load. Under `OW-R7` the pool's proof workers draw permits from the one processor budget below the chain's classes, so that wait is the worst of the pool timings `OW-R7` measures on the floor device: a pool batch while a block is being formed, and while the miner runs. Everything derived from the embargo moves with it: the wallet's failed-send wait (2,411 s today) first. One derivation from one floor-device session. Named blocker: those timings are taken on the built budget (`OWNERSHIP_ROUND.md` `OW-R7`, the structural lane's build).
   - Owner: `RV-` — [`POOL_OWNER_ROUND.md`](design/POOL_OWNER_ROUND.md) §5e
-  - Target: pre-genesis
+  - Target: pre-genesis (due: before the next release cut; release-blocking until done)
 
 - **CT-2 Tier B reconstruct-root KATs (staked / non-coinbase maturity [`docs/completed/CT2_ROUND1_CLOSEOUT.md`](./completed/CT2_ROUND1_CLOSEOUT.md)**
   - Target: pre-genesis

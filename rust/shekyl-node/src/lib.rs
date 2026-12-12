@@ -70,6 +70,9 @@
 //! configuration. Stop withdraws the board.
 
 #![deny(unsafe_code)]
+// A guard in an `if let` scrutinee lives through the body under edition
+// 2021, so a stop or join there would run with its slot locked (`OW-F12`).
+#![deny(clippy::significant_drop_in_scrutinee)]
 
 mod ended;
 mod facts;
@@ -740,12 +743,14 @@ impl Node {
         uninstall_process_doors();
         // Chain sync after the RPC's last read (the composition root stops
         // the RPC first) and before the service it offers into.
-        if let Some(owner) = self
+        // Taken out first: the guard ends with this statement, so the
+        // stop below runs with the slot's lock free (`OW-F12`).
+        let owner = self
             .sync_owner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(owner) = owner {
             owner.stop(SYNC_OWNER_SHUTDOWN);
         }
         let Some(runtime) = self
@@ -756,12 +761,12 @@ impl Node {
         else {
             return;
         };
-        if let Some(service) = self
+        let service = self
             .service
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(service) = service {
             if let Err(error) = runtime.block_on(service.stop()) {
                 tracing::error!("the ingest service stopped on a fault: {error}");
             }
@@ -784,12 +789,12 @@ impl Node {
         // The pool's owner after the service, whose follower asks it to
         // the end, and before the runtime: it holds the store, which
         // closes only once it has stopped.
-        if let Some(owner) = self
+        let owner = self
             .pool_owner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(owner) = owner {
             owner.stop();
         }
         runtime.shutdown(RUNTIME_SHUTDOWN);
@@ -799,12 +804,12 @@ impl Node {
         // The hasher last: every job, loan and form that borrowed a cache
         // has ended above, so this waits on none. It blocks while the
         // builder is joined, where this stop already blocks.
-        if let Some(hasher) = self
+        let hasher = self
             .hasher
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(hasher) = hasher {
             hasher.stop();
         }
     }
