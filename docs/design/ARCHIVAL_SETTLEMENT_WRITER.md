@@ -2198,46 +2198,82 @@ transactions for JoinMarket posts. No table or consensus rule is added.
 
 ### 18.5 The framing layer
 
-The chain-sync owner sets a section cap on each session's reader. This is a
-new, named seam on `BucketReader`, beside `complete_handshake`, because the
-cap now moves.
+The chain-sync owner sets each session's section caps through a new, named
+seam on `BucketReader`, beside `complete_handshake`, because the caps now
+move. It takes one call per command, since the caps follow different
+sources: 2008 and 2015 follow the tip, and 2014 follows the span in flight.
 
-- **Which sizes set the cap.** At tip `t`, a block at `t + 1` names only
-  connected blocks, and a bundle for a block at `t + 1` names that block's
-  epoch. The cap for 2008 and 2015 is the bound at the largest sizes over
-  the epochs of `t + 1 − W₂ .. t + 1`. When `t + 1` opens an epoch, that
-  epoch's sizes are the tip bound of §18.4. It is a pure function of the
-  tip, recomputed when the tip moves. `D` can fall at a rollover, and the
-  maximum keeps a message admitted under the old epoch admissible.
-- **A peer one block ahead is never over the cap.** Its tip block and that
-  block's bundle are both covered.
+- **Which sizes set the 2008 and 2015 caps.** At tip `t`, a block at `t + 1`
+  names only connected blocks, and a bundle for a block at `t + 1` names that
+  block's epoch. The cap is the bound at the largest sizes over the epochs
+  of `t + 1 − W₂ .. t + 1`. When `t + 1` opens an epoch, that epoch's sizes
+  are the tip bound of §18.4. It is a pure function of the tip, recomputed
+  when the tip moves. `D` can fall at a rollover, and the maximum keeps a
+  message admitted under the old epoch admissible.
+- **The sender gates 2008 and 2015 by the peer's height.** A node relays a
+  block's 2008, or a bundle's 2015, only to a peer whose last claimed block
+  count reaches the block's height (`claim.rs`, `current_height`): a peer
+  at most one block behind it. Without the gate, `relay.rs::fan_out` sends
+  every new block to every session. A node far behind would then receive
+  tip sections larger than its tip's sizes allow, and close every session at
+  each block. With the gate, every 2008 and 2015 a node receives is for a
+  block at most one past its tip, which the cap covers. A peer that
+  overstates its height loses only its own announcements. The receiver
+  cannot gate for itself: it reads the height only after it admits the
+  payload.
 - **Over the cap: close, never skip.** Skipping needs a drain state in the
   reader. It would also spend the bandwidth the cap exists to bound, on a
-  declared length the peer chose. An unsolicited message over the cap is
-  invalid, or about a block two or more ahead of this node, and the framing
-  layer cannot tell which. The session is closed with a cause that carries
-  no penalty, and the peer may reconnect at once.
+  declared length the peer chose. With the sender's gate, an unsolicited
+  message over the cap is invalid, or from a sender that ignored the gate.
+  The session is closed with a cause that carries no penalty, and the peer
+  may reconnect.
 - **2014 is solicited.** One body span is in flight per session. When the
-  span is sent, its cap is set from the sizes of the epochs its blocks can
-  name, which the clip guarantees the node holds. Every legal answer fits,
-  so an answer over the cap closes the session as a form fault.
+  span is sent, the 2014 cap is set from the sizes of the epochs its blocks
+  can name, which the clip guarantees the node holds. Every legal answer
+  fits, so an answer over the cap closes the session as a form fault. With
+  no span in flight the 2014 cap is the handshake cap, so an unsolicited
+  2014 closes at its header instead of being buffered and refused afterwards.
 - **Mid-reassembly.** `limit_for` reads the cap once, at each header. A
   message admitted under one cap completes under it, and a change applies
-  from the next header.
+  from the next header. The reader's buffer ceiling follows: it is the
+  larger of the caps in force and the admitted cap of the message being
+  reassembled, plus one transaction notice. A ceiling taken from a lowered
+  cap alone would refuse the rest of a message admitted under the higher
+  one.
+- **`K` stays a constant.** WSZ-6 counts the peer-started commands whose
+  cap exceeds one cell. A command whose cap is set at run time counts in `K`
+  whatever its value today, so `K` stays 5 and does not move with chain
+  state. The cover lane writes the WSZ-6 text with the caps.
 
-### 18.6 The floor (rule 176)
+### 18.6 The floor (rule 176), and a budget that stays live
 
 Per reader, the most buffered is the largest cap plus one transaction
 notice: about `13.4 MB + section(D, M)`. Here 13.4 MB is the 4 MB weight
 ceiling, `BODIES_RESPONSE_BYTES` and `CAP_NEW_TRANSACTIONS`. The section
 term grows about 2.5 bytes a pair and 27,940 bytes a complete tree; at
-`D = 3.1 M` and `M = 100` it is about 12.2 MB. Per node, readers multiply it.
+`D = 3.1 M` and `M = 100` it is about 12.2 MB. With no ceiling on `D`, the
+per-node figure has none either, so the node holds all readers under one
+receive budget. The budget has to stay live under attack:
 
-With no ceiling on `D` the per-node figure has none either. The node holds
-it with a single receive budget across readers: a reader is not read again
-while the bytes buffered over all readers exceed the budget. That is TCP
-backpressure, with no close. The point where the floor stops working is
-then the `D` and `M` at which one 2014 cap exceeds that budget. Past it the
-node cannot take a legal body response, and it says so (rule 82) rather
-than closing peers as faulty. Whoever names the budget names that point. At
-1 GiB it is about 4·10⁸ pairs, or about 38,000 complete trees.
+- **Reserve at the header.** A message's declared length is reserved from
+  the budget when its header is admitted, never byte by byte. Space taken
+  per byte lets readers each holding part of a message fill the budget, and
+  then no reader is read again.
+- **Outbound sessions are never starved.** Each outbound session, up to the
+  outbound target of 12, holds a share of the budget of one largest cap. The
+  inbound sessions share what remains. A header that does not fit its share
+  waits, which is TCP backpressure, with no close. Inbound peers declaring
+  full caps and sending slowly can then pin only the inbound pool. The
+  node's own outbound sessions, the ones its eclipse resistance rests on,
+  still deliver blocks.
+- **A stalled message is closed.** A reservation lasts at most its declared
+  length at the rate chain sync's response deadlines already assume
+  (`SYNC_RATE_FLOOR`, 8 KiB/s). A session that has not completed
+  the message by then is closed, and its share is released.
+
+The point where the floor stops working is then the `D` and `M` at which
+twelve largest caps exceed the outbound share. Past it the node cannot keep
+its outbound sessions able to deliver a legal body response, and it says so
+(rule 82) rather than closing peers as faulty. Whoever names the budget names
+that point. With 1 GiB for the outbound share it is about 3·10⁷ pairs, or
+about 2,700 complete trees.
