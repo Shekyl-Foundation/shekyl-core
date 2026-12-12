@@ -1,6 +1,7 @@
 # Staking wallet restart: nothing reopens a staking wallet
 
-**Status:** OPEN, Round 0 (posed 2026-12-10, nothing ruled). The
+**Status:** OPEN, Round 0 (posed 2026-12-10; SWR-Q3 and SWR-Q4 ruled
+2026-12-11 and confirmed 2026-12-12; SWR-Q1, SWR-Q2 and SWR-Q5 open). The
 maintainer gave this question its own design round (2026-12-10) when the
 single stake entry moved the Foundation posture off a startup option
 ([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) SV-Q1). No code is
@@ -52,7 +53,7 @@ The Foundation's startup option hid this: it staked again at every
 launch, so a launch looked like the thing that kept a stake alive. It
 never was. A launch staked; it did not reopen the stake it had made.
 
-## 2. Questions — OPEN, nothing ruled
+## 2. Questions — SWR-Q3 and SWR-Q4 ruled, the rest open
 
 - **SWR-Q1 — what starts a staking wallet without a person.** A per-user
   service (a systemd user unit with lingering, a launchd agent, a
@@ -71,10 +72,34 @@ never was. A launch staked; it did not reopen the stake it had made.
   reduced open could serve, claim, post and drain, and refuse to send
   principal funds. Whether that split exists in the key layout, or would
   need one, is the first thing this round reads.
+
+  **RULED (Rick, 2026-12-11; confirmed 2026-12-12).** The Foundation's
+  seeds open the full wallet for alpha.13. After alpha.13 this round
+  designs a downgrade, so a staking wallet that stays open can drop its
+  spend key from memory. The deadline for that downgrade is the
+  reopening criterion: before any host's wallet holds more than its
+  bond, and before mainnet. The question that shapes the design is the
+  minimum the downgraded wallet still needs to sign. It has to keep
+  serving, claiming, posting the bond its `stake` planned, and draining.
+  If any of those needs the Principal's spend authority, there are two
+  paths: hold a narrower key that authorizes only those transactions, or
+  bring the full key back briefly when a signature is due, from somewhere
+  the host cannot read on its own. Both start with the key layout check
+  this question already owes.
 - **SWR-Q4 — what a crash loop does.** The restart policy, and how a
   wallet that fails to open on every restart (a bad password file, a
   locked file, a refused network) is made visible rather than retried
   silently.
+
+  **RULED (Rick, 2026-12-11; confirmed 2026-12-12).** The service
+  manager owns the restart policy, as Tor owns Tor. The binary refuses
+  to start with a distinct exit code and names the cause; retrying and
+  stopping are the platform's job. On Linux, `StartLimitBurst` with
+  `StartLimitIntervalSec` ends in a visible failed state. On Windows, the
+  service control manager's failure actions are set to take no action
+  after the third failure. On macOS, launchd has no "give up after N"
+  (`KeepAlive` restarts forever, throttled), so the signal there is the
+  exit code and its log line.
 - **SWR-Q5 — what the user is told.** A staking wallet that is closed
   says nothing, because nothing of it runs. How the user learns that
   their stake is not being served (rule 82): at the next open, from the
