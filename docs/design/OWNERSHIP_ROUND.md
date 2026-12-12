@@ -338,12 +338,17 @@ latency and memory, because each one in flight holds its block.
    - how late the timing engine's timers fire during a sync. This one is privacy: with the processor saturated, relay timing starts to track what the node itself is doing;
    - a pool batch timed while a block is being formed, and a pool batch timed while the miner runs.
 
-   The embargo was derived from the relayed lane's wait with the pool's workers holding their cores to themselves (`RV-Q1`). It is re-derived from the worst of the pool timings above. Until that is done it blocks the release ([`FOLLOWUPS.md`](../FOLLOWUPS.md), the embargo re-derivation row).
+   The embargo's derivation from the relayed lane's wait is still owed (`RV-Q1`, A6): every embargo is priced at the one-input genesis shape today. Its lane-wait term is the worst of the pool timings above. The derivation keeps its shape term and everything that moves with the embargo, the wallet's failed-send wait first. Until it is done it blocks the release ([`FOLLOWUPS.md`](../FOLLOWUPS.md), the row "The embargo follows the transaction's shape").
 
 **No thread that holds a permit asks for another.** The hasher's docs state
 the rule today and say the crate cannot see it, because a permit belongs to
 no thread (`shekyl-hasher/src/lib.rs:51-54`). The budget asserts it, with a
-test that fails on a planted nested acquire.
+test that fails on a planted nested acquire. The same check runs where a
+hasher job asks for its cache: `run` and `lend` take the cache's lease
+before any permit (`shekyl-hasher/src/lib.rs:658-659`, `:692`), and a cold
+cache waits for a build that takes a permit. So a thread holding the only
+permit can deadlock without ever reaching a second acquire, and a second
+test plants exactly that, on a one-permit budget with a cold cache.
 
 **It closes `OW-R3`.** An owner that does heavy work may have a thread of its
 own for coordination, but any work that keeps a core busy takes a permit, so
