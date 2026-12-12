@@ -397,7 +397,9 @@ support. `README.md`, "Cross Compiling", covers `cargo xtask dist --host
   fewest grants its programs need (`docs/USER_GUIDE.md`, "RPC Tunnel").
 - On macOS, if you encounter refresh/runtime instability, try `--max-concurrency 1`.
 - Keep daemon and wallet versions from the same build.
-- Prefer explicit `--data-dir` and `--config-file` paths in service environments.
+- A service keeps its chain at the platform's data home: `/var/lib/shekyl/<network>` on
+  Linux, `/var/db/shekyl/<network>` on FreeBSD and macOS. It refuses `--data-dir`; to
+  keep the chain on another disk, mount that disk at the data home.
 
 ---
 

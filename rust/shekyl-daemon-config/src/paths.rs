@@ -60,11 +60,11 @@ pub fn root(platform: &Platform, mode: RunMode, option: &str) -> Result<PathBuf,
 }
 
 /// A service's data home, checked and never created (Rick, 2026-11-14): the
-/// data directory when `data-dir` is given, otherwise the service's root.
+/// service's root, as a service takes no `data-dir` (Rick, 2026-12-11).
 /// It exists, it is not a link, it is owned by the daemon's account, its
 /// mode is 0700, and the daemon is not root; otherwise the start refuses,
-/// naming the condition (`config.service.root`). In the default layout the
-/// network's data directory `data_dir` inside the root, when it exists, is
+/// naming the condition (`config.service.root`). The network's data
+/// directory `data_dir` inside the root, when it exists, is
 /// [`shekyl_os_account::directory::account_alone`]: the fact the console
 /// leg's bind and [`crate::Lock::creatable`] hold it to, so a set-id bit is
 /// not a refusal and a directory another account can enter is. A missing
@@ -79,7 +79,6 @@ pub fn root(platform: &Platform, mode: RunMode, option: &str) -> Result<PathBuf,
 pub fn check_service_data_home(
     platform: &Platform,
     mode: RunMode,
-    explicit_data_dir: Option<&Path>,
     data_dir: &Path,
 ) -> Result<(), Diagnostic> {
     #[cfg(unix)]
@@ -87,14 +86,13 @@ pub fn check_service_data_home(
         check_service_data_home_as(
             platform,
             mode,
-            explicit_data_dir,
             data_dir,
             rustix::process::geteuid().as_raw(),
         )
     }
     #[cfg(not(unix))]
     {
-        let _ = (platform, mode, explicit_data_dir, data_dir);
+        let _ = (platform, mode, data_dir);
         Ok(())
     }
 }
@@ -105,20 +103,16 @@ pub fn check_service_data_home(
 fn check_service_data_home_as(
     platform: &Platform,
     mode: RunMode,
-    explicit_data_dir: Option<&Path>,
     data_dir: &Path,
     me: u32,
 ) -> Result<(), Diagnostic> {
     if mode != RunMode::Service {
         return Ok(());
     }
-    let (home, option) = match explicit_data_dir {
-        Some(dir) => (dir.to_path_buf(), "data-dir"),
-        None => (root(platform, mode, "data-dir")?, "service"),
-    };
+    let home = root(platform, mode, "data-dir")?;
     let refuse = |path: &Path, found: String| {
         Diagnostic::new(Code::ServiceRoot, Source::Machine)
-            .option(option)
+            .option("service")
             .param("path", path.display().to_string())
             .param("found", found)
     };
@@ -128,21 +122,16 @@ fn check_service_data_home_as(
     // account-alone fact, not the home's exact 0700: a set-id bit the home
     // refuses is not another account entering. Only a directory that is not
     // there yet passes unjudged; the start makes it 0700.
-    if data_dir != home {
-        match shekyl_os_account::directory::account_alone(data_dir, me) {
-            Ok(_)
-            | Err(shekyl_os_account::directory::AccountAloneFault::Walk(
-                shekyl_os_account::directory::DirectoryFault::Missing,
-            )) => {}
-            Err(fault) => {
-                return Err(refuse(
-                    data_dir,
-                    fault.clause(Some(&data_dir.display().to_string())),
-                ));
-            }
-        }
+    match shekyl_os_account::directory::account_alone(data_dir, me) {
+        Ok(_)
+        | Err(shekyl_os_account::directory::AccountAloneFault::Walk(
+            shekyl_os_account::directory::DirectoryFault::Missing,
+        )) => Ok(()),
+        Err(fault) => Err(refuse(
+            data_dir,
+            fault.clause(Some(&data_dir.display().to_string())),
+        )),
     }
-    Ok(())
 }
 
 /// `dir` is a directory, not a link, owned by `me`, mode 0700; otherwise the
@@ -180,20 +169,18 @@ pub fn config_file_default(
     }
 }
 
-/// The default data directory: the root and the network's subdirectory.
+/// The default data directory: the network's name under the root, for
+/// every network and in both run modes (Rick, 2026-12-11).
 #[must_use]
 pub fn data_dir_default(root: &Path, network: Network) -> PathBuf {
-    match network.subdirectory() {
-        Some(sub) => root.join(sub),
-        None => root.to_path_buf(),
-    }
+    root.join(network.name())
 }
 
-/// The default log file: `logs/shekyld-<network>.log` under the root.
+/// The default log file: `shekyld-<network>.log` in the default data
+/// directory.
 #[must_use]
 pub fn log_file_default(root: &Path, network: Network) -> PathBuf {
-    root.join("logs")
-        .join(format!("shekyld-{}.log", network.name()))
+    data_dir_default(root, network).join(format!("shekyld-{}.log", network.name()))
 }
 
 #[cfg(test)]
@@ -218,12 +205,9 @@ mod tests {
             d.get("found").unwrap_or_default().to_owned()
         };
         let network = home.join("testnet");
-        let check = |explicit: Option<&Path>, uid| {
-            let data_dir = explicit.map_or(network.as_path(), |dir| dir);
-            check_service_data_home_as(&platform, RunMode::Service, explicit, data_dir, uid)
-        };
+        let check = |uid| check_service_data_home_as(&platform, RunMode::Service, &network, uid);
 
-        assert!(found(check(None, 4242)).contains("does not exist"));
+        assert!(found(check(4242)).contains("does not exist"));
         assert!(!home.exists(), "the check created nothing");
         std::fs::create_dir(&home).unwrap();
         // An ordinary account's own home, whoever runs the tests: run as
@@ -236,18 +220,29 @@ mod tests {
             me
         };
         std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o750)).unwrap();
-        assert!(found(check(None, me)).contains("not 0700"));
+        assert!(found(check(me)).contains("not 0700"));
         std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
-        check(None, me).expect("the service's own 0700 home");
-        assert!(found(check(None, me + 1)).contains("owned by uid"));
-        assert!(found(check(None, 0)).contains("runs as root"));
+        check(me).expect("the service's own 0700 home");
+        assert!(found(check(me + 1)).contains("owned by uid"));
+        assert!(found(check(0)).contains("runs as root"));
 
-        let link = parent.path().join("link");
-        std::os::unix::fs::symlink(&home, &link).unwrap();
-        assert!(found(check(Some(&link), me)).contains("symbolic link"));
-        check(Some(&home), me).expect("an explicit data directory, checked the same way");
+        // The home itself a link: refused, wherever it points.
+        let linked_parent = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(&home, linked_parent.path().join("shekyl")).unwrap();
+        let linked = Platform {
+            service_parent: Some(linked_parent.path().to_path_buf()),
+            ..Platform::default()
+        };
+        let linked_network = linked_parent.path().join("shekyl").join("testnet");
+        assert!(found(check_service_data_home_as(
+            &linked,
+            RunMode::Service,
+            &linked_network,
+            me
+        ))
+        .contains("symbolic link"));
 
-        check_service_data_home_as(&platform, RunMode::User, None, &network, me)
+        check_service_data_home_as(&platform, RunMode::User, &network, me)
             .expect("a run-as-user daemon is not checked here");
 
         // The network's data directory in the default layout, held to the
@@ -255,12 +250,12 @@ mod tests {
         // it 0700); a link, or a mode another account can enter, is named.
         // Set-id and the sticky bit are not that. Red edit: require exact
         // 0700, and the 2700 directory is refused.
-        check(None, me).expect("no network directory yet");
+        check(me).expect("no network directory yet");
         let elsewhere = parent.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &network).unwrap();
-        let refused = check(None, me).expect_err("a linked network directory");
+        let refused = check(me).expect_err("a linked network directory");
         assert_eq!(refused.get("path"), network.to_str());
         assert!(found(Err(refused)).contains("symbolic link"));
         std::fs::remove_file(&network).unwrap();
@@ -269,10 +264,10 @@ mod tests {
         // tests run as root, so the mode is what this case judges.
         std::os::unix::fs::chown(&network, Some(me), None).unwrap();
         std::fs::set_permissions(&network, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(found(check(None, me)).contains("other accounts can enter"));
+        assert!(found(check(me)).contains("other accounts can enter"));
         for mode in [0o700, 0o2700, 0o1700] {
             std::fs::set_permissions(&network, std::fs::Permissions::from_mode(mode)).unwrap();
-            check(None, me).expect("no other account can enter");
+            check(me).expect("no other account can enter");
         }
 
         // A network directory that cannot be read is refused, never taken
@@ -283,8 +278,7 @@ mod tests {
             std::fs::create_dir(&sealed).unwrap();
             std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
             let unreadable = sealed.join("testnet");
-            let refused =
-                check_service_data_home_as(&platform, RunMode::Service, None, &unreadable, me);
+            let refused = check_service_data_home_as(&platform, RunMode::Service, &unreadable, me);
             std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
             assert!(found(refused).contains("cannot be read"));
         }
@@ -326,22 +320,24 @@ mod tests {
         );
     }
 
+    /// Every network's data directory is its name under the root, mainnet
+    /// included, and its log file sits inside it. Red edit: return the
+    /// root itself for mainnet, and the first row fails.
     #[test]
     fn defaults_follow_the_network() {
         let r = Path::new("/r");
-        assert_eq!(data_dir_default(r, Network::Mainnet), PathBuf::from("/r"));
-        assert_eq!(
-            data_dir_default(r, Network::Testnet),
-            PathBuf::from("/r/testnet")
-        );
-        assert_eq!(
-            data_dir_default(r, Network::Regtest),
-            PathBuf::from("/r/regtest")
-        );
-        assert_eq!(
-            log_file_default(r, Network::Stagenet),
-            PathBuf::from("/r/logs/shekyld-stagenet.log")
-        );
+        for (network, dir) in [
+            (Network::Mainnet, "/r/mainnet"),
+            (Network::Testnet, "/r/testnet"),
+            (Network::Stagenet, "/r/stagenet"),
+            (Network::Regtest, "/r/regtest"),
+        ] {
+            assert_eq!(data_dir_default(r, network), PathBuf::from(dir));
+            assert_eq!(
+                log_file_default(r, network),
+                PathBuf::from(format!("{dir}/shekyld-{}.log", network.name()))
+            );
+        }
         #[cfg(not(windows))]
         assert_eq!(
             config_file_default(&Platform::default(), RunMode::User, Network::Testnet).unwrap(),
