@@ -40,7 +40,8 @@ side of a merge's diff and at the tip: a string, a raw string and a block
 comment, nested ones counted, carry from line to line, so a line inside a
 string is code, and a gate, a brace or a comment mark inside one is none.
 A Rust file that ends inside a string or a comment is read as code
-throughout.
+throughout. Lines are numbered as git numbers them (`git_lines`), so a
+reading and a hunk header or a `git grep -n` line name the same line.
 
 Each use of a name at the tip is sorted as a refusal row, a comment, a
 test (a test file, a Rust file whose leading inner attributes hold
@@ -117,12 +118,23 @@ FILES_SHOWN = 4
 
 
 def git(repo, *args):
-    done = subprocess.run(
-        ["git", "-C", repo, *args], capture_output=True, text=True, errors="replace", check=False
-    )
+    """git's output, decoded and not translated: text mode would end a line
+    at a lone `\r`, where git does not (`git_lines`)."""
+    done = subprocess.run(["git", "-C", repo, *args], capture_output=True, check=False)
     if done.returncode not in (0, 1):
-        sys.exit(f"git {' '.join(args[:2])}: {done.stderr.strip()}")
-    return done.stdout
+        sys.exit(f"git {' '.join(args[:2])}: {done.stderr.decode('utf-8', 'replace').strip()}")
+    return done.stdout.decode("utf-8", "replace")
+
+
+def git_lines(text):
+    """`text`'s lines as git numbers them: a line ends at `\n` and nowhere
+    else, a CRLF line's `\r` being its ending. `str.splitlines` also ends one
+    at a lone `\r`, `\v`, `\f`, U+2028 and others, which would move every
+    line after it off the number a hunk header or `git grep -n` gives."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return [line.removesuffix("\r") for line in lines]
 
 
 def strip_rev(rev, line):
@@ -151,14 +163,14 @@ def word_uses(repo, rev, names, paths):
     files = collections.defaultdict(set)
     plain = {n for n in names if "-" not in n}
     if plain:
-        for line in grep_names(repo, rev, plain, paths, "-o", "-w").splitlines():
+        for line in git_lines(grep_names(repo, rev, plain, paths, "-o", "-w")):
             path, word = strip_rev(rev, line)
             if word in plain:
                 times[word] += 1
                 files[word].add(path)
     for name in sorted(names - plain):
         form = name_form(name)
-        for line in git(repo, "grep", "-I", "-F", "-e", name, rev, *paths).splitlines():
+        for line in git_lines(git(repo, "grep", "-I", "-F", "-e", name, rev, *paths)):
             path, text = strip_rev(rev, line)
             if found := len(form.findall(text)):
                 times[name] += found
@@ -185,7 +197,7 @@ def declared_at(repo, rev, names):
     found = set()
     for pattern, line_re in ((keyword + f"({alternatives})", DECL), (f"use .* as ({alternatives})", USE_AS)):
         out = git(repo, "grep", "-I", "-h", "-w", "-E", "-e", pattern, rev, "--", *(f"*{s}" for s in DECL_FILES))
-        found |= {m.group(1) for line in out.splitlines() if (m := line_re.match(line)) and m.group(1) in names}
+        found |= {m.group(1) for line in git_lines(out) if (m := line_re.match(line)) and m.group(1) in names}
     return found
 
 
@@ -269,7 +281,7 @@ def parse_diff(text, comments=None):
         whole = comments(side, path) if comments and path else None
         return number in whole if whole is not None else bool(comment_lines(path, [body]))
 
-    for line in text.splitlines():
+    for line in git_lines(text):
         if line.startswith("diff --git "):
             header, old, new = True, "", ""
             continue
@@ -313,7 +325,7 @@ def changed(repo, merge, paths):
         if not path.endswith(".rs"):
             return None
         if (side, path) not in read:
-            read[side, path] = rust_comment_lines(git(repo, "show", f"{revs[side]}:{path}").splitlines())
+            read[side, path] = rust_comment_lines(git_lines(git(repo, "show", f"{revs[side]}:{path}")))
         return read[side, path]
 
     return parse_diff(git(repo, "diff", f"{merge}^1", merge, *paths), comments)
@@ -576,7 +588,7 @@ def file_reading(repo, rev, path, cache):
     across lines (`rust_comment_lines`, `test_spans`); any other file by
     its kind's marks (`comment_lines`)."""
     if path not in cache:
-        lines = git(repo, "show", f"{rev}:{path}").splitlines()
+        lines = git_lines(git(repo, "show", f"{rev}:{path}"))
         if path.endswith(".rs"):
             cache[path] = (rust_comment_lines(lines), test_spans(lines))
         else:
@@ -614,7 +626,7 @@ def sorted_uses(repo, rev, name, forms, paths, cache):
     sorts = collections.Counter()
     files = set()
     out = git(repo, "grep", "-I", "-n", "-F", "-e", name, rev, *paths)
-    for line in out.splitlines():
+    for line in git_lines(out):
         path, rest = strip_rev(rev, line)
         number, _, text = rest.partition(":")
         if not forms(path, text):
@@ -644,7 +656,7 @@ def parse_judged(text):
     """
     keys = []
     rows = {}
-    for number, raw in enumerate(text.splitlines(), start=1):
+    for number, raw in enumerate(git_lines(text), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -684,7 +696,7 @@ def reader_verdict(found, judged_for_key, names):
 def load_judged(path, key):
     """The accepted `(name, path)` pairs for `key` in the judgment file."""
     try:
-        text = open(path, encoding="utf-8").read()
+        text = open(path, encoding="utf-8", newline="").read()
     except OSError as error:
         sys.exit(f"{path}: {error}")
     try:
@@ -809,7 +821,8 @@ def selftest_scan():
     string at its first `"`, count no nested comment, let a line in a string
     end an item, place code after a block comment the line starts inside,
     drop the indentation of a line that opens with one, or read a file that
-    ends inside a string."""
+    ends inside a string; and end a line where git does not, at a `\r` read
+    in text mode or at a separator `str.splitlines` takes."""
     diff = "\n".join(
         [
             "diff --git a/kept.rs b/kept.rs",
@@ -1120,6 +1133,28 @@ def selftest_scan():
         assert forms("x.sh", written), written
     for other in ("--old-daemon-address", "x-daemon-address", "--daemon-address-file", "daemon_address"):
         assert not forms("x.sh", other), other
+
+    assert git_lines("a\r\nb\rc\x0bd\x0ce\u2028f\n\ng") == ["a", "b\rc\x0bd\x0ce\u2028f", "", "g"]
+    assert git_lines("") == [] and git_lines("a\n") == ["a"]
+    # A line git counts once, holding a lone `\r` and a U+2028 in a block
+    # comment: the declaration after it keeps git's number on both sides of
+    # a diff and at the tip, so it is code, not a comment before it or, the
+    # diff's piece ` c` counted as context, the comment after it.
+    with tempfile.TemporaryDirectory() as repo:
+        commit = ["-c", "user.name=sweep", "-c", "user.email=sweep@invalid", "-c", "commit.gpgsign=false"]
+        git(repo, "init", "-q")
+        os.mkdir(os.path.join(repo, "src"))
+        with open(os.path.join(repo, "src", "x.rs"), "wb") as file:
+            file.write("/* a\rb\u2028 c\nd */\npub fn gone() {}\n// after\n".encode())
+        git(repo, "add", "src/x.rs")
+        git(repo, *commit, "commit", "-q", "--no-verify", "-m", "one")
+        uses, _ = sorted_uses(repo, "HEAD", "gone", word_form("gone"), PATHS, {})
+        assert uses == {"reader": 1}, uses
+        with open(os.path.join(repo, "src", "x.rs"), "wb") as file:
+            file.write("/* a\rb\u2028 c\nd */\n// after\n".encode())
+        git(repo, *commit, "commit", "-q", "--no-verify", "-a", "-m", "two")
+        removed, _ = changed(repo, "HEAD", PATHS)
+        assert removed == [("src/x.rs", "pub fn gone() {}")], removed
 
     with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as away:
         inside = os.path.join(repo, "scripts", "sweep.py")
