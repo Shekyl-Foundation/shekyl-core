@@ -35,11 +35,12 @@ and `#` in a script or a configuration file. A line is comment only when
 nothing but comment is on it (`comment_lines`): a line of any other kind,
 a line that does not open with its kind's mark, and a line with code
 before or after a comment are code. `#[...]` is a Rust attribute and `*` a
-dereference or a splat. A Rust file is read whole (`rust_lines`): a string,
-a raw string and a block comment, nested ones counted, carry from line to
-line, so a line inside a string is code, and a gate, a brace or a comment
-mark inside one is none. A Rust file that ends inside a string or a
-comment is read as code throughout.
+dereference or a splat. A Rust file is read whole (`rust_lines`), on each
+side of a merge's diff and at the tip: a string, a raw string and a block
+comment, nested ones counted, carry from line to line, so a line inside a
+string is code, and a gate, a brace or a comment mark inside one is none.
+A Rust file that ends inside a string or a comment is read as code
+throughout.
 
 Each use of a name at the tip is sorted as a refusal row, a comment, a
 test (a test file, a Rust file whose leading inner attributes hold
@@ -247,39 +248,75 @@ def only_comment(rest, marks):
         rest = rest[close + 2 :]
 
 
-def parse_diff(text):
+def parse_diff(text, comments=None):
     """A unified diff's removed and added lines, comments aside, each with
     its file. A file's header runs from its `diff --git` line to its first
     hunk, and only there is a `---` or `+++` line a file name: a removed
     line reading `-- x` is `--- x` in a hunk. A removed line is the old
     file's (`--- a/`), so a deleted file's lines keep its name past
-    `+++ /dev/null`; an added line is the new file's (`+++ b/`)."""
+    `+++ /dev/null`; an added line is the new file's (`+++ b/`).
+
+    `comments(side, path)`, `side` being `"old"` or `"new"`, gives the
+    comment line numbers of that side's file read whole, or None; a line
+    is then placed by its number, which the hunk headers count. Without
+    them, a line is read alone (`comment_lines`)."""
     removed, added = [], []
     old = new = ""
     header = False
+    old_at = new_at = 0
+
+    def comment(side, path, number, body):
+        whole = comments(side, path) if comments and path else None
+        return number in whole if whole is not None else bool(comment_lines(path, [body]))
+
     for line in text.splitlines():
         if line.startswith("diff --git "):
             header, old, new = True, "", ""
+            continue
+        if found := HUNK.match(line):
+            header = False
+            old_at, new_at = int(found.group(1)), int(found.group(2))
             continue
         if header:
             if line.startswith("--- "):
                 old = line[6:] if line.startswith("--- a/") else ""
             elif line.startswith("+++ "):
                 new = line[6:] if line.startswith("+++ b/") else ""
-            elif line.startswith("@@"):
-                header = False
             continue
         body = line[1:]
-        if line.startswith("-") and not comment_lines(old, [body]):
-            removed.append((old, body))
-        elif line.startswith("+") and not comment_lines(new, [body]):
-            added.append((new, body))
+        if line.startswith("-"):
+            if not comment("old", old, old_at, body):
+                removed.append((old, body))
+            old_at += 1
+        elif line.startswith("+"):
+            if not comment("new", new, new_at, body):
+                added.append((new, body))
+            new_at += 1
+        elif line.startswith(" "):
+            old_at += 1
+            new_at += 1
     return removed, added
 
 
+# A hunk's header: where its lines start in the old file and in the new.
+HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
 def changed(repo, merge, paths):
-    """The merge's removed and added lines, comments aside, with their files."""
-    return parse_diff(git(repo, "diff", f"{merge}^1", merge, *paths))
+    """The merge's removed and added lines, comments aside, with their
+    files. A Rust file's comments are read from the file whole on each side
+    (`rust_comment_lines`), so a line inside a string is code."""
+    revs = {"old": f"{merge}^1", "new": merge}
+    read = {}
+
+    def comments(side, path):
+        if not path.endswith(".rs"):
+            return None
+        if (side, path) not in read:
+            read[side, path] = rust_comment_lines(git(repo, "show", f"{revs[side]}:{path}").splitlines())
+        return read[side, path]
+
+    return parse_diff(git(repo, "diff", f"{merge}^1", merge, *paths), comments)
 
 
 def kinds(repo, merge, paths):
@@ -325,9 +362,13 @@ def option_forms(name):
 
 
 def rust_lines(lines):
-    """Each line of `lines`, a Rust file read whole, as `(code, start)`:
-    its code, and what the line starts inside, `"string"`, `"comment"` or
-    None for code. The code is the line with its comments cut, a block
+    """Each line of `lines`, a Rust file read whole, as `(code, start,
+    unplaced)`: its code; what the line starts inside, `"string"`,
+    `"comment"` or None for code; and whether it starts inside a block
+    comment and holds code after it, code whose indentation the line does
+    not show. A line that opens with a `/* ... */` keeps its own
+    indentation, the code after the comment following it. The code is the
+    line with its comments cut, a block
     comment's included, and each string's and character's contents
     dropped, its quotes kept, so a brace, a `;` or a comment mark inside one
     (`"}"`, `'{'`, `"http://x"`) counts for nothing. What a line leaves
@@ -340,6 +381,7 @@ def rust_lines(lines):
     for raw in lines:
         start = state[0] if state else None
         code = []
+        lead = None
         at = 0
         while at < len(raw):
             if state is None:
@@ -347,6 +389,8 @@ def rust_lines(lines):
                     break
                 if raw.startswith("/*", at):
                     state = ["comment", 1]
+                    if lead is None and not "".join(code).strip():
+                        lead = len(raw) - len(raw.lstrip())
                     at += 2
                 elif found := RAW_OPEN.match(raw, at):
                     code.append('"')
@@ -388,7 +432,10 @@ def rust_lines(lines):
                 state = None
             else:
                 at += 1
-        out.append(("".join(code).rstrip(), "string" if start == "raw" else start))
+        text = "".join(code).rstrip()
+        if lead is not None and start is None:
+            text = raw[:lead] + text.lstrip()
+        out.append((text, "string" if start == "raw" else start, start == "comment" and bool(text.strip())))
     return None if state else out
 
 
@@ -410,7 +457,7 @@ def rust_comment_lines(lines):
         return set()
     return {
         number
-        for number, (raw, (code, start)) in enumerate(zip(lines, lexed), start=1)
+        for number, (raw, (code, start, _)) in enumerate(zip(lines, lexed), start=1)
         if not code.strip() and start != "string" and (raw.strip() or start == "comment")
     }
 
@@ -438,7 +485,7 @@ def test_spans(lines):
         return []
     attribute = []
     depth = 0
-    for code, _ in lexed:
+    for code, _, _ in lexed:
         text = code.strip()
         if not depth and not text:
             continue
@@ -451,7 +498,7 @@ def test_spans(lines):
                 return [(1, len(lines))]
             attribute = []
     spans = []
-    for at, (code, _) in enumerate(lexed):
+    for at, (code, _, _) in enumerate(lexed):
         if code.strip() != "#[cfg(test)]":
             continue
         item = at + 1
@@ -463,7 +510,7 @@ def test_spans(lines):
             elif text:
                 break
             item += 1
-        if item == len(lines):
+        if item == len(lines) or lexed[item][2]:
             continue
         code = lexed[item][0]
         if code.endswith((";", ",")) or (code.endswith("}") and code.count("{") == code.count("}")):
@@ -480,8 +527,10 @@ def item_close(lexed, item, indent, opened):
     `indent`, or None; `lexed` is the file's `rust_lines`, and `opened` is
     whether the item's first line opens its block.
 
-    A line that starts inside a string or a comment is the item's, and ends
-    nothing. Once the block is open, the first later line at `indent` that
+    A line that starts inside a string is the item's, and ends nothing. A
+    line that starts inside a block comment and holds code after it cannot
+    be placed, since its indentation is the comment's: the item has no
+    span. Once the block is open, the first later line at `indent` that
     starts with `}` closes it: rustfmt puts the close there. Before it
     opens, a deeper line or a blank one is the item's, and at `indent` a
     line starting with `}` ends it, as does one starting with `)`, `]` or
@@ -492,14 +541,16 @@ def item_close(lexed, item, indent, opened):
     `,`, and otherwise was not read whole and has no span."""
     last = item
     for n in range(item + 1, len(lexed)):
-        code, start = lexed[n]
+        code, start, unplaced = lexed[n]
         if not code.strip():
             continue
+        if unplaced:
+            return None
         if opened:
             if code.startswith(indent + "}"):
                 return n
             continue
-        if start is not None:
+        if start == "string":
             last, opened = n, code.endswith("{")
             continue
         depth = len(code) - len(code.lstrip())
@@ -743,19 +794,22 @@ def selftest():
 
 def selftest_scan():
     """What the sweep reads. Red edits: name a removed line by the file
-    before it, end the test code at the end of the file, read the sweep's
-    own files, read `#` or `*` as a comment in every kind of file, take a
-    comment after `#[cfg(test)]` for its item, drop a one-word option's
-    single-quoted or key form, refuse a hyphenated option its `--`, take
-    names only from `"x-y"`, read a line that opens with `/*` as comment
-    whatever follows, close a gated item only on a bare `}` or at any later
-    `}` at its indentation, keep an item going past its end or end an
-    unended one at its last line, cut a comment at the first `//`, let a
-    trailing comment end nothing, skip no multi-line attribute, read
-    `#![cfg(test)]` nowhere or anywhere, carry no string or comment onto
-    the next line, close a raw string at its first `"`, count no nested
-    comment, read a gate or a brace inside a string or a comment, or read a
-    file that ends inside a string."""
+    before it, read a diff's Rust line alone or count no hunk context line,
+    end the test code at the end of the file, read the sweep's own files,
+    read `#` or `*` as a comment in every kind of file, read a line that
+    opens with `/*` as comment whatever follows, take a comment after
+    `#[cfg(test)]` for its item or a gate with a trailing comment for none,
+    drop a one-word option's single-quoted or key form, refuse a hyphenated
+    option its `--`, take names only from `"x-y"`, close a gated item only
+    on a bare `}` or at any later `}` at its indentation, keep an item going
+    past its end or end an unended one at its last line, skip no multi-line
+    attribute, read `#![cfg(test)]` nowhere or anywhere; and in reading a
+    Rust file whole, cut no comment, count a string's or a character's
+    contents, carry no string or comment onto the next line, close a raw
+    string at its first `"`, count no nested comment, let a line in a string
+    end an item, place code after a block comment the line starts inside,
+    drop the indentation of a line that opens with one, or read a file that
+    ends inside a string."""
     diff = "\n".join(
         [
             "diff --git a/kept.rs b/kept.rs",
@@ -786,6 +840,15 @@ def selftest_scan():
         ("gone.rs", "-- not a header"),
     ], removed
     assert added == [("kept.rs", "fn kept_new() {}"), ("born.rs", "pub struct BornType;")], added
+    # A Rust file's removed line is placed by its number in the old file
+    # read whole: inside a string it is code, though it opens with `//`.
+    old_rs = ["fn f() {", "// real", '    let s = "', "// in_string_word", '";', "}"]
+    diff = "\n".join(["diff --git a/s.rs b/s.rs", "--- a/s.rs", "+++ b/s.rs", "@@ -1,6 +1,4 @@", " fn f() {",
+                      " // real", '-    let s = "', "-// in_string_word", '-";', "+    let s = 1;", " }"])
+    removed, _ = parse_diff(diff, lambda side, path: rust_comment_lines(old_rs) if side == "old" else set())
+    assert ("s.rs", "// in_string_word") in removed, removed
+    removed, _ = parse_diff(diff)
+    assert ("s.rs", "// in_string_word") not in removed, removed
 
     rust = [
         "pub mod a;",
@@ -897,7 +960,8 @@ def selftest_scan():
         "    production(rpc);",
     ]
     assert test_spans(arm) == [(3, 6)], test_spans(arm)
-    closure = ["match x {", "    #[cfg(test)]", "    A => run(|| {", "        go();", "    }),", "    B => production(),", "}"]
+    closure = ["match x {", "    #[cfg(test)]", "    A => run(|| {", "        go();", "    }),",
+               "    B => production(),", "}"]
     assert test_spans(closure) == [(2, 5)], test_spans(closure)
     # A brace in a string or a character counts for nothing, and neither
     # does one in a string the line leaves open.
@@ -951,6 +1015,22 @@ def selftest_scan():
         ["#[cfg(test)]", "mod t {", "}", 'const S: &str = "', "pub fn p() {}"],
     ):
         assert test_spans(hidden) == [], (hidden, test_spans(hidden))
+    # Code after a block comment a line starts inside has no indentation
+    # the line shows, so an item whose head or later line holds some has
+    # no span; a line that opens with `/* ... */` keeps its own.
+    for unplaced in (
+        ["#[cfg(test)]", "const X: u32 =", "    1;", "/* c", "*/ pub fn production() {", "    uses();", "}"],
+        ["#[cfg(test)]", "mod t {", "    fn x() {}", "/* c", "*/ }", "pub fn production() {", "    uses();", "}"],
+        ["impl S {", "    #[cfg(test)]", "    /* c", "    */fn x() {", "    }", "    pub fn p() {", "        uses();",
+         "    }", "}"],
+    ):
+        assert test_spans(unplaced) == [], (unplaced, test_spans(unplaced))
+    for labelled, span in (
+        (["#[cfg(test)]", "mod t {", "    fn x() {}", "/* c */ }", "pub fn production() {", "    uses();", "}"], (1, 4)),
+        (["#[cfg(test)]", "fn t() {", "    f(", "        /* index */ 0,", "    );", "}", "pub fn p() {}"], (1, 6)),
+        (["impl S {", "    #[cfg(test)]", "    /* c */ fn x() {", "    }", "    pub fn p() {}", "}"], (2, 4)),
+    ):
+        assert test_spans(labelled) == [span], (labelled, test_spans(labelled))
     leading = ["//! Tests.", "#![allow(", "    dead_code", ")]", "#![cfg(test)]", "fn t() {}"]
     assert test_spans(leading) == [(1, 6)], test_spans(leading)
     for ended, span in (
