@@ -38,13 +38,15 @@ before or after a comment are code. `#[...]` is a Rust attribute and `*` a
 dereference or a splat.
 
 Each use of a name at the tip is sorted as a refusal row, a comment, a
-test (a test file, or the item a Rust file gates with `#[cfg(test)]`) or a
+test (a test file, a Rust file gated whole with `#![cfg(test)]`, or the
+item, statement or match arm a Rust file gates with `#[cfg(test)]`) or a
 reader; every name used at the tip is listed with its sorts. A gated item
 is its one line when that line ends it (`mod tests;`, a trailing comment
-aside), and otherwise runs to the first later line at its indentation that
-starts with `}`, where rustfmt, which CI holds every Rust file to, closes
-it (`test_spans`). A gated line that is no item, and a gated item with no
-such line, is not test code, so a use there is a reader.
+aside), and otherwise ends where rustfmt, which CI holds every Rust file
+to, ends it: the `}` at its indentation once its block is open, or its
+last line before the next line at its indentation (`test_spans`,
+`item_close`). A gated item the sweep cannot end is not test code, so a
+use there is a reader.
 
 Every error in these readings goes one way: a use the sweep cannot place,
 or places unsure, is a reader, which a person judges. The one known way to
@@ -317,16 +319,13 @@ def option_forms(name):
     )
 
 
-# The start of a Rust item or statement a `#[cfg(test)]` can gate.
-ITEM = re.compile(
-    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern|default)\s+(?:\"[^\"]*\"\s+)?)*"
-    r"(?:mod|fn|impl|struct|enum|union|trait|type|const|static|use|let|macro_rules!)\b"
-)
-
-
-def without_comment(line):
-    """`line`, a line of Rust, without a trailing `//` or `/*` comment. A
-    mark inside a string (`"http://x"`) or a character (`'"'`) is not one."""
+def code_of(line):
+    """`line`, a line of Rust, as its code: a trailing `//` or `/*` comment
+    cut, and each string's and character's contents dropped, its quotes
+    kept, so a brace, a `;` or a comment mark inside one (`"}"`, `'{'`,
+    `"http://x"`) counts for nothing, a string still open at the line's
+    end included."""
+    out = []
     at = 0
     quoted = False
     while at < len(line):
@@ -334,16 +333,24 @@ def without_comment(line):
             if line[at] == "\\":
                 at += 2
                 continue
-            quoted = line[at] != '"'
-        elif line[at] == '"':
+            if line[at] == '"':
+                quoted = False
+                out.append('"')
+            at += 1
+            continue
+        if line[at] == '"':
             quoted = True
-        elif CHAR.match(line, at):
-            at = CHAR.match(line, at).end()
+            out.append('"')
+        elif found := CHAR.match(line, at):
+            out.append("''")
+            at = found.end()
             continue
         elif line.startswith(("//", "/*"), at):
-            return line[:at].rstrip()
+            break
+        else:
+            out.append(line[at])
         at += 1
-    return line.rstrip()
+    return "".join(out).rstrip()
 
 
 # A Rust character literal, so its `"` opens no string: `'"'`, `'\''`.
@@ -355,19 +362,23 @@ def test_spans(lines, comments=None):
     rustfmt-formatted Rust file, gates with `#[cfg(test)]`, the attribute
     included; `comments` is `comment_lines` of the file.
 
-    The item is the next line that is not blank, a comment or an attribute
-    (one may run over several lines). It ends on that line when the line,
-    as written or with a trailing comment cut, ends it: `;`, `,`, or a `}`
-    closing every brace it opened. Otherwise an item, a `let`, or a line
-    that opens a block runs to the first later line at its indentation
-    that starts with `}`, which is where rustfmt closes it, a trailing
-    comment or `;` after it included. Any other line gets no span, nor
-    does an item with no closing line, nor a gate written another way
-    (`#![cfg(test)]`, `#[cfg(all(test, ...))]`): a use there is a reader,
+    The item, a statement or a match arm too, is the next line that is not
+    blank, a comment or an attribute (one may run over several lines). It
+    ends on that line when the line, as written or with a trailing comment
+    cut, ends it: `;`, `,`, or a `}` closing every brace it opened.
+    Otherwise it runs to the line `item_close` finds, where rustfmt ends
+    it. A file whose first column holds `#![cfg(test)]` is test code whole.
+    An item `item_close` cannot end has no span, nor does a gate written
+    another way (`#[cfg(all(test, ...))]`): a use there is a reader,
     for a person to judge. Every error of this reading ends test code
     early or not at all, never late."""
     if comments is None:
         comments = comment_lines(".rs", lines)
+    if any(
+        raw.startswith("#![cfg(test)]") and only_comment(raw[len("#![cfg(test)]") :] or "//", ("//", "/*"))[0]
+        for raw in lines
+    ):
+        return [(1, len(lines))]
     spans = []
     for at, raw in enumerate(lines):
         if not raw.strip().startswith("#[cfg(test)]") or not only_comment(
@@ -386,27 +397,56 @@ def test_spans(lines, comments=None):
         if item == len(lines):
             continue
         head = lines[item].rstrip()
-        code = without_comment(head)
+        code = code_of(head)
         if any(
             text.endswith((";", ",")) or (text.endswith("}") and text.count("{") == text.count("}"))
             for text in (head, code)
         ):
             spans.append((at + 1, item + 1))
             continue
-        if not (ITEM.match(code) or code.endswith("{")):
-            continue
-        indent = head[: len(head) - len(head.lstrip())]
-        close = next(
-            (
-                n
-                for n in range(item + 1, len(lines))
-                if lines[n].startswith(indent + "}")
-            ),
-            None,
-        )
+        close = item_close(lines, item, head[: len(head) - len(head.lstrip())], code.endswith("{"))
         if close is not None:
             spans.append((at + 1, close + 1))
     return spans
+
+
+def item_close(lines, item, indent, opened):
+    """The index of the line that ends the item `lines[item]` begins at
+    `indent`, or None; `opened` is whether that line opens its block.
+
+    Once the block is open, the first later line at `indent` that starts
+    with `}` closes it: rustfmt puts the close there, and a `}` of a string
+    can only end the item early. Before it opens, a deeper line or a blank
+    one is the item's, and at `indent` a line starting with `}` ends it, as
+    does one starting with `)`, `]` or `>` that ends with `;` or `,`; such
+    a line that does not, and a `where` or `{`, continue it, one that ends
+    with `{` opening its block. Any other line at `indent`, or one above it,
+    is past the item, which then ended on its last line when that line ends
+    with `;` or `,`, and otherwise was not read whole and has no span."""
+    last = item
+    for n in range(item + 1, len(lines)):
+        line = lines[n]
+        if not line.strip():
+            continue
+        if opened:
+            if line.startswith(indent + "}"):
+                return n
+            continue
+        depth = len(line) - len(line.lstrip())
+        code = code_of(line).strip()
+        if depth > len(indent):
+            last = n
+            continue
+        if depth == len(indent):
+            if code.startswith("}"):
+                return n
+            if code.startswith((")", "]", ">")) or code in ("where", "{"):
+                if code.endswith((";", ",")):
+                    return n
+                last, opened = n, code.endswith("{")
+                continue
+        return last if code_of(lines[last]).strip().endswith((";", ",")) else None
+    return None
 
 
 def file_reading(repo, rev, path, cache):
@@ -632,9 +672,13 @@ def selftest_scan():
     before it, end the test code at the end of the file, read the sweep's
     own files, read `#` or `*` as a comment in every kind of file, take a
     comment after `#[cfg(test)]` for its item, drop a one-word option's
-    single-quoted or key form, refuse a hyphenated option its `--`, read a
-    line that opens with `/*` as comment whatever follows, close a gated
-    item only on a bare `}`, or give a span to a head that is no item."""
+    single-quoted or key form, refuse a hyphenated option its `--`, take
+    names only from `"x-y"`, read a line that opens with `/*` as comment
+    whatever follows, close a gated item only on a bare `}` or at any later
+    `}` at its indentation, keep an item going past its end or end an
+    unended one at its last line, cut a comment at the first `//`, let a
+    trailing comment end nothing, skip no multi-line attribute, or read
+    `#![cfg(test)]` nowhere or anywhere."""
     diff = "\n".join(
         [
             "diff --git a/kept.rs b/kept.rs",
@@ -750,10 +794,89 @@ def selftest_scan():
         "}",
     ]
     assert test_spans(fields) == [(2, 3)], test_spans(fields)
-    unknown = ["#[cfg(test)]", "some_macro!(", "    x", ");", "pub fn production() {}", "}"]
-    assert test_spans(unknown) == [], test_spans(unknown)
+    # A gated statement, macro call or match arm ends where rustfmt ends it.
+    macro = ["#[cfg(test)]", "some_macro!(", "    x", ");", "pub fn production() {}", "}"]
+    assert test_spans(macro) == [(1, 4)], test_spans(macro)
+    statement = [
+        "fn read(&self) {",
+        "    #[cfg(test)]",
+        "    self.reads",
+        "        .lock()",
+        "        .push(site);",
+        "    #[cfg(not(test))]",
+        "    let _ = site;",
+        "    self.db.begin_read()",
+        "}",
+    ]
+    assert test_spans(statement) == [(2, 5)], test_spans(statement)
+    arm = [
+        "    let rpc = match node {",
+        "        EngineNode::Real(r) => r,",
+        "        #[cfg(test)]",
+        "        EngineNode::Owner(owner) => Target::Owner(owner)",
+        "            .connect()",
+        "            .map_err(|e| e)?,",
+        "    };",
+        "    production(rpc);",
+    ]
+    assert test_spans(arm) == [(3, 6)], test_spans(arm)
+    # A brace in a string or a character counts for nothing, and neither
+    # does one in a string the line leaves open.
+    for one in ("fn brace() -> char { '}' }", 'fn text() -> &'"'"'static str { "}" }'):
+        lines = ["#[cfg(test)]", one, "pub fn production() {", "    uses();", "}"]
+        assert test_spans(lines) == [(1, 2)], (one, test_spans(lines))
+    opened = ["#[cfg(test)]", 'const T: &str = "a {', "b", '";', "pub fn production() {", "}"]
+    assert test_spans(opened) == [], test_spans(opened)
     url = ["#[cfg(test)]", 'const URL: &str = "http://x"; // c', "pub fn p() {}", "}"]
     assert test_spans(url) == [(1, 2)], test_spans(url)
+    # A one-line block with a trailing comment ends on its line; a `//` in
+    # its string is no comment.
+    for one in ("fn one() {} // c", 'fn url() -> &'"'"'static str { "http://x" } // c'):
+        lines = ["#[cfg(test)]", one, "pub fn production() {}"]
+        assert test_spans(lines) == [(1, 2)], (one, test_spans(lines))
+    # A multi-line item that does not close with `}` ends at its own
+    # close, or has no span: never at a later item's `}`.
+    continued = [
+        "#[cfg(test)]",
+        "const LIMIT: usize =",
+        "    compute();",
+        "pub fn production() {",
+        "    uses();",
+        "}",
+    ]
+    assert test_spans(continued) == [(1, 3)], test_spans(continued)
+    unread = ["#[cfg(test)]", "const LIMIT: usize =", "    compute()", "pub fn production() {", "}"]
+    assert test_spans(unread) == [], test_spans(unread)
+    stringy = [
+        "#[cfg(test)]",
+        "mod tests {",
+        "    const TOML: &str = r#\"",
+        "[section]",
+        "}",
+        "key = 1",
+        "\"#;",
+        "    fn t() {}",
+        "}",
+        "pub fn production() {}",
+    ]
+    assert test_spans(stringy)[0][1] <= 9, test_spans(stringy)
+    assert test_spans(["//! A test file.", "#![cfg(test)]", "fn t() {}"]) == [(1, 3)]
+    assert test_spans(["mod inner {", "    #![cfg(test)]", "}", "pub fn p() {}"]) == []
+    signature = [
+        "#[cfg(test)]",
+        "fn helper<T>(",
+        "    t: T,",
+        ") -> u32",
+        "where",
+        "    T: Copy,",
+        "{",
+        "    1",
+        "}",
+        "pub fn production() {}",
+    ]
+    assert test_spans(signature) == [(1, 9)], test_spans(signature)
+    listed = ["#[cfg(test)]", "const ALL: [u8; 2] = [", "    1, 2,", "];", "pub fn production() {", "}"]
+    assert test_spans(listed) == [(1, 4)], test_spans(listed)
 
     # A comment is its file kind's, and a line is comment only when nothing
     # but comment is on it: `#` opens a Rust attribute, `*` a dereference
