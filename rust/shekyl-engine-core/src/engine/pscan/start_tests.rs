@@ -498,7 +498,7 @@ impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
 
     async fn persona_serving(&self, _p_slot: shekyl_types::PSlot) {}
 
-    fn onion_ready(&self, _p_slot: shekyl_types::PSlot) -> bool {
+    fn onion_confirmed(&self, _p_slot: shekyl_types::PSlot) -> bool {
         false
     }
 

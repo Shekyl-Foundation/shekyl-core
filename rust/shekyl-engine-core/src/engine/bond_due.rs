@@ -678,8 +678,8 @@ where
         }
     }
 
-    fn onion_ready(&self, p_slot: PSlot) -> bool {
-        self.serving.onion_ready(p_slot)
+    fn onion_confirmed(&self, p_slot: PSlot) -> bool {
+        self.serving.onion_confirmed(p_slot)
     }
 
     fn slot_retired(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send {

@@ -16,8 +16,7 @@ use shekyl_operator_alarm::serve_set::{self, ServeSetObservation};
 use shekyl_operator_alarm::serving_persona::{self, ServingPersonaObservation};
 use shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator;
 use shekyl_operator_alarm::OperatorAlarms;
-use shekyl_p_host::ServeCounters;
-use shekyl_tor_control_wallet::service::{ServiceFailure, TorPosture};
+use shekyl_p_host::{ServeCounters, TorPosture, TransportFault};
 
 use super::operator_alarm_result;
 
@@ -142,9 +141,16 @@ async fn every_producers_condition_reaches_the_reply() {
         }),
     );
 
+    // The onion's row, through its producer's mapping: evidence past the
+    // bound.
+    shekyl_operator_alarm::onion::apply(
+        &alarms,
+        shekyl_p_host::OnionReading::Unchecked { age: 12_000 },
+    );
+
     // The persona's tor, through its translator.
     let (posture, rx) = tokio::sync::watch::channel(TorPosture::Degraded {
-        last: ServiceFailure::NoSocksListener,
+        cause: Some(TransportFault::OutboundBlocked),
     });
     let translator = spawn_tor_posture_translator(rx, Arc::clone(&alarms), std::future::pending());
 
@@ -154,6 +160,7 @@ async fn every_producers_condition_reaches_the_reply() {
     .await;
     for (condition, alarm) in [
         ("transport-liveness", "transport-degraded"),
+        ("onion-reachability", "onion-unreachable"),
         ("serve-set-integrity", "serve-set-refresh-failing"),
         ("serve-disk-headroom", "serve-disk-low"),
         ("serve-health", "serve-signing-refused"),
@@ -173,7 +180,7 @@ async fn every_producers_condition_reaches_the_reply() {
     }
     assert_eq!(
         row(&reply, "transport-liveness")["fault"]["alarm"],
-        json!({"transport-degraded": {"cause": {"socks-missing": null}}}),
+        json!({"transport-degraded": {"cause": {"outbound-blocked": null}}}),
     );
     assert_eq!(
         row(&reply, "chain-progress")["fault"]["alarm"],
@@ -189,16 +196,52 @@ async fn every_producers_condition_reaches_the_reply() {
         row(&reply, "vanguard-integrity")["arming"],
         json!({"disarmed": "transport-unready"}),
     );
-    // The onion's row exists and is not checked by anything in this build.
+    // The onion's cause is the object `daemon_status` carries for a node's
+    // onion, and `unchecked` is not a finding that it cannot be reached.
     assert_eq!(
-        row(&reply, "onion-reachability")["arming"],
-        json!({"disarmed": "unreported"}),
+        row(&reply, "onion-reachability")["fault"]["alarm"],
+        json!({"onion-unreachable": {"cause": {"unchecked": null}, "age": 12_000}}),
+    );
+    // Before its first check comes back the row is not checked, with the
+    // reason of its own.
+    shekyl_operator_alarm::onion::apply(&alarms, shekyl_p_host::OnionReading::Pending);
+    assert_eq!(
+        row(&wire(&alarms), "onion-reachability")["arming"],
+        json!({"disarmed": "first-check-pending"}),
     );
 
     drop(posture);
     translator
         .await
         .expect("the translator ends when its posture channel closes");
+}
+
+/// **Each way the persona's Tor can be gone for good has its own key.** A
+/// directory another program holds, one another account can write, one
+/// that cannot be opened, a fault of the wallet's own, and a Tor that
+/// could not be proven gone. Fails if two of them reach a client as one,
+/// since their remedies differ.
+#[test]
+fn a_tor_that_will_not_start_names_why() {
+    use shekyl_operator_alarm::InstanceFault;
+    let alarms = OperatorAlarms::new();
+    for (fault, key) in [
+        (InstanceFault::RootHeld, "held-elsewhere"),
+        (InstanceFault::RootExposed, "exposed"),
+        (InstanceFault::RootUnusable, "unusable"),
+        (InstanceFault::Internal, "internal"),
+    ] {
+        alarms.report_tor_not_started(fault);
+        assert_eq!(
+            row(&wire(&alarms), "transport-liveness")["fault"]["alarm"],
+            json!({"transport-degraded": {"cause": {key: null}}}),
+        );
+    }
+    alarms.report_tor_unproven();
+    assert_eq!(
+        row(&wire(&alarms), "transport-liveness")["fault"]["alarm"],
+        json!({"transport-degraded": {"cause": {"unproven": null}}}),
+    );
 }
 
 /// The rows carry nothing that names the persona's onion or a clock: the
@@ -215,6 +258,8 @@ fn the_reply_names_no_onion_and_no_clock() {
             stalled_for_secs: 2,
         },
     );
+    // The onion's own alarm is the one most at risk of naming the onion.
+    shekyl_operator_alarm::onion::apply(&alarms, shekyl_p_host::OnionReading::Unchecked { age: 3 });
     let reply = wire(&alarms);
     let text = reply.to_string();
     for banned in [

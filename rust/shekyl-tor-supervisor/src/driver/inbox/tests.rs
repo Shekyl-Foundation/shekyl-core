@@ -15,7 +15,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::{ProbeArrival, TorDeath};
-use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
+use shekyl_timing_engine::{Asleep, EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, ReplyFramer, EVENT_QUEUE_EVENTS,
 };
@@ -159,6 +159,7 @@ async fn each_probe_arrival_is_its_own() {
         feeds.probe_arrived(ProbeArrival {
             minted_at: Tick::new(minted),
             arrived_at: Tick::new(minted + 10),
+            asleep: Asleep::NONE,
         });
     }
     for minted in [1, 2] {
@@ -385,6 +386,7 @@ async fn a_deadline_goes_after_the_arrivals_already_queued_behind_it() {
     feeds.probe_arrived(ProbeArrival {
         minted_at: Tick::new(1),
         arrived_at: Tick::new(secs(45)),
+        asleep: Asleep::NONE,
     });
     for _ in 0..EVENT_QUEUE_EVENTS {
         sink.route(framed_notice());
@@ -398,6 +400,7 @@ async fn a_deadline_goes_after_the_arrivals_already_queued_behind_it() {
     feeds.probe_arrived(ProbeArrival {
         minted_at: Tick::new(2),
         arrived_at: Tick::new(secs(70)),
+        asleep: Asleep::NONE,
     });
     for _ in 0..EVENT_QUEUE_EVENTS {
         assert!(matches!(next_arrival(&mut inbox).await, Arrival::Event(_)));
@@ -513,6 +516,7 @@ impl Live {
                     feeds.probe_arrived(ProbeArrival {
                         minted_at: Tick::new(1),
                         arrived_at: Tick::new(2),
+                        asleep: Asleep::NONE,
                     });
                     self.fed += 1;
                 }

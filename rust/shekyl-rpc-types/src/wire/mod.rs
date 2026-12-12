@@ -406,7 +406,7 @@ mod tests {
                     "state": "impaired", "cause": {"clock-skew": {"measured": -3600}},
                     "age": 40, "respawn_count": 1, "progress": 45, "flagged": false,
                     "fix": [],
-                    "onion": {"state": "unreachable", "age": 9, "cause": {"clock-behind": 3600}},
+                    "onion": {"state": "unreachable", "age": 9, "cause": {"clock-behind": 3600}, "directory": null},
                     "bootstrap": {"pace": "slow", "unchanged": 90, "download": 2048, "window": 60},
                     "carriage": "gone"
                 }),

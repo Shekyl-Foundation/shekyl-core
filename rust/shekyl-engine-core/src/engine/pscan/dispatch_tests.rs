@@ -158,7 +158,7 @@ struct ScriptedSigner {
     /// Every attempt answers this, as production's signer answers for a
     /// post it cannot fund (the gf7 sealing run's synthetic posts).
     cannot_sign: Option<PlanAttempt>,
-    /// Personas whose onion is not published; every other onion is up.
+    /// Personas whose onion is not confirmed; every other onion is.
     dark: Mutex<BTreeSet<PSlot>>,
 }
 
@@ -279,7 +279,7 @@ impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
         self.serving.lock().expect("serving").push(p_slot);
     }
 
-    fn onion_ready(&self, p_slot: PSlot) -> bool {
+    fn onion_confirmed(&self, p_slot: PSlot) -> bool {
         !self.dark.lock().expect("dark").contains(&p_slot)
     }
 
@@ -583,11 +583,11 @@ async fn failed_seal_sends_nothing() {
     assert_eq!(broadcast.sent().len(), 1, "retried next tick");
 }
 
-/// SV-Q4's `Ready` half: a post is sent only while its persona's onion is
-/// published, the first send and each resubmit alike, and it waits, still
-/// `Pending`, until then.
+/// SV-Q4's post gate: a post is sent only while its persona's onion is
+/// confirmed reachable, the first send and each resubmit alike, and it
+/// waits, still `Pending`, until then.
 ///
-/// Red edit: drop the `onion_ready` filter in `select_dispatch_candidate`
+/// Red edit: drop the `onion_confirmed` filter in `select_dispatch_candidate`
 /// and the first tick sends a post naming an onion nobody can reach.
 #[tokio::test]
 async fn a_post_goes_out_only_while_its_onion_is_published() {

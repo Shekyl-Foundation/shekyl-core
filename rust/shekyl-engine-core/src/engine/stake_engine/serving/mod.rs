@@ -61,10 +61,12 @@
 //! the host does not start at all.
 //!
 //! Split the way `pscan/` already is: [`task`] is the running loop,
-//! [`tor_config`] is the fingerprint-minimal `WalletTorControlConfig` surface,
-//! [`start`] is the Engine construction site, and [`lane`] is the one-host-at-a-time
-//! claim a start takes.
+//! [`tor_config`] is where the wallet's Tor lives and which binary it runs,
+//! [`admission`] is what admits a host's start in this process,
+//! [`lane`] is the wallet's one host at a time, and
+//! [`start`] is the Engine construction site.
 
+pub(crate) mod admission;
 pub(crate) mod daemon_tip;
 pub(crate) mod disk;
 pub(crate) mod health;

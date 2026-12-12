@@ -3,36 +3,32 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Assemble this wallet's [`WalletTorControlConfig`].
+//! Where this wallet's Tor lives and which binary it runs: the two things
+//! the wallet supplies to its persona's Tor instance
+//! ([`shekyl_p_host::PersonaTor`]).
 //!
-//! # Four rulings, recorded here because this is where they are visible
+//! # Three rulings, recorded here because this is where they are visible
 //!
-//! `WalletTorControlConfig` has public fields, which makes it look like a settings
-//! struct. It is not, and the organizing principle is that **every knob is a
-//! fingerprint** — DQ-T0.7's argument about data-directory rotation (deviation
-//! from defaults is itself a signature) generalizes to the whole surface. So the
-//! default answer is derive-or-inherit, and exposure is justified only where the
-//! operator holds information the wallet cannot.
+//! The organizing principle is that **every knob is a fingerprint** —
+//! DQ-T0.7's argument about data-directory rotation (deviation from
+//! defaults is itself a signature) generalizes to the whole surface. So the
+//! default answer is derive-or-inherit, and exposure is justified only where
+//! the operator holds information the wallet cannot.
 //!
-//! 1. **`data_dir` is derived, never configured** —
+//! 1. **The directory is derived, never configured** —
 //!    [`tor_data_dir_from`](shekyl_engine_file::paths::tor_data_dir_from)
 //!    gives DQ-T0.7's three placement requirements by construction, and
 //!    forecloses the cross-wallet guard linkage a shared directory would create.
-//! 2. **`binary` is discovery by default**, with one override, the serving
+//! 2. **The binary is discovery by default**, with one override, the serving
 //!    host's `tor-file` option ([`TorFile`]) — the single item where the
 //!    operator knows something the wallet cannot derive. It is an option of
 //!    the process, never stored with a wallet: which Tor binary a machine has
-//!    is the machine's. The hash gate runs either way.
-//! 3. **`policy` gets no surface at all.** Backoff curve, `degrade_after`,
-//!    `bootstrap_deadline` and `trust_retry` are all observable in retry
-//!    timing, so an operator-tuned supervisor is a *distinguishable client*.
-//!    The defaults are taken and pinned. This is the field most likely to
-//!    acquire a knob by accident, precisely because it is a struct of public
-//!    `Duration`s sitting right there.
-//! 4. **`posture` is not a choice.** `PersonaServingHost::start` is the sole
-//!    author of it (it overwrites whatever is passed), and vanguards are
-//!    already ruled `Managed` for a serving persona and enforced by the sealed
-//!    witness. `disable_network` is an offline-test knob and stays `false`.
+//!    is the machine's. The pin's check runs either way, before each launch.
+//! 3. **The supervisor's waits get no surface at all.** They are observable
+//!    in retry timing, so an operator-tuned supervisor is a *distinguishable
+//!    client*. The serving host fixes them, with the onion, the managed
+//!    guards and everything else its instance starts with; nothing here can
+//!    name them.
 //!
 //! # The non-item, stated so nobody adds it
 //!
@@ -52,7 +48,11 @@
 //! them from separate machines. Written down so it is a stated recommendation
 //! rather than a discovered surprise.
 
-use shekyl_tor_control_wallet::service::WalletTorControlConfig;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use shekyl_p_host::{LineLevel, PersonaLine, PersonaLines, PersonaTor, PinSource};
+use shekyl_timing_engine::{Handle, MonotonicClock};
 
 /// Why a staker could not be given a Tor configuration.
 ///
@@ -186,17 +186,51 @@ impl TorFile {
         }
     }
 
-    /// The source serving's supervisor resolves and pin-checks.
-    fn source(&self) -> shekyl_tor_control_wallet::service::TorBinarySource {
-        use shekyl_tor_control_wallet::service::TorBinarySource;
-        match &self.0 {
-            None => TorBinarySource::Discover,
-            Some(path) => TorBinarySource::At(path.clone()),
+    /// The source the persona's Tor instance discovers and pin-checks.
+    fn source(&self) -> PinSource {
+        PinSource::Discover(self.0.clone())
+    }
+}
+
+/// Where this wallet's Tor lives and which binary it runs. Assembled when
+/// serving is asked for, and made into the instance's start values when the
+/// host starts.
+pub(crate) struct TorPlace {
+    root: PathBuf,
+    pin: PinSource,
+}
+
+impl TorPlace {
+    /// What the serving host starts its Tor instance with: this place, the
+    /// serving task's timing engine, the serving store's free-space probe
+    /// and the wallet's log.
+    pub(crate) fn into_tor(self, engine: Handle<MonotonicClock>) -> PersonaTor {
+        PersonaTor {
+            root: self.root,
+            pin: self.pin,
+            engine,
+            free_space: super::disk::free_bytes_available,
+            lines: Arc::new(LoggedLines),
         }
     }
 }
 
-/// Assemble this wallet's [`WalletTorControlConfig`].
+/// The wallet's log, for its Tor instance's lines. A line is a fixed
+/// sentence and a level: nothing of the persona is in it (`WSS-20`).
+struct LoggedLines;
+
+impl PersonaLines for LoggedLines {
+    fn line(&self, line: PersonaLine) {
+        let words = line.kind.words();
+        match line.level {
+            LineLevel::Debug => tracing::debug!("the staking service's Tor: {words}"),
+            LineLevel::Info => tracing::info!("the staking service's Tor: {words}"),
+            LineLevel::Warn => tracing::warn!("the staking service's Tor: {words}"),
+        }
+    }
+}
+
+/// Establish this wallet's Tor directory and name its binary.
 ///
 /// # Errors
 ///
@@ -205,23 +239,12 @@ impl TorFile {
 pub(crate) fn tor_service_config(
     wallet_state_path: &std::path::Path,
     tor_file: &TorFile,
-) -> Result<WalletTorControlConfig, TorConfigError> {
-    let data_dir = shekyl_engine_file::paths::tor_data_dir_from(wallet_state_path);
-    establish_data_dir(&data_dir)?;
-
-    Ok(WalletTorControlConfig {
-        binary: tor_file.source(),
-        data_dir,
-        // Nothing subscribes to tor's async events in production: no call site
-        // issues `SETEVENTS`, so the sink receives nothing at all. Named rather
-        // than left as an anonymous dropped receiver.
-        events: shekyl_tor_control_wallet::service::EventSink::unsubscribed(),
-        // Ruling 3: taken, not exposed.
-        policy: shekyl_tor_control_wallet::service::SupervisorPolicy::default(),
-        disable_network: false,
-        // Ruling 4: overwritten by `PersonaServingHost::start`, which is the
-        // sole author. Passing `Client` asserts we are not the one choosing.
-        posture: shekyl_tor_control_wallet::service::ServingPosture::Client,
+) -> Result<TorPlace, TorConfigError> {
+    let root = shekyl_engine_file::paths::tor_data_dir_from(wallet_state_path);
+    establish_data_dir(&root)?;
+    Ok(TorPlace {
+        root,
+        pin: tor_file.source(),
     })
 }
 
@@ -281,18 +304,14 @@ fn establish_data_dir(path: &std::path::Path) -> Result<(), TorConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_tor_control_wallet::service::TorBinarySource;
 
     #[test]
     fn the_data_dir_is_derived_from_the_wallet_path_and_created() {
         let tmp = tempfile::tempdir().expect("tmp");
         let wallet = tmp.path().join("alice.wallet");
         let cfg = tor_service_config(&wallet, &TorFile::discover()).expect("config");
-        assert_eq!(cfg.data_dir, tmp.path().join("alice.wallet.tor"));
-        assert!(
-            cfg.data_dir.is_dir(),
-            "the directory is established at open"
-        );
+        assert_eq!(cfg.root, tmp.path().join("alice.wallet.tor"));
+        assert!(cfg.root.is_dir(), "the directory is established at open");
     }
 
     /// The linkage property, asserted rather than assumed: a shared directory
@@ -304,14 +323,14 @@ mod tests {
             tor_service_config(&tmp.path().join("one.wallet"), &TorFile::discover()).expect("a");
         let b =
             tor_service_config(&tmp.path().join("two.wallet"), &TorFile::discover()).expect("b");
-        assert_ne!(a.data_dir, b.data_dir);
+        assert_ne!(a.root, b.root);
     }
 
     #[test]
     fn an_unset_option_means_discovery() {
         assert!(matches!(
             TorFile::from_option(None).expect("unset").source(),
-            TorBinarySource::Discover
+            PinSource::Discover(None)
         ));
     }
 
@@ -320,14 +339,14 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tmp");
         let bin = tmp.path().join("tor");
         std::fs::write(&bin, b"not really tor, but it is a file").expect("write");
-        // The hash gate runs on this later; the option selects *which*
+        // The pin's check runs on this later; the option selects *which*
         // candidate is gated, never whether it is.
         match TorFile::from_option(Some(bin.clone()))
             .expect("a file")
             .source()
         {
-            TorBinarySource::At(p) => assert_eq!(p, bin),
-            other => panic!("expected the option to be taken, got {other:?}"),
+            PinSource::Discover(Some(p)) => assert_eq!(p, bin),
+            _ => panic!("expected the option to be taken"),
         }
     }
 
@@ -366,24 +385,6 @@ mod tests {
         assert!(said.contains("Cargo.toml"), "{said}");
     }
 
-    #[test]
-    fn the_supervisor_policy_is_taken_not_tuned() {
-        let tmp = tempfile::tempdir().expect("tmp");
-        let cfg =
-            tor_service_config(&tmp.path().join("w.wallet"), &TorFile::discover()).expect("config");
-        // `SupervisorPolicy` is deliberately not `PartialEq` (it is a config,
-        // not a value), so the assertion compares the fields whose *timing* is
-        // observable — which is the property the ruling is about.
-        let default = shekyl_tor_control_wallet::service::SupervisorPolicy::default();
-        assert_eq!(cfg.policy.backoff_base, default.backoff_base);
-        assert_eq!(cfg.policy.backoff_cap, default.backoff_cap);
-        assert_eq!(cfg.policy.degrade_after, default.degrade_after);
-        assert_eq!(cfg.policy.trust_retry, default.trust_retry);
-        assert_eq!(cfg.policy.bootstrap_deadline, default.bootstrap_deadline);
-        assert_eq!(cfg.policy.stable_reset, default.stable_reset);
-        assert!(!cfg.disable_network, "offline-test knob, never production");
-    }
-
     #[cfg(unix)]
     #[test]
     fn a_group_or_world_writable_directory_is_refused() {
@@ -394,8 +395,7 @@ mod tests {
         std::fs::create_dir(&dir).expect("mkdir");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).expect("chmod");
 
-        // `WalletTorControlConfig` is not `Debug` (it holds an `EventSink`, a
-        // forensic surface), so match rather than `expect_err`.
+        // `TorPlace` is not `Debug`, so match rather than `expect_err`.
         match tor_service_config(&wallet, &TorFile::discover()) {
             Err(TorConfigError::DataDirTooPermissive { mode, .. }) => {
                 assert_eq!(

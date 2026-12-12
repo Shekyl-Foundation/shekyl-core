@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use shekyl_draw_rng::RelayRng;
-use shekyl_timing_engine::{EngineError, Handle, MonotonicClock, Tick};
+use shekyl_timing_engine::{Asleep, EngineError, Handle, MonotonicClock, Tick};
 use shekyl_tor_control_client::binary::{
     discover_and_verify, discover_and_verify_at, TorBinaryError, VerifiedTorBinary,
 };
@@ -165,6 +165,10 @@ pub struct ProbeArrival {
     pub minted_at: Tick,
     /// When the bytes carrying it were read.
     pub arrived_at: Tick,
+    /// The machine's sleep total read with `arrived_at`
+    /// ([`shekyl_timing_engine::Clock::asleep`]): the evidence is aged by
+    /// every sleep after it, and the instance can take this after one.
+    pub asleep: Asleep,
 }
 
 /// What a refused pin means. The core takes [`PinClass::input`]; a host's

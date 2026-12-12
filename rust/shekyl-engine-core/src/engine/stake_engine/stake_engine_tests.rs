@@ -356,7 +356,7 @@ async fn the_onion_credential_matches_the_pinned_derivation() {
             .await
             .expect("held slot yields a credential");
 
-        let oracle = shekyl_tor_control_wallet::service::OnionIdentity::from_keypair(
+        let oracle = shekyl_p_host::OnionIdentity::from_keypair(
             shekyl_crypto_pq::archival_p::derive_p_onion_keypair(
                 &super::test_fixtures::TEST_SEED,
                 shekyl_crypto_pq::account::Network::Mainnet,

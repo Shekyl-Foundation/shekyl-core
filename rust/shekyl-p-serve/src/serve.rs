@@ -127,6 +127,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
 use crate::countersign::{anchor_within_gate, envelope, PassSigner, RECEIPT_ENVELOPE_LEN};
+use crate::probe::{recognise, Head, Probes, Recognised};
 use crate::provider::{ShardBody, ShardProvider};
 use crate::serve_counters::{ServeCounterReader, ServeCounterWriter};
 use shekyl_archival_retention::{PassRequestHeader, PassTranscript, PASS_NONCE_LEN};
@@ -284,7 +285,29 @@ impl PServeEndpoint {
         signer: Arc<dyn PassSigner>,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
-        Self::serve(listener, provider, signer)
+        Self::serve(listener, provider, signer, None)
+    }
+
+    /// [`Self::bind`], for a persona whose Tor instance probes its own
+    /// onion: a head carrying a nonce held in `probes`' table is that
+    /// probe. It is taken from the table and said to `probes`' sink, the
+    /// connection is closed with no HTTP byte, and no counter moves
+    /// ([`crate::probe`]). Recognition is the connection task's first step
+    /// after the head is read, so a probe meets the connection cap as any
+    /// caller does and [`Self::refused_count`] counts one that is turned
+    /// away there.
+    ///
+    /// # Errors
+    ///
+    /// The bind error, verbatim, if the loopback listener cannot be
+    /// created.
+    pub async fn bind_with_probes(
+        provider: Arc<dyn ShardProvider>,
+        signer: Arc<dyn PassSigner>,
+        probes: Probes,
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
+        Self::serve(listener, provider, signer, Some(probes))
     }
 
     /// [`Self::bind`], with the send buffer of every accepted connection
@@ -309,7 +332,7 @@ impl PServeEndpoint {
         let socket = tokio::net::TcpSocket::new_v4()?;
         socket.set_send_buffer_size(send_buffer_bytes)?;
         socket.bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
-        Self::serve(socket.listen(1024)?, provider, signer)
+        Self::serve(socket.listen(1024)?, provider, signer, None)
     }
 
     /// Start answering on `listener`. The one accept loop, whichever way
@@ -318,6 +341,7 @@ impl PServeEndpoint {
         listener: TcpListener,
         provider: Arc<dyn ShardProvider>,
         signer: Arc<dyn PassSigner>,
+        probes: Option<Probes>,
     ) -> io::Result<Self> {
         let addr = listener.local_addr()?;
         let counters = ServeCounterReader::zeroed();
@@ -354,12 +378,13 @@ impl PServeEndpoint {
                 let provider = Arc::clone(&provider);
                 let signer = Arc::clone(&signer);
                 let connection_writer = writer.clone();
+                let probes = probes.clone();
                 tokio::spawn(async move {
                     // Errors are swallowed by design: a failed connection
                     // must produce no log line and no differing response,
                     // or the failure itself becomes an observable. `.ok()`
                     // rather than `let _ =` so the discard is explicit.
-                    handle_connection(stream, provider, signer, &connection_writer)
+                    handle_connection(stream, provider, signer, probes, &connection_writer)
                         .await
                         .ok();
                     // Held for the whole connection, so the slot reopens
@@ -507,11 +532,29 @@ async fn handle_connection(
     mut stream: TcpStream,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
+    probes: Option<Probes>,
     counters: &ServeCounterWriter,
 ) -> io::Result<()> {
     let head = tokio::time::timeout(READ_TIMEOUT, read_head(&mut stream))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "request head"))??;
+
+    // The persona's own probe is recognised here, before the head is
+    // parsed, the gate, the store, the counters and the signer
+    // (`TOR_SUPERVISOR_LIFT_ROUND.md` §4.2). Only the other arm holds a
+    // `Head`, which is all the lookup and the signer take.
+    let table = probes.as_ref().map(|probes| &*probes.table);
+    let head = match recognise(table, head) {
+        Recognised::Probe { minted_at } => {
+            if let Some(probes) = &probes {
+                probes.sink.arrived(minted_at);
+            }
+            // The probe's dial waits for this close and reads no reply.
+            close_gracefully(&mut stream).await;
+            return Ok(());
+        }
+        Recognised::Request(head) => head,
+    };
 
     let resolved = resolve(&head, provider, Arc::clone(&signer), counters).await;
 
@@ -678,12 +721,12 @@ fn response_head(
 ///
 /// [`PassKey::ready`]: crate::countersign::PassKey::ready
 async fn resolve(
-    head: &[u8],
+    head: &Head,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterWriter,
 ) -> Resolved {
-    let Some(Request::Shard { shard_id, header }) = parse_request(head) else {
+    let Some(Request::Shard { shard_id, header }) = parse_request(head.bytes()) else {
         return Resolved::Invalid;
     };
     let Some(fields) = PassRequestHeader::from_bytes(&header) else {

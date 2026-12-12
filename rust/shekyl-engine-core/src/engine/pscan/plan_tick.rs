@@ -64,11 +64,14 @@ pub(crate) trait BondPlanSigner: Send + Sync + 'static {
     /// logged.
     fn persona_serving(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send;
 
-    /// Whether the onion of the persona at `p_slot` is published now
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4): its bond post is sent only then, so
-    /// the post never names a persona nobody can reach. Read under the
-    /// pending lock, so it does not wait.
-    fn onion_ready(&self, p_slot: PSlot) -> bool;
+    /// Whether the onion of the persona at `p_slot` is confirmed reachable
+    /// now (`SINGLE_STAKE_ENTRY.md` SV-Q4): its host mints an
+    /// `OnionConfirmed` for that slot at this call. Its bond post is sent
+    /// only then, so the post never names a persona nobody can reach. Asked
+    /// at selection, under the pending lock, so it does not wait; and again
+    /// immediately before the send, since a confirmation says nothing about
+    /// a later moment.
+    fn onion_confirmed(&self, p_slot: PSlot) -> bool;
 
     /// The ended persona at `p_slot` is durably retired (its retired record is
     /// in the scan's seal): its slot leaves the live staking record this

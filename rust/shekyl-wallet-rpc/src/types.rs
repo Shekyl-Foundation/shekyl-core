@@ -786,6 +786,9 @@ pub enum DisarmedReasonView {
     Unreported,
     /// The check stopped without saying so; a reopen restarts it.
     CheckStopped,
+    /// The staking address's first check has not come back yet. Not a
+    /// finding either way.
+    FirstCheckPending,
 }
 
 /// Whether a condition is being checked (`operator_alarm`): one key, its
@@ -805,30 +808,54 @@ pub enum ArmingView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TransportCauseView {
-    /// The pin refused the Tor binary, or none was found.
-    InstallDefect(()),
-    /// The control channel failed.
-    ControlChannelFailed(()),
-    /// Tor came up with no SOCKS listener to dial through.
-    SocksMissing(()),
-    /// Tor did not finish bootstrapping within its deadline.
-    LaunchFailed(()),
+    /// Tor cannot reach its network.
+    OutboundBlocked(()),
+    /// Tor cannot reach a directory.
+    DirectoryUnreachable(()),
+    /// This computer's clock disagrees with the Tor network's.
+    ClockSkew(()),
+    /// Tor has run out of file descriptors.
+    DescriptorLimit(()),
     /// The Tor process ended.
     Exited(()),
-    /// A fault inside the supervisor, not in Tor.
-    Internal(()),
-    /// Tor would not publish the persona's onion.
+    /// Tor did not answer on its control connection.
+    Unanswered(()),
+    /// Tor passed the pin and did not come up.
+    LaunchFailed(()),
+    /// The pin refused the Tor binary it found.
+    InstallDefect(()),
+    /// No Tor binary was found.
+    Missing(()),
+    /// This platform has no managed Tor.
+    Unavailable(()),
+    /// Tor's own directory cannot be used.
+    Unusable(()),
+    /// Tor would not publish the persona's onion again.
     OnionRefused(()),
-    /// Tor refused the persona's guard pins.
-    GuardsRefused(()),
+    /// The link did not come back after the clock jumped.
+    Stranded(()),
+    /// The persona's Tor manager ended by itself: a fault in the wallet,
+    /// not in Tor.
+    Internal(()),
+    /// Another program holds the directory the persona's Tor keeps its
+    /// state in: this wallet is serving somewhere else on this computer.
+    HeldElsewhere(()),
+    /// Another account on this computer can write that directory, so the
+    /// wallet will not use it.
+    Exposed(()),
+    /// A serving host stopped and nothing proves its Tor has gone, so the
+    /// wallet starts no other until the program is restarted.
+    Unproven(()),
 }
 
 /// What is wrong (`operator_alarm`): one key, the alarm, its value the
 /// payload object or `null`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AlarmView {
-    /// The persona's Tor keeps failing and is retrying at its slowest pace.
+    /// The persona's Tor is not working: it keeps failing and retries at
+    /// its slowest pace, or it ended and this program will not start it
+    /// again. `cause` names which, when it is known.
     TransportDegraded {
         /// The latest failure, or `null` when it predates this session's
         /// reading.
@@ -935,6 +962,21 @@ pub enum AlarmView {
         /// Accept errors in the last window.
         count: u64,
     },
+    /// The host turned connections away because it was serving as many as
+    /// it allows.
+    ServeCapacityFull {
+        /// Connections turned away in the last window.
+        count: u64,
+    },
+    /// The checks of the stake cannot reach this wallet's staking address,
+    /// or (cause `unchecked`) the wallet has stopped being able to tell.
+    OnionUnreachable {
+        /// Why, in the words `daemon_status` uses for a node's onion, with
+        /// `unchecked` beside them.
+        cause: shekyl_tor_status::OnionCause,
+        /// How long it has stood, in seconds.
+        age: u64,
+    },
     /// The record names more than one persona to serve, so none serves.
     ServePersonaAmbiguous {
         /// How many personas it names.
@@ -943,7 +985,7 @@ pub enum AlarmView {
 }
 
 /// A fault and the incident it belongs to (`operator_alarm`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmIncidentView {
     /// The incident: a counter this open session mints, from 1. It names
     /// one continuous fault, and is what `operator_alarm_acknowledge`
@@ -954,7 +996,7 @@ pub struct AlarmIncidentView {
 }
 
 /// One condition's row (`operator_alarm`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmRowView {
     /// Which condition.
     pub condition: AlarmConditionView,
@@ -967,7 +1009,7 @@ pub struct AlarmRowView {
 
 /// A fault whose condition has cleared but whose damage stands, waiting for
 /// the operator's acknowledgment (`operator_alarm`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmOutstandingView {
     /// The incident to acknowledge.
     pub incident: u64,

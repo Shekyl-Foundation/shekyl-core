@@ -10,7 +10,7 @@ use kameo::message::{Context, Message};
 
 use shekyl_archival_retention::PassTranscript;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
-use shekyl_tor_control_wallet::service::OnionIdentity;
+use shekyl_p_host::OnionIdentity;
 
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 

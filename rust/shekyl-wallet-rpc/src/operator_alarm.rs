@@ -36,8 +36,8 @@
 
 use serde_json::Value;
 use shekyl_engine_core::{
-    AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, IncidentId, OperatorAlarm,
-    RaisedAlarm,
+    AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, IncidentId, InstanceFault,
+    OperatorAlarm, RaisedAlarm, TransportFault,
 };
 use shekyl_rpc_types::Nullable;
 
@@ -143,20 +143,39 @@ fn arming_view(arming: Arming) -> ArmingView {
             DisarmedReason::DriverLegParked => DisarmedReasonView::DriverLegParked,
             DisarmedReason::Unreported => DisarmedReasonView::Unreported,
             DisarmedReason::CheckStopped => DisarmedReasonView::CheckStopped,
+            DisarmedReason::FirstCheckPending => DisarmedReasonView::FirstCheckPending,
         }),
     }
 }
 
 fn cause_view(cause: DegradedCause) -> TransportCauseView {
+    use TransportCauseView as View;
+    use TransportFault as Fault;
     match cause {
-        DegradedCause::BinaryRejected => TransportCauseView::InstallDefect(()),
-        DegradedCause::ControlChannelFailed => TransportCauseView::ControlChannelFailed(()),
-        DegradedCause::NoSocksListener => TransportCauseView::SocksMissing(()),
-        DegradedCause::BootstrapTimeout => TransportCauseView::LaunchFailed(()),
-        DegradedCause::Exited => TransportCauseView::Exited(()),
-        DegradedCause::Internal => TransportCauseView::Internal(()),
-        DegradedCause::OnionPublishFailed => TransportCauseView::OnionRefused(()),
-        DegradedCause::VanguardsFailed => TransportCauseView::GuardsRefused(()),
+        DegradedCause::Named(fault) => match fault {
+            Fault::OutboundBlocked => View::OutboundBlocked(()),
+            Fault::DirectoryUnreachable => View::DirectoryUnreachable(()),
+            Fault::ClockSkew => View::ClockSkew(()),
+            Fault::DescriptorLimit => View::DescriptorLimit(()),
+            Fault::Exited => View::Exited(()),
+            Fault::Unanswered => View::Unanswered(()),
+            Fault::LaunchFailed => View::LaunchFailed(()),
+            Fault::InstallDefect => View::InstallDefect(()),
+            Fault::Missing => View::Missing(()),
+            Fault::Unavailable => View::Unavailable(()),
+            Fault::Unusable => View::Unusable(()),
+            Fault::OnionRefused => View::OnionRefused(()),
+            Fault::Stranded => View::Stranded(()),
+        },
+        DegradedCause::Ended(fault) => match fault {
+            InstanceFault::RootHeld => View::HeldElsewhere(()),
+            InstanceFault::RootExposed => View::Exposed(()),
+            // The same fault as a Tor that cannot use its data directory,
+            // so the same key (IG-5).
+            InstanceFault::RootUnusable => View::Unusable(()),
+            InstanceFault::Internal => View::Internal(()),
+        },
+        DegradedCause::Unproven => View::Unproven(()),
     }
 }
 
@@ -236,6 +255,13 @@ fn alarm_view(alarm: OperatorAlarm) -> AlarmView {
         }
         OperatorAlarm::ServeListenerFailing { accept_errors } => AlarmView::ServeListenerFailing {
             count: accept_errors,
+        },
+        OperatorAlarm::ServeCapacityFull { refused } => {
+            AlarmView::ServeCapacityFull { count: refused }
+        }
+        OperatorAlarm::OnionUnreachable { cause, age } => AlarmView::OnionUnreachable {
+            cause: cause.into(),
+            age,
         },
         OperatorAlarm::ServingPersonaAmbiguous { candidates } => AlarmView::ServePersonaAmbiguous {
             persona_count: candidates,

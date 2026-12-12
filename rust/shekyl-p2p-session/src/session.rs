@@ -463,11 +463,15 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                 return;
             }
             NonceTake::Probe { minted_at } => {
-                let arrived_at = self.deadlines.now();
+                // The sleep total, then the tick. A sleep between the two
+                // reads is not in the total, so the age counted later
+                // includes it. The tick first would leave that sleep out.
+                let (arrived_at, asleep) = self.deadlines.owner().clock().asleep_then_now();
                 if let Some(probes) = &self.shared.owners.probes {
                     probes.probe_arrived(ProbeArrival {
                         minted_at,
                         arrived_at,
+                        asleep,
                     });
                 }
                 self.close(DialEnd::local_close_after_channel());

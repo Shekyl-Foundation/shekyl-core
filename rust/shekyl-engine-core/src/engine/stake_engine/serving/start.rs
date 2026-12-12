@@ -45,12 +45,6 @@ pub enum ServingStartError {
     /// one Tor data directory.
     #[error("a serving host is already running for this wallet")]
     AlreadyRunning,
-    /// A previous serving host ended without its onion being taken down
-    /// through its shutdown, so no second host may start beside it
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4). Reopening the wallet builds a fresh
-    /// lane.
-    #[error("a serving host ended without stopping its onion; reopen the wallet to serve again")]
-    LaneLost,
 }
 
 // Same Engine-trait privacy posture as `start_pscan_with`: the engine traits are
@@ -187,10 +181,7 @@ where
             g.open_slots
                 .serving
                 .try_claim(active.p_slot)
-                .map_err(|busy| match busy {
-                    super::lane::LaneBusy::Claimed => ServingStartError::AlreadyRunning,
-                    super::lane::LaneBusy::Poisoned => ServingStartError::LaneLost,
-                })?
+                .map_err(|super::lane::LaneBusy| ServingStartError::AlreadyRunning)?
         };
 
         let identity = stake
@@ -232,6 +223,7 @@ where
         Ok(Some(spawn_serving_task(
             tor,
             PersonaServing {
+                slot: active.p_slot,
                 identity,
                 virtual_port: SERVING_VIRTUAL_PORT,
                 max_streams: SERVING_MAX_STREAMS,
@@ -275,6 +267,7 @@ where
                 // this wallet has synced (`WSS-Q18`), read from the engine's
                 // ledger without holding the engine.
                 synced_height,
+                admission: super::admission::Admission::of_process(),
             },
             lane,
         )))

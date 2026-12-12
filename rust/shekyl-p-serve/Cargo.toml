@@ -31,6 +31,9 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # Inland clocks on the pre-sign gate (`PassSigner::own_height`,
 # `anchor_within_gate`) are ordinal `BlockHeight`.
 shekyl-types = { path = "../shekyl-types" }
+# The probe table compares a head's nonce with each slot in constant time
+# (`probe.rs`; `TOR_SUPERVISOR_LIFT_ROUND.md` §4.3).
+subtle = { version = "2", default-features = false }
 
 [features]
 # Exposes `TestReceiptKeySigner` — a `PassSigner` over an ephemeral, non-derived

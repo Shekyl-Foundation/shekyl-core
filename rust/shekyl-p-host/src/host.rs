@@ -13,16 +13,20 @@ use std::sync::{Arc, Mutex};
 use shekyl_p_serve::{
     HeldShardSource, PServeEndpoint, PassSigner, ServeCounterReader, StoreShardProvider,
 };
-use shekyl_tor_control_wallet::service::{
-    OnionIdentity, OnionServiceSpec, ServiceId, ServingPosture, TorPosture, WalletTorControl,
-    WalletTorControlConfig,
-};
+use shekyl_tor_control_client::control::ServiceId;
+use shekyl_tor_control_client::onion_identity::OnionIdentity;
+use shekyl_tor_supervisor::{InstanceEnd, OnionPorts};
+use shekyl_types::PSlot;
 use tokio::sync::watch;
 
 use crate::daemon_tip::DaemonTipCache;
 use crate::runtime::{PriorityFailures, ServingPool};
 use crate::serve_set::{PinError, PinnedServeSet, ServeSetPinner, Staleness, StalenessBound};
 use crate::signer::HostSigner;
+use crate::tor::{
+    Confirmations, OnionDropped, OnionReadings, PersonaTor, Predecessor, PreparedTor, RunningTor,
+    StillUp, TorPosture,
+};
 use crate::PassKey;
 
 /// The serving identity and the shape of its published port.
@@ -38,13 +42,18 @@ use crate::PassKey;
 /// crate receives an object that can *sign*, never the secret it signs with
 /// (see [`PassKey`]).
 pub struct PersonaServing {
+    /// The slot this persona serves. The host reads nothing from it: it is
+    /// what a confirmation of this persona's onion is stamped with
+    /// ([`crate::tor::OnionConfirmed::slot`]), so the bond gate cannot
+    /// spend one persona's confirmation on another.
+    pub slot: PSlot,
     /// The wallet-derived serving identity (expanded key + `.onion`).
     pub identity: OnionIdentity,
     /// Virtual port the onion publishes (the port a witness dials).
     pub virtual_port: u16,
     /// Per-rendezvous-circuit stream cap. **Carried placeholder
     /// (SPIKE-PIN-1), not a derivation** — parameterized so the W₂ rig
-    /// chooses it (see [`OnionServiceSpec`]).
+    /// chooses it (see [`OnionPorts`]).
     pub max_streams: u16,
     /// The persona's receipt key for the `SF-D8` pass countersignature. In
     /// production this is the engine's resident receipt key: a round-trip
@@ -77,6 +86,7 @@ pub struct PersonaServing {
 
 impl fmt::Debug for PersonaServing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The slot is left out: it is the persona's, and this is printed.
         f.debug_struct("PersonaServing")
             .field("identity", &self.identity)
             .field("virtual_port", &self.virtual_port)
@@ -84,7 +94,7 @@ impl fmt::Debug for PersonaServing {
             .field("key", &"<dyn PassKey>")
             .field("tip", &self.tip)
             .field("bodies", &"<dyn HeldShardSource>")
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -219,6 +229,46 @@ pub enum HostError {
     /// disagree, the persona must fail to start, not start with its shard
     /// server on a routable interface.
     NonLoopbackTarget,
+    /// The persona's Tor instance ended at its start, before any Tor was
+    /// launched: its directory was not claimed, the timing engine refused
+    /// it, or the operating system's random source refused what its probe
+    /// dials on. [`Self::tor_fault`] is its kind.
+    Tor(InstanceEnd),
+}
+
+impl HostError {
+    /// The kind of a [`Self::Tor`] end, which is what the operator's board
+    /// says of it; `None` for every other error.
+    #[must_use]
+    pub fn tor_fault(&self) -> Option<crate::InstanceFault> {
+        match self {
+            Self::Tor(end) => Some(crate::InstanceFault::of(end)),
+            Self::Pin(_) | Self::Bind { .. } | Self::NonLoopbackTarget => None,
+        }
+    }
+}
+
+/// A start that failed, with what admitted it handed back: no Tor of this
+/// start was launched, so the predecessor's standing is unchanged and the
+/// caller may start again with it.
+#[derive(Debug)]
+pub struct StartFailed {
+    /// Why the host did not start.
+    pub error: HostError,
+    /// What the start was admitted by.
+    pub predecessor: Predecessor,
+}
+
+impl std::fmt::Display for StartFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for StartFailed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.error.source()
+    }
 }
 
 impl std::fmt::Display for HostError {
@@ -229,6 +279,7 @@ impl std::fmt::Display for HostError {
             Self::NonLoopbackTarget => {
                 f.write_str("serving endpoint address was refused as a non-loopback onion target")
             }
+            Self::Tor(end) => write!(f, "the persona's Tor did not start: {end:?}"),
         }
     }
 }
@@ -237,7 +288,7 @@ impl std::error::Error for HostError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Pin(e) => Some(e),
-            Self::Bind { .. } | Self::NonLoopbackTarget => None,
+            Self::Bind { .. } | Self::NonLoopbackTarget | Self::Tor(_) => None,
         }
     }
 }
@@ -282,10 +333,10 @@ impl BoundServe {
 /// this type removes:
 ///
 /// - **The endpoint is bound exactly once, and the host owns it for its
-///   whole life.** `WalletTorControl` republishes the onion on *every*
-///   incarnation's `Ready` from the [`OnionServiceSpec`] in its config — the
-///   same loopback target every time. A rebind (`:0` picks a fresh ephemeral
-///   port) under an unchanged spec would leave the onion mapped to a dead
+///   whole life.** The Tor instance publishes the onion at *every* launch
+///   of its Tor, to the address it was given once at its start: the same
+///   loopback target every time. A rebind (`:0` picks a fresh ephemeral
+///   port) under an unchanged target would leave the onion mapped to a dead
 ///   port: the persona would look healthy, publish at its advertised
 ///   address, and answer nothing. There is no rebind method here, and the
 ///   endpoint outlives every tor incarnation because it is not owned by
@@ -303,10 +354,14 @@ impl BoundServe {
 ///   body row is erased when the pin-release gate releases that shard
 ///   (`WSS-Q8`). That erase is a message to the body-store actor, which
 ///   keeps the key. This host does not hold the store or the key.
-/// - **A serving persona always runs full vanguards.** The posture this host
-///   writes is [`ServingPosture::Serving`], the one variant that carries both
-///   the onion and `VanguardsMode::Managed`. The "onion without vanguards"
-///   combination has no representation to reach.
+/// - **A serving persona always runs full vanguards.** The host starts its
+///   instance with a persistent onion, and the shared driver manages the
+///   guards of every persistent onion. The host has no value through which
+///   to ask for an onion without them.
+/// - **The endpoint knows its own persona's probe.** The instance checks
+///   that the onion can be reached by dialling it; the endpoint is bound
+///   with the table that probe's nonce is held in, and says the arrival to
+///   the instance ([`crate::tor`]).
 ///
 /// # Custody (§7.2(iii))
 ///
@@ -328,7 +383,7 @@ pub struct PersonaServingHost<P: ServeSetPinner> {
     /// runtime that runs it are one value, so the runtime cannot stop
     /// while the endpoint is still the thing that owns the accept task.
     bound: BoundServe,
-    tor: WalletTorControl,
+    tor: RunningTor,
     service_id: ServiceId,
     /// The one pinner this host will ever use. Held rather than taken per
     /// call so the store the pins land in cannot change between the initial
@@ -383,33 +438,31 @@ pub struct PersonaServingHost<P: ServeSetPinner> {
 
 impl<P: ServeSetPinner> PersonaServingHost<P> {
     /// Bind the loopback serving endpoint, point an onion at it, and start
-    /// the supervisor.
+    /// the persona's Tor instance.
     ///
-    /// **Order matters and is fixed here.** The endpoint binds first,
-    /// because its ephemeral port is the onion's target and cannot be known
-    /// before the bind; the spec is then built against that address and the
-    /// supervisor started. Nothing downstream may re-derive the target.
+    /// **Order matters and is fixed here.** The pins are taken first. The
+    /// instance's inbox is opened before the endpoint binds, because the
+    /// endpoint is bound with the sink its probe arrivals are said to. The
+    /// endpoint binds before the instance starts, because its ephemeral
+    /// port is the onion's target and cannot be known before the bind.
+    /// Nothing downstream may re-derive the target.
     ///
-    /// `tor.posture` is **overwritten** with the serving posture this host
-    /// builds. A serving host serves by definition, and the posture is the
-    /// one field of the supervisor config it is the sole correct author of;
-    /// refusing a mis-set value instead would be a runtime check on a
-    /// question the caller was never being asked. Every other field of
-    /// `tor` — binary source, data dir, event sink, policy, offline-test
-    /// flag — is the caller's.
+    /// `predecessor` is what admits the start: the first persona this
+    /// process serves, or the witness that the one before it has gone
+    /// ([`Predecessor`]). A failed start hands it back.
     ///
-    /// Returns as soon as the supervisor is spawned: the onion publishes on
-    /// the first incarnation's `Ready`, which callers observe through
-    /// [`Self::posture`]. The `.onion` address is available immediately
-    /// (it is derived, not assigned), so a persona can be advertised
-    /// without waiting for tor.
+    /// Returns as soon as the instance is started: the onion publishes
+    /// once Tor is ready, which callers observe through [`Self::posture`]
+    /// and [`Self::onion_readings`]. The `.onion` address is available
+    /// immediately (it is derived, not assigned).
     ///
     /// # Errors
     ///
     /// [`HostError::Pin`] if the serve-set could not be pinned,
     /// [`HostError::Bind`] if the serving runtime or the loopback listener
-    /// cannot be created, and [`HostError::NonLoopbackTarget`] if the bound
-    /// address is refused as an onion target.
+    /// cannot be created, [`HostError::NonLoopbackTarget`] if the bound
+    /// address is not loopback, and [`HostError::Tor`] if the instance
+    /// ended at its start. Each comes with the predecessor.
     ///
     /// # The serving runtime
     ///
@@ -418,34 +471,27 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
     /// spawns run there, at lowered CPU priority, and not on the runtime
     /// this call was made from. `priority_failures` is the caller's counter
     /// for threads the platform refused to lower; it is readable through
-    /// the serving status whether or not this call returns a host.
-    ///
-    /// # The predecessor's token
-    ///
-    /// `predecessor` is the [`OnionDown`] the wallet's previous host
-    /// returned from [`Self::shutdown`], or `None` for the wallet's first
-    /// host (`SINGLE_STAKE_ENTRY.md` SV-Q4). It is consumed only when a host
-    /// is returned. A failed start published nothing, so the error hands the
-    /// token back ([`StartFailed::predecessor`]) for the next attempt.
+    /// the serving status whether or not this call returns a host. The
+    /// instance runs on the runtime this call is made from.
     pub async fn start(
-        tor: WalletTorControlConfig,
+        tor: PersonaTor,
         serving: PersonaServing,
         pinner: P,
         priority_failures: &PriorityFailures,
-        predecessor: Option<OnionDown>,
+        predecessor: Predecessor,
     ) -> Result<Self, StartFailed> {
-        match Self::start_inner(tor, serving, pinner, priority_failures).await {
-            // The started host spends the token.
+        match Self::start_admitted(tor, serving, pinner, priority_failures).await {
             Ok(host) => {
-                let _spent = predecessor;
+                // Spent: this host's own shutdown mints the next one.
+                let _spent: Predecessor = predecessor;
                 Ok(host)
             }
             Err(error) => Err(StartFailed { error, predecessor }),
         }
     }
 
-    async fn start_inner(
-        mut tor: WalletTorControlConfig,
+    async fn start_admitted(
+        tor: PersonaTor,
         serving: PersonaServing,
         pinner: P,
         priority_failures: &PriorityFailures,
@@ -463,6 +509,10 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
         let provider = StoreShardProvider::new(serving.bodies);
         // The width is `serving.key`'s; the endpoint is bound at it.
         let signer: Arc<dyn PassSigner> = Arc::new(HostSigner::new(serving.tip, serving.key));
+        // The instance's inbox, open before the bind: the endpoint is
+        // bound with the sink its persona's probe arrivals are said to.
+        let prepared = PreparedTor::new();
+        let probes = prepared.probes();
         // The serving runtime first, then the bind *on* it: `tokio::spawn`
         // inside `bind` lands the accept loop on the runtime the bind future
         // runs on, and every connection task and blocking hop follows the
@@ -473,7 +523,11 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
         })?;
         let endpoint = pool
             .handle()
-            .spawn(PServeEndpoint::bind(Arc::new(provider), signer))
+            .spawn(PServeEndpoint::bind_with_probes(
+                Arc::new(provider),
+                signer,
+                probes,
+            ))
             .await
             .map_err(|join| HostError::Bind {
                 detail: join.to_string(),
@@ -481,18 +535,19 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
             .map_err(|e| HostError::Bind {
                 detail: e.to_string(),
             })?;
-
-        let spec = OnionServiceSpec::new(
-            serving.identity,
-            serving.virtual_port,
-            endpoint.addr(),
-            serving.max_streams,
-        )
-        .ok_or(HostError::NonLoopbackTarget)?;
-        let service_id = spec.service_id().clone();
-
-        tor.posture = ServingPosture::Serving(spec);
-        let tor = WalletTorControl::spawn(tor);
+        // Hard invariant 4: the onion's target is loopback. Checked here,
+        // on the address that was bound, and not left to the instance.
+        if !endpoint.addr().ip().is_loopback() {
+            return Err(HostError::NonLoopbackTarget);
+        }
+        let service_id = serving.identity.service_id().clone();
+        let ports = OnionPorts {
+            virtual_port: serving.virtual_port,
+            max_streams: serving.max_streams,
+        };
+        let tor = prepared
+            .start(tor, serving.identity, serving.slot, ports, endpoint.addr())
+            .map_err(HostError::Tor)?;
 
         Ok(Self {
             bound: BoundServe { endpoint, pool },
@@ -512,11 +567,26 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
         &self.service_id
     }
 
-    /// The supervisor's posture channel (`Ready` means SOCKS discovered
-    /// *and* the onion published).
+    /// The transport's posture, as the alarm board's transport rows read
+    /// it. It says how Tor stands, and nothing of the onion: whether the
+    /// onion can be reached is [`Self::onion_readings`].
     #[must_use]
     pub fn posture(&self) -> watch::Receiver<TorPosture> {
         self.tor.posture()
+    }
+
+    /// The bond gate's read of whether this persona's onion is confirmed
+    /// reachable now ([`crate::tor::OnionConfirmed`]).
+    #[must_use]
+    pub fn confirmations(&self) -> Confirmations {
+        self.tor.confirmations()
+    }
+
+    /// The alarm board's read of the onion's reachability, and the signal
+    /// that it moved.
+    #[must_use]
+    pub fn onion_readings(&self) -> OnionReadings {
+        self.tor.readings()
     }
 
     /// A snapshot of the serve-set these pins cover.
@@ -674,52 +744,36 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
         self.bound.counters().clone()
     }
 
-    /// Stop serving: tear the onion down first, then the listener.
+    /// Stop serving: the Tor first, then the listener
+    /// (`TOR_PERSONA_HOST_ROUND.md` §8).
     ///
-    /// **That order is the point.** `WalletTorControl::shutdown` awaits the
-    /// current incarnation's child being reaped, and the actor's `on_stop`
-    /// has already `DEL_ONION`'d what it published — so by the time this
-    /// returns, no descriptor points at the loopback port. Dropping the
-    /// listener first would leave a live onion mapping at a closed port for
-    /// the length of the teardown, which is a worse failure than being
+    /// **That order is the point.** The instance is told to stop and its
+    /// run is awaited; when the run has returned, the Tor has exited or
+    /// been killed, so no circuit can reach the loopback port. Only then
+    /// are the endpoint and its runtime stopped. Dropping the listener
+    /// first would leave a live onion mapping at a closed port for the
+    /// length of the teardown, which is a worse failure than being
     /// offline: a witness reaching it gets a connection refused mid-window
     /// rather than an unreachable service it can retry.
     ///
-    /// Returns the [`OnionDown`] the wallet's next host takes: minted here,
-    /// after the onion is gone, and nowhere else (SV-Q4).
-    pub async fn shutdown(self) -> OnionDown {
-        self.tor.shutdown().await;
+    /// No `DEL_ONION` is sent: an exited Tor is the stronger fact. The
+    /// onion's descriptor stays at the directories until it expires, up to
+    /// three hours; a caller in that time gets no introduction. The witness
+    /// says the onion answers nobody, not that the directories forgot it.
+    ///
+    /// # Errors
+    ///
+    /// [`StillUp`] when the instance's task panicked or was cancelled:
+    /// nothing proves the Tor is gone, and no persona can start in this
+    /// process again. The endpoint and its runtime are stopped all the
+    /// same.
+    pub async fn shutdown(self) -> Result<OnionDropped, StillUp> {
+        let dropped = self.tor.stop().await;
         // Then the endpoint, then its runtime. The listener is closed —
         // not merely told to close — by the time this returns (`SH-3`).
         self.bound.stop().await;
-        OnionDown {
-            _minted_by_shutdown: (),
-        }
+        dropped
     }
-}
-
-/// Proof that a host's onion is no longer published: what
-/// [`PersonaServingHost::shutdown`] returns once tor has `DEL_ONION`'d it and
-/// been reaped (`SINGLE_STAKE_ENTRY.md` SV-Q4).
-///
-/// The next host's [`PersonaServingHost::start`] consumes it, so a wallet's
-/// second onion cannot start while its first is still up. Only
-/// `shutdown` constructs one, and it is neither `Clone` nor `Copy`: one
-/// shutdown admits one start.
-#[derive(Debug)]
-#[must_use = "the next host's start needs the token; dropping it leaves the wallet unable to serve"]
-pub struct OnionDown {
-    _minted_by_shutdown: (),
-}
-
-/// A [`PersonaServingHost::start`] that returned no host. Nothing was
-/// published, so the predecessor's token comes back with the reason.
-#[derive(Debug)]
-pub struct StartFailed {
-    /// Why no host started.
-    pub error: HostError,
-    /// The token that was offered, unspent.
-    pub predecessor: Option<OnionDown>,
 }
 
 impl<P: ServeSetPinner> std::fmt::Debug for PersonaServingHost<P> {

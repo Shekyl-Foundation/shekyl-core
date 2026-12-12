@@ -5719,7 +5719,9 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
         } else {
             let now = std::time::Instant::now();
             let since = *at_due_since.get_or_insert(now);
-            if onion_up_since.is_none() && arc.read().await.open_slots.serving.onion_ready(p_slot) {
+            if onion_up_since.is_none()
+                && arc.read().await.open_slots.serving.onion_confirmed(p_slot)
+            {
                 onion_up_since = Some(now);
                 eprintln!(
                     "the persona's onion is up, {} s after the chain reached the due",
@@ -6352,9 +6354,9 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // the wallet's tor data directory. That directory goes with the
     // wallet's temp dir as a failure unwinds, so the failure below inlines
     // the log's tail, as `panic_with_log` does the daemon's.
-    let serving_tor_log =
-        shekyl_engine_file::paths::tor_data_dir_from(&wallet.1.path().join("wallet"))
-            .join(shekyl_tor_control_wallet::service::LOG_FILE_NAME);
+    let serving_tor_log = shekyl_p_host::tor_log_path(
+        &shekyl_engine_file::paths::tor_data_dir_from(&wallet.1.path().join("wallet")),
+    );
     let closed = shard::close_shard_through_the_daemon(
         &daemon,
         &wallet.0,

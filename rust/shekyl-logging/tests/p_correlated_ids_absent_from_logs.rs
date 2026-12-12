@@ -49,7 +49,7 @@
 //!    span field, so the identifier is named by a function signature the
 //!    body scan never reads.
 //! 4. `shekyl-p-host`, `shekyl-p-serve`, `shekyl-tor-control-client` and
-//!    `shekyl-tor-control-wallet` **growing a logging surface at all** — a
+//!    `shekyl-tor-supervisor` **growing a logging surface at all** — a
 //!    logging dependency or a `println!`/`eprintln!`/`dbg!`. These four
 //!    crates have none today, so a denylist over their (zero) log sites
 //!    would be vacuously green: the edit that makes a field scan red there
@@ -188,22 +188,22 @@ const FORBIDDEN_PREFIX_STEMS: &[&str] = &["p_id", "p_slot"];
 /// Crates on `P`'s serving path that carry **no logging surface at all**, and
 /// must keep carrying none. See the module doc, item 4.
 ///
-/// `shekyl-tor-control-wallet` is here because it *owns* the serving
-/// identity rather than merely handling it: `shekyl-p-host/src/host.rs:15`
-/// imports `OnionIdentity` and `ServiceId` from it, and it is the supervisor
-/// that drives the control actor. Omitting it would leave the layer holding
+/// `shekyl-tor-control-client` is here because it *owns* the serving
+/// identity rather than merely handling it (`OnionIdentity`, `ServiceId`),
+/// and holds the control actor. Omitting it would leave the layer holding
 /// `P`'s onion credential free to grow an unreviewed logging surface while
 /// this gate stayed green — the gate being green because it was not looking.
 ///
-/// `shekyl-tor-supervisor` is here because it drives a persona's Tor once
-/// `TSR-W3` lands. It says things only as typed values its host renders
+/// `shekyl-tor-supervisor` is here because it drives a persona's Tor
+/// (`TSR-W3`). It says things only as typed values its host renders
 /// (`docs/design/TOR_SUPERVISOR_LIFT_ROUND.md` §3.5), so it has nothing that
-/// logs, and must not grow anything that does.
+/// logs, and must not grow anything that does. `shekyl-p-host` hands those
+/// values to the wallet as fixed sentences with no field
+/// (`shekyl_p_host::PersonaLine`), and the wallet's logger writes them.
 const P_PATH_CRATES_WITHOUT_LOGGING: &[&str] = &[
     "shekyl-p-host",
     "shekyl-p-serve",
     "shekyl-tor-control-client",
-    "shekyl-tor-control-wallet",
     "shekyl-tor-supervisor",
 ];
 

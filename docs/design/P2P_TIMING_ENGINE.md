@@ -256,6 +256,18 @@ how much of a standby it leaves out depends on how long the platform holds
 DRIPS (measured, `TOR_SUPERVISOR.md` §10, `TSR-M8`).
 The transport layer and the dialer use this clock. They do not keep their own.
 
+`Clock::asleep` is what the tick leaves out: how long the machine has slept
+since the origin (`Asleep`). A span that must count a sleep, the age of
+something another machine's clock is ageing, adds the sleep between its two
+ends to the ticks between them. `MonotonicClock` reads it as the
+platform's sleep-counting clock since the origin, less the tick: on Linux
+`CLOCK_BOOTTIME`, on macOS `CLOCK_MONOTONIC`, on Windows `Instant`
+(`TSR-M8`). On FreeBSD `Instant` is `CLOCK_MONOTONIC`, which counts a
+suspend, so the tick already counts it there and the sleep total stays at
+nothing. A reading never goes back. `ManualClock::sleep` moves it by hand.
+The first reader is the Tor supervisor (`TOR_SUPERVISOR.md` §5, "Resumed
+from suspend").
+
 The engine thread sleeps on `Clock::wait_for`. It does not link tokio. A
 tokio task's timer is a different clock, and on Windows that timer counts
 through a sleep. Both Tor supervisors wait through

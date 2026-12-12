@@ -79,7 +79,7 @@ pub(crate) trait SealingSeeder: Send {
 /// measurement names the slots it sends with no host; that predicate is
 /// the seeder's, and it is absent from a production build.
 fn post_may_leave<G: BondPlanSigner>(signer: &G, slot: PSlot) -> bool {
-    signer.onion_ready(slot)
+    signer.onion_confirmed(slot)
 }
 
 #[cfg(all(test, feature = "gf7-hooks"))]
