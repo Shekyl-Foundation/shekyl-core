@@ -180,8 +180,11 @@ fn disarmed_reason(reason: DisarmedReasonView) -> &'static str {
 /// One fault: what is wrong, then what to do.
 fn alarm_sentence(alarm: &AlarmView, serving_full: bool) -> String {
     match *alarm {
+        // The alarm stands for a Tor still retrying and for one that ended
+        // and will not be started again; the cause says which and what to
+        // do, so the opening promises neither.
         AlarmView::TransportDegraded { ref cause } => format!(
-            "the staking Tor connection keeps failing and is retrying slowly{}.",
+            "the staking Tor connection is not working{}.",
             transport_cause(*cause)
         ),
         AlarmView::VanguardStateRedrawn(()) => "the saved Tor guard set could not be used, so a \
@@ -489,6 +492,31 @@ mod tests {
         };
         let json = serde_json::to_value(&board).expect("the view serializes");
         assert_eq!(board_lines(&json), operator_alarm_lines(&board));
+    }
+
+    /// A Tor that ended and will not be started again is not said to be
+    /// retrying: its cause says what to do. Red edit: open the sentence
+    /// with "keeps failing and is retrying slowly", as before.
+    #[test]
+    fn an_ended_tor_is_not_said_to_be_retrying() {
+        for cause in [
+            TransportCauseView::HeldElsewhere(()),
+            TransportCauseView::Exposed(()),
+            TransportCauseView::Internal(()),
+            TransportCauseView::Unproven(()),
+        ] {
+            let text = alarm_sentence(
+                &AlarmView::TransportDegraded {
+                    cause: Nullable::value(cause),
+                },
+                false,
+            );
+            assert!(!text.contains("retrying"), "{text}");
+            assert!(
+                text.starts_with("the staking Tor connection is not working: "),
+                "{text}"
+            );
+        }
     }
 
     #[test]

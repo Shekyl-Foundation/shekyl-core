@@ -18,6 +18,7 @@
 //! verdict comes back to the host, which keeps it for the bond gate's
 //! confirmation and for the alarm board ([`verdict`]).
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -335,29 +336,58 @@ impl PreparedTor {
             policy: Policy::provisional(),
         };
         let instance = Instance::start(start, inbox)?;
-        let ended = Arc::clone(&shared);
-        let run = tokio::spawn(async move {
-            let end = instance.run().await;
-            // The run returned: Tor has exited, whoever asked. An end that
-            // nobody asked for is said on the posture, since nothing in
-            // this process starts the instance again.
-            ended.verdicts.stopped();
-            let by_itself = end.as_ref().err().map(InstanceFault::of);
-            ended.transport(|transport| {
-                transport.routed = false;
-                match by_itself {
-                    Some(fault) => transport.ended = Some(fault),
-                    None => transport.stopped = true,
-                }
-            });
-            end
+        Ok(RunningTor::spawn(owner, shared, slot, async move {
+            instance.run().await
+        }))
+    }
+}
+
+/// Says the instance's end when its task ends, however it ends.
+///
+/// The run returning is the end it names: Tor has exited, whoever asked,
+/// and an end nobody asked for is said as its fault, since nothing in this
+/// process starts the instance again. A task that ends without returning
+/// (a panic unwinding through it, or a runtime that cancels it) drops the
+/// guard unsaid, and that is said as [`InstanceFault::Internal`]. Either
+/// way the verdict goes first, so no witness is minted from a check whose
+/// instance has ended.
+struct RunEnd {
+    shared: Arc<Shared>,
+    end: TaskEnd,
+}
+
+/// How the instance's task ended, as [`RunEnd`] says it.
+#[derive(Clone, Copy)]
+enum TaskEnd {
+    /// The task ended without its run returning.
+    Unreturned,
+    /// The run returned after a stop was asked.
+    Asked,
+    /// The run returned by itself, with this fault.
+    ByItself(InstanceFault),
+}
+
+impl RunEnd {
+    fn returned(&mut self, end: &Result<(), InstanceEnd>) {
+        self.end = match end {
+            Ok(()) => TaskEnd::Asked,
+            Err(end) => TaskEnd::ByItself(InstanceFault::of(end)),
+        };
+    }
+}
+
+impl Drop for RunEnd {
+    fn drop(&mut self) {
+        self.shared.verdicts.stopped();
+        let end = self.end;
+        self.shared.transport(|transport| {
+            transport.routed = false;
+            match end {
+                TaskEnd::Asked => transport.stopped = true,
+                TaskEnd::ByItself(fault) => transport.ended = Some(fault),
+                TaskEnd::Unreturned => transport.ended = Some(InstanceFault::Internal),
+            }
         });
-        Ok(RunningTor {
-            owner,
-            run,
-            shared,
-            slot,
-        })
     }
 }
 
@@ -370,6 +400,30 @@ pub(crate) struct RunningTor {
 }
 
 impl RunningTor {
+    /// Run `run` on its own task, its end said by a [`RunEnd`].
+    fn spawn(
+        owner: InstanceOwner,
+        shared: Arc<Shared>,
+        slot: PSlot,
+        run: impl Future<Output = Result<(), InstanceEnd>> + Send + 'static,
+    ) -> Self {
+        let mut end = RunEnd {
+            shared: Arc::clone(&shared),
+            end: TaskEnd::Unreturned,
+        };
+        let run = tokio::spawn(async move {
+            let returned = run.await;
+            end.returned(&returned);
+            returned
+        });
+        Self {
+            owner,
+            run,
+            shared,
+            slot,
+        }
+    }
+
     pub(crate) fn posture(&self) -> watch::Receiver<TorPosture> {
         self.shared.posture.subscribe()
     }
@@ -390,27 +444,15 @@ impl RunningTor {
     /// # Errors
     ///
     /// [`StillUp`] when the instance's task panicked or was cancelled: its
-    /// run did not return, and nothing proves the Tor is gone.
+    /// run did not return, and nothing proves the Tor is gone. Its
+    /// [`RunEnd`] has already said the fault.
     pub(crate) async fn stop(self) -> Result<OnionDropped, StillUp> {
-        let Self {
-            mut owner,
-            run,
-            shared,
-            slot: _,
-        } = self;
+        let Self { mut owner, run, .. } = self;
         owner.stop();
-        let returned = run.await;
-        shared.verdicts.stopped();
-        match returned {
+        match run.await {
             // `Ok` or an `InstanceEnd`: either way the run returned.
             Ok(_end) => Ok(OnionDropped::minted_by_shutdown()),
-            Err(_join) => {
-                shared.transport(|transport| {
-                    transport.routed = false;
-                    transport.ended = Some(InstanceFault::Internal);
-                });
-                Err(StillUp::unproven())
-            }
+            Err(_join) => Err(StillUp::unproven()),
         }
     }
 }

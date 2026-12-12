@@ -851,7 +851,9 @@ pub enum TransportCauseView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AlarmView {
-    /// The persona's Tor keeps failing and is retrying at its slowest pace.
+    /// The persona's Tor is not working: it keeps failing and retries at
+    /// its slowest pace, or it ended and this program will not start it
+    /// again. `cause` names which, when it is known.
     TransportDegraded {
         /// The latest failure, or `null` when it predates this session's
         /// reading.

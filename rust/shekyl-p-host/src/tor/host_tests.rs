@@ -6,6 +6,7 @@
 //! The persona's six host bodies, called as the instance calls them, with
 //! no Tor.
 
+use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,11 +17,13 @@ use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{Directories, Inbound};
 use shekyl_tor_control_client::vanguard_rotation::VanguardsWarning;
 use shekyl_tor_status::{Carriage, ManagedTor, TorCause, TorState};
-use shekyl_tor_supervisor::{InstanceHost, IsolationPair, RouteDown, Said};
+use shekyl_tor_supervisor::{InstanceEnd, InstanceHost, IsolationPair, RouteDown, Said};
+use shekyl_types::PSlot;
 
 use super::verdict::{Now, OnionReading};
 use super::{
-    LineKind, OsDraws, PersonaHost, PersonaLine, PersonaLines, Shared, TorPosture, TransportFault,
+    instance_inbox, InstanceFault, LineKind, OsDraws, PersonaHost, PersonaLine, PersonaLines,
+    RunningTor, Shared, TorPosture, TransportFault,
 };
 
 const SOCKS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 9050);
@@ -239,4 +242,75 @@ fn a_wake_is_a_line_and_moves_the_watch() {
     let lines = rig.lines.0.lock().expect("lines");
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].kind, LineKind::Resumed);
+}
+
+/// A host whose instance task is `run`, on the rig's shared state.
+fn running(
+    rig: &Rig,
+    run: impl Future<Output = Result<(), InstanceEnd>> + Send + 'static,
+) -> RunningTor {
+    let (owner, _inbox) = instance_inbox();
+    RunningTor::spawn(owner, Arc::clone(&rig.shared), PSlot::from_raw(3), run)
+}
+
+/// **A run that returns mints the shutdown witness.** The stop was asked,
+/// so the posture says stopped.
+#[tokio::test]
+async fn a_returned_run_mints_the_witness() {
+    let rig = rig();
+    let host = running(&rig, async { Ok(()) });
+    assert!(host.stop().await.is_ok());
+    assert_eq!(rig.posture(), TorPosture::Stopped);
+}
+
+/// **A run still pending withholds the witness** (`TOR_PERSONA_HOST_ROUND.md`
+/// §9): the stop does not return while the run has not, so no other
+/// persona is admitted on this one's say-so. Red edit: mint the witness
+/// before awaiting the run.
+#[tokio::test]
+async fn a_pending_run_withholds_the_witness() {
+    let rig = rig();
+    let host = running(&rig, std::future::pending());
+    let stop = tokio::time::timeout(Duration::from_millis(50), host.stop()).await;
+    assert!(stop.is_err(), "no witness while the run is pending");
+}
+
+/// **A panicked run is still up, and says so at once.** Nothing proves its
+/// Tor is gone, so the stop gives [`StillUp`](super::StillUp), and the
+/// verdict is withdrawn and the fault said when the task unwinds, not at
+/// the stop. Red edit: mint `OnionDropped` on the join error, or say the
+/// end only after the run returns.
+#[tokio::test]
+async fn a_panicked_run_is_still_up_and_said_at_once() {
+    let rig = rig();
+    let mut posture = rig.shared.posture.subscribe();
+    let host = running(&rig, async { panic!("the instance's task panicked") });
+    posture.changed().await.expect("the end is said");
+    assert_eq!(
+        rig.posture(),
+        TorPosture::Ended {
+            fault: InstanceFault::Internal
+        }
+    );
+    assert!(host.stop().await.is_err(), "no witness from a panicked run");
+}
+
+/// **A cancelled run is still up.** Its task ended without the run
+/// returning: the stop gives `StillUp`, and the fault is said. Red edit:
+/// mint `OnionDropped` on the join error.
+#[tokio::test]
+async fn a_cancelled_run_is_still_up() {
+    let rig = rig();
+    let host = running(&rig, std::future::pending());
+    host.run.abort();
+    assert!(
+        host.stop().await.is_err(),
+        "no witness from a cancelled run"
+    );
+    assert_eq!(
+        rig.posture(),
+        TorPosture::Ended {
+            fault: InstanceFault::Internal
+        }
+    );
 }
