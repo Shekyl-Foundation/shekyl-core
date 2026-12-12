@@ -50,8 +50,9 @@ fn measured(refs: &[BundleRef]) -> (u64, u64) {
     (references, bodies)
 }
 
-/// Section shapes that admission lets through at `sizes`: the charges sum
-/// to at most the budget, at most [`MAX_SECTION_REFERENCES`] references,
+/// Section shapes at least as wide as admission lets through at `sizes`
+/// (one bundle may take more than the count cap): the charges sum to at
+/// most the budget, at most [`MAX_SECTION_REFERENCES`] references,
 /// each support count at most `M`, and the support counts together at most
 /// `2 · SUPPORT_DRAWS_PER_EPOCH · M`. Each shape puts the slack somewhere
 /// different: every count one (most bitmap padding), one count taking the
@@ -263,8 +264,14 @@ fn a_bound_past_64_bits_is_refused() {
         bundle_byte_bound(&params(), sizes(u64::MAX, 0), one),
         Err(SectionBytesTooLarge)
     );
-    // The largest `D` on the shipped schedule still fits.
-    assert!(section_byte_bound(&params(), sizes(u64::MAX, 0), seb()).is_ok());
+    // On the shipped schedule the bodies term is about 2.51 bytes a pair,
+    // so the bound stops fitting near `D = 7.3·10¹⁸`: it fits below and is
+    // refused at the top of `u64`.
+    assert!(section_byte_bound(&params(), sizes(7_000_000_000_000_000_000, 0), seb()).is_ok());
+    assert_eq!(
+        section_byte_bound(&params(), sizes(u64::MAX, 0), seb()),
+        Err(SectionBytesTooLarge)
+    );
 }
 
 /// Red if the sum of the two parts wraps.
