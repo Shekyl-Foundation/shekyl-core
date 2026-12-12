@@ -58,6 +58,7 @@ use std::time::Duration;
 use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::cadence::{apply_chain_progress, ChainProgressObservation};
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms, WatchedRows};
+use shekyl_timing_engine::{Clock, MonotonicClock};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -300,6 +301,10 @@ impl Drop for CadenceHandle {
     }
 }
 
+/// The clock the chain's stall is aged on: awake time plus the machine's
+/// sleep.
+pub(crate) type StallClock = Arc<dyn Clock + Send + Sync>;
+
 /// One leg plus its park state. Parking is loop-local: a parked leg is
 /// never fired again this session (the panic left its state unknown;
 /// re-firing it would run a leg whose invariants no longer hold), and the
@@ -333,8 +338,39 @@ where
     TipFn: FnMut() -> TipFut + Send + 'static,
     TipFut: Future<Output = TipPoll> + Send + 'static,
 {
+    spawn_cadence_loop_on(
+        Arc::new(MonotonicClock::new()),
+        schedule,
+        poll_tip,
+        legs,
+        alarms,
+        stall_horizon,
+        serving,
+        shard_alarms,
+    )
+}
+
+/// [`spawn_cadence_loop`], measuring the chain's stall on `clock`: a test
+/// that moves time by hand, sleep included, passes its own.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_cadence_loop_on<Sched, TipFn, TipFut>(
+    clock: StallClock,
+    schedule: Sched,
+    poll_tip: TipFn,
+    legs: Vec<Box<dyn CadenceLeg>>,
+    alarms: Arc<OperatorAlarms>,
+    stall_horizon: Duration,
+    serving: ServingSlot,
+    shard_alarms: ShardAlarms,
+) -> CadenceHandle
+where
+    Sched: ScanSchedule,
+    TipFn: FnMut() -> TipFut + Send + 'static,
+    TipFut: Future<Output = TipPoll> + Send + 'static,
+{
     let cancel_token = CancellationToken::new();
     let join = tokio::spawn(run_cadence_loop(
+        clock,
         schedule,
         poll_tip,
         legs,
@@ -571,6 +607,7 @@ where
 /// nothing else stops it — no leg error, panic, or daemon outage does
 /// (§3 leg isolation).
 async fn run_cadence_loop<Sched, TipFn, TipFut>(
+    clock: StallClock,
     mut schedule: Sched,
     mut poll_tip: TipFn,
     legs: Vec<Box<dyn CadenceLeg>>,
@@ -595,7 +632,11 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     // as an advance (a wallet closed for months evaluates its backlog on
     // the first post-open tick that sees the chain, §4).
     let mut last_fired: Option<u64> = None;
-    let mut last_advance = tokio::time::Instant::now();
+    // The stall is how long the chain has not been seen to advance, and the
+    // chain advances while this machine sleeps. So the age counts the sleep:
+    // a wallet that wakes to the tip it slept on reads stalled at once, for
+    // as long as it was away, until its daemon catches up.
+    let mut last_advance = clock.asleep_then_now();
 
     loop {
         tokio::select! {
@@ -617,12 +658,15 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
         match advanced_to {
             Some(tip) => {
                 last_fired = Some(tip);
-                last_advance = tokio::time::Instant::now();
+                last_advance = clock.asleep_then_now();
                 apply_chain_progress(&alarms, ChainProgressObservation::Advancing);
                 fire_legs(&mut slots, tip, &alarms).await;
             }
             None => {
-                let stalled_for = last_advance.elapsed();
+                let (at, asleep_then) = last_advance;
+                let (now, asleep) = clock.now_then_asleep();
+                let stalled_for =
+                    Duration::from_nanos(asleep.elapsed(at.get(), asleep_then, now.get()));
                 if stalled_for >= stall_horizon {
                     apply_chain_progress(
                         &alarms,

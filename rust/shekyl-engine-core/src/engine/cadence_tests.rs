@@ -25,6 +25,27 @@ fn scripted(polls: Vec<TipPoll>) -> impl FnMut() -> std::future::Ready<TipPoll> 
     move || std::future::ready(script.pop_front().unwrap_or(TipPoll::EngineGone))
 }
 
+/// [`scripted`], with each poll one production poll interval later on
+/// `clock`: the loop ages the stall on that clock, not on tokio's.
+fn scripted_on(
+    clock: shekyl_timing_engine::ManualClock,
+    polls: Vec<TipPoll>,
+) -> impl FnMut() -> std::future::Ready<TipPoll> + Send + 'static {
+    use shekyl_timing_engine::{Clock, Tick};
+    let mut script: VecDeque<TipPoll> = polls.into();
+    move || {
+        clock.set(Tick::new(clock.now().get() + POLL_NANOS));
+        std::future::ready(script.pop_front().unwrap_or(TipPoll::EngineGone))
+    }
+}
+
+/// One poll interval of the stall tests, in the clock's nanoseconds.
+const POLL_NANOS: u64 = 60 * 1_000_000_000;
+
+fn hand_clock() -> shekyl_timing_engine::ManualClock {
+    shekyl_timing_engine::ManualClock::new(shekyl_timing_engine::Tick::new(0))
+}
+
 /// A schedule that fires immediately, every time; the scripted tip
 /// source is what bounds the loop.
 struct EagerSchedule;
@@ -159,9 +180,11 @@ async fn watchdog_raises_on_stall_and_clears_on_resume() {
     polls.push(TipPoll::Height(6));
     polls.push(TipPoll::Unavailable); // one read of the cleared board
     let alarms = Arc::new(OperatorAlarms::new());
-    let handle = spawn_cadence_loop(
+    let clock = hand_clock();
+    let handle = spawn_cadence_loop_on(
+        Arc::new(clock.clone()),
         FixedRateSchedule::new(Duration::from_secs(60)),
-        scripted(polls),
+        scripted_on(clock, polls),
         vec![RecordingLeg::recording("leg", &log)],
         Arc::clone(&alarms),
         Duration::from_secs(120),
@@ -193,14 +216,19 @@ async fn watchdog_raises_on_stall_and_clears_on_resume() {
 #[tokio::test(start_paused = true)]
 async fn stall_alarm_carries_last_height_and_duration() {
     let alarms = Arc::new(OperatorAlarms::new());
-    let handle = spawn_cadence_loop(
+    let clock = hand_clock();
+    let handle = spawn_cadence_loop_on(
+        Arc::new(clock.clone()),
         FixedRateSchedule::new(Duration::from_secs(60)),
-        scripted(vec![
-            TipPoll::Height(42),
-            TipPoll::Unavailable,
-            TipPoll::Unavailable,
-            TipPoll::Unavailable,
-        ]),
+        scripted_on(
+            clock,
+            vec![
+                TipPoll::Height(42),
+                TipPoll::Unavailable,
+                TipPoll::Unavailable,
+                TipPoll::Unavailable,
+            ],
+        ),
         Vec::new(),
         Arc::clone(&alarms),
         Duration::from_secs(120),
@@ -224,6 +252,59 @@ async fn stall_alarm_carries_last_height_and_duration() {
             );
         }
         other => panic!("expected ChainProgressStalled, got {other:?}"),
+    }
+}
+
+/// **A wallet that wakes to the tip it slept on reads stalled at once.**
+/// The chain went on while the machine slept, so the stall's age counts the
+/// sleep: one poll after the wake, with no awake time near the horizon, the
+/// board says the chain is not advancing, and for how long it was away.
+///
+/// Red edit: age the stall on awake time (`now - at`) and no alarm is
+/// raised, because only one poll interval of awake time has passed.
+#[tokio::test]
+async fn a_sleep_counts_toward_the_stall() {
+    use shekyl_timing_engine::Clock;
+    let alarms = Arc::new(OperatorAlarms::new());
+    let clock = hand_clock();
+    let slept = clock.clone();
+    let mut script: VecDeque<TipPoll> = vec![TipPoll::Height(42), TipPoll::Height(42)].into();
+    let handle = spawn_cadence_loop_on(
+        Arc::new(clock.clone()),
+        EagerSchedule,
+        move || {
+            if script.len() == 1 {
+                // Eight hours asleep between the two polls, and a second awake.
+                slept.sleep(8 * 3_600 * 1_000_000_000);
+                slept.set(shekyl_timing_engine::Tick::new(
+                    slept.now().get() + 1_000_000_000,
+                ));
+            }
+            std::future::ready(script.pop_front().unwrap_or(TipPoll::EngineGone))
+        },
+        Vec::new(),
+        Arc::clone(&alarms),
+        Duration::from_secs(120),
+        ServingSlot::default(),
+        crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let mut handle = handle;
+    handle.join.take().expect("join").await.expect("loop exit");
+
+    let board = alarms.board();
+    match board
+        .condition(AlarmCondition::ChainProgress)
+        .live()
+        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+    {
+        Some(OperatorAlarm::ChainProgressStalled {
+            last_height,
+            stalled_for_secs,
+        }) => {
+            assert_eq!(last_height, 42);
+            assert!(stalled_for_secs >= 8 * 3_600, "got {stalled_for_secs}");
+        }
+        other => panic!("a sleep on a stale tip did not read stalled, got {other:?}"),
     }
 }
 

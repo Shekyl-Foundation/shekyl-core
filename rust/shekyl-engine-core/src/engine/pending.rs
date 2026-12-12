@@ -891,6 +891,10 @@ pub(crate) struct InFlightSubmit {
     /// dispatch timestamp). V3.x's `ReservationTTLActor`
     /// age-from-submission policy reads this field for
     /// `in_flight` aging without trait revision.
+    //
+    // Nothing reads it yet. It is awake time, and the transaction it stamps
+    // is anchored on the chain, which goes on while the machine sleeps: the
+    // reader that ages it takes the sleep-counting clock, not `elapsed()`.
     pub submitted_at: Instant,
 }
 
