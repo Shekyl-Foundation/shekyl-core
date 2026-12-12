@@ -323,38 +323,64 @@ pub enum ServiceState {
 /// `ERROR_SERVICE_SPECIFIC_ERROR`: the service stopped with its own code.
 pub const ERROR_SERVICE_SPECIFIC_ERROR: u32 = 1066;
 
-/// Wait for a service to run: read its state every `poll` until it runs,
-/// stops, or `within` passes, counting each wait `sleep` makes. `log_dir`
-/// is where the node's log of a failed start is.
+/// What [`wait`] is over when the service reaches it.
+#[derive(Clone, Copy, Debug)]
+pub enum Goal<'a> {
+    /// `SERVICE_RUNNING`. A stop or a timeout names `log_dir`, where the
+    /// node's log of a failed start is.
+    Running {
+        /// The network's data directory.
+        log_dir: &'a Path,
+    },
+    /// `SERVICE_STOPPED`.
+    Stopped,
+}
+
+/// Wait until the service reaches `goal`: read its state every `poll`
+/// until it does, a start's service stops, or `within` passes, counting
+/// each wait `sleep` makes. A removal and a start share this clock.
 ///
 /// # Errors
 ///
-/// [`Refusal::Start`], saying how the start ended, or the read's failure.
-pub fn wait_running(
+/// [`Refusal::Start`] when a start does not reach running, [`Refusal::Stop`]
+/// when a removal does not see the service stop, or [`Refusal::Os`] when
+/// the state cannot be read.
+pub fn wait(
     mut read: impl FnMut() -> std::io::Result<ServiceState>,
     mut sleep: impl FnMut(Duration),
     poll: Duration,
     within: Duration,
-    log_dir: &Path,
+    goal: Goal<'_>,
 ) -> Result<(), Refusal> {
-    let ended = |end| Refusal::Start {
-        end,
-        log_dir: log_dir.to_path_buf(),
-    };
     let mut waited = Duration::ZERO;
     loop {
-        match read().map_err(|error| Refusal::Os {
+        let state = read().map_err(|error| Refusal::Os {
             step: "reading the service's state",
             error: error.to_string(),
-        })? {
-            ServiceState::Running => return Ok(()),
-            ServiceState::Stopped { win32, specific } => {
-                return Err(ended(StartEnd::Stopped { win32, specific }))
+        })?;
+        match (goal, state) {
+            (Goal::Running { .. }, ServiceState::Running)
+            | (Goal::Stopped, ServiceState::Stopped { .. }) => return Ok(()),
+            (Goal::Running { log_dir }, ServiceState::Stopped { win32, specific }) => {
+                return Err(Refusal::Start {
+                    end: StartEnd::Stopped { win32, specific },
+                    log_dir: log_dir.to_path_buf(),
+                });
             }
-            ServiceState::StartPending | ServiceState::Other => {}
+            (
+                Goal::Running { .. } | Goal::Stopped,
+                ServiceState::StartPending | ServiceState::Other,
+            )
+            | (Goal::Stopped, ServiceState::Running) => {}
         }
         if waited >= within {
-            return Err(ended(StartEnd::NotRunningWithin(within)));
+            return Err(match goal {
+                Goal::Running { log_dir } => Refusal::Start {
+                    end: StartEnd::NotRunningWithin(within),
+                    log_dir: log_dir.to_path_buf(),
+                },
+                Goal::Stopped => Refusal::Stop { within },
+            });
         }
         sleep(poll);
         waited += poll;
@@ -431,6 +457,11 @@ pub enum Refusal {
         /// The network's data directory, which holds the node's log.
         log_dir: PathBuf,
     },
+    /// The service did not reach `SERVICE_STOPPED` during a removal.
+    Stop {
+        /// How long the wait ran.
+        within: Duration,
+    },
 }
 
 impl Refusal {
@@ -448,6 +479,7 @@ impl Refusal {
             Self::Mismatch { .. } => "service.read-back",
             Self::Os { .. } => "service.os",
             Self::Start { .. } => "service.start",
+            Self::Stop { .. } => "service.stop",
         }
     }
 }
@@ -518,6 +550,12 @@ impl fmt::Display for Refusal {
                 }
                 write!(f, " Its log file in {} says why.", log_dir.display())
             }
+            Self::Stop { within } => write!(
+                f,
+                "The service was still running after {} s, so it was not removed. \
+                 Run the removal again once it has stopped.",
+                within.as_secs()
+            ),
         }
     }
 }

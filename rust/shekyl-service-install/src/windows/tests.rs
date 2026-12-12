@@ -11,6 +11,7 @@
 //! tests install without the start, and one shows a start that fails.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use shekyl_network::Network;
 use shekyl_win_sec::install::{delete_key, key_exists};
@@ -90,9 +91,19 @@ fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     assert_eq!(settings.command_line, plan.command_line().unwrap());
     assert!(settings.command_line.starts_with('"'), "the path is quoted");
     assert_eq!(settings.account, plan.account());
-    assert!(settings.delayed);
-    assert_eq!(settings.sid_type, SERVICE_SID_TYPE_RESTRICTED);
+    assert_eq!(settings.start, StartMode::Automatic { delayed: true });
+    assert_eq!(settings.process, ProcessKind::Own);
+    assert_eq!(settings.sid, SidKind::Restricted);
     assert_eq!(settings.privileges, PRIVILEGES);
+    assert_eq!(settings.failure_reset, FAILURE_RESET);
+    assert_eq!(
+        settings.failure_actions,
+        RESTART_DELAYS
+            .iter()
+            .copied()
+            .map(FailureAction::Restart)
+            .collect::<Vec<_>>()
+    );
     assert_eq!(with_status_for_all(&service.dacl_sddl().unwrap()), None);
 
     let sid = account_sid(&plan.account())

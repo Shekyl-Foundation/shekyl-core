@@ -7,7 +7,7 @@
 //! gives (D2), each through `shekyl-win-sec`.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use shekyl_win_sec::install::{
     account_sid, canonical_sddl, create_directory, create_key, delete_key, foreign_writers,
@@ -15,21 +15,15 @@ use shekyl_win_sec::install::{
     PathKind,
 };
 use shekyl_win_sec::service::{
-    self as scm, Manager, Service, ServiceSpec, State, SERVICE_SID_TYPE_RESTRICTED,
+    self as scm, delay_words, FailureAction, Manager, ProcessKind, Service, ServiceSpec, SidKind,
+    StartMode, State, SERVICE_SID_TYPE_RESTRICTED,
 };
 
 use crate::{
-    aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait_running,
-    with_status_for_all, Failed, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET, POLL,
-    PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
+    aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait,
+    with_status_for_all, Failed, Goal, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET,
+    POLL, PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
 };
-
-/// `SERVICE_AUTO_START`.
-const AUTO_START: u32 = 2;
-/// `SERVICE_WIN32_OWN_PROCESS`.
-const OWN_PROCESS: u32 = 0x10;
-/// `SC_ACTION_RESTART`.
-const RESTART: i32 = 1;
 
 /// One thing this install made, undone in reverse when a later step fails.
 enum Made {
@@ -111,14 +105,7 @@ fn make(
     made.push(Made::Service(plan.name.clone()));
     configure(&service)?;
     check_settings(&service, command_line, &account)?;
-    let dacl = service
-        .dacl_sddl()
-        .map_err(os("reading the service's permissions"))?;
-    if let Some(widened) = with_status_for_all(&dacl) {
-        service
-            .set_dacl_sddl(&widened)
-            .map_err(os("letting every account read the service's state"))?;
-    }
+    share_status(&service)?;
 
     let sid = account_sid(&account)
         .map_err(os("reading the service's account"))?
@@ -155,60 +142,112 @@ fn configure(service: &Service) -> Result<(), Refusal> {
 }
 
 /// Every setting the install made, as the service manager holds it.
+/// Compared as the values the writer stored, and rendered only when one
+/// differs.
 fn check_settings(service: &Service, command_line: &str, account: &str) -> Result<(), Refusal> {
     let settings = service
         .settings()
         .map_err(os("reading the service's settings"))?;
-    let asked = |what: &str, asked: String, found: String| {
-        if asked == found {
-            Ok(())
-        } else {
-            Err(Refusal::Mismatch {
-                what: format!("The service's {what}"),
-                asked,
-                found,
-            })
-        }
-    };
-    asked(
-        "command line",
-        command_line.to_owned(),
-        settings.command_line,
-    )?;
-    asked("account", account.to_owned(), settings.account)?;
-    asked(
+    same("command line", command_line, settings.command_line.as_str())?;
+    same("account", account, settings.account.as_str())?;
+    same(
         "start",
-        format!("type {AUTO_START}, delayed"),
-        format!(
-            "type {}{}",
-            settings.start_type,
-            if settings.delayed { ", delayed" } else { "" }
-        ),
+        &StartMode::Automatic { delayed: true },
+        &settings.start,
     )?;
-    asked(
-        "type",
-        OWN_PROCESS.to_string(),
-        settings.service_type.to_string(),
-    )?;
-    asked(
-        "SID type",
-        SERVICE_SID_TYPE_RESTRICTED.to_string(),
-        settings.sid_type.to_string(),
-    )?;
-    asked(
-        "privileges",
-        PRIVILEGES.join(","),
-        settings.privileges.join(","),
-    )?;
-    let restarts: Vec<(i32, Duration)> = RESTART_DELAYS.iter().map(|d| (RESTART, *d)).collect();
-    asked(
-        "restarts",
-        format!("{restarts:?} reset {FAILURE_RESET:?}"),
-        format!(
-            "{:?} reset {:?}",
-            settings.failure_actions, settings.failure_reset
-        ),
-    )
+    same("process", &ProcessKind::Own, &settings.process)?;
+    same("SID", &SidKind::Restricted, &settings.sid)?;
+    if settings
+        .privileges
+        .iter()
+        .map(String::as_str)
+        .ne(PRIVILEGES.iter().copied())
+    {
+        return Err(read_back(
+            "privileges",
+            &PRIVILEGES.join(", "),
+            &settings.privileges.join(", "),
+        ));
+    }
+    if settings.failure_reset != FAILURE_RESET {
+        return Err(read_back(
+            "failure reset",
+            &delay_words(FAILURE_RESET),
+            &delay_words(settings.failure_reset),
+        ));
+    }
+    let restarts: Vec<FailureAction> = RESTART_DELAYS
+        .iter()
+        .copied()
+        .map(FailureAction::Restart)
+        .collect();
+    if settings.failure_actions != restarts {
+        return Err(read_back(
+            "failure actions",
+            &action_words(&restarts),
+            &action_words(&settings.failure_actions),
+        ));
+    }
+    Ok(())
+}
+
+/// `asked` and `found` as the words a person reads when a read-back differs.
+fn same<T: PartialEq + std::fmt::Display + ?Sized>(
+    what: &str,
+    asked: &T,
+    found: &T,
+) -> Result<(), Refusal> {
+    if asked == found {
+        Ok(())
+    } else {
+        Err(read_back(what, &asked.to_string(), &found.to_string()))
+    }
+}
+
+fn read_back(what: &str, asked: &str, found: &str) -> Refusal {
+    Refusal::Mismatch {
+        what: format!("The service's {what}"),
+        asked: asked.to_owned(),
+        found: found.to_owned(),
+    }
+}
+
+fn action_words(actions: &[FailureAction]) -> String {
+    if actions.is_empty() {
+        "none".to_owned()
+    } else {
+        actions
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Authenticated Users can read whether the service runs. The stock
+/// descriptor often already says so; when it does not, the install adds
+/// the grant and reads the descriptor back. The read-back is the same
+/// question either way: the grant is present.
+fn share_status(service: &Service) -> Result<(), Refusal> {
+    let dacl = service
+        .dacl_sddl()
+        .map_err(os("reading the service's permissions"))?;
+    if let Some(widened) = with_status_for_all(&dacl) {
+        service
+            .set_dacl_sddl(&widened)
+            .map_err(os("letting every account read the service's state"))?;
+    }
+    let found = service
+        .dacl_sddl()
+        .map_err(os("reading the service's permissions"))?;
+    if with_status_for_all(&found).is_some() {
+        return Err(read_back(
+            "state",
+            "readable by every account",
+            "not readable by every account",
+        ));
+    }
+    Ok(())
 }
 
 /// The data home at `path`: kept when it is exactly the installer's,
@@ -331,12 +370,14 @@ fn start(plan: &Plan) -> Result<(), Refusal> {
         .map_err(os("opening the service"))?
         .ok_or_else(|| Refusal::NotInstalled(plan.name.clone()))?;
     service.start().map_err(os("starting the service"))?;
-    wait_running(
+    wait(
         || service.state().map(neutral),
         std::thread::sleep,
         POLL,
         START_WITHIN,
-        &plan.data_dir,
+        Goal::Running {
+            log_dir: &plan.data_dir,
+        },
     )
 }
 
@@ -359,7 +400,13 @@ pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
     }
     if let Some(service) = service {
         service.stop().map_err(os("stopping the service"))?;
-        wait_stopped(&service)?;
+        wait(
+            || service.state().map(neutral),
+            std::thread::sleep,
+            POLL,
+            STOP_WITHIN,
+            Goal::Stopped,
+        )?;
         service.delete().map_err(os("deleting the service"))?;
     }
     delete_key(&plan.network_key()).map_err(os("deleting the service's registry key"))?;
@@ -371,26 +418,6 @@ pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
         }
     }
     Ok(())
-}
-
-fn wait_stopped(service: &Service) -> Result<(), Refusal> {
-    let mut waited = Duration::ZERO;
-    loop {
-        if matches!(
-            service.state().map_err(os("reading the service's state"))?,
-            State::Stopped { .. }
-        ) {
-            return Ok(());
-        }
-        if waited >= STOP_WITHIN {
-            return Err(Refusal::Os {
-                step: "stopping the service",
-                error: format!("it was still running after {} s", STOP_WITHIN.as_secs()),
-            });
-        }
-        std::thread::sleep(POLL);
-        waited += POLL;
-    }
 }
 
 fn neutral(state: State) -> ServiceState {

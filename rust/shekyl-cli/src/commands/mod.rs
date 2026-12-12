@@ -11,6 +11,7 @@
 //! time, see [`crate::resolve`]); commands whose native surface is designed
 //! but not yet landed answer with a RESERVED message naming what gates them.
 
+use shekyl_daemon_config::exit::EXIT_FAILED;
 use shekyl_wallet_rpc::Network;
 
 mod balance;
@@ -170,6 +171,10 @@ pub fn run(
             }
         };
 
+        // A failed command exits [`EXIT_FAILED`]. A service word carries
+        // its own status, so a service that runs but was not enrolled is
+        // not reported as an install that did not happen.
+        let mut exit_status = EXIT_FAILED;
         let ok = match resolved {
             ResolvedCommand::Help => {
                 let text = crate::catalog::help_listing();
@@ -517,18 +522,15 @@ pub fn run(
                 crate::enroll::run(enroll, &word).map_err(crate::outcome::refusal),
                 |text| crate::out_line!("{text}"),
             ),
-            // A one-shot runs a service word before any session (`main`);
-            // a script or the prompt runs it here, with its own status.
+            // A one-shot runs a service word before any session (`main`).
+            // A script or the prompt runs it here; the loop below exits
+            // with the word's status.
             ResolvedCommand::Service(word) => {
                 let ended = crate::service::run(network, &word);
-                let ok = present(&presentation, word.label(), ended.result, |text| {
+                exit_status = ended.status;
+                present(&presentation, word.label(), ended.result, |text| {
                     crate::out_line!("{text}");
-                });
-                if !ok && !presentation.interactive() {
-                    crate::rpc_client::exit_if_output_closed(rpc.shutdown());
-                    std::process::exit(ended.status);
-                }
-                ok
+                })
             }
 
             ResolvedCommand::MineStart { threads } => present(
@@ -646,7 +648,7 @@ pub fn run(
         };
         if !ok && !presentation.interactive() {
             crate::rpc_client::exit_if_output_closed(rpc.shutdown());
-            std::process::exit(1);
+            std::process::exit(exit_status);
         }
         if matches!(reader, LineReader::One(_)) {
             break;

@@ -130,27 +130,172 @@ pub enum State {
     Other(u32),
 }
 
-/// A service's settings, read back after an install.
+/// How the service manager starts the service. A value this install asks
+/// for has a name; any other comes back as [`StartMode::Other`] with the
+/// number the service manager stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartMode {
+    /// `SERVICE_AUTO_START`. `delayed` is the delayed-auto-start flag.
+    Automatic {
+        /// Whether the automatic start waits until the boot's own work is done.
+        delayed: bool,
+    },
+    /// A start type other than automatic, by its number.
+    Other {
+        /// `dwStartType`.
+        start_type: u32,
+        /// The delayed-auto-start flag, which the service manager stores
+        /// beside the start type.
+        delayed: bool,
+    },
+}
+
+/// The process model the service manager recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessKind {
+    /// `SERVICE_WIN32_OWN_PROCESS`.
+    Own,
+    /// Another service type, by its number.
+    Other(u32),
+}
+
+/// Where the service SID sits in the service's token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidKind {
+    /// [`SERVICE_SID_TYPE_RESTRICTED`].
+    Restricted,
+    /// Another disposition, by its number.
+    Other(u32),
+}
+
+/// One failure action, in the order the service manager stores them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureAction {
+    /// `SC_ACTION_RESTART`, after `delay`.
+    Restart(Duration),
+    /// Another action type, by its number, after `delay`.
+    Other {
+        /// `SC_ACTION::Type`.
+        kind: i32,
+        /// `SC_ACTION::Delay`.
+        delay: Duration,
+    },
+}
+
+/// A service's settings, read back after an install. Each field is the
+/// value the service manager stored, named with the same constants the
+/// calls that wrote it used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// `lpBinaryPathName`: the command line.
     pub command_line: String,
     /// `lpServiceStartName`: the account.
     pub account: String,
-    /// `dwStartType`.
-    pub start_type: u32,
-    /// `dwServiceType`.
-    pub service_type: u32,
-    /// Whether an automatic start is delayed.
-    pub delayed: bool,
-    /// `dwServiceSidType`.
-    pub sid_type: u32,
+    /// How the service starts.
+    pub start: StartMode,
+    /// What kind of process it is.
+    pub process: ProcessKind,
+    /// Its service SID.
+    pub sid: SidKind,
     /// The required privileges, in order.
     pub privileges: Vec<String>,
     /// The failure actions' reset period.
     pub failure_reset: Duration,
-    /// Each failure action's type and delay, in order.
-    pub failure_actions: Vec<(i32, Duration)>,
+    /// Each failure action, in order.
+    pub failure_actions: Vec<FailureAction>,
+}
+
+impl std::fmt::Display for StartMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Automatic { delayed: true } => f.write_str("automatic, delayed"),
+            Self::Automatic { delayed: false } => f.write_str("automatic"),
+            Self::Other {
+                start_type,
+                delayed: true,
+            } => write!(f, "start type {start_type}, delayed"),
+            Self::Other {
+                start_type,
+                delayed: false,
+            } => write!(f, "start type {start_type}"),
+        }
+    }
+}
+
+impl std::fmt::Display for ProcessKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Own => f.write_str("its own process"),
+            Self::Other(kind) => write!(f, "type {kind}"),
+        }
+    }
+}
+
+impl std::fmt::Display for SidKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Restricted => f.write_str("restricted"),
+            Self::Other(kind) => write!(f, "type {kind}"),
+        }
+    }
+}
+
+impl std::fmt::Display for FailureAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Restart(delay) => write!(f, "restart after {}", delay_words(*delay)),
+            Self::Other { kind, delay } => {
+                write!(f, "action {kind} after {}", delay_words(*delay))
+            }
+        }
+    }
+}
+
+/// A delay as a person reads it: whole seconds, or milliseconds when the
+/// delay is not a whole number of seconds. [`FailureAction`]'s text and a
+/// read-back of the failure reset both use it.
+#[must_use]
+pub fn delay_words(duration: Duration) -> String {
+    if duration.subsec_nanos() == 0 {
+        format!("{} s", duration.as_secs())
+    } else {
+        format!("{} ms", duration.as_millis())
+    }
+}
+
+fn start_mode(start_type: u32, delayed: bool) -> StartMode {
+    if start_type == SERVICE_AUTO_START {
+        StartMode::Automatic { delayed }
+    } else {
+        StartMode::Other {
+            start_type,
+            delayed,
+        }
+    }
+}
+
+fn process_kind(service_type: u32) -> ProcessKind {
+    if service_type == SERVICE_WIN32_OWN_PROCESS {
+        ProcessKind::Own
+    } else {
+        ProcessKind::Other(service_type)
+    }
+}
+
+fn sid_kind(sid_type: u32) -> SidKind {
+    if sid_type == SERVICE_SID_TYPE_RESTRICTED {
+        SidKind::Restricted
+    } else {
+        SidKind::Other(sid_type)
+    }
+}
+
+fn failure_action(kind: i32, delay: Duration) -> FailureAction {
+    if kind == SC_ACTION_RESTART {
+        FailureAction::Restart(delay)
+    } else {
+        FailureAction::Other { kind, delay }
+    }
 }
 
 impl Manager {
@@ -383,10 +528,12 @@ impl Service {
                 // entries inside the buffer, or is null.
                 unsafe {
                     let f = &*b.cast::<SERVICE_FAILURE_ACTIONSW>();
+                    let count =
+                        usize::try_from(f.cActions).expect("a failure-action count fits in usize");
                     let actions = if f.lpsaActions.is_null() {
                         Vec::new()
                     } else {
-                        std::slice::from_raw_parts(f.lpsaActions, f.cActions as usize)
+                        std::slice::from_raw_parts(f.lpsaActions, count)
                             .iter()
                             .map(|a| (a.Type, Duration::from_millis(u64::from(a.Delay))))
                             .collect()
@@ -394,13 +541,16 @@ impl Service {
                     (Duration::from_secs(u64::from(f.dwResetPeriod)), actions)
                 }
             })?;
+        let failure_actions = failure_actions
+            .into_iter()
+            .map(|(kind, delay)| failure_action(kind, delay))
+            .collect();
         Ok(Settings {
             command_line,
             account,
-            start_type,
-            service_type,
-            delayed,
-            sid_type,
+            start: start_mode(start_type, delayed),
+            process: process_kind(service_type),
+            sid: sid_kind(sid_type),
             privileges,
             failure_reset,
             failure_actions,
@@ -667,6 +817,9 @@ fn too_long() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::Services::{
+        SC_ACTION_RESTART, SERVICE_AUTO_START, SERVICE_WIN32_OWN_PROCESS,
+    };
 
     /// The privilege list is one NUL per item and one more; read back, it
     /// is the same list. Red edit: drop the final NUL, and the reader runs
@@ -679,5 +832,36 @@ mod tests {
         #[allow(unsafe_code)]
         let read = unsafe { read_multi_string(list.as_ptr()) };
         assert_eq!(read, ["SeChangeNotifyPrivilege", "SeTimeZonePrivilege"]);
+    }
+
+    /// The numbers the install writes come back as the names it asked for.
+    /// Anything else keeps its number, so a read-back can say what arrived.
+    /// Red edit: compare the raw `dwStartType` in the install crate, and
+    /// this name is no longer the value both sides share.
+    #[test]
+    fn recorded_settings_use_the_writers_constants() {
+        assert_eq!(
+            start_mode(SERVICE_AUTO_START, true),
+            StartMode::Automatic { delayed: true }
+        );
+        assert_eq!(
+            start_mode(SERVICE_AUTO_START.wrapping_add(1), false),
+            StartMode::Other {
+                start_type: SERVICE_AUTO_START.wrapping_add(1),
+                delayed: false,
+            }
+        );
+        assert_eq!(process_kind(SERVICE_WIN32_OWN_PROCESS), ProcessKind::Own);
+        assert_eq!(sid_kind(SERVICE_SID_TYPE_RESTRICTED), SidKind::Restricted);
+        let restart = failure_action(SC_ACTION_RESTART, Duration::from_secs(10));
+        assert_eq!(restart, FailureAction::Restart(Duration::from_secs(10)));
+        assert_eq!(restart.to_string(), "restart after 10 s");
+        assert_eq!(
+            StartMode::Automatic { delayed: true }.to_string(),
+            "automatic, delayed"
+        );
+        assert_eq!(ProcessKind::Own.to_string(), "its own process");
+        assert_eq!(SidKind::Restricted.to_string(), "restricted");
+        assert_eq!(delay_words(Duration::from_millis(1500)), "1500 ms");
     }
 }

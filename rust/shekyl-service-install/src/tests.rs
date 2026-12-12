@@ -132,7 +132,7 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
     ];
     let at = Cell::new(0);
     let slept = Cell::new(0);
-    wait_running(
+    wait(
         || {
             let state = states[at.get()];
             at.set(at.get() + 1);
@@ -141,12 +141,14 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
         |_| slept.set(slept.get() + 1),
         POLL,
         START_WITHIN,
-        Path::new("logs"),
+        Goal::Running {
+            log_dir: Path::new("logs"),
+        },
     )
     .unwrap();
     assert_eq!((at.get(), slept.get()), (3, 2));
 
-    let stopped = wait_running(
+    let stopped = wait(
         || {
             Ok(ServiceState::Stopped {
                 win32: ERROR_SERVICE_SPECIFIC_ERROR,
@@ -156,7 +158,9 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
         |_| {},
         POLL,
         START_WITHIN,
-        Path::new("logs"),
+        Goal::Running {
+            log_dir: Path::new("logs"),
+        },
     )
     .unwrap_err();
     assert_eq!(
@@ -173,7 +177,7 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
     assert!(stopped.to_string().contains("in logs says why"));
 
     let reads = Cell::new(0);
-    let late = wait_running(
+    let late = wait(
         || {
             reads.set(reads.get() + 1);
             Ok(ServiceState::StartPending)
@@ -181,7 +185,9 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
         |_| {},
         Duration::from_secs(1),
         Duration::from_secs(3),
-        Path::new("logs"),
+        Goal::Running {
+            log_dir: Path::new("logs"),
+        },
     )
     .unwrap_err();
     assert_eq!(
@@ -192,6 +198,57 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
         }
     );
     assert_eq!(reads.get(), 4, "a read at 0, 1, 2 and 3 s");
+}
+
+/// A removal's wait ends when the service has stopped, or at its bound,
+/// which is its own refusal. The clock is the start wait's. Red edit:
+/// time the stop out as [`Refusal::Start`], and a removal that does not
+/// stop claims the node failed to start.
+#[test]
+fn the_wait_for_a_stop_ends_on_stopped_or_at_its_bound() {
+    let states = [
+        ServiceState::Running,
+        ServiceState::Other,
+        ServiceState::Stopped {
+            win32: 0,
+            specific: 0,
+        },
+    ];
+    let at = Cell::new(0);
+    let slept = Cell::new(0);
+    wait(
+        || {
+            let state = states[at.get()];
+            at.set(at.get() + 1);
+            Ok(state)
+        },
+        |_| slept.set(slept.get() + 1),
+        POLL,
+        STOP_WITHIN,
+        Goal::Stopped,
+    )
+    .unwrap();
+    assert_eq!((at.get(), slept.get()), (3, 2));
+
+    let late = wait(
+        || Ok(ServiceState::Running),
+        |_| {},
+        Duration::from_secs(1),
+        Duration::from_secs(3),
+        Goal::Stopped,
+    )
+    .unwrap_err();
+    assert_eq!(
+        late,
+        Refusal::Stop {
+            within: Duration::from_secs(3)
+        }
+    );
+    assert_eq!(late.code(), "service.stop");
+    let said = late.to_string();
+    assert!(said.contains("still running after 3 s"), "{said}");
+    assert!(said.contains("was not removed"), "{said}");
+    assert!(said.contains("Run the removal again"), "{said}");
 }
 
 /// A data home found in place is moved beside itself, named for the
@@ -233,6 +290,9 @@ fn each_refusal_kind_has_its_own_code() {
         Refusal::Start {
             end: StartEnd::NotRunningWithin(Duration::ZERO),
             log_dir: PathBuf::new(),
+        },
+        Refusal::Stop {
+            within: Duration::ZERO,
         },
     ];
     let mut codes: Vec<&str> = all.iter().map(Refusal::code).collect();
