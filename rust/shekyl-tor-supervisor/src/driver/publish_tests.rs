@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::{DaemonTorPublishError, OnionSource, PinSource, RouteDown, RouteMark, Said};
-use shekyl_timing_engine::{EngineService, MonotonicClock};
+use shekyl_timing_engine::{Asleep, EngineService, MonotonicClock};
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::DescriptorKey;
 use shekyl_tor_control_client::supervisor::{Action, Core, Inbound, Input, Policy, RoundTally};
@@ -109,6 +109,7 @@ fn serve(drive: &mut TestDrive, actions: Vec<Action>, at: u64, served: &mut Serv
                 Input::ProbeArrived {
                     minted_at: at,
                     arrived_at: at + secs(1),
+                    asleep: Asleep::NONE,
                 },
             ],
             Action::AddOnion => {

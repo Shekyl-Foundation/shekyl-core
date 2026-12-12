@@ -68,7 +68,8 @@
     "onion": {
       "state": "reachable",
       "age": 120,
-      "cause": null
+      "cause": null,
+      "directory": null
     },
     "bootstrap": null,
     "carriage": "carries"

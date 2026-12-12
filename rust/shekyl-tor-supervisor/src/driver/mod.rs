@@ -15,13 +15,16 @@
 //! installs and dials. Questions to Tor stay on the owning control
 //! connection (`TSR-Q9`).
 //!
-//! A sleep is a wait this driver was in that returned more than
-//! `control::RESUMED_AFTER` past the deadline it was armed with: the loop's
-//! wait, whatever woke it, or a control ask. The core does not infer one
-//! from a deadline that merely looks late. The wait itself lives in
-//! [`mod@inbox`]: one queue of what happened, in order, and one doorbell for
-//! the cells that hold state. Each pass folds the sleep the wait observed,
-//! then every cell that changed, then the one arrival that woke it.
+//! A sleep is the machine's sleep total moving, or a wait this driver was
+//! in that returned more than `control::RESUMED_AFTER` past the deadline it
+//! was armed with: the loop's wait, whatever woke it. The core does not
+//! infer one from a deadline that merely looks late. The wait itself lives
+//! in [`mod@inbox`]: one queue of what happened, in order, and one doorbell
+//! for the cells that hold state. Each pass stores the sleep total
+//! ([`Core::hear_asleep`]) before it answers, then folds the wake, every
+//! cell that changed, and the one arrival that woke it. The total is the
+//! pass's clock, not an input: folding it would close and step, and
+//! storing it again with the fold would run that twice.
 //!
 //! A host starts an instance in two steps (§3.2). [`inbox::inbox`] makes
 //! the instance's inbox and the ends the host posts through, before anything
@@ -32,14 +35,13 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use shekyl_draw_rng::RelayRng;
-use shekyl_timing_engine::{Clock, MonotonicClock, OwnerClass};
+use shekyl_timing_engine::{Asleep, Clock, MonotonicClock, OwnerClass};
 use shekyl_tor_control_client::binary::TorBinaryError;
 use shekyl_tor_control_client::control::{
-    parse_event, resume_lateness, BootstrapState, ControlReply, EventSink, Resume, ServiceId,
-    SocksTimeout, TorEvent, UploadRounds,
+    parse_event, BootstrapState, ControlReply, EventSink, ServiceId, SocksTimeout, TorEvent,
+    UploadRounds,
 };
 use shekyl_tor_control_client::directory_cache::GuardState;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
@@ -61,6 +63,9 @@ use crate::{
 
 mod guards;
 pub(crate) mod inbox;
+mod wake;
+
+pub use wake::{lead, slept};
 #[cfg(all(test, unix))]
 mod loop_tests;
 mod probe;
@@ -243,10 +248,17 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         let poster = inbox.poster();
         let timer = Timer::start(owner, poster.clone());
         let started = clock.now().get();
-        let (core, step) = Core::start(policy, started);
+        let (mut core, step) = Core::start(policy, started);
+        // The process may have slept before this instance began. The core
+        // hears the total before anything it keeps is dated, so no moment
+        // of its own counts that sleep. Stored, not folded: the start's
+        // step is the pin check, and a fold here would replace it.
+        let asleep = clock.asleep();
+        core.hear_asleep(asleep);
         let mut drive = Drive {
             core,
             step,
+            asleep,
             clock,
             managed,
             host,
@@ -326,6 +338,9 @@ struct Drive<H: InstanceHost, B: Beside> {
     step: Step,
     /// The process clock: the network's, which the dialer's stamps are on.
     clock: MonotonicClock,
+    /// The machine's sleep total last stored on the core
+    /// ([`Core::hear_asleep`]).
+    asleep: Asleep,
     /// What the Tor this instance launches holds for the boot.
     managed: ManagedBoot,
     /// The instance's domain: its route, verdict and words go there, and its
@@ -447,8 +462,10 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             let entered = self.now();
             let woken = self.inbox.wait().await;
             let woke = self.now();
-            let lead = slept(armed, entered, woke).map(|late_by| Input::Resumed { late_by });
-            self.pass(woken, lead, woke, wanted);
+            let total = self.clock.asleep();
+            let lead = lead(slept(armed, entered, woke), self.asleep, total);
+            self.asleep = self.asleep.max(total);
+            self.pass(woken, lead, woke, total, wanted);
         };
         // The stop. A launch still waiting for Tor stops waiting, and the
         // work that holds a Tor or a directory ends before the supervisor
@@ -662,11 +679,21 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         })
     }
 
-    /// Fold one pass: the sleep the wait observed first, so what woke the
-    /// loop is judged on windows that start at the wake; then every cell
-    /// that changed; then the arrival. A deadline is folded only when it
-    /// names the generation the loop gave the deadline it waited with.
-    fn pass(&mut self, woken: Woken, lead: Option<Input>, woke: u64, wanted: Option<Wanted>) {
+    /// Fold one pass. The sleep total is stored before anything this pass
+    /// answers, so a status ask reads the total the fold then carries.
+    /// What woke the loop is judged on windows that start at the wake; then
+    /// every cell that changed; then the arrival. A deadline is folded only
+    /// when it names the generation the loop gave the deadline it waited
+    /// with.
+    fn pass(
+        &mut self,
+        woken: Woken,
+        lead: Vec<Input>,
+        woke: u64,
+        total: Asleep,
+        wanted: Option<Wanted>,
+    ) {
+        self.core.hear_asleep(total);
         let changed = self.changed_inputs();
         let mut inputs = led(lead, changed);
         let arrival = match woken {
@@ -703,6 +730,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                 inputs.push(Input::ProbeArrived {
                     minted_at: arrival.minted_at.get(),
                     arrived_at: arrival.arrived_at.get(),
+                    asleep: arrival.asleep,
                 });
             }
             Arrival::Host(input) => inputs.push(input),
@@ -901,24 +929,8 @@ async fn incarnation(
 /// A pass's first inputs: the sleep the wait observed, then the cells that
 /// changed. What woke the loop is judged on windows that start at the
 /// wake.
-fn led(lead: Option<Input>, changed: Vec<Input>) -> Vec<Input> {
+fn led(lead: Vec<Input>, changed: Vec<Input>) -> Vec<Input> {
     lead.into_iter().chain(changed).collect()
-}
-
-/// How late a wait armed with `armed` at `entered` returned at `woke`, when
-/// that is a sleep ([`resume_lateness`]). A deadline already past when the
-/// wait began has no time left: a return more than `RESUMED_AFTER` later
-/// is still a sleep. With no deadline armed nothing can be late. A host
-/// that watches for a wake on its own loop reads it by this rule.
-#[must_use]
-pub fn slept(armed: Option<u64>, entered: u64, woke: u64) -> Option<Duration> {
-    let due = armed?;
-    let until_due = Duration::from_nanos(due.saturating_sub(entered));
-    let waited = Duration::from_nanos(woke.saturating_sub(entered));
-    match resume_lateness(until_due, waited) {
-        Resume::Slept { late_by } => Some(late_by),
-        Resume::Awake => None,
-    }
 }
 
 /// A death the phase treats as the process ending. A stop is not one:

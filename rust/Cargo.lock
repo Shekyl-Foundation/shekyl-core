@@ -3635,7 +3635,8 @@ dependencies = [
  "shekyl-spawn",
  "shekyl-standoff",
  "shekyl-thread-priority",
- "shekyl-tor-control-wallet",
+ "shekyl-timing-engine",
+ "shekyl-tor-control-client",
  "shekyl-tx-builder",
  "shekyl-tx-weight",
  "shekyl-types",
@@ -4155,7 +4156,8 @@ name = "shekyl-operator-alarm"
 version = "3.1.0"
 dependencies = [
  "shekyl-p-host",
- "shekyl-tor-control-wallet",
+ "shekyl-tor-control-client",
+ "shekyl-tor-status",
  "tokio",
 ]
 
@@ -4203,16 +4205,22 @@ dependencies = [
 name = "shekyl-p-host"
 version = "3.1.0"
 dependencies = [
+ "rand 0.8.8",
  "shekyl-archival-retention",
  "shekyl-crypto-pq",
  "shekyl-curve-tree",
+ "shekyl-draw-rng",
  "shekyl-onion-key",
  "shekyl-p-host",
  "shekyl-p-serve",
  "shekyl-p-store",
  "shekyl-runtime",
+ "shekyl-socks",
  "shekyl-thread-priority",
- "shekyl-tor-control-wallet",
+ "shekyl-timing-engine",
+ "shekyl-tor-control-client",
+ "shekyl-tor-status",
+ "shekyl-tor-supervisor",
  "shekyl-types",
  "tempfile",
  "tokio",
@@ -4249,6 +4257,7 @@ dependencies = [
  "shekyl-runtime",
  "shekyl-thread-priority",
  "shekyl-types",
+ "subtle",
  "tokio",
 ]
 
@@ -4269,8 +4278,13 @@ dependencies = [
 name = "shekyl-p-transport"
 version = "3.1.0"
 dependencies = [
+ "kameo",
  "sha3",
+ "shekyl-spawn",
+ "shekyl-tor-control-client",
  "shekyl-types",
+ "tempfile",
+ "tokio",
  "ureq",
 ]
 
@@ -4844,6 +4858,7 @@ version = "3.1.0"
 dependencies = [
  "criterion",
  "proptest",
+ "rustix",
  "shekyl-thread-ledger",
  "windows-sys 0.61.2",
 ]
@@ -4890,20 +4905,6 @@ dependencies = [
  "tokio",
  "windows-sys 0.61.2",
  "zeroize",
-]
-
-[[package]]
-name = "shekyl-tor-control-wallet"
-version = "3.1.0"
-dependencies = [
- "kameo",
- "shekyl-onion-key",
- "shekyl-p-transport",
- "shekyl-spawn",
- "shekyl-tor-control-client",
- "shekyl-types",
- "tempfile",
- "tokio",
 ]
 
 [[package]]
@@ -5126,7 +5127,7 @@ dependencies = [
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-scanner",
- "shekyl-tor-control-wallet",
+ "shekyl-tor-status",
  "shekyl-types",
  "shekyl-units",
  "shekyl-version",

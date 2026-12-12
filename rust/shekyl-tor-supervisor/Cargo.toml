@@ -26,8 +26,7 @@ unpinned-tor-for-tests = ["shekyl-tor-control-client/unpinned-tor-for-tests", "d
 # The core the driver folds, its reports, the onion's verdict and its id;
 # the Tor control protocol, the SP-T0c binary pin gate, the managed launch
 # path and the v3 onion identity. The neutral crate every Tor host names
-# (PWD-E9: sharing code is not crossover; sharing state is). This crate
-# never depends on shekyl-tor-control-wallet.
+# (PWD-E9: sharing code is not crossover; sharing state is).
 shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
 # The instance's part of the status, in the wire's shape, as the posture and
 # progress lines carry it to the host that renders them. Data only: the

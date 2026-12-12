@@ -222,6 +222,7 @@ where
         Ok(Some(spawn_serving_task(
             tor,
             PersonaServing {
+                slot: active.p_slot,
                 identity,
                 virtual_port: SERVING_VIRTUAL_PORT,
                 max_streams: SERVING_MAX_STREAMS,
@@ -265,6 +266,7 @@ where
                 // this wallet has synced (`WSS-Q18`), read from the engine's
                 // ledger without holding the engine.
                 synced_height,
+                admission: super::admission::Admission::of_process(),
             },
             slot_guard,
         )))
