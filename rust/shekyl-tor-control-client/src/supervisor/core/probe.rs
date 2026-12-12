@@ -318,17 +318,16 @@ impl Core {
     /// 2026-12-05). After a wake it is not before the wake plus
     /// `Policy::wake_floor`: Tor's own upload schedule is on the wall
     /// clock, and its round usually begins first and moves the anchor.
-    /// Another publisher holds the check off the same way a clock or a
-    /// refused round does, and Tor's own statement that its network is
-    /// down holds it the same way: nothing is republished while no upload
-    /// can succeed, and the anchor stays where it is, so a check that came
-    /// due while the send was held is due when one can go. The probe keeps
-    /// running under another publisher: only a clock or a refused round
-    /// stands it down. A round that ends with no upload leaves the old
+    /// Whatever holds a republish off ([`Self::republish_held_off`]: a
+    /// clock, a refused round, another publisher, or Tor's statement that
+    /// its network is down) holds the check off too, and the anchor stays
+    /// where it is, so a check that came due while the send was held is due
+    /// when one can go. The probe keeps running under another publisher:
+    /// only a clock or a refused round stands it down. A round that ends with no upload leaves the old
     /// anchor, so the check can be due at once: nothing shows a fresh
     /// descriptor.
     pub(super) fn overdue_due(&self) -> Option<u64> {
-        if !self.rounds.is_empty() || self.republish_held_off() || self.tor_says_unreachable() {
+        if !self.rounds.is_empty() || self.republish_held_off() {
             return None;
         }
         let anchor = self.lifetime_from?;
@@ -347,8 +346,7 @@ impl Core {
     /// the onion yet. Not while the send is held — the clock is named, the
     /// latest round was refused, another publisher is, or Tor says its
     /// network is down — and the backoff may hold it ([`Core::republish`]).
-    /// Another publisher leaves the anchor where it is, and its probe keeps
-    /// running. Tor's network statement leaves the anchor where it is too.
+    /// Whatever holds a republish off leaves the anchor where it is.
     /// The next lifetime counts from now, so a republish that brings no
     /// round does not ask again at every tick. A republish still waiting
     /// for its round a whole lifetime later never got one: that is its
@@ -360,7 +358,7 @@ impl Core {
             self.lifetime_from = Some(self.mark(now));
             return Vec::new();
         }
-        if self.republish_held_off() || self.tor_says_unreachable() {
+        if self.republish_held_off() {
             return Vec::new();
         }
         self.republish_failed(now);
@@ -428,6 +426,10 @@ impl Core {
         if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
             check.resumed(now, floor, duration_ns(self.policy.probe_within));
         }
+        self.holds_resumed(now);
+        if let Some(at) = &mut self.recovery_check_at {
+            *at = (*at).max(now.saturating_add(floor));
+        }
         for track in &mut self.rounds {
             track.started_at = now;
             if let Some((first_at, _)) = &mut track.first {
@@ -494,13 +496,13 @@ impl Core {
         if attempt == Attempt::First {
             self.check_began(now);
         }
+        self.close_check(now);
         self.probe_confirms = confirms;
         self.check_from = now;
         self.probe = Probe::Scheduled {
             at: now.saturating_add(delay),
             attempt,
         };
-        self.directories = None;
         Vec::new()
     }
 
@@ -597,7 +599,7 @@ impl Core {
 
     pub(super) fn directories_due(&self) -> Option<u64> {
         match &self.directories {
-            Some(DirectoryHalf::Open(check)) => check.due(),
+            Some(DirectoryHalf::Open(check)) => check.due(&self.retired_fetches),
             Some(DirectoryHalf::AwaitingDraw { .. }) | None => None,
         }
     }
@@ -608,14 +610,14 @@ impl Core {
     /// dropped with the check.
     pub(super) fn on_directories_deadline(&mut self, now: u64) -> Vec<super::Produced> {
         if self.republish_cannot_help() {
-            return super::produced(self.stand_down_probe());
+            return super::produced(self.stand_down_probe(now));
         }
-        let held = self.fetches_held(now);
+        self.forget_ended_holds(now);
         let Some(DirectoryHalf::Open(check)) = &mut self.directories else {
             return Vec::new();
         };
         let fetches: Vec<Action> = check
-            .on_deadline(now, &held)
+            .on_deadline(now, &self.retired_fetches)
             .into_iter()
             .map(|hsdir| Action::FetchFromDirectory { hsdir })
             .collect();
@@ -651,9 +653,7 @@ impl Core {
             }
         };
         if !self.probe_may_run() {
-            self.probe = Probe::Idle;
-            self.probe_confirms = false;
-            self.directories = None;
+            self.drop_check(now);
             return Vec::new();
         }
         self.directories = None;
@@ -747,11 +747,9 @@ impl Core {
 
     /// The driver could not dial: no route, no tip, or no onion yet. No
     /// evidence either way; the next round tries again.
-    pub(super) fn probe_not_dialed(&mut self) -> Vec<Action> {
+    pub(super) fn probe_not_dialed(&mut self, now: u64) -> Vec<Action> {
         if matches!(self.probe, Probe::InFlight { .. }) {
-            self.probe = Probe::Idle;
-            self.probe_confirms = false;
-            self.directories = None;
+            self.drop_check(now);
         }
         Vec::new()
     }
@@ -802,9 +800,7 @@ impl Core {
                 if !self.probe_may_run() {
                     // Suppressed: outbound is not usable, or the onion is
                     // owed. The next round schedules the next one.
-                    self.probe = Probe::Idle;
-                    self.probe_confirms = false;
-                    self.directories = None;
+                    self.drop_check(now);
                     return Vec::new();
                 }
                 if let Some(settled) = self.rounds_settle_at(now) {
@@ -833,8 +829,10 @@ impl Core {
                 self.probe = Probe::Idle;
                 let mut items = vec![super::Produced::Act(Action::CancelProbe)];
                 if !self.probe_may_run() {
-                    self.probe_confirms = false;
-                    self.directories = None;
+                    // Its directory fetches are still out: closing the
+                    // check holds them, so a later check does not count
+                    // their answers.
+                    self.drop_check(now);
                     return items;
                 }
                 self.probe = Probe::Judging {
@@ -879,7 +877,7 @@ impl Core {
             actions.push(Action::CancelProbe);
         }
         self.probe = Probe::Idle;
-        self.directories = None;
+        self.close_check(now);
         let since = match self.inbound {
             Inbound::Unreachable { since, .. } => since,
             _ => now,
@@ -907,11 +905,9 @@ impl Core {
 
     /// Drop a probe a republish is replacing. Open rounds keep their
     /// `triggered` bits: those rounds are not this republish's.
-    pub(super) fn disarm_probe(&mut self) -> Vec<Action> {
+    pub(super) fn disarm_probe(&mut self, now: u64) -> Vec<Action> {
         let cancel = matches!(self.probe, Probe::InFlight { .. });
-        self.probe = Probe::Idle;
-        self.probe_confirms = false;
-        self.directories = None;
+        self.drop_check(now);
         if cancel {
             vec![Action::CancelProbe]
         } else {
@@ -921,11 +917,20 @@ impl Core {
 
     /// Drop the probe because a republish cannot help. The open round can
     /// schedule its probe once standing down has cleared.
-    pub(super) fn stand_down_probe(&mut self) -> Vec<Action> {
+    pub(super) fn stand_down_probe(&mut self, now: u64) -> Vec<Action> {
         for track in &mut self.rounds {
             track.triggered = false;
         }
-        self.disarm_probe()
+        self.disarm_probe(now)
+    }
+
+    /// Drop the probe and close its check ([`Self::close_check`]): the
+    /// probe is idle, confirms nothing, and the fetches it sent are held.
+    /// A probe kept for the miss it is about to judge does not come here.
+    pub(super) fn drop_check(&mut self, now: u64) {
+        self.probe = Probe::Idle;
+        self.probe_confirms = false;
+        self.close_check(now);
     }
 
     /// Drop the probe at a fault, a hold or a stop. The driver aborts the
