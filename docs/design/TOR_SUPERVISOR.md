@@ -1550,11 +1550,8 @@ registers on its host's engine (`Start::engine`). The control actor runs on
 a runtime built where every runtime is built; the instance's crate,
 `shekyl-tor-supervisor`, builds none of its own. The policy core is written
 sans-IO (events in, actions and the next deadline out), so it is testable on
-`ManualClock`. The wallet's own supervisor is replaced by the shared driver
-at `TSR-W3` (§11.1). Where the two need the same arithmetic until then
-(backoff, the failure classes), that code lives in
-`shekyl-tor-control-client`, which both already name; PWD-E9 forbids sharing
-an instance, not a library.
+`ManualClock`. A persona's Tor is an instance of the same driver
+(`TSR-W3`, §11.1); PWD-E9 forbids sharing an instance, not a library.
 
 The instance's driver waits on one queue and one doorbell (Rick,
 2026-11-05; `rust/shekyl-tor-supervisor/src/driver/inbox/`). Discrete inputs
@@ -2326,17 +2323,15 @@ included: p50 3.89 s, max 4.08 s. The cold seed for that run bootstrapped in
 
 ### 11.1 The wallet's Tor on the shared driver (Rick, 2026-10-24; owner and order 2026-11-26)
 
-The wallet's Tor moves onto the shared driver. The managed Tor
-supervisor's owner moves it, and the wallet lane reviews (Rick,
-2026-11-26). Until `TSR-W3`, the persona host runs
-`shekyl-tor-control-wallet`'s own supervisor. It watches a running Tor only for its death, the stop and guard rotation; it
-never probes its own onion, watches uploads, republishes or asks the
-directories; it kills a bootstrap at 300 s; and it reports only
-`Connecting { progress }`, ready, degraded or restarting. A persona whose
-onion drops out of the directories while that Tor looks healthy misses
-challenges and says nothing. The manager is lifted into shared code; the
-missing checks are not added to the wallet's supervisor. Three work items,
-in this order, all done before any outside staker runs a persona:
+The wallet's Tor runs on the shared driver. The managed Tor supervisor's
+owner moved it, and the wallet lane reviewed (Rick, 2026-11-26). The
+manager is in shared code, written once: a persona's Tor probes its own
+onion, watches uploads, republishes and asks the directories as the
+daemon's does, so a persona whose onion drops out of the directories
+while its Tor looks healthy says so. Three work items, in this order, all
+done before any outside staker runs a persona; all three are built
+(`TSR-W3` in #1793). Its acceptance run on the floor device is owed
+([`FOLLOWUPS.md`](../FOLLOWUPS.md)).
 
 - **`TSR-W1`:** the guard manager (`vanguard_rotation.rs`) is in shared
   code (`shekyl-tor-control-client`), lifted, not written a second time, and
@@ -2344,9 +2339,7 @@ in this order, all done before any outside staker runs a persona:
   The pipeline is one request off the loop; the manager's state goes with
   it and comes back with the answer; the core pins before it publishes
   (Rick, 2026-11-27, option B). Expiry is wall time: each host checks it
-  after a wake, and the wallet's old supervisor sleeps no longer than the
-  manager's re-check bound. Until `TSR-W3` the wallet's old supervisor keeps
-  its own remedy, ending the incarnation on any failed pin.
+  after a wake.
 - **`TSR-W2`:** the driver moves to a shared crate, after a Round 0 design
   PR (rule 126) that settles the host interface, what stays out of the crate,
   one instance per identity domain, and three additions to the constraints
