@@ -44,12 +44,25 @@ impl Scratch {
         plan.shekyl_key = format!(r"SOFTWARE\Shekyl\Test-{tag}");
         plan.rendezvous_key = format!(r"{}\Rendezvous", plan.shekyl_key);
         // The parent of the test's own keys, which a real install finds or
-        // makes as `SOFTWARE\Shekyl`.
-        if !key_exists(r"SOFTWARE\Shekyl").unwrap() {
-            shekyl_win_sec::install::create_key(r"SOFTWARE\Shekyl", &parent_key_sddl())
-                .expect("SOFTWARE\\Shekyl: run the tests elevated");
-        }
+        // makes as `SOFTWARE\Shekyl`. The tests run together, so one of
+        // them creates it and the others find it.
+        ensure_parent_key();
         Self { plan, base }
+    }
+}
+
+/// `SOFTWARE\Shekyl`, once per process. A second creator finds it already
+/// there; that is the same outcome as this process having made it.
+fn ensure_parent_key() {
+    use std::sync::Mutex;
+    static GATE: Mutex<()> = Mutex::new(());
+    let _hold = GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if key_exists(r"SOFTWARE\Shekyl").unwrap() {
+        return;
+    }
+    match create_key(r"SOFTWARE\Shekyl", &parent_key_sddl()) {
+        Ok(()) | Err(CreateFault::Exists) => {}
+        Err(error) => panic!("SOFTWARE\\Shekyl: run the tests elevated ({error})"),
     }
 }
 

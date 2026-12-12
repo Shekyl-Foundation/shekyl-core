@@ -322,32 +322,24 @@ fn check_keys(plan: &Plan) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Undo what an install made, newest first: the service is asked to stop,
-/// then deleted. A directory that now holds anything (the node's log of a
-/// failed start) stays; it carries exactly the installer's descriptor. The
-/// refusal that caused the undo stays the one reported; whatever could not
-/// be removed is returned, named for a person.
+/// Undo what an install made. The service is stopped and marked for
+/// deletion before the directories and keys it writes, so a process that
+/// is still starting is not left running after its record is gone. A
+/// directory that now holds anything (the node's log of a failed start)
+/// stays; it carries exactly the installer's descriptor. The refusal that
+/// caused the undo stays the one reported; whatever could not be removed,
+/// a service that did not stop included, is returned, named for a person.
 fn undo(made: Vec<Made>) -> Vec<String> {
     let mut left = Vec::new();
-    let manager = Manager::to_install();
+    let mut rest = Vec::new();
     for thing in made.into_iter().rev() {
         match thing {
-            Made::Service(name) => {
-                let deleted = match &manager {
-                    Ok(manager) => match manager.open(&name) {
-                        Ok(Some(service)) => {
-                            drop(service.stop());
-                            service.delete().is_ok()
-                        }
-                        Ok(None) => true,
-                        Err(_) => false,
-                    },
-                    Err(_) => false,
-                };
-                if !deleted {
-                    left.push(format!("the service {name}"));
-                }
-            }
+            Made::Service(name) => release_service(&name, &mut left),
+            other => rest.push(other),
+        }
+    }
+    for thing in rest {
+        match thing {
             Made::Directory(path) => {
                 drop(std::fs::remove_dir(path));
             }
@@ -356,9 +348,43 @@ fn undo(made: Vec<Made>) -> Vec<String> {
                     left.push(format!(r"HKEY_LOCAL_MACHINE\{key}"));
                 }
             }
+            // Taken out above, before the resources it writes.
+            Made::Service(_) => {}
         }
     }
     left
+}
+
+/// Stop `name`, wait until it has stopped, and mark it for deletion so it
+/// cannot start again. A service that does not stop, or that cannot be
+/// deleted, is named in `left`. Deletion is still requested when the stop
+/// does not finish: a service left registered would start at the next boot.
+fn release_service(name: &str, left: &mut Vec<String>) {
+    let Ok(manager) = Manager::to_install() else {
+        left.push(format!("the service {name}"));
+        return;
+    };
+    let service = match manager.open(name) {
+        Ok(Some(service)) => service,
+        Ok(None) => return,
+        Err(_) => {
+            left.push(format!("the service {name}"));
+            return;
+        }
+    };
+    let stopped = service.stop().is_ok()
+        && wait(
+            || service.state().map(neutral),
+            std::thread::sleep,
+            POLL,
+            STOP_WITHIN,
+            Goal::Stopped,
+        )
+        .is_ok();
+    let deleted = service.delete().is_ok();
+    if !stopped || !deleted {
+        left.push(format!("the service {name}"));
+    }
 }
 
 /// Start the registered service and wait until it reports

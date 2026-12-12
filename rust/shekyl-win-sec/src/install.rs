@@ -438,23 +438,30 @@ pub fn foreign_writers(path: &Path, entry: Entry) -> Result<Vec<String>, DaclErr
     };
     let view = read_descriptor(&wide_path(path), SE_FILE_OBJECT)?;
     let mut writers: Vec<String> = Vec::new();
-    let mut note = |sid: &SidString| {
-        if !is_platform_principal(sid) && !writers.iter().any(|w| w == sid.as_str()) {
-            writers.push(sid.as_str().to_owned());
+    {
+        let mut note = |sid: &SidString| {
+            if !is_platform_principal(sid) && !writers.iter().any(|w| w == sid.as_str()) {
+                writers.push(sid.as_str().to_owned());
+            }
+        };
+        if let Some(owner) = &view.owner {
+            note(owner);
         }
-    };
-    if let Some(owner) = &view.owner {
-        note(owner);
-    }
-    match &view.allowed {
-        None => writers.push("S-1-1-0".to_owned()),
-        Some(allowed) => {
-            for (sid, granted) in allowed {
-                if granted & mask != 0 {
-                    note(sid);
+        match &view.allowed {
+            None => writers.push("S-1-1-0".to_owned()),
+            Some(allowed) => {
+                for (sid, granted) in allowed {
+                    if granted & mask != 0 {
+                        note(sid);
+                    }
                 }
             }
         }
+    }
+    // A conditional or object entry can grant a write the plain entries
+    // do not show. The path is then not one this install can judge.
+    if view.opaque {
+        writers.push("a conditional access entry".to_owned());
     }
     Ok(writers)
 }
