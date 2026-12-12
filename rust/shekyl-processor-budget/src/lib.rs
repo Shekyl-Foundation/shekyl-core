@@ -3,15 +3,25 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The daemon's one RandomX hasher budget (`DRS_X_STORE_FLIP.md` DX-Q2
-//! item 6, PR2-Q3).
+//! The daemon's one processor budget (`OWNERSHIP_ROUND.md` `OW-R7`; first
+//! the RandomX hasher budget of `DRS_X_STORE_FLIP.md` DX-Q2 item 6,
+//! PR2-Q3).
 //!
-//! Light-mode RandomX is bound by cache and memory bandwidth, and each hash
-//! holds a scratchpad: more hashers than cores thrash rather than hash
-//! (RD-F11), and on the floor device (rule 176) the scratchpads are what the
-//! memory holds. So every hasher in the daemon takes a permit from one
-//! [`Budget`] of `available_parallelism` permits, derived at run time, never
-//! provisioned as a constant.
+//! Work that keeps a core busy takes a permit from one [`Budget`] of
+//! `available_parallelism` permits for as long as it runs, derived at run
+//! time, never provisioned as a constant. Past the cores, such work goes no
+//! faster: it adds latency, and memory for whatever each piece in flight
+//! holds. Light-mode RandomX is the sharpest case: it is bound by cache and
+//! memory bandwidth, and each hash holds a scratchpad, so more hashers than
+//! cores thrash rather than hash (RD-F11), and on the floor device (rule
+//! 176) the scratchpads are what the memory holds.
+//!
+//! Every RandomX hash and cache build holds a permit, and so does every
+//! block's form, hashed or not: its signatures and proofs are the rest of
+//! the work. The runtimes of fixed size stay outside, the transport's
+//! clearnet handshake and the RPC: their thread count bounds them, and
+//! their work must answer quickly (`OW-R7` item 3). A RandomX hash they ask
+//! for takes a permit all the same.
 //!
 //! # Priority
 //!
@@ -19,7 +29,7 @@
 //! granted one while a higher class waits. Highest first:
 //!
 //! 1. [`Class::Chain`] — forming blocks on the chain or a span this node
-//!    asked for;
+//!    asked for, hashed or proved by chain sync, and a switch's blocks;
 //! 2. [`Class::HeaderPow`] — chain sync's header proof-of-work;
 //! 3. [`Class::Unsolicited`] — blocks a peer announced unasked;
 //! 4. [`Class::CalcPow`] — the RPC's `pow`;
@@ -121,7 +131,8 @@ fn count_given_back() {
 /// Who is hashing, highest priority first (module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Class {
-    /// Forming a block on the chain, or in a span this node requested.
+    /// Forming a block on the chain or in a span this node requested,
+    /// hashed or proved by chain sync, and a switch's blocks.
     Chain,
     /// Chain sync's header proof-of-work.
     HeaderPow,
