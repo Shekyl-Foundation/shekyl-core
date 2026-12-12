@@ -2746,8 +2746,9 @@ RK-5c commit 7, 2026-10-10). No code reads `restricted` (RT-W13).
 |---|---|
 | Shipped Windows guidance that points operators at Task Scheduler (`INSTALLATION_GUIDE.md`'s service-manager paragraph): replaced by RT-16's two run modes (the scheduled task is rejected, §12) | RT-W14 |
 
-RT-W13 is the check that this table is empty: every row above gone, and
-no reader of a deleted flag or field left in the tree.
+RT-W13, after RT-W12 (2026-12-11): this table holds the RT-W14 row alone.
+No reader of a flag or field RT-W12 or the one-latch pair deleted remains.
+The check runs again after RT-W14, when that row goes.
 
 ---
 

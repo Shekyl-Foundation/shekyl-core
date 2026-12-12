@@ -25,13 +25,25 @@ launch recipes. For each merge, against its first parent, a name is one of:
 
 Each use of a name at the tip is sorted as a refusal row, a comment, a
 test (a test file, or a Rust file's lines after its first `#[cfg(test)]`)
-or a reader; every name used at the tip is listed with its sorts. A reader
-is printed with its files for a person to judge: a reader of what was
-deleted, or a new use of the same word.
+or a reader; every name used at the tip is listed with its sorts.
 
-Usage: deleted_name_sweep.py <repo> <tip> <merge>...
-Exit 0 when every merge yields at least one name and none is read at the
-tip; 1 otherwise.
+A reader is a path a person still has to judge: it may read what was
+deleted, or it may be the same word used for something else. The judgment
+file records the second kind, one row per path. The sweep fails when a
+reader path is not in that file for the names this run classified, and
+when a recorded path is no longer a reader. A row whose name this run did
+not classify belongs to another repo's merges and is not this run's subject.
+
+The file: a `key <name>` line declares a subject (one per repo the sweep
+is run against). A data row is `key`, `name`, `path`, `reason`, separated
+by tabs. The reason is required. A path is relative to that repo, as
+`git grep` prints it.
+
+Usage: deleted_name_sweep.py <repo> <tip> <judged-file> <key> <merge>...
+       deleted_name_sweep.py --selftest
+Exit 0 when every merge yields at least one name, every reader path of a
+name this run classified is judged, and every judgment for such a name is
+still a reader. Exit 1 otherwise.
 """
 import collections
 import os
@@ -200,17 +212,82 @@ def shown(where):
     return ", ".join(where[:FILES_SHOWN]) + (" ..." if len(where) > FILES_SHOWN else "")
 
 
+def parse_judged(text):
+    """The judgment file's subjects and their accepted reader paths.
+
+    A subject is a `key` line. A data row is that key, a name, a path and a
+    reason. Returns `(declared keys, {(key, name, path): reason})`.
+    """
+    keys = []
+    rows = {}
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = raw.split("\t")
+        if parts[0] == "key" and len(parts) == 2 and parts[1]:
+            if parts[1] in keys:
+                raise ValueError(f"line {number}: {parts[1]} is already a subject")
+            keys.append(parts[1])
+            continue
+        if len(parts) != 4 or not all(parts):
+            raise ValueError(f"line {number}: want key, name, path and reason")
+        key, name, path, reason = parts
+        if key not in keys:
+            raise ValueError(f"line {number}: {key} is not a declared subject")
+        pair = (key, name, path)
+        if pair in rows:
+            raise ValueError(f"line {number}: {name} in {path} is judged twice")
+        rows[pair] = reason
+    if not keys:
+        raise ValueError("the judgment file declares no subject")
+    return keys, rows
+
+
+def reader_verdict(found, judged_for_key, names):
+    """`(new, stale)` reader paths for the names `names` this run classified.
+
+    `found` is `{(name, path)}` sorted as readers. `judged_for_key` is
+    `{(name, path)}` the record accepts. A judgment whose name this run did
+    not classify is another repo's and is ignored. A found path with no
+    judgment is new. A judgment for a classified name that was not found is
+    stale.
+    """
+    in_play = {pair for pair in judged_for_key if pair[0] in names}
+    return sorted(found - in_play), sorted(in_play - found)
+
+
+def load_judged(path, key):
+    """The accepted `(name, path)` pairs for `key` in the judgment file."""
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError as error:
+        sys.exit(f"{path}: {error}")
+    try:
+        keys, rows = parse_judged(text)
+    except ValueError as error:
+        sys.exit(f"{path}: {error}")
+    if key not in keys:
+        sys.exit(f"{path}: {key} is not a declared subject ({', '.join(keys)})")
+    return {pair[1:]: reason for pair, reason in rows.items() if pair[0] == key}
+
+
 def main(argv):
-    if len(argv) < 4:
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    if len(argv) < 6:
         sys.exit(__doc__)
-    repo, tip, merges = argv[1], argv[2], argv[3:]
-    read_again = 0
+    repo, tip, judged_path, key, merges = argv[1], argv[2], argv[3], argv[4], argv[5:]
+    judged = load_judged(judged_path, key)
+    found = set()
+    names = set()
     empty = []
     for merge in merges:
         named = kinds(repo, merge)
         if not set().union(*named.values()):
             empty.append(merge)
-        times, files = word_uses(repo, tip, named["gone"] | named["undeclared"])
+        names |= set().union(*named.values())
+        times, _files = word_uses(repo, tip, named["gone"] | named["undeclared"])
         read = []
         sorted_out = []
         for kind in ("gone", "undeclared", "retired"):
@@ -219,18 +296,73 @@ def main(argv):
                     continue
                 forms = option_forms(name) if kind == "retired" else word_form(name)
                 sorts, where = sorted_uses(repo, tip, name, forms)
-                sorted_out.append(f"{kind} {name} ({', '.join(f'{k} {v}' for k, v in sorted(sorts.items())) or 'no use'})")
-                if sorts["reader"]:
-                    read.append(f"{kind} {name} x{sorts['reader']}: {shown(where)}")
-        read_again += len(read)
+                sorted_out.append(
+                    f"{kind} {name} ({', '.join(f'{k} {v}' for k, v in sorted(sorts.items())) or 'no use'})"
+                )
+                for path in where:
+                    found.add((name, path))
+                    read.append((name, path))
         sizes = ", ".join(f"{len(v)} {k}" for k, v in named.items())
-        print(f"{merge[:10]}: {sizes}; read at {tip}: {len(read)}")
+        print(f"{merge[:10]}: {sizes}; reader paths at {tip}: {len(read)}")
         if sorted_out:
             print(f"    at {tip}: {'; '.join(sorted_out)}")
-        for entry in read:
-            print(f"    {entry}")
-    print(f"names read again: {read_again}; merges that yielded no name: {len(empty)}")
-    return 0 if read_again == 0 and not empty else 1
+        for name, path in read:
+            print(f"    {name} {path}")
+    new, stale = reader_verdict(found, set(judged), names)
+    print(f"new reader paths: {len(new)}; stale judgments: {len(stale)}; merges that yielded no name: {len(empty)}")
+    for name, path in new:
+        print(f"    new {name} {path}")
+    for name, path in stale:
+        print(f"    stale {name} {path}")
+    return 0 if not new and not stale and not empty else 1
+
+
+def selftest():
+    """The verdict and the file. Red edits: drop a found path from the
+    judgment, or leave a judgment whose path is no longer a reader."""
+    text = "\n".join(
+        [
+            "# a subject, then one accepted path",
+            "key\tcore",
+            "key\tgui",
+            "core\tHTTPError\tscripts/ci/upstream_watch.py\turllib, not the deleted type",
+            "gui\tLocalRpc\tsrc/rpc.rs\tcore's client, taken up again",
+            "",
+        ]
+    )
+    keys, rows = parse_judged(text)
+    assert keys == ["core", "gui"], keys
+    core = {pair[1:] for pair in rows if pair[0] == "core"}
+    found = {("HTTPError", "scripts/ci/upstream_watch.py")}
+    new, stale = reader_verdict(found, core, {"HTTPError"})
+    assert new == [] and stale == [], (new, stale)
+    # A path the record does not name is a new reader.
+    new, stale = reader_verdict(
+        found | {("HTTPError", "scripts/ci/other.py")}, core, {"HTTPError"}
+    )
+    assert new == [("HTTPError", "scripts/ci/other.py")] and stale == [], (new, stale)
+    # A recorded path that is no longer a reader is stale.
+    new, stale = reader_verdict(set(), core, {"HTTPError"})
+    assert new == [] and stale == [("HTTPError", "scripts/ci/upstream_watch.py")], (new, stale)
+    # The other subject's row is not this run's, even when its name was not classified.
+    new, stale = reader_verdict(found, core, {"HTTPError"})
+    assert ("LocalRpc", "src/rpc.rs") not in {(n, p) for n, p in new + stale}
+    # A judgment for a name this run did not classify is not stale.
+    new, stale = reader_verdict(set(), core, {"proxy"})
+    assert new == [] and stale == [], (new, stale)
+    for bad in (
+        "core\tHTTPError\tscripts/ci/upstream_watch.py\turllib\n",
+        "key\tcore\ncore\tHTTPError\tscripts/ci/upstream_watch.py\n",
+        "key\tcore\ncore\tHTTPError\tscripts/ci/upstream_watch.py\tone\ncore\tHTTPError\tscripts/ci/upstream_watch.py\ttwo\n",
+        "\n",
+    ):
+        try:
+            parse_judged(bad)
+        except ValueError:
+            continue
+        raise SystemExit(f"accepted a judgment file that cannot be read: {bad!r}")
+    print("selftest: judgment file and reader verdict")
+    return 0
 
 
 if __name__ == "__main__":

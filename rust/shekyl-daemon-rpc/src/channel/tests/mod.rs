@@ -732,114 +732,6 @@ async fn enrollment_is_bounded_by_the_callers_grant() {
     );
 }
 
-/// **A silent connection is closed at the message-1 deadline** (§4.3).
-/// Red edit: drop the message-1 timeout, and the connection stays open
-/// until the 11-second handshake deadline.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_silent_connection_is_closed_at_the_message_1_deadline() {
-    let served = Served::start(false).await;
-    let mut tcp = TcpStream::connect(served.addr).await.expect("connect");
-    let started = Instant::now();
-    let mut byte = [0u8; 1];
-    let read = tokio::time::timeout(Duration::from_secs(9), tcp.read(&mut byte))
-        .await
-        .expect("closed before the handshake deadline");
-    assert_eq!(read.ok(), Some(0), "closed, nothing sent");
-    let waited = started.elapsed();
-    assert!(
-        waited >= Duration::from_secs(3) && waited < Duration::from_secs(8),
-        "{waited:?}"
-    );
-}
-
-/// A layer around the node's router that counts every request it is given.
-fn counted() -> (
-    Arc<std::sync::atomic::AtomicUsize>,
-    impl FnOnce(axum::Router) -> axum::Router,
-) {
-    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = Arc::clone(&seen);
-    let layer = move |router: axum::Router| {
-        router.layer(axum::middleware::from_fn(
-            move |request: axum::extract::Request, next: axum::middleware::Next| {
-                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                next.run(request)
-            },
-        ))
-    };
-    (seen, layer)
-}
-
-/// A plaintext `get_info` request, as a client of the retired plaintext
-/// listener wrote one. With `len`, its body is padded with spaces until
-/// the whole request is `len` bytes.
-fn plaintext_post(len: Option<usize>) -> Vec<u8> {
-    let json = r#"{"jsonrpc":"2.0","id":1,"method":"get_info"}"#;
-    let head = |body: usize| {
-        format!(
-            "POST /json_rpc HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n\
-             content-length: {body}\r\n\r\n"
-        )
-    };
-    let body = len.map_or(json.len(), |len| {
-        (json.len()..len)
-            .find(|&body| head(body).len() + body == len)
-            .expect("a body length that makes the request `len` bytes")
-    });
-    format!("{}{json:<body$}", head(body)).into_bytes()
-}
-
-/// **A plaintext request to the channel port is closed by the listener,
-/// unanswered** (RT-W12 acceptance 7). The port speaks only the
-/// handshake. A plaintext HTTP request shorter than message 1 is closed
-/// at the message-1 deadline. One of exactly message 1's length is closed
-/// as soon as message 1's check fails, well inside that deadline. Neither
-/// is answered with a byte, and the node's router is given no request.
-/// Red edit: in `listener::handshake`, answer a message 1 that fails its
-/// check with `HTTP/1.1 400 Bad Request` (the full-length request).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_plaintext_request_to_the_channel_port_is_closed_unanswered() {
-    use shekyl_rpc_channel::deadline::{HANDSHAKE_DEADLINE, MESSAGE1_DEADLINE};
-    use shekyl_rpc_channel::handshake::MESSAGE1_WIRE_LEN;
-    /// Well inside the message-1 deadline: the full-length request is
-    /// closed by message 1's check, not by the clock.
-    const CHECKED_WITHIN: Duration = Duration::from_secs(2);
-    assert!(CHECKED_WITHIN < MESSAGE1_DEADLINE);
-
-    let (seen, layer) = counted();
-    let served = Served::start_with(false, HANDSHAKE_DEADLINE, layer).await;
-    for (what, request, closed_within) in [
-        (
-            "a request shorter than message 1",
-            plaintext_post(None),
-            HANDSHAKE_DEADLINE,
-        ),
-        (
-            "a request of message 1's length",
-            plaintext_post(Some(MESSAGE1_WIRE_LEN)),
-            CHECKED_WITHIN,
-        ),
-    ] {
-        let mut tcp = TcpStream::connect(served.addr).await.expect("connect");
-        tcp.write_all(&request).await.expect("the request");
-        let mut answer = Vec::new();
-        let read = tokio::time::timeout(closed_within, tcp.read_to_end(&mut answer))
-            .await
-            .unwrap_or_else(|_| panic!("{what}: not closed within {closed_within:?}"));
-        assert!(read.is_ok(), "{what}: closed, not reset: {read:?}");
-        assert!(
-            answer.is_empty(),
-            "{what}: answered {:?}",
-            String::from_utf8_lossy(&answer)
-        );
-    }
-    assert_eq!(
-        seen.load(std::sync::atomic::Ordering::SeqCst),
-        0,
-        "a plaintext request reached the node's router"
-    );
-}
-
 /// **A stop waits for every connection** (Copilot's review of #1377,
 /// finding 5): the listener returns only once a live session and a
 /// connection still in its handshake have both closed, and the handshake
@@ -970,5 +862,6 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
     );
 }
 
+mod handshake_close;
 mod pool;
 mod wallet_client;
