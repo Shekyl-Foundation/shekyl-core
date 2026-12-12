@@ -623,7 +623,7 @@ async fn a_chain_at_the_difficulty_floor_mines_its_way_back() {
 /// `form` takes the other at once, while that hash is still running.
 #[test]
 fn a_form_takes_the_permit_the_miner_left_free() {
-    use shekyl_hash_budget::Budget;
+    use shekyl_processor_budget::Budget;
     let _lane = MINER_LANE.blocking_lock();
     let seed = shekyl_types::BlockHash::from_bytes([0x5f; 32]);
     let template = tokio::runtime::Runtime::new()
@@ -702,7 +702,7 @@ fn a_form_takes_the_permit_the_miner_left_free() {
 /// whose seed left the list: the worker keeps hashing and the cache stays.
 #[test]
 fn a_mining_job_whose_seed_leaves_the_list_is_cancelled_and_its_cache_freed() {
-    use shekyl_hash_budget::{Budget, Class as BudgetClass};
+    use shekyl_processor_budget::{Budget, Class as BudgetClass};
     let _lane = MINER_LANE.blocking_lock();
     let mined_under = shekyl_types::BlockHash::from_bytes([0x6a; 32]);
     let next_tip = shekyl_types::BlockHash::from_bytes([0x6b; 32]);
@@ -968,7 +968,7 @@ fn a_miner_on_a_one_permit_budget_is_refused() {
             bound: SearchBound::Unbounded,
         },
         Arc::new(JobBoard::new()),
-        own_hasher_on(shekyl_hash_budget::Budget::new(NonZeroUsize::MIN))
+        own_hasher_on(shekyl_processor_budget::Budget::new(NonZeroUsize::MIN))
             .hasher
             .clone(),
         sink,

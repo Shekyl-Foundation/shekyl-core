@@ -100,7 +100,7 @@ randomx-v2-sys = { path = "../randomx-v2-sys" }
 # (RANDOMX_CACHE_ACTOR.md §8). The parity and corpus modes derive caches
 # directly: they compare the verifier with the C reference.
 shekyl-hasher = { path = "../shekyl-hasher" }
-shekyl-hash-budget = { path = "../shekyl-hash-budget" }
+shekyl-processor-budget = { path = "../shekyl-processor-budget" }
 # `PowHash`: the type the verifier↔JIT parity verdict compares across
 # (DRS-E2 RD-Q12). Already in the graph through shekyl-pow-randomx; named
 # here because the comparison is this crate's.

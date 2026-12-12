@@ -558,7 +558,7 @@ async fn the_tree_after_each_block_is_the_root_the_next_block_was_built_on() {
 /// wait is never counted in `CalcPow`.
 #[tokio::test]
 async fn pow_waits_for_a_hasher_permit_in_its_class() {
-    use shekyl_hash_budget::{Budget, Class};
+    use shekyl_processor_budget::{Budget, Class};
     let budget = Budget::new(std::num::NonZeroUsize::MIN);
     let own = crate::test_support::own_hasher_on(budget.clone());
     let mut s = Scenario::open_with("rpc-reads-calc-pow-permit", own.pow.clone());
