@@ -2143,6 +2143,13 @@ sizes for every epoch that block's section can name. An epoch `E′` opens at
 `o = h_open(E′)`. Block `o`'s section names only blocks below `o`, so `o`
 itself is always requestable; a block above `o` needs `E′`'s sizes.
 
+Built for the local chain: a span that extends the local tip stops at the
+first epoch opening above it (`plan_bodies`, `section_clip`). Once `o`
+connects, `E′` is held and the next span runs on. The request states where
+the span lies (`SpanOn`): on the local chain with its first and last
+heights, or on a branch below the tip with its fork. The first is all the
+cap needs; the second waits on the branch rule below.
+
 **Where `E′`'s sizes come from before `o` connects.** `D(E′)` is the pairs
 held after `o` connects, counting only bonds that joined before `E′` (pin 1,
 `drawable.rs`). Three facts make an upper bound computable from what the
@@ -2170,9 +2177,10 @@ held at the tip, plus those the journals show removed above `f`. `J` and
 posts in that chain's bodies from `f + 1` to `o − 1`. Block `o`'s own joins
 belong to `E′ + 1`. The overcount is the main chain's own joins above `f`.
 
-- **The main chain at a rollover.** `f` is the tip. At tip `o − 1` the bound
-  needs no body: it is the pairs and trees held at the tip.
-- **A branch below the tip.** `plan_bodies` starts at the fork's child, and
+- **The main chain needs no estimate.** A span stops at `o`, and the tip
+  caps name only epochs the tip has opened (§18.5). The bound above is
+  needed only for a branch.
+- **A branch below the tip** (awaiting Rick's ruling on item 1). `plan_bodies` starts at the fork's child, and
   the branch's blocks are stored as alt rows with their bundle bodies as
   they arrive (`hold_alt_bodies`). The switch promotes a branch at the first
   block whose cumulative difficulty is strictly greater than the recorded
@@ -2205,12 +2213,15 @@ Four commands carry a section term, and each cap moves with chain state:
 2008 and 2015 follow the tip; 2014 and 2017 follow the request in flight.
 The caps reach the session reader in two ways:
 
-- **The tip caps (2008, 2015) are set at the handshake and pushed when the
-  tip moves.** `complete_handshake` takes them, so every session is
-  established with real caps and no session has an unset one. When the tip
-  moves, the chain-sync owner pushes the new tip caps to every session
-  before anything that advertises the new height goes out (timed sync),
-  because the sender's gate below keys on that claimed height.
+- **The tip caps (2008, 2015) ride the advertised tip.** The watch that
+  carries the sync data a session advertises, at the handshake and at each
+  timed sync, carries the tip caps beside it. Both are built from one read
+  snapshot: the tip, and `tip_section_sizes` at that tip. `complete_handshake`
+  takes the caps, so every session is established with real caps and none
+  has an unset one. A reader takes its caps from the same watch value it
+  advertises from. The caps covering a height are therefore in force before
+  that height is advertised, which the sender's gate below keys on, and no
+  ordering has to be kept.
 - **The solicited caps (2014, 2017) travel with the request.** The cap is in
   force before the request leaves and is cleared when its answer is
   delivered. A separate setter would race the answer. With no request in
@@ -2221,26 +2232,31 @@ The caps reach the session reader in two ways:
 payload and the receive buffer become per-reader figures, and decode and
 encode take the cap in force, not a constant.
 
-- **Which sizes set the 2008 and 2015 caps.** At tip `t`, a block at `t + 1`
-  names only connected blocks, and a bundle for a block at `t + 1` names that
-  block's epoch. The cap is the bound at the largest sizes over the epochs
-  of `t + 1 − W₂ .. t + 1`. When `t + 1` opens an epoch, that epoch's sizes
-  are the tip bound of §18.4. It is a pure function of the tip, recomputed
-  when the tip moves. `D` can fall at a rollover, and the maximum keeps a
-  message admitted under the old epoch admissible. 2008 takes the
-  references-only term plus the weight ceiling; 2015 takes
+- **Which sizes set the 2008 and 2015 caps.** At tip `t`, the next block
+  names only connected blocks. Peers still relay blocks this node already
+  holds: the tip it connected from another peer, and competing blocks in a
+  fork race. Those can be up to the reorg cap `L` below the tip, and a block
+  lower than that cannot become this node's chain. The cap is the bound at
+  the largest sizes over the epochs the including blocks `t + 1 − L ..
+  t + 1` can name (`tip_section_sizes`). Every one of those epochs is opened
+  at `t`, so no estimate is needed. `D` and the roster can fall at a
+  rollover. The reach-back keeps the old epoch's sizes for `L` blocks
+  after, so the network does not close on its own relays at each boundary.
+  It is a pure function of the tip, recomputed when the tip moves. 2008
+  takes the references-only term plus the weight ceiling; 2015 takes
   `bundle_byte_bound`.
 - **The sender gates 2008 and 2015 by the peer's height.** A node relays a
-  block's 2008, or a bundle's 2015, only to a peer whose last claimed block
-  count reaches the block's height (`claim.rs`, `current_height`): a peer
-  at most one block behind it. Without the gate, `relay.rs::fan_out` sends
-  every new block to every session. A node far behind would then receive
-  tip sections larger than its tip's sizes allow, and close every session at
-  each block. With the gate, every 2008 and 2015 a node receives is for a
-  block at most one past its tip, which the cap covers. A peer that
-  overstates its height loses only its own announcements. The receiver
-  cannot gate for itself: it reads the height only after it admits the
-  payload.
+  block's 2008 only to a peer whose claimed tip is at most one block behind
+  it, and a bundle's 2015 only to a peer whose claimed tip holds the
+  bundle's block (`relay.rs`, `Relayed::reaches`, over the model's claimed
+  count). A session with no claim yet is sent neither. Without the gate,
+  `fan_out` sends every new block to every session. A node far behind would
+  then receive tip sections larger than its tip's sizes allow, and close
+  every session at each block. A bundle is filed well after its block, and
+  a node without the block could not judge it, so the 2015 gate costs
+  nothing. A peer that overstates its height loses only its own relays.
+  The receiver cannot gate for itself, because it reads the height only
+  after it admits the payload.
 - **Over the cap: close, never skip.** Skipping needs a drain state in the
   reader. It would also spend the bandwidth the cap exists to bound, on a
   declared length the peer chose. With the sender's gate, an unsolicited
@@ -2273,10 +2289,21 @@ encode take the cap in force, not a constant.
   whatever its value today, so `K` stays 5 and does not move with chain
   state. The cover lane writes the WSZ-6 text with the caps.
 
-The chain-sync owner reads the sizes from the store: one read for the tip
-window (the epochs of `t + 1 − W₂ .. t + 1`, with the rollover rule of
-§18.4) and one for a span on the main chain. A span on an alternative branch
-takes the branch bound of §18.4.
+**Where the sizes are read.** The store persists only each epoch's drawable
+digest. The set itself, and so `D` and the roster, is rebuilt by the rules
+from the chain and checked against that digest, as the block template does
+(`remember_window_epochs`). So the reads are chain-rules functions over a
+view, with a memo the caller keeps:
+
+- `tip_section_sizes(view, tip, rule_set, memo)`, read by the node's
+  advertised-tip publisher from the same snapshot it reads the tip from;
+- `span_section_sizes(view, first, last, rule_set, memo)`, read for a
+  local-chain span.
+
+A hit costs a header read. A cold memo after a restart rebuilds once. A
+miss is an error and never zero sizes, because a cap from zero sizes would
+close every honest peer. Only an empty chain, with no tip, has zero sizes.
+A span on a branch takes the branch bound of §18.4.
 
 ### 18.6 The floor (rule 176)
 
