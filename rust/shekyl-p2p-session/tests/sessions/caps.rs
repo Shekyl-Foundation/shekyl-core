@@ -39,8 +39,8 @@ fn request_bodies() -> Message {
     })
 }
 
-/// Red edit: let `SessionHandle::send` take a request (drop its
-/// `answer()` check). The request then goes out with no cap registered.
+// Red edit: let `SessionHandle::send` take a request (drop its
+// `answer()` check). The request then goes out with no cap registered.
 session_test!(a_request_whose_answer_it_caps_is_refused_by_send, async {
     let mut rig = Rig::new(Settings::default());
     let (session, _wire) = rig.dial_kept(outbound_clearnet(40)).await;
@@ -50,8 +50,8 @@ session_test!(a_request_whose_answer_it_caps_is_refused_by_send, async {
     ));
 });
 
-/// Red edit: drop the `await_answer` call from `SessionHandle::request`.
-/// The answer is then held to the handshake's cap and closes the session.
+// Red edit: drop the `await_answer` call from `SessionHandle::request`.
+// The answer is then held to the handshake's cap and closes the session.
 session_test!(an_answer_is_read_at_the_cap_its_request_set, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(41));
@@ -73,9 +73,9 @@ session_test!(an_answer_is_read_at_the_cap_its_request_set, async {
     assert_eq!((id, command), (wire.id, Command::ResponseBodies));
 });
 
-/// The cap of an answer is spent by the answer: the next 2014, with
-/// nothing more awaited, is held to the handshake's cap. Red edit: keep
-/// the cap in `finish_bucket` instead of popping it.
+// The cap of an answer is spent by the answer: the next 2014, with
+// nothing more awaited, is held to the handshake's cap. Red edit: keep
+// the cap in `finish_bucket` instead of popping it.
 session_test!(an_answer_nobody_awaits_closes_the_session, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(42));
@@ -100,10 +100,10 @@ session_test!(an_answer_nobody_awaits_closes_the_session, async {
     );
 });
 
-/// The tip watch's caps are the reader's from the next header on. Red
-/// edit: drop the `set_tip` call before the session feeds its reader; the
-/// second compact block is then admitted at the caps the session opened
-/// with.
+// The tip watch's caps are the reader's from the next header on. Red
+// edit: drop the `set_tip` call before the session feeds its reader; the
+// second compact block is then admitted at the caps the session opened
+// with.
 session_test!(the_tip_caps_follow_the_tip_watch, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(43));
