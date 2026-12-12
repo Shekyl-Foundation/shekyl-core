@@ -8,7 +8,7 @@
 //!
 //! The persona's Tor is driven by the same instance the daemon's is
 //! (`shekyl-tor-supervisor`). What differs is the host the instance reaches
-//! outside itself through, [`PersonaHost`], and the values it starts with.
+//! outside itself through, `PersonaHost`, and the values it starts with.
 //! Nothing keeps facts beside a persona's instance
 //! ([`shekyl_tor_supervisor::Alone`]).
 //!
@@ -16,7 +16,7 @@
 //! the onion through its own Tor and writes a head carrying a nonce, and
 //! the serving endpoint recognises it (`shekyl_p_serve::probe`). The
 //! verdict comes back to the host, which keeps it for the bond gate's
-//! confirmation and for the alarm board ([`verdict`]).
+//! confirmation and for the alarm board ([`OnionReadings`]).
 
 use std::future::Future;
 use std::net::SocketAddr;
