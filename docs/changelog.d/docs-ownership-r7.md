@@ -1,0 +1,6 @@
+- **One processor budget across the daemon's owners is ruled** (`OWNERSHIP_ROUND.md`, `OW-R7`).
+  - **The budget:** the RandomX hash budget becomes the processor budget, with `P` permits from the machine's cores. A block whose proof sync already paid for takes a permit for its signature and proof checks, so a sync runs at most `P` of them at once, not up to 63.
+  - **The pool:** its proof workers draw from the same budget, in a class below chain sync's evidence check and above the miner, because peers generate pool work at will. It needs two free permits, or one on a one-permit host. On the floor device that is the three checks at once the pool round ruled; on two cores it is one.
+  - **Outside it:** the clearnet handshake and the RPC keep their one blocking thread each.
+  - **Enforced:** no thread that holds a permit asks for another, or for a hasher job whose cache may still need building, asserted in the budget.
+  - **Measured on the floor device:** sync speed, handshake latency, timer lateness, and the pool's timings while a block forms and while the miner runs. The pool's embargo, still priced at the one-input shape, takes the worst pool timing as its lane wait in its owed derivation, before the next release.

@@ -518,6 +518,10 @@ members = [
     # dependency, shekyl-crypto-hash: the daemon, its configuration and the
     # clients that find it read the names without the channel's handshake.
     "shekyl-rpc-rendezvous",
+    # Installs and removes the node as a Windows service (RT-W14): the order,
+    # the refusals and the descriptors. shekyl-cli's `service` words and the
+    # installer call it; every Windows call is shekyl-win-sec's.
+    "shekyl-service-install",
     # One managed Tor instance's driver, shared as code by every host that
     # runs one: the daemon, and a persona's wallet process (TSR-W2). It
     # holds what was shekyl-tor-control-daemon. No logging of its own; its

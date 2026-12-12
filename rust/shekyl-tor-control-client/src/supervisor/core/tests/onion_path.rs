@@ -135,6 +135,24 @@ fn the_tor_wait_is_the_spacing_plus_one_check() {
     assert_eq!(super::super::READING_WAIT, Duration::from_secs(20 * 60));
 }
 
+/// **A verdict is fresh for the descriptor's lifetime, the wake's floor,
+/// and one whole check with its refetch** (`TOR_SUPERVISOR_LIFT_ROUND.md`
+/// §7 item 8). A healthy check that misses once and is confirmed by its
+/// second attempt lands inside it. The edits that make this red: a bound
+/// that counts the first attempt's delay and not the second's, or one that
+/// leaves out the refetch between them.
+#[test]
+fn a_verdict_is_fresh_through_one_whole_check() {
+    use std::time::Duration;
+
+    use super::super::{DESCRIPTOR_LIFETIME, REPLY_BOUND, VERDICT_FRESH, WAKE_FLOOR};
+    assert_eq!(
+        VERDICT_FRESH,
+        DESCRIPTOR_LIFETIME + WAKE_FLOOR + CHECK_LONGEST + REPLY_BOUND
+    );
+    assert_eq!(VERDICT_FRESH, Duration::from_secs(3 * 3600 + 8 * 60 + 2));
+}
+
 /// **A want during a check that ends without a fact is asked again at the
 /// spacing** (the Tor lane's review of #1404, F1). A failure arrives while
 /// a round's check is in hand; that check is decided by the probe alone,

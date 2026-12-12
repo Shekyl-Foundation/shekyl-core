@@ -190,12 +190,14 @@ async fn every_producers_condition_reaches_the_reply() {
         json!({"onion-unreachable": {"cause": {"unchecked": null}, "age": 12_000}}),
     );
     // Before its first check comes back the row is not checked, with the
-    // reason of its own.
+    // reason of its own, and the finding before it has left the row.
     shekyl_operator_alarm::onion::apply(&alarms, shekyl_p_host::OnionReading::Pending);
+    let reply = wire(&alarms);
     assert_eq!(
-        row(&wire(&alarms), "onion-reachability")["arming"],
+        row(&reply, "onion-reachability")["arming"],
         json!({"disarmed": "first-check-pending"}),
     );
+    assert_eq!(row(&reply, "onion-reachability")["fault"], json!(null));
 
     drop(posture);
     translator

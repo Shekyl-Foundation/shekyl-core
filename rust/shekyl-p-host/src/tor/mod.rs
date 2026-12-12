@@ -8,7 +8,7 @@
 //!
 //! The persona's Tor is driven by the same instance the daemon's is
 //! (`shekyl-tor-supervisor`). What differs is the host the instance reaches
-//! outside itself through, [`PersonaHost`], and the values it starts with.
+//! outside itself through, `PersonaHost`, and the values it starts with.
 //! Nothing keeps facts beside a persona's instance
 //! ([`shekyl_tor_supervisor::Alone`]).
 //!
@@ -16,7 +16,7 @@
 //! the onion through its own Tor and writes a head carrying a nonce, and
 //! the serving endpoint recognises it (`shekyl_p_serve::probe`). The
 //! verdict comes back to the host, which keeps it for the bond gate's
-//! confirmation and for the alarm board ([`verdict`]).
+//! confirmation and for the alarm board ([`OnionReadings`]).
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -50,7 +50,7 @@ pub use said::{persona_line, LineKind, LineLevel, NoLines, PersonaLine, PersonaL
 pub use verdict::{Confirmations, OnionConfirmed, OnionReading, OnionReadings};
 
 use posture::Transport;
-use verdict::{process_clock, Now, Verdicts};
+use verdict::{process_clock, Verdicts, WakeClock};
 
 /// What the wallet gives a persona's Tor: where it lives, which binary it
 /// runs, and the wallet process's own engine, disk probe and log.
@@ -122,9 +122,9 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(now: Now) -> Arc<Self> {
+    fn new(clock: Arc<dyn WakeClock>) -> Arc<Self> {
         Arc::new(Self {
-            verdicts: Verdicts::new(now),
+            verdicts: Verdicts::new(clock),
             transport: Mutex::new(Transport::default()),
             posture: watch::Sender::new(TorPosture::Starting),
         })
@@ -160,7 +160,8 @@ struct PersonaHost {
     /// The serving endpoint's probe table.
     table: Arc<ProbeTable>,
     draws: OsDraws,
-    now: Now,
+    /// The wake clock. A probe's mint is a bare tick ([`WakeClock::tick`]).
+    clock: Arc<dyn WakeClock>,
     lines: Arc<dyn PersonaLines>,
 }
 
@@ -198,7 +199,7 @@ impl InstanceHost for PersonaHost {
 
     fn mint_probe(&mut self) -> Option<ProbeTicket<ProbeHold>> {
         let nonce = draw_nonce(&mut self.draws);
-        let (minted_at, _asleep) = (self.now)();
+        let minted_at = self.clock.tick();
         // In the table before the request exists, so the head cannot
         // arrive ahead of its nonce.
         let held = self.table.hold(nonce, minted_at)?;
@@ -260,7 +261,7 @@ pub(crate) struct PreparedTor {
     owner: InstanceOwner,
     inbox: InstanceInbox,
     table: Arc<ProbeTable>,
-    now: Now,
+    clock: Arc<dyn WakeClock>,
 }
 
 impl PreparedTor {
@@ -270,7 +271,7 @@ impl PreparedTor {
             owner,
             inbox,
             table: ProbeTable::new(),
-            now: process_clock(),
+            clock: process_clock(),
         }
     }
 
@@ -303,9 +304,9 @@ impl PreparedTor {
             owner,
             inbox,
             table,
-            now,
+            clock,
         } = self;
-        let shared = Shared::new(Arc::clone(&now));
+        let shared = Shared::new(Arc::clone(&clock));
         owner.forward(forward);
         let start = Start {
             host: PersonaHost {
@@ -313,7 +314,7 @@ impl PreparedTor {
                 socks: None,
                 table,
                 draws: OsDraws,
-                now,
+                clock,
                 lines: tor.lines,
             },
             beside: Alone,

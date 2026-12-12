@@ -37,6 +37,17 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 
+/// Whether an entry that applies to the object itself is one this walk
+/// does not evaluate. Inherit-only entries bind children, not the object.
+/// A plain allow or deny is evaluated. Anything else — a conditional
+/// allow, an object allow — can grant access the masks above never see.
+fn opaque_entry(ace_type: u32, flags: u32) -> bool {
+    if flags & INHERIT_ONLY_ACE != 0 {
+        return false;
+    }
+    !matches!(ace_type, ACCESS_ALLOWED_ACE_TYPE | ACCESS_DENIED_ACE_TYPE)
+}
+
 use crate::sid::{current_user_sid, sid_to_string, SidString};
 
 /// SYSTEM.
@@ -227,6 +238,10 @@ pub(crate) struct DescriptorView {
     pub(crate) owner: Option<SidString>,
     pub(crate) allowed: Option<Vec<(SidString, u32)>>,
     pub(crate) denied: Vec<(SidString, u32)>,
+    /// An entry that applies to the object and is not a plain allow or
+    /// deny: a conditional or object entry, whose grant this walk does
+    /// not evaluate. An install refuses the path rather than trusting it.
+    pub(crate) opaque: bool,
 }
 
 /// Read the owner and the DACL of the object `name` (NUL-terminated wide
@@ -280,6 +295,7 @@ unsafe fn view_of(owner: *mut c_void, dacl: *mut ACL) -> Result<DescriptorView, 
             owner,
             allowed: None,
             denied: Vec::new(),
+            opaque: false,
         });
     }
     let mut info = ACL_SIZE_INFORMATION {
@@ -302,6 +318,7 @@ unsafe fn view_of(owner: *mut c_void, dacl: *mut ACL) -> Result<DescriptorView, 
     }
     let mut allowed = Vec::new();
     let mut denied = Vec::new();
+    let mut opaque = false;
     for index in 0..info.AceCount {
         let mut ace: *mut c_void = std::ptr::null_mut();
         // SAFETY: `index` is below the ACE count the ACL reported. `GetAce`
@@ -317,7 +334,13 @@ unsafe fn view_of(owner: *mut c_void, dacl: *mut ACL) -> Result<DescriptorView, 
         }
         // SAFETY: every ACE begins with an `ACE_HEADER`.
         let header = unsafe { ace.cast::<ACE_HEADER>().read_unaligned() };
-        let into = match u32::from(header.AceType) {
+        let ace_type = u32::from(header.AceType);
+        let flags = u32::from(header.AceFlags);
+        if opaque_entry(ace_type, flags) {
+            opaque = true;
+            continue;
+        }
+        let into = match ace_type {
             ACCESS_ALLOWED_ACE_TYPE => &mut allowed,
             ACCESS_DENIED_ACE_TYPE => &mut denied,
             _ => continue,
@@ -343,5 +366,28 @@ unsafe fn view_of(owner: *mut c_void, dacl: *mut ACL) -> Result<DescriptorView, 
         owner,
         allowed: Some(allowed),
         denied,
+        opaque,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_CALLBACK_ACE_TYPE;
+
+    /// A conditional or object entry that applies to the object is not a
+    /// grant this walk can see, so an install must refuse the path. An
+    /// inherit-only entry binds a child, not the object. Red edit: treat
+    /// a callback allow as a plain allow, and a path only a condition
+    /// makes writable passes the install.
+    #[test]
+    fn a_conditional_entry_on_the_object_is_not_evaluated() {
+        assert!(opaque_entry(ACCESS_ALLOWED_CALLBACK_ACE_TYPE, 0));
+        assert!(!opaque_entry(
+            ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
+            INHERIT_ONLY_ACE
+        ));
+        assert!(!opaque_entry(ACCESS_ALLOWED_ACE_TYPE, 0));
+        assert!(!opaque_entry(ACCESS_DENIED_ACE_TYPE, 0));
+    }
 }

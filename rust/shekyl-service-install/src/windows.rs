@@ -1,0 +1,515 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The install's Windows calls, in the order the crate's documentation
+//! gives (D2), each through `shekyl-win-sec`.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use shekyl_win_sec::install::{
+    account_sid, canonical_sddl, create_directory, create_key, delete_key, foreign_writers,
+    is_elevated, key_exists, key_sddl, move_aside, path_kind, path_sddl, CreateFault, Entry,
+    PathKind,
+};
+use shekyl_win_sec::service::{
+    self as scm, delay_words, FailureAction, Manager, ProcessKind, Service, ServiceSpec, SidKind,
+    StartMode, State, SERVICE_SID_TYPE_RESTRICTED,
+};
+
+use crate::{
+    aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait,
+    with_status_for_all, Failed, Goal, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET,
+    POLL, PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
+};
+
+/// One thing this install made, undone in reverse when a later step fails.
+enum Made {
+    Service(String),
+    Directory(PathBuf),
+    Key(String),
+}
+
+/// Install the node's service: register it, make its data home and its
+/// rendezvous subkey, each read back, then start it and wait until it
+/// reports `SERVICE_RUNNING`, which it does once its rendezvous record is
+/// published. A failure after the registration, the start's included,
+/// undoes what this call made.
+///
+/// # Errors
+///
+/// [`Failed`]: the step's [`Refusal`], and what the undo left.
+pub fn install(plan: &Plan) -> Result<Report, Box<Failed>> {
+    undoing(|made, report| {
+        prepare(plan, made, report)?;
+        start(plan)
+    })
+}
+
+/// Run `steps`, undoing what they made when they fail.
+fn undoing(
+    steps: impl FnOnce(&mut Vec<Made>, &mut Report) -> Result<(), Refusal>,
+) -> Result<Report, Box<Failed>> {
+    let mut made = Vec::new();
+    let mut report = Report::default();
+    match steps(&mut made, &mut report) {
+        Ok(()) => Ok(report),
+        Err(refusal) => Err(Box::new(Failed {
+            refusal,
+            report,
+            undone: !made.is_empty(),
+            left: undo(made),
+        })),
+    }
+}
+
+/// Register the service and make its data home and its rendezvous subkey,
+/// each read back; everything but the start.
+fn prepare(plan: &Plan, made: &mut Vec<Made>, report: &mut Report) -> Result<(), Refusal> {
+    require_elevated()?;
+    check_install_path(plan)?;
+    let command_line = plan.command_line()?;
+    let manager = Manager::to_install().map_err(os("opening the service manager"))?;
+    if manager
+        .open(&plan.name)
+        .map_err(os("reading the services"))?
+        .is_some()
+    {
+        return Err(Refusal::Installed(plan.name.clone()));
+    }
+    check_keys(plan)?;
+    make(plan, &manager, &command_line, made, report)
+}
+
+fn make(
+    plan: &Plan,
+    manager: &Manager,
+    command_line: &str,
+    made: &mut Vec<Made>,
+    report: &mut Report,
+) -> Result<(), Refusal> {
+    let account = plan.account();
+    let service = manager
+        .create(&ServiceSpec {
+            name: &plan.name,
+            display_name: &plan.display_name,
+            command_line,
+            account: &account,
+        })
+        .map_err(|fault| match fault {
+            scm::CreateFault::Exists => Refusal::Installed(plan.name.clone()),
+            scm::CreateFault::Os(error) => os("registering the service")(error),
+        })?;
+    made.push(Made::Service(plan.name.clone()));
+    configure(&service)?;
+    check_settings(&service, command_line, &account)?;
+    share_status(&service)?;
+
+    let sid = account_sid(&account)
+        .map_err(os("reading the service's account"))?
+        .ok_or_else(|| Refusal::Os {
+            step: "reading the service's account",
+            error: format!("{account} does not resolve"),
+        })?;
+    let sid = sid.as_str();
+
+    home(&plan.root, &root_sddl(), made, report)?;
+    home(&plan.data_dir, &network_dir_sddl(sid), made, report)?;
+
+    for key in [&plan.shekyl_key, &plan.rendezvous_key] {
+        if !key_exists(key).map_err(os("reading the registry"))? {
+            new_key(key, &parent_key_sddl(), made)?;
+        }
+    }
+    new_key(&plan.network_key(), &network_key_sddl(sid), made)
+}
+
+fn configure(service: &Service) -> Result<(), Refusal> {
+    service
+        .set_sid_type(SERVICE_SID_TYPE_RESTRICTED)
+        .map_err(os("restricting the service's SID"))?;
+    service
+        .set_required_privileges(PRIVILEGES)
+        .map_err(os("setting the service's privileges"))?;
+    service
+        .set_failure_actions(&failure_actions(), FAILURE_RESET)
+        .map_err(os("setting the service's failure actions"))?;
+    service
+        .set_delayed_start(true)
+        .map_err(os("delaying the service's start"))
+}
+
+/// Every setting the install made, as the service manager holds it.
+/// Compared as the values the writer stored, and rendered only when one
+/// differs.
+fn check_settings(service: &Service, command_line: &str, account: &str) -> Result<(), Refusal> {
+    let settings = service
+        .settings()
+        .map_err(os("reading the service's settings"))?;
+    same("command line", command_line, settings.command_line.as_str())?;
+    same("account", account, settings.account.as_str())?;
+    same(
+        "start",
+        &StartMode::Automatic { delayed: true },
+        &settings.start,
+    )?;
+    same("process", &ProcessKind::Own, &settings.process)?;
+    same("SID", &SidKind::Restricted, &settings.sid)?;
+    if settings
+        .privileges
+        .iter()
+        .map(String::as_str)
+        .ne(PRIVILEGES.iter().copied())
+    {
+        return Err(read_back(
+            "privileges",
+            &PRIVILEGES.join(", "),
+            &settings.privileges.join(", "),
+        ));
+    }
+    if settings.failure_reset != FAILURE_RESET {
+        return Err(read_back(
+            "failure reset",
+            &delay_words(FAILURE_RESET),
+            &delay_words(settings.failure_reset),
+        ));
+    }
+    let actions = failure_actions();
+    if settings.failure_actions != actions {
+        return Err(read_back(
+            "failure actions",
+            &action_words(&actions),
+            &action_words(&settings.failure_actions),
+        ));
+    }
+    Ok(())
+}
+
+/// `asked` and `found` as the words a person reads when a read-back differs.
+fn same<T: PartialEq + std::fmt::Display + ?Sized>(
+    what: &str,
+    asked: &T,
+    found: &T,
+) -> Result<(), Refusal> {
+    if asked == found {
+        Ok(())
+    } else {
+        Err(read_back(what, &asked.to_string(), &found.to_string()))
+    }
+}
+
+fn read_back(what: &str, asked: &str, found: &str) -> Refusal {
+    Refusal::Mismatch {
+        what: format!("The service's {what}"),
+        asked: asked.to_owned(),
+        found: found.to_owned(),
+    }
+}
+
+/// The failure actions an install writes and reads back: a restart after
+/// each of [`RESTART_DELAYS`], then no action, which the service manager
+/// repeats for every later failure.
+pub(crate) fn failure_actions() -> Vec<FailureAction> {
+    RESTART_DELAYS
+        .iter()
+        .copied()
+        .map(FailureAction::Restart)
+        .chain([FailureAction::None])
+        .collect()
+}
+
+fn action_words(actions: &[FailureAction]) -> String {
+    if actions.is_empty() {
+        "none".to_owned()
+    } else {
+        actions
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Authenticated Users can read whether the service runs. The stock
+/// descriptor often already says so; when it does not, the install adds
+/// the grant and reads the descriptor back. The read-back is the same
+/// question either way: the grant is present.
+fn share_status(service: &Service) -> Result<(), Refusal> {
+    let dacl = service
+        .dacl_sddl()
+        .map_err(os("reading the service's permissions"))?;
+    if let Some(widened) = with_status_for_all(&dacl) {
+        service
+            .set_dacl_sddl(&widened)
+            .map_err(os("letting every account read the service's state"))?;
+    }
+    let found = service
+        .dacl_sddl()
+        .map_err(os("reading the service's permissions"))?;
+    if with_status_for_all(&found).is_some() {
+        return Err(read_back(
+            "state",
+            "readable by every account",
+            "not readable by every account",
+        ));
+    }
+    Ok(())
+}
+
+/// The data home at `path`: kept when it is exactly the installer's,
+/// created when missing, and anything else moved aside and reported first.
+fn home(path: &Path, sddl: &str, made: &mut Vec<Made>, report: &mut Report) -> Result<(), Refusal> {
+    let asked = canonical_sddl(sddl).map_err(os("building a descriptor"))?;
+    match path_kind(path).map_err(os("reading the data home"))? {
+        PathKind::Missing => {}
+        PathKind::Directory if path_sddl(path).map_err(os("reading the data home"))? == asked => {
+            return Ok(());
+        }
+        PathKind::Directory | PathKind::ReparsePoint | PathKind::File => {
+            let seconds = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            let to = aside(path, seconds);
+            move_aside(path, &to).map_err(os("moving an untrusted data home aside"))?;
+            report.moved_aside.push((path.to_path_buf(), to));
+        }
+    }
+    create_directory(path, sddl).map_err(|fault| match fault {
+        // Something took the name between the read and the create.
+        CreateFault::Exists => Refusal::Path {
+            path: path.to_path_buf(),
+            found: "it appeared while the install ran; install again".to_owned(),
+        },
+        CreateFault::Os(error) => os("creating the data home")(error),
+    })?;
+    made.push(Made::Directory(path.to_path_buf()));
+    let found = path_sddl(path).map_err(os("reading the data home"))?;
+    if found != asked {
+        return Err(Refusal::Mismatch {
+            what: path.display().to_string(),
+            asked,
+            found,
+        });
+    }
+    Ok(())
+}
+
+fn new_key(key: &str, sddl: &str, made: &mut Vec<Made>) -> Result<(), Refusal> {
+    create_key(key, sddl).map_err(|fault| match fault {
+        CreateFault::Exists => Refusal::KeyExists(key.to_owned()),
+        CreateFault::Os(error) => os("creating a registry key")(error),
+    })?;
+    made.push(Made::Key(key.to_owned()));
+    let asked = canonical_sddl(sddl).map_err(os("building a descriptor"))?;
+    let found = key_sddl(key).map_err(os("reading the registry"))?;
+    if found != asked {
+        return Err(Refusal::Mismatch {
+            what: format!(r"HKEY_LOCAL_MACHINE\{key}"),
+            asked,
+            found,
+        });
+    }
+    Ok(())
+}
+
+/// The keys an install relies on, before anything is made: a rendezvous
+/// key that exists carries exactly the installer's descriptor (no install
+/// amends one), and the network's subkey does not exist.
+fn check_keys(plan: &Plan) -> Result<(), Refusal> {
+    if key_exists(&plan.rendezvous_key).map_err(os("reading the registry"))? {
+        let asked = canonical_sddl(&parent_key_sddl()).map_err(os("building a descriptor"))?;
+        if key_sddl(&plan.rendezvous_key).map_err(os("reading the registry"))? != asked {
+            return Err(Refusal::KeyDescriptor(plan.rendezvous_key.clone()));
+        }
+    }
+    if key_exists(&plan.network_key()).map_err(os("reading the registry"))? {
+        return Err(Refusal::KeyExists(plan.network_key()));
+    }
+    Ok(())
+}
+
+/// Undo what an install made. The service is stopped and marked for
+/// deletion before the directories and keys it writes, so a process that
+/// is still starting is not left running after its record is gone. A
+/// directory that now holds anything (the node's log of a failed start)
+/// stays; it carries exactly the installer's descriptor. The refusal that
+/// caused the undo stays the one reported; whatever could not be removed,
+/// a service that did not stop included, is returned, named for a person.
+fn undo(made: Vec<Made>) -> Vec<String> {
+    let mut left = Vec::new();
+    let mut rest = Vec::new();
+    for thing in made.into_iter().rev() {
+        match thing {
+            Made::Service(name) => release_service(&name, &mut left),
+            other => rest.push(other),
+        }
+    }
+    for thing in rest {
+        match thing {
+            Made::Directory(path) => {
+                drop(std::fs::remove_dir(path));
+            }
+            Made::Key(key) => {
+                if delete_key(&key).is_err() {
+                    left.push(format!(r"HKEY_LOCAL_MACHINE\{key}"));
+                }
+            }
+            // Taken out above, before the resources it writes.
+            Made::Service(_) => {}
+        }
+    }
+    left
+}
+
+/// Stop `name`, wait until it has stopped, and mark it for deletion so it
+/// cannot start again. A service that does not stop, or that cannot be
+/// deleted, is named in `left`. Deletion is still requested when the stop
+/// does not finish: a service left registered would start at the next boot.
+fn release_service(name: &str, left: &mut Vec<String>) {
+    let Ok(manager) = Manager::to_install() else {
+        left.push(format!("the service {name}"));
+        return;
+    };
+    let service = match manager.open(name) {
+        Ok(Some(service)) => service,
+        Ok(None) => return,
+        Err(_) => {
+            left.push(format!("the service {name}"));
+            return;
+        }
+    };
+    let stopped = service.stop().is_ok()
+        && wait(
+            || service.state().map(neutral),
+            std::thread::sleep,
+            POLL,
+            STOP_WITHIN,
+            Goal::Stopped,
+        )
+        .is_ok();
+    let deleted = service.delete().is_ok();
+    if !stopped || !deleted {
+        left.push(format!("the service {name}"));
+    }
+}
+
+/// Start the registered service and wait until it reports
+/// `SERVICE_RUNNING`.
+fn start(plan: &Plan) -> Result<(), Refusal> {
+    let manager = Manager::to_install().map_err(os("opening the service manager"))?;
+    let service = manager
+        .open(&plan.name)
+        .map_err(os("opening the service"))?
+        .ok_or_else(|| Refusal::NotInstalled(plan.name.clone()))?;
+    service.start().map_err(os("starting the service"))?;
+    wait(
+        || service.state().map(neutral),
+        std::thread::sleep,
+        POLL,
+        START_WITHIN,
+        Goal::Running {
+            log_dir: &plan.data_dir,
+        },
+    )
+}
+
+/// Stop and delete the service and its rendezvous subkey; with `data`, its
+/// network's data directory too. The data home's root stays.
+///
+/// # Errors
+///
+/// [`Refusal::NotInstalled`] when nothing of it is left, or the step that
+/// failed.
+pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
+    require_elevated()?;
+    let manager = Manager::to_install().map_err(os("opening the service manager"))?;
+    let service = manager
+        .open(&plan.name)
+        .map_err(os("opening the service"))?;
+    let key = key_exists(&plan.network_key()).map_err(os("reading the registry"))?;
+    if service.is_none() && !key && !(data && plan.data_dir.exists()) {
+        return Err(Refusal::NotInstalled(plan.name.clone()));
+    }
+    if let Some(service) = service {
+        service.stop().map_err(os("stopping the service"))?;
+        wait(
+            || service.state().map(neutral),
+            std::thread::sleep,
+            POLL,
+            STOP_WITHIN,
+            Goal::Stopped,
+        )?;
+        service.delete().map_err(os("deleting the service"))?;
+    }
+    delete_key(&plan.network_key()).map_err(os("deleting the service's registry key"))?;
+    if data {
+        match std::fs::remove_dir_all(&plan.data_dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(os("deleting the service's data")(error)),
+        }
+    }
+    Ok(())
+}
+
+fn neutral(state: State) -> ServiceState {
+    match state {
+        State::Stopped { win32, specific } => ServiceState::Stopped { win32, specific },
+        State::StartPending => ServiceState::StartPending,
+        State::Running => ServiceState::Running,
+        _ => ServiceState::Other,
+    }
+}
+
+fn require_elevated() -> Result<(), Refusal> {
+    if is_elevated().map_err(os("reading this process's token"))? {
+        Ok(())
+    } else {
+        Err(Refusal::NotElevated)
+    }
+}
+
+/// The executable, Tor's when it is there, and every directory above them
+/// may be written by the platform alone (D2 step 2).
+fn check_install_path(plan: &Plan) -> Result<(), Refusal> {
+    if path_kind(&plan.exe).map_err(os("reading the install directory"))? != PathKind::File {
+        return Err(Refusal::NoExecutable(plan.exe.clone()));
+    }
+    let tor_present =
+        path_kind(&plan.tor).map_err(os("reading the install directory"))? != PathKind::Missing;
+    for (path, judged) in plan.path_checks(tor_present) {
+        let kind = path_kind(&path).map_err(os("reading the install directory"))?;
+        if kind == PathKind::ReparsePoint {
+            return Err(Refusal::Path {
+                path,
+                found: "it is a link to somewhere else".to_owned(),
+            });
+        }
+        let entry = match judged {
+            Judged::File => Entry::File,
+            Judged::Holder => Entry::Holder,
+            Judged::Above => Entry::Above,
+        };
+        let writers = foreign_writers(&path, entry).map_err(|e| Refusal::Os {
+            step: "reading the install directory's permissions",
+            error: e.to_string(),
+        })?;
+        if !writers.is_empty() {
+            return Err(Refusal::Writable { path, writers });
+        }
+    }
+    Ok(())
+}
+
+/// A step's OS failure as its refusal.
+fn os<E: std::fmt::Display>(step: &'static str) -> impl Fn(E) -> Refusal {
+    move |error| Refusal::Os {
+        step,
+        error: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

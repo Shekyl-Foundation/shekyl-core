@@ -66,5 +66,6 @@ pub use sync::ChannelDaemon;
 
 mod wallet;
 pub use wallet::{
-    account_target, default_key_file, key_file_in, RemoteNode, WalletChannel, KEY_FILE_STEM,
+    account_target, default_key_file, held_target, key_file_in, Held, RemoteNode, WalletChannel,
+    KEY_FILE_STEM,
 };

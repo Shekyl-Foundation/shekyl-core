@@ -74,6 +74,8 @@ mod disk;
 #[cfg(windows)]
 mod file;
 #[cfg(windows)]
+pub mod install;
+#[cfg(windows)]
 mod peer;
 #[cfg(windows)]
 mod pipe;
@@ -85,6 +87,8 @@ pub mod rendezvous;
 pub mod replace;
 #[cfg(windows)]
 mod sddl;
+#[cfg(windows)]
+pub mod service;
 #[cfg(windows)]
 mod sid;
 #[cfg(windows)]

@@ -2,7 +2,7 @@
 
 **Status:** RULED (Rick) — Part A 2026-10-13 (§0–§9, IG-Q1…IG-Q20), Part B Part K (§32, IG-Q108…IG-Q111), the channel's clients and the tunnel, RULED 2026-11-15 (Rick), as recommended.
 2026-10-14 (§10–§15, IG-Q21…IG-Q39); IG-Q40, the inbound cap, 2026-10-14;
-IG-Q41, the Tor binary, 2026-10-15; Part C (§16–§20, IG-Q42…IG-Q57), the RPC wire's names, 2026-10-19; Part D (§21–§22, IG-Q58…IG-Q65), checking a configuration and the shipped file, RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157; Part E (§23–§24, IG-Q66…IG-Q72), the Tor status fields, RULED 2026-10-24 (Rick), with amendments; Part F (§25–§26, IG-Q73…IG-Q93), the wire at the rename, RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, RULED 2026-11-11 (Rick), as posed; Part M (§34, IG-Q115…IG-Q122), the wallet's operator alarm board, PROPOSED 2026-11-28, awaiting Rick's ruling. Part G (§27–§28, IG-Q95…IG-Q101), the Tor supervisor's states added since Part E, RULED 2026-11-11 (Rick), as recommended with amendments to IG-Q95 and IG-Q96. Part H (§29, IG-Q103…IG-Q105), the owner's socket and the service mode, RULED 2026-11-12 (Rick), as posed. Part I (§30, IG-Q106), the owning connection, RULED 2026-11-12 (Rick) in the GS-C3 brief; the name is derived from the glossary. Part J (§31, IG-Q107), a block's draw count on the wire (RPC 4.5), RULED 2026-11-14 (Rick). Parts C and F are the daemon's wire at `CORE_RPC_VERSION` 4.0 (`RPC_WIRE.md` RW-Q8), its schema generated at `docs/generated/rpc_wire_schema.tsv`.
+IG-Q41, the Tor binary, 2026-10-15; Part C (§16–§20, IG-Q42…IG-Q57), the RPC wire's names, 2026-10-19; Part D (§21–§22, IG-Q58…IG-Q65), checking a configuration and the shipped file, RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157; Part E (§23–§24, IG-Q66…IG-Q72), the Tor status fields, RULED 2026-10-24 (Rick), with amendments; Part F (§25–§26, IG-Q73…IG-Q93), the wire at the rename, RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, RULED 2026-11-11 (Rick), as posed; Part M (§34, IG-Q115…IG-Q122), the wallet's operator alarm board, PROPOSED 2026-11-28, awaiting Rick's ruling. Part N (§35, IG-Q123…IG-Q125), the node's service on Windows and its tunnel, RULED 2026-12-11 (Rick), as proposed with `remove`. Part G (§27–§28, IG-Q95…IG-Q101), the Tor supervisor's states added since Part E, RULED 2026-11-11 (Rick), as recommended with amendments to IG-Q95 and IG-Q96. Part H (§29, IG-Q103…IG-Q105), the owner's socket and the service mode, RULED 2026-11-12 (Rick), as posed. Part I (§30, IG-Q106), the owning connection, RULED 2026-11-12 (Rick) in the GS-C3 brief; the name is derived from the glossary. Part J (§31, IG-Q107), a block's draw count on the wire (RPC 4.5), RULED 2026-11-14 (Rick). Parts C and F are the daemon's wire at `CORE_RPC_VERSION` 4.0 (`RPC_WIRE.md` RW-Q8), its schema generated at `docs/generated/rpc_wire_schema.tsv`.
 Each question carries its ruling in
 its own line. The rules IG-1…IG-15 are the cursor rule
 [`83-input-grammar`](../../.cursor/rules/83-input-grammar.mdc); this
@@ -123,7 +123,7 @@ A term listed under two parents is one term. Part B's terms are §11; a parent a
 | version | — | *view* — print the version and the OS line | —:view |
 | network | — | which chain: `mainnet`, `testnet`, `stagenet`, `regtest` | |
 | config | — | the TOML file of option values | |
-| data | — | the per-network directory holding the daemon's stores and state | |
+| data | —, remove | the per-network directory holding the daemon's stores and state; under `remove`, a switch: the network's data directory goes too (IG-Q123) | |
 | instance | — | which node of one network on this machine: the default instance, or a second node the operator names (RPC_CHANNEL §7.1, IG-Q103) | |
 | owning | — | the process that started this daemon and holds its life: the daemon stops when that process closes its end or dies (IG-Q106) | |
 | log | — | the daemon's log sink | |
@@ -437,8 +437,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | Term | Parents | Meaning | Kind |
 |---|---|---|---|
 | wallet | — | the wallet: its files and its operations | |
-| daemon | — | the daemon a wallet binary or the shell talks to | |
-| service | — | run under the platform's service manager (RT-16) | |
+| daemon | —, service | the daemon a wallet binary or the shell talks to; under `service`, this computer's node as the platform's service (IG-Q123) | |
+| service | — | run under the platform's service manager (RT-16); a root in `shekyl-cli`, whose words install and remove the node's service (IG-Q123) | |
 | script | — | a file of prompt lines run as one session | |
 | json | — | machine output: one object per command | |
 | debug | — | show the machine detail of a failure | |
@@ -522,7 +522,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | start | mine | *verb* — start | mine:verb |
 | payment | prove, check | *view* — a payment proof, or the verdict on one | prove:view, check:view |
 | reserve | prove, check | *view* — a reserve proof, or the verdict on one | prove:view, check:view |
-| remove | ban | *verb* — remove | ban:verb |
+| remove | ban, daemon | *verb* — remove; under `daemon`, the node's service, its registry subkey and, with `--data`, its data directory (IG-Q123) | ban:verb, daemon:verb |
+| install | daemon | *verb* — install the node as the network's service, start it and enroll the fingerprint given (IG-Q123) | daemon:verb |
 | flush | txpool | *verb* — flush | txpool:verb |
 
 Value keywords added: `in`, `out` (direction), `economy`, `standard`, `high` (priority).
@@ -667,6 +668,7 @@ The catalog `shekyl-cli` serves (IG-Q25). The C++ console is deleted (R8, DC-N2,
 | `version` | `version` | | |
 | — | `rpc client add <fingerprint> <grant-or-preset>`, `rpc client add <fingerprint> --ceiling <grants>`, `rpc client set <fingerprint> --ceiling <grants>`, `rpc client remove <fingerprint>`, `rpc client list`, `rpc bundle show` | a hash; a list of grant and preset keywords | built by RT-W10 step 4 (IG-Q87): enrollment over the channel, under the `enroll` grant |
 | — | `rpc key create`, `rpc key show` | | IG-Q109: this client's channel key, made only when asked and refused if one is there; each prints the fingerprint as `rpc client list` does |
+| — | `service daemon install [--rpc-client-fingerprint <fingerprint>]`, `service daemon remove [--data]` | a hash; a switch | IG-Q123: this computer's node as the network's Windows service; a one-shot runs before any session; built by RT-W14 step 1 |
 
 ## 14. The utilities and the tools
 
@@ -1805,3 +1807,13 @@ gains the parent `rpc`.
 **IG-Q121 — the persona's Tor causes.** The persona's Tor is an instance of the manager §23 describes (`TSR-W3`), so a cause is §23's key for the same fault (IG-5), with no payload: `outbound-blocked`, `directory-unreachable`, `clock-skew`, `descriptor-limit`, `exited`, `unanswered`, `launch-failed`, `install-defect`, `missing`, `unavailable`, `unusable`, `onion-refused`, `stranded`. Four have no §23 key, because a node that meets them ends with a diagnostic and a wallet stays open: `held-elsewhere` (another program holds the directory the persona's Tor keeps its state in), `exposed` (another account can write that directory), `unproven` (a serving host stopped and nothing proves its Tor has gone, so no other starts in this process) and `internal` (the manager ended by itself). A directory that cannot be made or opened is §23's `unusable`. Each is a one-key object with a `null` value; `cause` is `null` for a cause this build does not know. **Recommendation:** as written.
 
 **IG-Q122 — the new terms.** Each segment of every name and keyword above is a term. Not yet in the glossary: `operator` (or none, under IG-Q115's recommendation), `incident`, `condition`, `arming`, `armed`, `disarmed`, `fault`, `unacknowledged`, `transport`, `liveness`, `reachability`, `vanguard`, `integrity`, `serve`, `headroom`, `health`, `forfeiture`, `pending`, `funds`, `unready`, `stopped`, `catching`, `up`, `unreadable`, `down`, `driver`, `leg`, `parked`, `unreported`, `control`, `channel`, `internal`, `redrawn`, `unpersisted`, `incomplete`, `decoded`, `announced`, `stale`, `failing`, `pins`, `dropped`, `member`, `lost`, `rolled`, `back`, `minted`, `pruned`, `low`, `unclaimed`, `forfeited`, `reservation`, `elsewhere`, `record`, `signing`, `pre`, `flight`, `late`, `lookup`, `listener`, and the Tor cause segments `install`, `defect`, `launch`, `failed`, `exited`, `refused`, `guards` where §23 left them as value keywords only. **Recommendation:** add each as a glossary row under its parent, with the meaning the reply's schema gives it (`wallet_rpc.yaml`, `OperatorAlarmResult` and below), in the ruling's commit.
+
+## 35. Part N — the node's service on Windows, and its tunnel
+
+**RULED 2026-12-11 (Rick), RT-W14's pre-flight Q2: "the names as proposed, with remove"** ([`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md) §3.2, §8). Step 1's rows are in §3, §11 and §13; the tunnel's arrive with step 4.
+
+**IG-Q123 — installing and removing the node's service — RULED 2026-12-11 (Rick).** `shekyl-cli service daemon install [--rpc-client-fingerprint <fingerprint>]` installs this computer's node as the network's Windows service (D2), and `service daemon remove [--data]` removes it. `--data` is a switch: the network's data directory goes too, which a removal otherwise keeps (ruled 2026-12-10). Once the service runs, install enrolls the fingerprint given with the `wallet` preset, over the service's console pipe and no other leg. A one-shot runs either word before any session: an installer runs it elevated, and an install needs no wallet server. The exit status is 0 when the service runs (with the fingerprint, when given, enrolled), 1 when nothing was installed (refused before anything was made, or undone), and 3 when the service runs but the fingerprint was not enrolled; that message carries the command that enrolls it. A refusal's code is `service.` and its kind: `platform` (off Windows), `elevation`, `executable`, `path`, `installed`, `not-installed`, `registry`, `read-back`, `os`, `start`, and `enroll`. Glossary: `daemon` gains the parent `service`; `install` is new, a *verb* under `daemon`; `remove` gains `daemon`; `data` gains `remove`. Built by RT-W14 step 1.
+
+**IG-Q124 — the fingerprint at install — RULED 2026-12-11 (Rick).** `--rpc-client-fingerprint <fingerprint>` takes a hash, as `rpc key show` prints it, on Windows' `service daemon install` and on macOS's `shekyld-install` (D4). It walks `rpc client fingerprint`: no new term. A package for Linux or FreeBSD enrolls no one: it prints the command an administrator runs. Built by RT-W14 step 1.
+
+**IG-Q125 — the tunnel's service and pipe — RULED 2026-12-11 (Rick).** `shekyl-cli service tunnel install` and `service tunnel remove`; the tunnel's `listen-pipe`, a switch, to serve consumers on `\\.\pipe\shekyl-rpc-tunnel-<network>`; `listen-pipe-account`, repeated, of a new value kind `account`: a qualified Windows account name (`MACHINE\user`, `DOMAIN\user`, `NT SERVICE\name`), resolved to a SID once at load, an unqualified or unresolvable name refused with its own code, and each resolved SID logged at start; and the tunnel's `service` switch, a row in the tunnel's table. Glossary at step 4: `tunnel` (parent `service`), `pipe` (parent `listen`) and `account` (parent `pipe`) are new; `install` and `remove` gain `tunnel`. Built by RT-W14 step 4, which adds the rows to §13 and the tunnel's table.
