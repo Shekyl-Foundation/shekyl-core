@@ -1374,6 +1374,7 @@ rule for the prunable part of a carrier (the fee-and-weight round's).
 | `SO-D12q` | **One epoch snapshot for both streams** (Rick, 2026-11-01; item 3's S1, option 1): the value filed at `h_open(E)` holds `D` with its receipt keys and the support roster (the archive width and the members in persona order with theirs), under one digest both derivations produce (`SO-D12m`, now `-v2`). A member is a complete tree of pin 1 at `h_open(E)`. Each block's support row holds its seats; admission reads a past roster from that row with keys from the snapshot, and never rebuilds (`ARCHIVAL_SUPPORT_DRAW.md` §13.1) |
 | `SO-D12r` | **The support carry stays inside its epoch** (Rick, 2026-11-01; S2, option 1): an unfiled seat re-seats at the next usable block of the same epoch where the tree has no scheduled seat; what is still carried at the end of the usable span lapses as a non-observation; the cross-epoch sentence of `ARCHIVAL_SUPPORT_DRAW.md` §2 is struck. The carry is staged and joins the connect path at the switch, with admission (§13.2) |
 | `SO-D12s` | **A complete tree's J16 anchor is its last passed support draw** (Rick, 2026-11-01; S3, option 1), read from `archival_support_issued`'s pass bit; J16's two checks are unchanged. Lands at the switch with §16.3's J16 change, since the issued journal is written only by admission (§13.3) |
+| `SO-D12u` | **A section's bytes are bounded by the drawable sizes the receiver holds, never by a ceiling on `D`** (Rick, 2026-12-12): chain sync never asks for a block whose section can name an epoch the node holds no size for, and one function in the retention crate gives the bound, with a references-only term and a references-plus-bodies term. Design in §18 |
 | `SO-D12t` | **No shards, no support stream** (Rick, 2026-11-02, ratifying #1255's width-zero call): no support draw is made while the archive has no closed shard. By type, not by checks: the snapshot holds `Option<SupportRoster>` whose width is a `NonZeroU64`, present only when the archive at `h_open(E)` has a shard; the seats, the view's width answer and `select_support_shard` take that width. `emit`'s `NonZeroU64::new(final_count)` is the one place it is decided (`ARCHIVAL_SUPPORT_DRAW.md` §13.4) |
 | `SO-D12o` | **The draw rows retire in increment 3** (Q-D, option 1, Rick, 2026-10-21). At the boundary of `B` the store deletes `archival_block_draws` strictly below `(B − 1)·SEB + 1 − W₂`, or below `(B − 1)·SEB` when the schedule has no window. `BlockDrawsFloor` computes that height beside the Release journal's floor; the store compares and does not source it, and a read below it is SI-34. `CHALLENGE_RESPONSE_BLOCKS` is at least 1 and below `SETTLEMENT_EPOCH_BLOCKS` wherever a window exists, so the floor sits below the undo floor. Admission, increment 4, reads `h_incl − W₂ ≤ h < h_incl` and is not clipped at `h_open` |
 
@@ -2040,3 +2041,203 @@ bundle bytes.
   (`EpochClaimStanding`), and the verifier refuses an expired epoch as
   `EpochClaimExpired` at that floor before E7, so a submission is never
   refused as a missing budget row and never becomes a `ShimFault`.
+
+## 18. `SO-D12u` — a section's byte bound — RULED 2026-12-12, DESIGN
+
+**Ruling (Rick, 2026-12-12).** Build the epoch-boundary clip and the
+two-part section limit under `SO-D12`. No ceiling on `D`. Before building,
+state the branch rule (§18.4), the framing rule (§18.5) and the function
+(§18.3).
+
+### 18.1 The gap
+
+A block's bundle section is outside block weight (`SCS-P21`). At connect it
+is bounded: `check_section` charges it against `section_budget(D)`, and a
+`D` the node does not hold is refused there, because every reference sits
+inside `W₂` below the including block. At arrival it is not: the stateless
+check (`SCS-P23`) is form and window only, so a section is held to
+`MAX_SECTION_REFERENCES` references and no bytes. With the 100 MB packet
+limit deleted (2026-12-06), the bodies reply (2014), the bundle notice (2015)
+and the compact block (2008) have no byte bound on their section term. The
+block-weight ceiling ruling of 2026-12-07 bounds their weight term only.
+
+### 18.2 What bounds a section, at source
+
+A section's references name blocks `h` with `h < h_incl ≤ h + W₂`, so a
+section spans at most two epochs (`W₂ < SEB`). Over those epochs let `D` be
+the largest drawable-pair count and `M` the largest support-roster size.
+
+- **Economy draws.** Each reference is charged `max(count, 1)` and the sum is
+  at most the budget `B = c·(⌊9·D/SEB⌋ + 1)` (`section_budget`, `c = 2`).
+  So the references number at most `R = min(MAX_SECTION_REFERENCES, B)`, and
+  the economy counts sum to at most `B`.
+- **Support draws are outside the budget.** `BundleKept::charge` counts the
+  economy stream only. A block seats at most one support draw per complete
+  tree (`seats_with_carry`), so each reference's support count is at most
+  `M`. Across a section the bound is tighter: a tree is scheduled
+  `SUPPORT_DRAWS_PER_EPOCH` (10) draws an epoch, and each carried seat uses
+  one unit owed by an earlier seat left unfiled, which is counted only when
+  that seat's window closes, `W₂ + 1` blocks later. Seats therefore form
+  chains with at most one seat per chain in any `W₂ + 1` blocks, and at most
+  10 chains a tree an epoch. A section's window holds at most
+  `2·10·M = 20·M` support draws, over its two epochs.
+- **Bytes.** A reference is `80 + ⌈economy/8⌉ + ⌈support/8⌉` bytes
+  (`BundleRef::encode`). A body is the witness (3,193) plus one record
+  (1,397) per set bit of either bitmap (`BundleRef::body_len`).
+
+So, with `S = min(R·M, 20·M)` support draws:
+
+```text
+references ≤ 80·R + ⌊(B + 7·R)/8⌋ + ⌊(S + 7·R)/8⌋
+bodies     ≤ 3,193·R + 1,397·(B + S)
+```
+
+**The bound is a function of `D` and `M`, not of `D` alone.** The ruling
+said "one function of `D`". Support records are outside the draw budget, so
+a `D`-only bound would refuse a valid section once complete trees exist, and
+a node that refuses one cannot sync. Both sizes come from the same drawable
+epoch (`DrawableEpoch::len` and its roster's members).
+
+At `D = 324,000` and `M = 100`: `B = 584`, `R = 500`, `S = 2,000`;
+references ≤ 41,197 B and bodies ≤ 5,206,348 B.
+
+### 18.3 The function
+
+In `shekyl-archival-retention`, beside `section_budget`:
+
+```rust
+pub struct DrawableSizes { pub pairs: u64, pub support_members: u64 }
+pub struct SectionBytes { pub references: u64, pub bodies: u64, pub elements: u64 }
+pub fn section_byte_bound(params: &ArchivalParams, sizes: DrawableSizes,
+    seb: SettlementEpochBlocks) -> Result<SectionBytes, SectionBytesTooLarge>;
+pub fn bundle_byte_bound(params: &ArchivalParams, sizes: DrawableSizes,
+    seb: SettlementEpochBlocks) -> Result<SectionBytes, SectionBytesTooLarge>;
+```
+
+- `pairs` and `support_members` are `u64`, each the larger of the two
+  epochs a section can name. `elements` is the most references, and the most
+  bodies, the section can carry (`R`), so a caller adds its framing per
+  element.
+- The references-only term is `references`, for 2008. The whole term is
+  `references + bodies`, for 2014. `bundle_byte_bound` is one bundle, for
+  2015: one reference, economy count at most the count cap, support at most
+  `M`.
+- Arithmetic is in `u128` and checked. A result above `u64::MAX` is
+  `SectionBytesTooLarge`, never saturated: a cap must not wrap or clamp.
+  `section_budget` saturates and is not copied.
+- A test admits sections through `check_section` and `verify_bundle` at the
+  bound's corners and asserts each encodes within it.
+
+Placement follows the cover lane's option (b): `shekyl-levin` takes caps as
+numbers and does not depend on the retention crate. The layer that holds the
+sizes, the chain-sync owner, calls this function and hands the result to the
+session's reader.
+
+### 18.4 The clip, and a branch that crosses an epoch boundary
+
+**The clip.** Chain sync asks for a block's body only when the node holds
+sizes for every epoch that block's section can name. An epoch `E′` opens at
+`o = h_open(E′)`. Block `o`'s section names only blocks below `o`, so `o`
+itself is always requestable; a block above `o` needs `E′`'s sizes.
+
+**Where `E′`'s sizes come from before `o` connects.** `D(E′)` is the pairs
+held after `o` connects, counting only bonds that joined before `E′` (pin 1,
+`drawable.rs`). Three facts make an upper bound computable from what the
+node holds:
+
+1. a bond's join epoch is the epoch of the block that connects it
+   (`Transition.epoch`, `epoch_at_height(connecting)`);
+2. after a join nothing adds a pair to a bond: a slash removes shards, a
+   Release empties the record, a Reinstate needs the same shard set, and
+   `HoldingsUpdate` is refused (`drawable.rs`);
+3. the slash log and the Release journal are kept at least `D_max` deep
+   (`reorg.rs`, SCW-7).
+
+So for a chain that leaves the node's recorded chain at fork point `f`, with
+`f < o`:
+
+```text
+D(E′) ≤ P(f) + J(f+1 .. o−1)
+M(E′) ≤ T(f) + K(f+1 .. o−1)
+```
+
+where `P(f)` and `T(f)` are the pairs and complete trees held at `f`: those
+held at the tip, plus those the journals show removed above `f`. `J` and
+`K` are the shard counts, and the complete-tree joins, of the JoinMarket
+posts in that chain's bodies from `f + 1` to `o − 1`. Block `o`'s own joins
+belong to `E′ + 1`. The overcount is the main chain's own joins above `f`.
+
+- **The main chain at a rollover.** `f` is the tip. At tip `o − 1` the bound
+  needs no body: it is the pairs and trees held at the tip.
+- **A branch below the tip.** `plan_bodies` starts at the fork's child, and
+  the branch's blocks are stored as alt rows with their bundle bodies as
+  they arrive (`hold_alt_bodies`). The switch promotes a branch at the first
+  block whose cumulative difficulty is strictly greater than the recorded
+  tip's (K6, `fork_choice`), within the 720-block reorg cap. The bodies below
+  `o` need only `E_f`'s sizes, which the node holds, so they arrive. Once
+  `o − 1` is stored, the bound for `E′` is computed from its alt rows, and
+  the walk continues past `o`. Nothing waits on promotion, so the branch is
+  neither stranded nor unbounded.
+- **Unverified joins.** `J` and `K` read posts that are not yet verified. A
+  branch whose headers carry more work than the recorded chain can inflate
+  its own bound with joins that fail at promotion. That needs a branch of
+  majority work, and the inflated bound applies only to that branch's
+  spans.
+
+**Why not a bound from weight alone.** A block holds at most
+`MAX_BLOCK_TXS` (302) transactions, one bond post each, of at most
+`MAX_HOLDINGS_SHARDS` (4,096) shards: 1,236,992 pairs a block. Over the
+720-block reorg cap that is 890,634,240 pairs. The section budget at that
+`D` is 1,603,142 draws, about 2.24 GB of records a block, and the support
+term for 217,440 more trees is about 6.1 GB. It is a bound, but no floor
+device holds it.
+
+**Two new reads, no new rule.** `P(f)` walks the journals back to `f`,
+where today's walk-back stops at an epoch's open. `J` and `K` scan alt-row
+transactions for JoinMarket posts. No table or consensus rule is added.
+
+### 18.5 The framing layer
+
+The chain-sync owner sets a section cap on each session's reader. This is a
+new, named seam on `BucketReader`, beside `complete_handshake`, because the
+cap now moves.
+
+- **Which sizes set the cap.** At tip `t`, a block at `t + 1` names only
+  connected blocks, and a bundle for a block at `t + 1` names that block's
+  epoch. The cap for 2008 and 2015 is the bound at the largest sizes over
+  the epochs of `t + 1 − W₂ .. t + 1`. When `t + 1` opens an epoch, that
+  epoch's sizes are the tip bound of §18.4. It is a pure function of the
+  tip, recomputed when the tip moves. `D` can fall at a rollover, and the
+  maximum keeps a message admitted under the old epoch admissible.
+- **A peer one block ahead is never over the cap.** Its tip block and that
+  block's bundle are both covered.
+- **Over the cap: close, never skip.** Skipping needs a drain state in the
+  reader. It would also spend the bandwidth the cap exists to bound, on a
+  declared length the peer chose. An unsolicited message over the cap is
+  invalid, or about a block two or more ahead of this node, and the framing
+  layer cannot tell which. The session is closed with a cause that carries
+  no penalty, and the peer may reconnect at once.
+- **2014 is solicited.** One body span is in flight per session. When the
+  span is sent, its cap is set from the sizes of the epochs its blocks can
+  name, which the clip guarantees the node holds. Every legal answer fits,
+  so an answer over the cap closes the session as a form fault.
+- **Mid-reassembly.** `limit_for` reads the cap once, at each header. A
+  message admitted under one cap completes under it, and a change applies
+  from the next header.
+
+### 18.6 The floor (rule 176)
+
+Per reader, the most buffered is the largest cap plus one transaction
+notice: about `13.4 MB + section(D, M)`. Here 13.4 MB is the 4 MB weight
+ceiling, `BODIES_RESPONSE_BYTES` and `CAP_NEW_TRANSACTIONS`. The section
+term grows about 2.5 bytes a pair and 27,940 bytes a complete tree; at
+`D = 3.1 M` and `M = 100` it is about 12.2 MB. Per node, readers multiply it.
+
+With no ceiling on `D` the per-node figure has none either. The node holds
+it with a single receive budget across readers: a reader is not read again
+while the bytes buffered over all readers exceed the budget. That is TCP
+backpressure, with no close. The point where the floor stops working is
+then the `D` and `M` at which one 2014 cap exceeds that budget. Past it the
+node cannot take a legal body response, and it says so (rule 82) rather
+than closing peers as faulty. Whoever names the budget names that point. At
+1 GiB it is about 4·10⁸ pairs, or about 38,000 complete trees.
