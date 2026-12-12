@@ -21,7 +21,16 @@ files is read (`PATHS`, `scope`): the sources, the scripts in every language
   declares it.
 - **retired**: an option the merge gave a refusal row (`REFUSAL`). A
   one-word option is matched in its option forms alone (`--name`,
-  `"name"`, a `name =` key), since the bare word is prose.
+  `"name"`, `'name'`, a `name =` key, and in YAML a `name:` key), since
+  the bare word is prose. A source names an option in its binary's one
+  table, as a string (INPUT_GRAMMAR's rule of one table per binary), so a
+  Rust field or parameter of the same word is not an option form.
+
+A comment is read by its file's kind (`comment_mark`): `//` and `/*` in a
+C-family source, where a block comment's later lines are comment too, and
+`#` in a script or a configuration file. A line of any other kind, and a
+line that does not open with its kind's mark, is code: `#[...]` is a Rust
+attribute and `*` a dereference or a splat.
 
 Each use of a name at the tip is sorted as a refusal row, a comment, a
 test (a test file, or the item a Rust file gates with `#[cfg(test)]`) or a
@@ -71,7 +80,13 @@ USE_AS = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+[^;]*\bas\s+([A-Za-z_][
 DECL_FILES = (".rs", ".ts", ".tsx")
 # A refusal row of a grammar table, and a test asserting one.
 REFUSAL = re.compile(r'\b(?:rejected|name_is_refused)\(\s*"([a-z][a-z0-9]*(?:-[a-z0-9]+)*)"')
-COMMENT = ("//", "#", "*", "/*", "<!--")
+# The files whose comments the sweep reads, by kind (`comment_mark`).
+SLASH_COMMENTS = (".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".c", ".h", ".cc", ".cpp",
+                  ".hpp", ".go", ".java", ".kt", ".swift")
+HASH_COMMENTS = (".py", ".sh", ".bash", ".ps1", ".psm1", ".yml", ".yaml", ".toml", ".cfg",
+                 ".conf", ".cmake", ".service")
+HASH_NAMES = ("Makefile", "Dockerfile", "CMakeLists.txt")
+YAML_FILES = (".yml", ".yaml")
 PATHS = ["--", ".", ":(exclude)*.md", ":(exclude)docs/", ":(exclude).cursor/", ":(exclude)*.lock"]
 COMMON = set("assert_eq assert_ne expect unwrap matches return Option Result String format".split())
 FILES_SHOWN = 4
@@ -136,6 +151,47 @@ def declared_at(repo, rev, names):
     return found
 
 
+def comment_mark(path):
+    """The marks that open a comment line in `path`'s kind of file, or ()
+    for a kind whose comments the sweep does not read: its lines are code."""
+    if path.endswith(SLASH_COMMENTS):
+        return ("//", "/*")
+    if path.endswith(HASH_COMMENTS) or path.rsplit("/", 1)[-1] in HASH_NAMES:
+        return ("#",)
+    return ()
+
+
+def opens_comment(path, text):
+    """Whether `text`, a line of `path`, opens with its kind's comment mark.
+    A diff's line carries no block context, so a block comment's later
+    lines are code here."""
+    marks = comment_mark(path)
+    return bool(marks) and text.lstrip().startswith(marks)
+
+
+def comment_lines(path, lines):
+    """The 1-based numbers of `lines`, the whole of `path`, that are comment:
+    each line that opens with its kind's mark, and in a C-family file each
+    later line of a block comment a line opened with `/*`, up to its `*/`.
+    A `/*` after code on a line opens nothing, since a string may hold one,
+    and a line with code after its `*/` is code: what is unsure is code."""
+    marks = comment_mark(path)
+    found = set()
+    inside = False
+    for number, raw in enumerate(lines, start=1):
+        text = raw.strip()
+        if inside:
+            before, closed, after = text.partition("*/")
+            inside = not closed
+            if not after.strip():
+                found.add(number)
+            continue
+        if marks and text.startswith(marks):
+            found.add(number)
+            inside = text.startswith("/*") and "*/" not in text[2:]
+    return found
+
+
 def parse_diff(text):
     """A unified diff's removed and added lines, comments aside, each with
     its file. A file's header runs from its `diff --git` line to its first
@@ -159,11 +215,9 @@ def parse_diff(text):
                 header = False
             continue
         body = line[1:]
-        if body.lstrip().startswith(COMMENT):
-            continue
-        if line.startswith("-"):
+        if line.startswith("-") and not opens_comment(old, body):
             removed.append((old, body))
-        elif line.startswith("+"):
+        elif line.startswith("+") and not opens_comment(new, body):
             added.append((new, body))
     return removed, added
 
@@ -194,16 +248,23 @@ def kinds(repo, merge, paths):
 
 
 def option_forms(name):
-    """How a use of option `name` is written."""
+    """How a use of option `name` is written: a test of a line of a path."""
+    word = re.escape(name)
     if "-" in name:
-        return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])")
-    return re.compile(rf'--{re.escape(name)}(?![A-Za-z0-9_-])|"{re.escape(name)}"|^\s*#?\s*{re.escape(name)}\s*=')
+        hyphenated = re.compile(rf"(?<![A-Za-z0-9_-]){word}(?![A-Za-z0-9_-])")
+        return lambda path, text: bool(hyphenated.search(text))
+    written = re.compile(rf"--{word}(?![A-Za-z0-9_-])|\"{word}\"|'{word}'|^\s*#?\s*{word}\s*=")
+    yaml_key = re.compile(rf"^\s*-?\s*{word}\s*:(?!:)")
+    return lambda path, text: bool(
+        written.search(text) or (path.endswith(YAML_FILES) and yaml_key.search(text))
+    )
 
 
 def test_spans(lines):
     """The 1-based `(first, last)` line spans of the items `lines`, a
     rustfmt-formatted Rust file, gates with `#[cfg(test)]`, the attribute
-    included. The item is the next line that is not an attribute; it ends
+    included. The item is the next line that is not an attribute, a
+    comment or blank; it ends
     on that line when the line ends it (`;`, or a `}` closing every brace
     it opened), and otherwise at the first later line that is its
     indentation and `}`. A gated item with no such line has no span."""
@@ -212,7 +273,9 @@ def test_spans(lines):
         if raw.strip() != "#[cfg(test)]":
             continue
         item = at + 1
-        while item < len(lines) and lines[item].lstrip().startswith("#["):
+        while item < len(lines) and (
+            not lines[item].strip() or lines[item].lstrip().startswith(("#[", "//"))
+        ):
             item += 1
         if item == len(lines):
             continue
@@ -230,6 +293,24 @@ def test_spans(lines):
     return spans
 
 
+def file_reading(repo, rev, path, cache):
+    """`path` at `rev`, read once: its comment lines (`comment_lines`) and,
+    for a Rust file, its test spans (`test_spans`)."""
+    if path not in cache:
+        lines = git(repo, "show", f"{rev}:{path}").splitlines()
+        cache[path] = (comment_lines(path, lines), test_spans(lines) if path.endswith(".rs") else [])
+    return cache[path]
+
+
+def is_comment(repo, rev, path, number, text, cache):
+    """Whether line `number` of `path`, `text`, is a comment. A C-family
+    file is read whole for its block comments; another kind's line opens
+    with its mark or is code."""
+    if path.endswith(SLASH_COMMENTS):
+        return number in file_reading(repo, rev, path, cache)[0]
+    return opens_comment(path, text)
+
+
 def in_tests(repo, rev, path, number, cache):
     """Whether line `number` of `path` is test code: a test file, or an item
     a Rust file gates with `#[cfg(test)]` (`test_spans`)."""
@@ -237,14 +318,14 @@ def in_tests(repo, rev, path, number, cache):
         return True
     if not path.endswith(".rs"):
         return False
-    if path not in cache:
-        cache[path] = test_spans(git(repo, "show", f"{rev}:{path}").splitlines())
-    return any(first <= number <= last for first, last in cache[path])
+    return any(first <= number <= last for first, last in file_reading(repo, rev, path, cache)[1])
 
 
 def word_form(name):
-    """A use of `name` as `git grep -w` reads a word."""
-    return re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
+    """A use of `name` as `git grep -w` reads a word: a test of a line of a
+    path, as `option_forms`'s is."""
+    word = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
+    return lambda path, text: bool(word.search(text))
 
 
 def sorted_uses(repo, rev, name, forms, paths):
@@ -257,11 +338,11 @@ def sorted_uses(repo, rev, name, forms, paths):
     for line in out.splitlines():
         path, rest = strip_rev(rev, line)
         number, _, text = rest.partition(":")
-        if not forms.search(text):
+        if not forms(path, text):
             continue
         if name in REFUSAL.findall(text):
             sorts["refusal"] += 1
-        elif text.lstrip().startswith(COMMENT):
+        elif is_comment(repo, rev, path, int(number), text, cache):
             sorts["comment"] += 1
         elif in_tests(repo, rev, path, int(number), cache):
             sorts["test"] += 1
@@ -427,14 +508,16 @@ def selftest():
             continue
         raise SystemExit(f"accepted a judgment file that cannot be read: {bad!r}")
     selftest_scan()
-    print("selftest: judgment file, reader verdict, diff files, test spans, own files")
+    print("selftest: judgment file, reader verdict, diff files, test spans, own files, comments, option forms")
     return 0
 
 
 def selftest_scan():
     """What the sweep reads. Red edits: name a removed line by the file
-    before it, end the test code at the end of the file, or read the
-    sweep's own files."""
+    before it, end the test code at the end of the file, read the sweep's
+    own files, read `#` or `*` as a comment in every kind of file, take a
+    comment after `#[cfg(test)]` for its item, or drop a one-word option's
+    single-quoted or key form."""
     diff = "\n".join(
         [
             "diff --git a/kept.rs b/kept.rs",
@@ -487,6 +570,59 @@ def selftest_scan():
         "    fn y() {}",
     ]
     assert test_spans(rust) == [(2, 3), (5, 10), (12, 14)], test_spans(rust)
+    documented = [
+        "#[cfg(test)]",
+        "/// The tests.",
+        "",
+        "mod tests {",
+        "    fn t() {}",
+        "}",
+        "pub fn production() {}",
+    ]
+    assert test_spans(documented) == [(1, 6)], test_spans(documented)
+    spaced = [
+        "impl Thing {",
+        "    #[cfg(test)]",
+        "",
+        "    // a helper the tests share",
+        "    fn helper() {",
+        "        body();",
+        "    }",
+        "    pub fn production() {}",
+        "}",
+    ]
+    assert test_spans(spaced) == [(2, 7)], test_spans(spaced)
+
+    # A comment is its file kind's: `#` opens a Rust attribute and `*` a
+    # dereference or a splat, and a block comment's lines are comment.
+    rs = [
+        '#[arg(long = "proxy")]',
+        "// a comment",
+        "/*",
+        " * inside",
+        " */",
+        "*ptr = 1;",
+        'let glob = "a/*";',
+        "next();",
+    ]
+    assert comment_lines("x.rs", rs) == {2, 3, 4, 5}, comment_lines("x.rs", rs)
+    assert opens_comment("x.py", "# a comment") and opens_comment("w.yml", "  # a comment")
+    assert not opens_comment("x.py", "    *args,")
+    assert not opens_comment("x.rs", '#[arg(long = "proxy")]')
+    assert not opens_comment("notes.txt", "# not a kind the sweep reads")
+    removed, _ = parse_diff(
+        "\n".join(["diff --git a/c.rs b/c.rs", "--- a/c.rs", "+++ b/c.rs", "@@ -1,2 +1 @@",
+                   '-    #[arg(long = "proxy")]', "-    // gone_word"])
+    )
+    assert removed == [("c.rs", '    #[arg(long = "proxy")]')], removed
+
+    forms = option_forms("proxy")
+    for written in ("--proxy", '"proxy"', "'proxy'", "proxy = 1"):
+        assert forms("x.py", written) and forms("x.rs", written), written
+    for key in ("proxy: on", "  - proxy: on"):
+        assert forms("w.yml", key) and not forms("x.rs", key), key
+    for prose in ("a proxy here", "proxy::Client", "proxyish: 1"):
+        assert not forms("w.yml", prose), prose
 
     with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as away:
         inside = os.path.join(repo, "scripts", "sweep.py")
