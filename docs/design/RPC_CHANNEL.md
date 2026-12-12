@@ -2032,9 +2032,10 @@ a demonstrated operator recovery need returns it as a ruled capability.
   leg at its fixed name in the data directory. The service record's TCP
   address is not the console's way in; it serves every other local client.
 - **A service's data home (Rick, 2026-11-14, amending IG-Q36 and §7.1).**
-  A fixed root per platform: `/var/lib/shekyl` on Linux (the unit's
-  `StateDirectory=shekyl` with `StateDirectoryMode=0700`; the unit passes
-  no `data-dir`), `/var/db/shekyl` on FreeBSD (the rc.d script's prestart
+  A fixed root per platform: `/var/lib/shekyl` on Linux (the package's
+  `tmpfiles.d` entry, the account's at mode 0700; the unit passes no
+  `data-dir`, and its `StateDirectory=shekyl/%i` is the network's data
+  directory inside the home), `/var/db/shekyl` on FreeBSD (the rc.d script's prestart
   makes it at mode 0700; the script passes no `data-dir`) and on macOS
   (the installer's), `%ProgramData%\shekyl` on Windows (the service
   account and Administrators only). The launch-recipe
@@ -2043,7 +2044,9 @@ a demonstrated operator recovery need returns it as a ruled capability.
   checks it and never creates it: it exists, is not a link, is owned by
   the daemon's account, has mode 0700 (on Windows that ACL), and the
   daemon is not root; otherwise `config.service.root` names the
-  condition. An explicit `data-dir` with `service` gets the same checks.
+  condition. A service takes no `data-dir` (Rick, 2026-12-11): its data
+  directory is always `<network>` in this home, so its clients find its
+  console where the daemon's own paths put it.
 - **The channel listener is off by default (Rick, 2026-11-14).**
   `rpc-listen` is `none` unless the operator gives it: no channel port is
   ruled. A service always publishes its machine-wide rendezvous (§7.1;
@@ -2299,7 +2302,9 @@ client never reaches the wrong network's node.
   started with an explicit instance name publishes its rendezvous under
   that name instead and is reached only by a client told the same name. It
   never answers for "this computer" and is never chosen by a client that
-  did not ask for it, so RT-15's single target holds.
+  did not ask for it, so RT-15's single target holds. A service takes no
+  name: it is its machine's one node of the network, at its fixed data
+  directory (Rick, 2026-12-11).
 
   **A name is a label for a second node, not the second node.**
   A named instance needs everything a node owns, and none of it is

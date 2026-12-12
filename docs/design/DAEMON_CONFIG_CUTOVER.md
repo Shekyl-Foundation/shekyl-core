@@ -432,10 +432,12 @@ a typed code. That closes the pre-created-directory hole of §7 item 7.
 - The per-user runtime directory, when an owner needs one, comes from the
   platform's own interface (IG-Q14). This slice reads none; the socket
   directory of RT-W10 is RPC_CHANNEL's.
-- On Linux, FreeBSD and macOS the data and log defaults sit under the
-  per-account root, the passwd home's `.shekyl` (IG-13), while the config
-  file stays under `/etc/shekyl/`. The default data directory is the
-  root with the network's subdirectory; an explicit `data-dir` is taken as given (DC-Q5). One
+- On Linux, FreeBSD and macOS a run-as-user daemon's data and log
+  defaults sit under the per-account root, the passwd home's `.shekyl`
+  (IG-13), while the config file stays under `/etc/shekyl/`. The default
+  data directory is `<root>/<network>` for every network, mainnet
+  included, with the default log file inside it; an explicit `data-dir`
+  is taken as given (DC-Q5). One
   Windows rule: the admin-membership split in
   lines 79 to 98 of `src/common/daemon_default_data_dir.cpp` at `d26148535e`
   is deleted with the file.
@@ -451,8 +453,8 @@ a typed code. That closes the pre-created-directory hole of §7 item 7.
 
 ### 2.6 The network and the marker (DC-Q5)
 
-The network selects one params row: the ports, the default data
-subdirectory, the default log file name, the seed list, and the network id
+The network selects one params row: the ports, the name (the default
+data directory under the root, and the default log file's name), the seed list, and the network id
 derived from genesis. FAKECHAIN conforms to production. Deleted outright:
 the managed Tor skip (lines 617 and 719 of `src/p2p/net_node.inl` at `e8838b0095`), the database wipe on start
 (lines 523 to 531 of `src/cryptonote_core/cryptonote_core.cpp` at `d26148535e`),

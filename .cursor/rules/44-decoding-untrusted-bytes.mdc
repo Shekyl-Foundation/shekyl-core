@@ -1,5 +1,5 @@
 ---
-description: How a decoder treats untrusted bytes. Bound a count before it sizes an allocation, no wide allow of the cast lints, refuse and never panic. Apply when writing or reviewing any code that decodes bytes from outside the process.
+description: How a decoder treats untrusted bytes. Bound a count before it sizes an allocation, a loop or a recursion; a cost parameter takes the format's range; nesting has a depth limit; checked conversions, never `as`; refuse and never panic, implicit panics included. Apply when writing or reviewing any function that parses bytes it did not produce, or what a derive or framework parses for it.
 globs:
   - rust/**
   - src-tauri/**
@@ -11,26 +11,56 @@ repos: [core, gui, prism]
 
 # Decoding untrusted bytes
 
-Every decoder of bytes from outside the process (a peer, the network, an
-RPC caller, a file) follows these rules.
+Every function that parses bytes it did not produce follows these rules,
+whoever calls it. A peer's or the network's bytes, an RPC caller's
+arguments, a webview command's arguments, a file, stored bytes read back,
+and a library's `decode(&[u8])` are all untrusted input. Where a derive or
+a framework does the parsing (a `serde` derive, a command's typed
+arguments), the rule binds what it yields: a count or length in the result
+is bounded before it sizes anything.
 
-- **Bound a count before it sizes an allocation.** A count read from the
-  input is bounded before `Vec::with_capacity`, `reserve` or `vec![_; n]`
-  uses it. The bound has two axes: the backing bound (a count the
-  remaining bytes cannot back is malformed) and, for cheap-per-element
-  counts, a protocol ceiling (a fully backed input can still buy
-  amplification at a few bytes per element; shekyl-core's
-  `MAX_TREE_DEPTH` on branch layers is the precedent). Apply whichever is
-  tighter; never cap at an arbitrary large constant.
-- **No crate- or module-wide allow of the cast lints covers a decoder.**
-  Allows are per site, each with a one-line rationale for why the value
-  is preserved.
+- **Bound a count before it sizes anything.** A count read from the input
+  is bounded before it sizes an allocation (`Vec::with_capacity`,
+  `reserve`, `vec![_; n]` or any other), a loop's bound, or a recursion's
+  depth. The bound has two axes: the backing bound (a count the remaining
+  bytes cannot back is malformed) and, for cheap-per-element counts, the
+  protocol ceiling (a fully backed input can still buy amplification at a
+  few bytes per element). The protocol ceiling is a named constant the
+  protocol defines; shekyl-core's `MAX_TREE_DEPTH` on branch layers is the
+  precedent. Apply whichever is tighter. A repository whose protocol
+  defines no ceiling uses the backing bound and does not invent one; never
+  cap at an arbitrary large constant.
+- **A value that buys what its bytes do not pay for takes its range from
+  the format.** A cost parameter or a repeat count buys work or memory the
+  input does not pay for in bytes, so no backing bound limits it. It is
+  checked against the range the format defines before it is used;
+  shekyl-core's wallet KDF parameters (`KdfParams` in `shekyl-crypto-pq`)
+  are the precedent. Where the format defines no range, raise it: do not
+  leave the value unbounded, and do not invent a range.
+- **Nesting has a depth limit.** Nesting the input controls (a nested
+  structure, a recursive descent) has a depth limit even where no count is
+  read.
+- **Convert an input value with a checked conversion, never `as`.** In
+  every repository, a decoder turns a value from the input into another
+  numeric type with `from` where the conversion cannot fail, and `try_from`
+  (or a `checked_*` method) where it can, refusing on failure, whether or
+  not the workspace denies the cast lints. No crate- or
+  module-wide allow of the cast lints covers a decoder; a cast allow there
+  is per site, on a value the input does not reach, with a one-line
+  rationale for why the value is preserved.
 - **Refuse, never panic.** Malformed input decodes to `None` or a typed
-  error, and the caller returns its own failure shape. A panic on hostile
-  input is a crash the operator did not choose: a remote denial of service
-  on a daemon, a lost session in a wallet. `panic!`, `unwrap` and `expect`
+  error, and the caller returns its own failure shape. The one exception
+  is rule 30's implicit rejection: a decapsulation whose contract is to
+  return a shared secret returns a pseudorandom one for a well-formed
+  ciphertext it rejects. A panic on hostile input is a crash the operator
+  did not choose: a remote denial of service on a daemon, a lost session
+  in a wallet. The implicit panics count as much as `panic!`: indexing,
+  slicing, `split_at`, `copy_from_slice`, division by an input value, and
+  unchecked arithmetic on input values. `panic!`, `unwrap` and `expect`
   are for programmer invariants the input cannot influence, and the
-  message names the invariant, not the input.
+  message names the invariant, not the input. The test: if any byte
+  sequence can reach the panic, it is not an invariant.
 
-Companion rules: `43-absence-is-not-a-value.mdc` (a refusal is not a
-result), `45-rust-lint-checks.mdc` (`indexing_slicing` on untrusted input).
+Companion rules: `30-cryptography.mdc` (implicit rejection),
+`43-absence-is-not-a-value.mdc` (a refusal is not a result),
+`45-rust-lint-checks.mdc` (`indexing_slicing` on untrusted input).

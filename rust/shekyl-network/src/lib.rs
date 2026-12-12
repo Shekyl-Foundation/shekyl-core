@@ -139,13 +139,6 @@ impl Network {
         self.row().seeds
     }
 
-    /// The subdirectory of the daemon's root its default data directory
-    /// is; `None` for the root itself.
-    #[must_use]
-    pub const fn subdirectory(self) -> Option<&'static str> {
-        self.row().subdirectory
-    }
-
     /// Whether this network's row permits `lever` (NI-R6).
     #[must_use]
     pub const fn permits(self, lever: Lever) -> bool {
@@ -226,8 +219,6 @@ pub struct Row {
     pub prefixes: Prefixes,
     /// The daemon's default ports.
     pub ports: Ports,
-    /// The default data directory's subdirectory of the daemon's root.
-    pub subdirectory: Option<&'static str>,
     /// The levers this network permits: empty on every row but regtest's.
     pub permits: &'static [Lever],
     /// The staging flags this network accepts: test networks only.
@@ -475,7 +466,6 @@ const ROWS: [Row; 4] = [
             channel: 11029,
             view: 11030,
         },
-        subdirectory: None,
         permits: &[],
         staging: &[],
         seeds: &MAINNET_SEEDS,
@@ -500,7 +490,6 @@ const ROWS: [Row; 4] = [
             channel: 12029,
             view: 12030,
         },
-        subdirectory: Some("testnet"),
         permits: &[],
         staging: STAGED,
         seeds: &TESTNET_SEEDS,
@@ -525,7 +514,6 @@ const ROWS: [Row; 4] = [
             channel: 13029,
             view: 13030,
         },
-        subdirectory: Some("stagenet"),
         permits: &[],
         staging: STAGED,
         seeds: &[],
@@ -550,7 +538,6 @@ const ROWS: [Row; 4] = [
             channel: 14029,
             view: 14030,
         },
-        subdirectory: Some("regtest"),
         permits: &Lever::ALL,
         staging: STAGED,
         seeds: &[],
