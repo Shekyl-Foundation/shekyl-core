@@ -151,7 +151,7 @@ pub struct PendingBondPlan {
     pub funding_tx: TxHash,
     /// The funding outputs reserved for the bond, empty until the sealed
     /// scan finds the output [`Self::funding_tx`] paid
-    /// ([`PendingPostBlock::adopt_funding`](super::PendingPostBlock::adopt_funding)).
+    /// ([`PendingPostBlock::resolve_funding`](super::PendingPostBlock::resolve_funding)).
     pub funding_gindexes: Vec<GlobalOutputIndex>,
     /// The highest block the reserved funding sits in. An output missing from
     /// the persona scan's live set counts as spent only once the sealed scan
