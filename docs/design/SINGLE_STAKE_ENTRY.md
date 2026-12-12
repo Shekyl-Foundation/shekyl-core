@@ -132,16 +132,16 @@ of the wallet's personas.
   matched Release and no persisted stop. If two qualify the wallet serves
   neither and raises an operator alarm.
 - **"Start serving" consumes a token** that only the predecessor's
-  `PersonaServingHost::shutdown` (`shekyl-p-host/src/host.rs:662`) mints
-  when it returns. A wallet's first persona has no predecessor; its token
-  is `None`.
+  `PersonaServingHost::shutdown` mints when it returns: `OnionDropped`,
+  carried to the next start as `Predecessor::Dropped`
+  (`shekyl-p-host/src/host.rs`). The first start in a process takes
+  `Predecessor::First`.
 - The actor's `active` field (`stake_engine/actor.rs:47`) becomes this
   serving slot; `ActivatePersona`'s replace-and-wipe goes.
 - The dispatch driver sends a JoinMarket post (which carries the onion
-  key, `shekyl-wire/src/transaction.rs:122`) only with the host's `Ready`
-  (`host.rs:493`) as an argument. If `Ready` does not include the
-  directories' `Found`, the gate waits for `Found` too. At the ground it
-  does not (§3.1).
+  key, `shekyl-wire/src/transaction.rs:122`) only with the host's
+  confirmation that the onion is reachable and the directories hold its
+  descriptor (§3.1).
 - A persona's onion comes up at its due, not at its funding.
 
 ### SV-Q5 — unstake starts the exit — RULED
@@ -190,20 +190,19 @@ the anchor; nothing else.
 
 ## 3. Findings at the ground, and the two open questions
 
-### 3.1 `Ready` does not include `Found` — the gate waits for `Found`
+### 3.1 `Ready` does not include `Found` — the gate is `OnionConfirmed`
 
-The wallet's Tor supervisor publishes `TorPosture::Ready`
-(`shekyl-tor-control-wallet/src/service.rs:116`) after `ADD_ONION`
-succeeds (`service.rs:850-903`): the key is loaded and Tor answered. It
-says nothing about whether the descriptor reached the hidden-service
-directories. The directory check that counts a copy as `Found`
-(`shekyl-tor-control-client/src/supervisor/core/directories.rs:99`) is
-the daemon supervisor's; the wallet has none.
+`TorPosture::Ready` says Tor took the onion; it says nothing about whether
+the descriptor reached the hidden-service directories. So under SV-Q4 the
+post's gate is reachability **and** the directories' `Found`.
 
-So under SV-Q4 the post's gate is `Ready` **and** `Found`, and the build
-gives the wallet's serving host a reachability check that yields
-`Found` for its own onion, from the same client-crate core the daemon
-uses. The post is sent only with both as arguments.
+The persona host runs on `shekyl-tor-supervisor`'s `Instance`
+(`TSR-W3`), which mints an `OnionConfirmed` only when its own probe came
+back through the onion, the directories it asked held the descriptor, on
+the route that is up now, with evidence younger than `VERDICT_FRESH`
+(`shekyl-p-host/src/tor/verdict.rs`). That is the gate: the dispatch tick
+asks for one at selection and again immediately before the send, and a
+confirmation is not stored.
 
 **Where `Found` comes from — RULED 2026-12-10 (Rick): `TSR-W3` first.**
 The daemon does not drive the check itself; it runs it inside
@@ -212,10 +211,7 @@ index row `TSR-W1…TSR-WN`) puts the persona host on that driver and
 deletes the wallet's own supervisor. A narrow check built here would be a
 second home for the same job until `TSR-W3` deleted it, so `TSR-W3` lands
 first, as its own round and pull requests, and this build's gate takes
-`Found` from it. This pull request builds the `Ready` half and merges
-after `TSR-W3`, with `Found` wired. Falsify the wait by `git grep -n
-'shekyl_tor_supervisor::Instance' rust/shekyl-p-host` on `dev`: the
-serving host runs the shared driver.
+`Found` from it.
 
 ### 3.2 The funding send's resubmit at open is a named exception
 
@@ -281,19 +277,23 @@ FOLLOWUPS row.
   to the actor's spawn. Two candidates: serve neither, alarm.
 - `ActivatePersona`, `activate_persona` and
   `active_persona_payment_destination` are deleted.
-- `PersonaServingHost::shutdown` returns the token; the serving start
-  takes `Option<token>`.
+- The token is the process's `Admission` (`serving/admission.rs`): a
+  host starts on the `Predecessor` the last one's shutdown settled, and a
+  host whose Tor could not be proven gone leaves none, so nothing serves
+  again until the wallet program restarts.
+- The serving lane (`serving/lane.rs`) is the wallet's side: one serving
+  task at a time, and whether its last host's Tor was proven gone. A host
+  not proven gone keeps the lane from reading down, so no SV-Q7 gap is
+  drawn from it and `unstake` does not report its onion dropped.
 - A persona's host starts at its due, behind the SV-Q7 anchor; the post
-  waits for `Ready` and `Found` (§3.1).
-- The `Ready` half is the serving lane's: the host's task records its tor
-  posture on the lane when the host starts (`ServingLane::onion_ready`),
-  and the dispatch tick selects a post only when its persona's onion reads
-  `Ready` there. A resubmit waits the same way. A supervisor that has
-  exited reads not ready. The one exemption is the sealing run under
-  `gf7-hooks` in a test build, whose seeded posts name personas no host
-  serves; no production build carries it.
-- The `Found` half waits on `TSR-W3` (§3.1). Until it lands, a post can go
-  out after `Ready` and before the directories hold the descriptor.
+  waits for an `OnionConfirmed` (§3.1).
+- The host's task keeps the host's confirmations on the lane when it
+  starts (`ServingLane::onion_confirmed`), and the dispatch tick selects a
+  post only when its persona's onion is confirmed there, then asks again
+  after the send's dispersal delay. A resubmit waits the same way. A host
+  that has stopped confirms nothing. The one exemption is the sealing run
+  under `gf7-hooks` in a test build, whose seeded posts name personas no
+  host serves; no production build carries it.
 
 ### 4.3 The exit (SV-Q5, SV-Q6)
 
@@ -321,7 +321,7 @@ FOLLOWUPS row.
 - **The walk.** One real-host run through `shekyl-wallet-rpc` at
   difficulty 1, with no persona state made by hand: `stake` once; the
   funding is mined and found; the due arrives; A's onion comes up and
-  reaches `Ready`; the post goes out; the scan matches it; A serves; the
+  is confirmed reachable; the post goes out; the scan matches it; A serves; the
   epoch claim runs; `stake` B while A serves; B's due passes and B waits;
   `unstake` A: A's onion drops and B comes up only after the SV-Q7 gap;
   A's cooldown, Release and drain run. At every step the count of onions
@@ -352,7 +352,7 @@ Filled as the build commits land on this pull request.
 | SV-Q4: one serving persona, begun at its due | `67a9542184`, `6ff7d31a0c` |
 | SV-Q7: a fresh gap after another persona's stop (pending-post v18) | `eeb7b512b5` |
 | SV-Q4: the post waits for `Ready`; the ref-age walk moves to the `tor` lane | `14ef9c6c3b` |
-| SV-Q4: the post waits for `Found` | after `TSR-W3` (§3.1) |
+| SV-Q4: the post waits for `OnionConfirmed`; the lane on `TSR-W3`'s admission | the merge of `dev` after `TSR-W3` |
 | SV-Q5: `unstake` saves the stop and takes the onion down | `a9cdbf4cc6` |
 | SV-Q5: the cadence sends a stopped persona's Release; `-29517..-29522` retired | `2d59b9db16` |
 | SV-Q5, SV-Q6: a stopped persona's funds drain once its exit is observed | `5b646f2b55` |

@@ -160,6 +160,9 @@ struct ScriptedSigner {
     cannot_sign: Option<PlanAttempt>,
     /// Personas whose onion is not confirmed; every other onion is.
     dark: Mutex<BTreeSet<PSlot>>,
+    /// A persona whose onion goes dark once it has been asked this many
+    /// times: the confirmation lost between the selection and the send.
+    dark_after: Mutex<Option<(PSlot, u32)>>,
 }
 
 impl ScriptedSigner {
@@ -280,6 +283,14 @@ impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
     }
 
     fn onion_confirmed(&self, p_slot: PSlot) -> bool {
+        if let Some((slot, asks)) = self.dark_after.lock().expect("dark_after").as_mut() {
+            if *slot == p_slot {
+                if *asks == 0 {
+                    return false;
+                }
+                *asks -= 1;
+            }
+        }
         !self.dark.lock().expect("dark").contains(&p_slot)
     }
 
@@ -626,6 +637,38 @@ async fn a_post_goes_out_only_while_its_onion_is_published() {
         2,
         "the resubmit follows the onion back"
     );
+}
+
+/// SV-Q4's gate is asked again at the send: an onion confirmed at the
+/// selection and not at the send sends nothing. The post stays
+/// `Dispatched`, maybe sent, and goes out from a later tick that finds it
+/// confirmed.
+///
+/// Red edit: drop the `may_leave` check before the send in `on_tick` and
+/// the first tick sends a post whose onion is no longer confirmed.
+#[tokio::test]
+async fn a_post_whose_onion_is_lost_before_the_send_is_not_sent() {
+    let (mut driver, store, broadcast, signer) =
+        driver_and_signer(vec![post(1, 100, 0, &[7])], vec![ambiguous()], None);
+    let slot = PSlot::from_raw(1);
+    *signer.dark_after.lock().expect("dark_after") = Some((slot, 1));
+
+    tick(&mut driver, 100).await;
+    assert!(
+        broadcast.sent().is_empty(),
+        "the onion was lost after the selection"
+    );
+    assert!(
+        matches!(
+            sealed_state(&store, &persona(1)),
+            Some(PendingPostState::Dispatched { .. })
+        ),
+        "the post is marked before any send, and stays marked"
+    );
+
+    *signer.dark_after.lock().expect("dark_after") = None;
+    tick(&mut driver, 101).await;
+    assert_eq!(broadcast.sent().len(), 1, "sent once confirmed again");
 }
 
 // -- gate 4 (driver half): byte-identical resubmit -------------------------

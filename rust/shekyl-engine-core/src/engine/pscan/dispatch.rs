@@ -693,6 +693,25 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
             }
         }
 
+        // The post gate again, at the send (SV-Q4). The selection's
+        // confirmation was spent under the pending lock, and the dispersal
+        // sleep has passed since: a confirmation says nothing about a later
+        // moment. A post whose onion is not confirmed now stays `Dispatched`
+        // (maybe sent, which is safe) and goes out from a later tick that
+        // finds it confirmed.
+        #[cfg(all(test, feature = "gf7-hooks"))]
+        let may_leave = post_may_leave_measured(&self.signer, self.seeder.as_deref(), post.p_slot);
+        #[cfg(not(all(test, feature = "gf7-hooks")))]
+        let may_leave = post_may_leave(&self.signer, post.p_slot);
+        if !may_leave {
+            tracing::debug!(
+                attempts,
+                "bond-post dispatch: the persona's onion was not confirmed at the send; \
+                 the post waits for a tick that finds it confirmed"
+            );
+            return Ok(tick_outcome);
+        }
+
         // GF-7 emission (§3.7): at the submit call site, after the dispersal
         // sleep. `at` is the claimed count the due-check fired against;
         // `persona` is the opaque wallet-local slot ordinal (payload
