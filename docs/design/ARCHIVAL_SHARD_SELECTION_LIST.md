@@ -4,7 +4,7 @@
 **RULED**; implementation opened (profit-hint RPC + operator fetch-request
 RPC; GUI picker). `SL-D6` payout-floor filter stays FOLLOWUPS. Market
 `first_stake` posting stays a typed refusal this round.
-`SL-D9`…`SL-D18`, the round that posts a market stake over shards the
+`SL-D9`…`SL-D19`, the round that posts a market stake over shards the
 user picks, are in [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) (OPEN,
 Round 0, 2026-12-12).
 
@@ -351,7 +351,7 @@ challenge/organic (`SF-D7`).
 | `SL-D6` | Payout threshold, not a coverage cap; advisory, no era table — filter stays FOLLOWUPS | **RULED** |
 | `SL-D7` | The hint never feeds a consensus-checked input | **RULED** |
 | `SL-D8` | Available set = all shards (reading 1); reading 2 rejected — RULED 2026-09-14 | **RULED** |
-| `SL-D9`…`SL-D18` | The market stake entry: who picks, the amount, the due, the fetch of a discarded shard, the test — [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4 | **PROPOSED** |
+| `SL-D9`…`SL-D19` | The market stake entry: who picks, the amount, the due, the fetch of a discarded shard, who sends the funding, the test — [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4 | **PROPOSED** |
 
 ---
 
