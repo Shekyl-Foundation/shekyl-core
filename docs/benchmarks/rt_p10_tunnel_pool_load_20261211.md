@@ -1,6 +1,8 @@
 # `RT-P10`: the tunnel's pool under load, against the floor device. Registration of 2026-12-11
 
-**State of this record: registered; nothing has run.** Results are added
+**State of this record: registered; two floor runs were read, at
+`31270a1f6f` and `d5dcc8923a`, each before an amendment below; no result
+is entered.** Results are added
 under "Results"; "Registered before the run" is not edited afterwards. An
 amendment made before any registered result is read is dated and says
 what changed.
@@ -50,6 +52,25 @@ from its own connect.
   the block holds.
 
 ## Registered before the run
+
+*Amended twice after a floor run was read, each time before any result was
+entered here. 2026-12-11, after the run at `31270a1f6f`: the forwarder sets
+`TCP_NODELAY` and reads up to twice the largest record class, because that
+run's arm L measured the forwarder's Nagle hold, not the tunnel.
+2026-12-12, after the run at `d5dcc8923a`, from review of the instrument:
+- the forwarder stamps a client write at its first read, and a read within
+  `READ_STALL` of the client's last continues it;
+- a request's last byte is its last read;
+- each stranger file carries `# ramp`, and the memory before the strangers
+  is the second before it;
+- the sampler and under-voltage gates also cover the churn series, the
+  bursts, the stranger steps from before their ramp and the dry run's wait;
+- pass lines 3 and 4 read the two-key steps, and line 4 the churn series;
+- the summary refuses an incomplete capture.
+
+Read by the amended summary, the run at `d5dcc8923a` gives the same
+verdict on every line. That run wrote no `# ramp`, so for that reading one
+was placed 10 s before each stranger step's start (5 s in the dry run).*
 
 **Subject.** `shekyl-rpc-tunnel` and `shekyld` at the commit carrying this
 registration, which includes #1800 (the tunnel takes a place before it
