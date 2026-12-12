@@ -35,6 +35,22 @@ CAPACITY_MARGIN = 0.10
 SATURATION_PERMILLE = 800
 # Line 3: a churn cycle's reopen cost, as a share of one daemon core.
 CHURN_COST_SHARE = 0.01
+# The two-key arm's knee when no step reaches one: the half-knee step runs at
+# half of it, and the churn series too.
+NO_KNEE = 500
+# Steps after the knee before the series stops.
+PAST_KNEE = 2
+# The registered consumer's timeout, from the call to `connect`.
+CONSUMER_TIMEOUT_S = 30
+# The churn series' gaps, three cycles of each.
+CHURN_GAPS = (10, 20, 29, 31, 45, 60)
+CYCLES = (1, 2, 3)
+# The burst step's sizes, three of each, on an idle and on a warm pool.
+BURST_SIZES = (5, 8, 16)
+BURST_POOLS = ("idle", "warm")
+# The stranger step's cells: every N on the raised cap, two on the default.
+STRANGER_CELLS = tuple(("raised", n) for n in (25, 50, 100, 200)) + tuple(
+    ("default", n) for n in (25, 50))
 # Line 3: the pool closes an extra session idle this long
 # (`shekyl_rpc_transport::channel::EXTRA_SESSION_IDLE`), at its upkeep's
 # next round, which comes every sweep (the pool's `KEEPER_TICK`).
@@ -114,19 +130,21 @@ def parse_int(text, where):
     return int(text)
 
 
-def read_tsv(path, columns, header=True):
+def read_tsv(path, columns, stamps=("start",)):
     """The rows of `path` after its `#` lines, each as a dict of `columns`;
-    and the `# start` epoch if it has one."""
+    and the epoch of each of its `# <stamp>` lines, every one of `stamps`
+    required."""
     if not os.path.isfile(path):
         refuse(f"{path}: missing")
-    start = None
+    found = {}
     rows = []
     with open(path, encoding="utf-8") as f:
         for number, line in enumerate(f, 1):
             line = line.rstrip("\n")
             where = f"{path}:{number}"
-            if line.startswith("# start\t"):
-                start = parse_int(line.split("\t", 1)[1], where)
+            name = line[2:].split("\t", 1)[0] if line.startswith("# ") else None
+            if name in stamps and "\t" in line:
+                found[name] = parse_int(line.split("\t", 1)[1], where)
                 continue
             if line.startswith("#") or not line:
                 continue
@@ -134,9 +152,10 @@ def read_tsv(path, columns, header=True):
             if len(cells) != len(columns):
                 refuse(f"{where}: {len(cells)} cells, the shape has {len(columns)}")
             rows.append(dict(zip(columns, cells)))
-    if header and start is None:
-        refuse(f"{path}: no `# start` line")
-    return start, rows
+    for name in stamps:
+        if name not in found:
+            refuse(f"{path}: no `# {name}` line")
+    return found, rows
 
 
 @dataclass
@@ -144,30 +163,38 @@ class Request:
     phase: str
     tunnel: int
     connect_call: int
-    last_byte: int  # -1 when not reached
+    last_byte: int | None  # None when no byte of an answer came
     outcome: str
     detail: str
 
 
-def load_requests(path):
-    start, rows = read_tsv(path, REQUEST_COLUMNS)
+def load_requests(path, counts):
+    """The request rows of `path` and its `# start` epoch. `counts` is the
+    registered number of requests in each phase; any other is refused."""
+    stamps, rows = read_tsv(path, REQUEST_COLUMNS)
     requests = []
     for number, row in enumerate(rows, 1):
         where = f"{path}: row {number}"
         if row["outcome"] not in OUTCOMES:
             refuse(f"{where}: outcome {row['outcome']!r} is not a registered class")
         last = row["last_byte_ns"]
-        requests.append(Request(
+        request = Request(
             phase=row["phase"],
             tunnel=parse_int(row["tunnel"], where),
             connect_call=parse_int(row["connect_call_ns"], where),
-            last_byte=-1 if last == "-" else parse_int(last, where),
+            last_byte=None if last == "-" else parse_int(last, where),
             outcome=row["outcome"],
             detail=row["detail"],
-        ))
-    if not requests:
-        refuse(f"{path}: no requests")
-    return start, requests
+        )
+        if request.outcome == "ok" and request.last_byte is None:
+            refuse(f"{where}: an ok request has no last byte")
+        requests.append(request)
+    found = {}
+    for request in requests:
+        found[request.phase] = found.get(request.phase, 0) + 1
+    if found != counts:
+        refuse(f"{path}: requests by phase {found}, the shape has {counts}")
+    return stamps["start"], requests
 
 
 @dataclass
@@ -179,10 +206,15 @@ class Sampler:
         first = start_ns // NS_PER_S
         return [self.seconds.get(first + s) for s in range(length_s)]
 
+    def span(self, first_ns, last_ns):
+        """Every second from the one holding `first_ns` to the one holding
+        `last_ns`."""
+        return self.window(first_ns, last_ns // NS_PER_S - first_ns // NS_PER_S + 1)
+
 
 def load_floor(path):
     _, rows = read_tsv(path, ("epoch_ns", "cpu_ticks", "rss_kb", "fds", "throttled"),
-                       header=False)
+                       stamps=())
     sampler = Sampler()
     for number, row in enumerate(rows, 1):
         where = f"{path}: row {number}"
@@ -199,7 +231,7 @@ def load_client(path):
     """Each second: the host's busy share, and each tunnel's CPU (`None`
     while that tunnel is not running), all in thousandths."""
     _, rows = read_tsv(path, ("epoch_ns", "busy_permille", "tunnel0_permille",
-                              "tunnel1_permille"), header=False)
+                              "tunnel1_permille"), stamps=())
     sampler = Sampler()
     for number, row in enumerate(rows, 1):
         where = f"{path}: row {number}"
@@ -229,7 +261,7 @@ class Forwarder:
 
 
 def load_forward(path):
-    _, rows = read_tsv(path, FORWARD_COLUMNS, header=False)
+    _, rows = read_tsv(path, FORWARD_COLUMNS, stamps=())
     forwarder = Forwarder()
     for number, row in enumerate(rows, 1):
         where = f"{path}: row {number}"
@@ -270,7 +302,7 @@ class Step:
 
     def served(self):
         end = (self.shape.warmup_s + self.shape.read_s) * NS_PER_S
-        return sum(1 for r in self.read() if r.outcome == "ok" and 0 <= r.last_byte <= end)
+        return sum(1 for r in self.read() if r.outcome == "ok" and r.last_byte <= end)
 
     def served_rate(self):
         return self.served() / self.shape.read_s
@@ -283,8 +315,17 @@ class Step:
         return self.start + min(r.connect_call for r in self.requests)
 
     def last_answer(self):
-        """The last answer's last byte, on the epoch."""
-        return self.start + max(r.last_byte for r in self.requests)
+        """The last answer's last byte, on the epoch; `None` when no request
+        had a byte of an answer."""
+        answered = [r.last_byte for r in self.requests if r.last_byte is not None]
+        return self.start + max(answered) if answered else None
+
+    def end(self):
+        """When the step was over, on the epoch: its last answer, or for a
+        request with none, its consumer's timeout."""
+        return self.start + max(
+            r.connect_call + CONSUMER_TIMEOUT_S * NS_PER_S if r.last_byte is None
+            else r.last_byte for r in self.requests)
 
 
 @dataclass
@@ -299,17 +340,38 @@ class Run:
     two_key: dict  # arm -> {rate: Step}
     churn: list  # (gap_s, k, Step)
     bursts: list  # (pool, n, k, Step)
-    strangers: list  # (pass, n, start, rows)
+    strangers: list  # (pass, n, ramp, start, rows)
 
 
 def opens_between(opens, first_ns, last_ns):
     return sum(1 for at, _ in opens if first_ns <= at < last_ns)
 
 
-def load_step(path, name, rate, tunnels, shape):
-    start, requests = load_requests(path)
+def load_step(path, name, rate, tunnels, shape, counts):
+    start, requests = load_requests(path, counts)
     return Step(name=name, rate=rate, start=start, requests=requests, tunnels=tunnels,
                 shape=shape)
+
+
+def rate_counts(rate, shape):
+    return {"warmup": rate * shape.warmup_s, "read": rate * shape.read_s}
+
+
+def registered_rates(knee_rate):
+    """An arm's one-key rates: stepped to two past the knee, and the
+    half-knee step."""
+    stepped = RATES if knee_rate is None else RATES[:RATES.index(knee_rate) + PAST_KNEE + 1]
+    return set(stepped) | {half_knee(knee_rate)}
+
+
+def half_knee(knee_rate):
+    return (NO_KNEE if knee_rate is None else knee_rate) // 2
+
+
+def two_key_rates(knee_rate):
+    """The two-key arm's rates: the knee and the step below it."""
+    at = NO_KNEE if knee_rate is None else knee_rate
+    return set(RATES[max(0, RATES.index(at) - 1):RATES.index(at) + 1])
 
 
 def numbered(directory, pattern):
@@ -345,35 +407,58 @@ def load(run_dir, shape=REGISTERED):
     )
     for arm in ("S",) if dry else ARMS:
         run.arms[arm] = {
-            rate: load_step(path, f"{arm} {rate}/s", rate, 1, shape)
+            rate: load_step(path, f"{arm} {rate}/s", rate, 1, shape, rate_counts(rate, shape))
             for (rate,), path in numbered(os.path.join(run_dir, arm), r"(\d+)\.tsv")
         }
-        if dry and sorted(run.arms[arm]) != list(DRY_RATES):
-            refuse(f"{run_dir}/{arm}: the dry run's rates are {DRY_RATES}")
-        if 1 not in run.arms[arm]:
-            refuse(f"{run_dir}/{arm}: no 1/s step")
+        expected = set(DRY_RATES) if dry else registered_rates(knee(run.arms[arm]))
+        if set(run.arms[arm]) != expected:
+            refuse(f"{run_dir}/{arm}: rates {sorted(run.arms[arm])}, the shape has "
+                   f"{sorted(expected)}")
         if dry:
             continue
         run.two_key[arm] = {
-            rate: load_step(path, f"{arm} two keys {rate}/s", rate, 2, shape)
+            rate: load_step(path, f"{arm} two keys {rate}/s", rate, 2, shape,
+                            rate_counts(rate, shape))
             for (rate,), path in numbered(os.path.join(run_dir, f"{arm}2"), r"(\d+)\.tsv")
         }
+        expected = two_key_rates(knee(run.arms[arm]))
+        if set(run.two_key[arm]) != expected:
+            refuse(f"{run_dir}/{arm}2: rates {sorted(run.two_key[arm])}, the shape has "
+                   f"{sorted(expected)}")
     if not dry:
+        churn_rate = half_knee(knee(run.arms["S"]))
         for (gap, k), path in numbered(os.path.join(run_dir, "churn"),
                                       r"gap(\d+)_(\d+)\.tsv"):
-            run.churn.append((gap, k, load_step(path, f"churn gap {gap} s #{k}", 0, 1, shape)))
+            run.churn.append((gap, k, load_step(path, f"churn gap {gap} s #{k}", churn_rate, 1,
+                                                shape, {"read": churn_rate * CHURN_BURST_S})))
         run.churn.sort(key=lambda cycle: (cycle[0], cycle[1]))
+        cells = [(g, k) for g, k, _ in run.churn]
+        if cells != [(g, k) for g in CHURN_GAPS for k in CYCLES]:
+            refuse(f"{run_dir}/churn: cycles {cells}, the shape has each of {CHURN_GAPS} "
+                   f"{len(CYCLES)} times")
     for (pool, n, k), path in numbered(os.path.join(run_dir, "burst"),
                                       r"(idle|warm)_(\d+)_(\d+)\.tsv"):
-        run.bursts.append((pool, n, k, load_step(path, f"burst {pool} {n} #{k}", 0, 1, shape)))
+        run.bursts.append((pool, n, k, load_step(path, f"burst {pool} {n} #{k}", 0, 1, shape,
+                                                 {"burst": n})))
     for (cap, n), path in numbered(os.path.join(run_dir, "strangers"),
                                   r"(raised|default)_(\d+)\.tsv"):
-        start, rows = read_tsv(path, STRANGER_COLUMNS)
-        run.strangers.append((cap, n, start, rows))
-    if dry and ([(p, n, k) for p, n, k, _ in run.bursts] != [("idle", DRY_BURST, 1)]
-                or [(c, n) for c, n, _, _ in run.strangers] != [("default", DRY_STRANGERS)]):
-        refuse(f"{run_dir}: the dry run is one idle burst of {DRY_BURST} and the strangers "
-               f"at N = {DRY_STRANGERS} under the default cap")
+        stamps, rows = read_tsv(path, STRANGER_COLUMNS, stamps=("ramp", "start"))
+        if stamps["ramp"] > stamps["start"]:
+            refuse(f"{path}: the ramp starts after the step")
+        if [r["second"] for r in rows] != [str(i) for i in range(shape.read_s)]:
+            refuse(f"{path}: the rows are not seconds 0 to {shape.read_s - 1}")
+        run.strangers.append((cap, n, stamps["ramp"], stamps["start"], rows))
+    bursts = sorted((p, n, k) for p, n, k, _ in run.bursts)
+    strangers = sorted((c, n) for c, n, _, _, _ in run.strangers)
+    if dry:
+        expected_bursts, expected_strangers = [("idle", DRY_BURST, 1)], [("default", DRY_STRANGERS)]
+    else:
+        expected_bursts = sorted((p, n, k) for p in BURST_POOLS for n in BURST_SIZES
+                                 for k in CYCLES)
+        expected_strangers = sorted(STRANGER_CELLS)
+    if bursts != expected_bursts or strangers != expected_strangers:
+        refuse(f"{run_dir}: bursts {bursts} and strangers {strangers}, the shape has "
+               f"{expected_bursts} and {expected_strangers}")
     return run
 
 
@@ -389,11 +474,19 @@ def out_of_descriptors(step):
                for r in step.requests)
 
 
-def gate(run, step):
-    """The registered gates of one load step; the reasons it is void."""
+def sampler_gates(run, first_ns, last_ns):
+    """The samplers' gates over the seconds from the one holding `first_ns`
+    to the one holding `last_ns`, for a step that reports no tunnel's CPU:
+    the churn, burst and stranger steps, and the dry run's wait."""
+    return seconds_gates(run.floor.span(first_ns, last_ns),
+                         run.client.span(first_ns, last_ns), 0)
+
+
+def seconds_gates(floor, client, tunnels):
+    """The samplers' gates over these seconds; the reasons they void a step.
+    Each of the first `tunnels` tunnels' CPU is gated where a step reports
+    it."""
     void = []
-    first, length = step.window()
-    floor = run.floor.window(first, length)
     if any(s is None or s["fds"] is None for s in floor):
         void.append("a floor sampler second is missing or unread")
     if any(s is not None and s["throttled"] is None for s in floor):
@@ -401,12 +494,19 @@ def gate(run, step):
     if any(s is not None and s["throttled"] is not None and s["throttled"] & UNDER_VOLTAGE
            for s in floor):
         void.append("the under-voltage alarm was raised")
-    client = run.client.window(first, length)
     if any(s is None for s in client):
         void.append("a client sampler second is missing")
-    for tunnel in range(step.tunnels):
+    for tunnel in range(tunnels):
         if any(s is not None and s["tunnels"][tunnel] is None for s in client):
             void.append(f"tunnel {tunnel}'s CPU is missing from a client second")
+    return void
+
+
+def gate(run, step):
+    """The registered gates of one load step; the reasons it is void."""
+    first, length = step.window()
+    void = seconds_gates(run.floor.window(first, length), run.client.window(first, length),
+                         step.tunnels)
     if out_of_descriptors(step):
         void.append("the driver ran out of descriptors")
     if step.rate == 1 and any(r.outcome != "ok" for r in step.read()):
@@ -463,11 +563,15 @@ def tunnel_permille(run, step):
 def churn_idle(run):
     """Each churn cycle's gap as run: from the previous burst's last answer
     to this burst's first connect, or the registered gap for the series'
-    first cycle, which follows the unread fill."""
+    first cycle, which follows the unread fill. `None` after a burst with no
+    answer, whose gap the capture cannot show."""
     idles, previous = [], None
     for gap, k, step in run.churn:
-        idles.append(gap * NS_PER_S if previous is None
-                     else step.first_connect() - previous.last_answer())
+        if previous is None:
+            idles.append(gap * NS_PER_S)
+        else:
+            answered = previous.last_answer()
+            idles.append(None if answered is None else step.first_connect() - answered)
         previous = step
     return idles
 
@@ -485,7 +589,7 @@ def churn_window(run):
     cycle's first `connect` less its registered gap) to the first idle
     burst's first `connect`, which follows the last cycle."""
     gap, _, step = run.churn[0]
-    last = run.churn[-1][2].last_answer()
+    last = run.churn[-1][2].end()
     after = [b[3].first_connect() for b in run.bursts
              if b[0] == "idle" and b[3].first_connect() > last]
     if not after:
@@ -542,6 +646,22 @@ def extra_session_lines(forwarder, first, last, checks, limit, name):
     ]
 
 
+def burst_and_stranger_gates(run):
+    """The burst and stranger steps' gates: the samplers over each one's
+    window, and the driver's descriptors in each burst."""
+    void = []
+    for _, _, _, step in run.bursts:
+        if out_of_descriptors(step):
+            void.append(f"{step.name}: the driver ran out of descriptors")
+        void += [f"{step.name}: {why}"
+                 for why in sampler_gates(run, step.first_connect(), step.end())]
+    for cap, n, ramp, start, rows in run.strangers:
+        # The daemon's memory is read from the second before the ramp.
+        void += [f"strangers {cap} {n}: {why}"
+                 for why in sampler_gates(run, ramp - NS_PER_S, start + len(rows) * NS_PER_S)]
+    return void
+
+
 def judge(run):
     """(void reasons, line verdicts, tables)."""
     void = []
@@ -550,9 +670,11 @@ def judge(run):
     for step in every_step:
         step.void = gate(run, step)
         void += [f"{step.name}: {why}" for why in step.void]
+    first, last = churn_window(run)
+    void += [f"churn series: {why}" for why in sampler_gates(run, first, last)]
     void += [f"{step.name}: the driver ran out of descriptors"
-             for step in [c[2] for c in run.churn] + [b[3] for b in run.bursts]
-             if out_of_descriptors(step)]
+             for _, _, step in run.churn if out_of_descriptors(step)]
+    void += burst_and_stranger_gates(run)
     if void:
         return void, [], {}
     lines = []
@@ -579,34 +701,48 @@ def judge(run):
         else:
             waits = sorted(exchange_ns(r) - base for r in steps[half].read()
                            if r.outcome == "ok")
-            p99 = percentile(waits, 99)
-            lines.append((2, arm, "PASS" if p99 < open_ns else "FAIL",
-                          f"at {half}/s the wait's p99 is {ms(p99)} ms against one "
-                          f"session open, {ms(open_ns)} ms"))
+            if waits:
+                p99 = percentile(waits, 99)
+                lines.append((2, arm, "PASS" if p99 < open_ns else "FAIL",
+                              f"at {half}/s the wait's p99 is {ms(p99)} ms against one "
+                              f"session open, {ms(open_ns)} ms"))
+            else:
+                lines.append((2, arm, "FAIL", f"at {half}/s no request ended ok"))
         limit = knees[arm] or max(steps)
-        steady = [s for r, s in steps.items() if r <= limit]
+        # The steady steps: one key and two, at or below the knee.
+        steady = [s for table in (steps, run.two_key[arm])
+                  for r, s in sorted(table.items()) if r <= limit]
         opened = {s.name: step_opens(run, s) for s in steady}
         lines.append((3, arm, "PASS" if not any(opened.values()) else "FAIL",
                       "sessions opened in the steady steps' read windows: "
                       + ", ".join(f"{n} {c}" for n, c in opened.items())))
-        failed = {s.name: sum(1 for r in s.read() if r.outcome != "ok") for s in steady}
+        # Line 4 reads every request below the knee: the churn series runs
+        # arm S at half the knee rate.
+        below = steady + ([c[2] for c in run.churn] if arm == "S" else [])
+        failed = {s.name: sum(1 for r in s.read() if r.outcome != "ok") for s in below}
         lines.append((4, arm, "PASS" if not any(failed.values()) else "FAIL",
                       "requests not ok at or below the knee: "
                       + ", ".join(f"{n} {c}" for n, c in failed.items())))
     limit = idle_limit(open_ns)
     first, last = churn_window(run)
     checks = [step.first_connect() for (_, _, step), idle in zip(run.churn, churn_idle(run))
-              if idle > limit] + [last]
+              if idle is not None and idle > limit] + [last]
     lines += extra_session_lines(run.forwarders[0], first, last, checks, limit, "churn")
-    cost_ok, cost_notes = True, []
+    cost_ok, unread, cost_notes = True, False, []
     for (gap, k, step), idle in zip(run.churn, churn_idle(run)):
         burst_end = step.start + CHURN_BURST_S * NS_PER_S
         opened = sum(opens_between(f.opens, step.start, burst_end) for f in run.forwarders)
+        if idle is None:
+            unread = True
+            cost_notes.append(f"gap {gap} s #{k}: no answer in the burst before, so no gap "
+                              f"as run; {opened} opened")
+            continue
         cost = opened * run.handshake_p99_ns / (CHURN_BURST_S * NS_PER_S + idle)
         cost_ok &= cost <= CHURN_COST_SHARE
         cost_notes.append(f"gap {gap} s #{k}: idle {idle / NS_PER_S:.3f} s, {opened} "
                           f"opened, {cost:.4%} of a core")
-    lines.append((3, "churn cost", "PASS" if cost_ok else "FAIL", "; ".join(cost_notes)))
+    verdict = "FAIL" if not cost_ok else "NOT COUNTED" if unread else "PASS"
+    lines.append((3, "churn cost", verdict, "; ".join(cost_notes)))
     lines += caps_and_resets(run, every_step)
     return void, lines, {"knees": knees, "open_ns": open_ns, "round_trip": round_trip}
 
@@ -630,18 +766,21 @@ def judge_dry(run):
     for step in steps:
         step.void = gate(run, step)
         void += [f"{step.name}: {why}" for why in step.void]
-    void += [f"{b[3].name}: the driver ran out of descriptors"
-             for b in run.bursts if out_of_descriptors(b[3])]
+    burst = run.bursts[0][3]
+    _, _, ramp, strangers, _ = run.strangers[0]
+    # The wait in which the burst's extras close, up to the strangers' ramp.
+    void += [f"the wait after the burst: {why}"
+             for why in sampler_gates(run, burst.end(), ramp)]
+    void += burst_and_stranger_gates(run)
     if void:
         return void, [], {}
     lines = caps_and_resets(run, steps)
     # The idle burst's extras close in the wait before the strangers. The dry
     # run has no handshake cell: its slack is two round trips.
-    burst = run.bursts[0][3]
-    strangers = run.strangers[0][2]
     round_trip = percentile(sorted(c for _, c in run.forwarders[0].opens), 50)
     limit = idle_limit(2 * round_trip)
-    checks = [strangers] if strangers - burst.last_answer() > limit else []
+    answered = burst.last_answer()
+    checks = [strangers] if answered is not None and strangers - answered > limit else []
     lines += extra_session_lines(run.forwarders[0], burst.first_connect(), strangers,
                                  checks, limit, "extras")
     return void, lines, {}
@@ -649,13 +788,14 @@ def judge_dry(run):
 
 def stranger_rows(run):
     out = []
-    for cap, n, start, rows in run.strangers:
+    for cap, n, ramp, start, rows in run.strangers:
         floor = [s for s in run.floor.window(start, len(rows)) if s is not None]
         rss = [s["rss_kb"] for s in floor]
         fds = [s["fds"] for s in floor if s["fds"] is not None]
         held = sorted(parse_int(r["held"], "held") for r in rows)
         served = sum(1 for r in rows if r["probe_outcome"] == "ok")
-        before = run.floor.seconds.get(start // NS_PER_S - 1)
+        # The daemon's memory in the second before the first stranger dials.
+        before = run.floor.seconds.get(ramp // NS_PER_S - 1)
         out.append(f"| {cap} | {n} | {held[0]} | {percentile(held, 50)} | "
                    f"{before['rss_kb'] if before else '-'} | "
                    f"{max(rss) if rss else '-'} | {max(fds) if fds else '-'} | "

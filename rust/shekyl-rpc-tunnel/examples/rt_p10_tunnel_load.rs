@@ -30,9 +30,10 @@
 //!   finish a handshake, held by redialing, with an enrolled probe each
 //!   second.
 //!
-//! Every time a row carries is in nanoseconds. `forward` and the `# start`
-//! line the others write are on the Unix epoch, so one host's files line up;
-//! the request rows are from that start.
+//! Every time a row carries is in nanoseconds. `forward`, the `# start`
+//! line the others write and the stranger step's `# ramp` line are on the
+//! Unix epoch, so one host's files line up; the request rows are from that
+//! start.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -46,6 +47,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use shekyl_daemon_config::Network;
 use shekyl_rpc_channel::handshake::MESSAGE1_WIRE_LEN;
 use shekyl_rpc_rendezvous::Instance;
+use shekyl_rpc_stream::READ_STALL;
 use shekyl_rpc_transport::channel::{bundle_text, ChannelFault, EXTRA_SESSION_IDLE};
 use shekyl_rpc_transport::local::LocalTarget;
 use shekyl_rpc_types::hash::HashHex;
@@ -336,16 +338,17 @@ fn enroll(options: &Options) -> Result<String, String> {
 /// - `idle` when the client writes after a silence, both ways, of at least
 ///   [`EXTRA_SESSION_IDLE`]: `epoch_ns` is that write and `from_ns` the
 ///   last byte before it;
-/// - `close` when both sides have ended: `epoch_ns` is the client's last
-///   write, which for a session the pool closes is its close record, and
-///   `from_ns` the last byte, either way, before that write. Their
+/// - `close` when both sides have ended: `epoch_ns` is the start of the
+///   client's last write, which for a session the pool closes is its close
+///   record, and `from_ns` the last byte, either way, before that write. Their
 ///   difference is the session's own idle when it closed. The node's close
 ///   record answers the client's and comes after it, so neither counts as
 ///   the session's use.
 ///
-/// The silence that a session's close ends is in its `close` row and in no
-/// `idle` row. Times within a connection are read on the monotonic clock
-/// and written on the epoch.
+/// A write is stamped at its first read ([`Carried::note`]), so a record
+/// TCP splits across reads is one write. The silence that a session's close
+/// ends is in its `close` row and in no `idle` row. Times within a
+/// connection are read on the monotonic clock and written on the epoch.
 async fn forward(options: &Options) -> Result<(), String> {
     let listen = options.text("listen")?;
     let to: SocketAddr = options
@@ -397,11 +400,7 @@ async fn forward_one(mut inbound: TcpStream, to: SocketAddr, connection: u64, ro
         "open\t{connection}\t{}\t{connect_ns}\t",
         epoch_ns()
     )));
-    let carried = Mutex::new(Carried {
-        latest: opened,
-        client_write: None,
-        pending: None,
-    });
+    let carried = Mutex::new(Carried::new(opened));
     let (from_client, to_client) = inbound.split();
     let (from_node, to_node) = upstream.split();
     let link = Link {
@@ -438,12 +437,46 @@ enum Side {
 struct Carried {
     /// The latest byte either way, or the open.
     latest: Instant,
-    /// The client's latest write, and the latest byte either way before it.
+    /// Whether the latest byte was the client's.
+    latest_client: bool,
+    /// The start of the client's latest write, and the latest byte either
+    /// way before it.
     client_write: Option<(Instant, Instant)>,
     /// A silence of at least [`EXTRA_SESSION_IDLE`] the client's latest
     /// write ended, as (last byte before, that write). It is written as an
     /// `idle` row once a later client write shows it was not the close.
     pending: Option<(Instant, Instant)>,
+}
+
+impl Carried {
+    fn new(opened: Instant) -> Self {
+        Self {
+            latest: opened,
+            latest_client: false,
+            client_write: None,
+            pending: None,
+        }
+    }
+
+    /// Note a read of `side`'s bytes at `at`. A client read that follows
+    /// the client's own byte by less than [`READ_STALL`] continues the
+    /// write in progress: TCP can split a record across reads, and the
+    /// stream closes a record that stalls that long, so a write is stamped
+    /// at its first read. A client read that starts a write returns the
+    /// pending silence it shows was not the close, for an `idle` row.
+    fn note(&mut self, side: Side, at: Instant) -> Option<(Instant, Instant)> {
+        let before = self.latest;
+        let continues = self.latest_client && at.duration_since(before) < READ_STALL;
+        self.latest = at;
+        self.latest_client = side == Side::Client;
+        if side == Side::Node || continues {
+            return None;
+        }
+        let ended = self.pending.take();
+        self.pending = (at.duration_since(before) >= EXTRA_SESSION_IDLE).then_some((before, at));
+        self.client_write = Some((at, before));
+        ended
+    }
 }
 
 /// One forwarded connection's shared state, for its two directions.
@@ -475,23 +508,11 @@ impl Link<'_> {
                 return to.shutdown().await;
             }
             let at = Instant::now();
-            let ended = {
-                let mut carried = self
-                    .carried
-                    .lock()
-                    .map_err(|_| std::io::Error::other("a direction panicked"))?;
-                let before = carried.latest;
-                carried.latest = at;
-                if side == Side::Client {
-                    let ended = carried.pending.take();
-                    carried.pending =
-                        (at.duration_since(before) >= EXTRA_SESSION_IDLE).then_some((before, at));
-                    carried.client_write = Some((at, before));
-                    ended
-                } else {
-                    None
-                }
-            };
+            let ended = self
+                .carried
+                .lock()
+                .map_err(|_| std::io::Error::other("a direction panicked"))?
+                .note(side, at);
             if let Some((from_byte, to_byte)) = ended {
                 let clock = Clock::now();
                 drop(self.rows.line(&format!(
@@ -646,12 +667,12 @@ async fn read_answer(
         if read == 0 {
             break;
         }
-        if stamps.first_byte.is_none() {
-            stamps.first_byte = Some(since(start));
-        }
+        // The answer's last byte is the last read's, not the close after it.
+        let at = since(start);
+        stamps.first_byte.get_or_insert(at);
+        stamps.last_byte = Some(at);
         answer.extend_from_slice(&chunk[..read]);
     }
-    stamps.last_byte = Some(since(start));
     let text = String::from_utf8_lossy(&answer);
     let Some((head, body)) = text.split_once("\r\n\r\n") else {
         return Err(Outcome::Eof);
@@ -876,7 +897,9 @@ enum Stranger {
 /// Hold `--n` connections to the daemon's channel port at `--to`, redialing
 /// each as the daemon closes it, for `--ramp` and then `--seconds`; each
 /// second, write how many are held, the redials so far, and one enrolled
-/// probe through `--probe`.
+/// probe through `--probe`. The `# ramp` line is the epoch before the first
+/// stranger dials, so the second before it is the daemon's memory without
+/// them; the `# start` line follows the ramp.
 async fn strangers(options: &Options) -> Result<(), String> {
     let to: SocketAddr = options
         .text("to")?
@@ -900,6 +923,7 @@ async fn strangers(options: &Options) -> Result<(), String> {
         *byte = draws.next().to_le_bytes()[0];
     }
     let garbage = Arc::new(garbage);
+    rows.line(&format!("# ramp\t{}", epoch_ns()))?;
     let mut holders = Vec::new();
     for i in 0..n {
         let kind = match (i % 2, (i / 2) % 2) {
@@ -962,4 +986,50 @@ async fn strangers(options: &Options) -> Result<(), String> {
         holder.abort();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A close record TCP splits across two reads is one write: the close's
+    /// own idle is the silence before its first read. Red edit: drop
+    /// `continues` in `Carried::note`, and the second read stamps the
+    /// close as following the first by microseconds.
+    #[test]
+    fn a_split_close_record_is_one_write() {
+        let opened = Instant::now();
+        let mut carried = Carried::new(opened);
+        let request = opened + Duration::from_millis(10);
+        let answer = request + Duration::from_millis(5);
+        let close = answer + EXTRA_SESSION_IDLE + Duration::from_millis(500);
+        let tail = close + Duration::from_micros(50);
+        for (side, at) in [
+            (Side::Client, request),
+            (Side::Node, answer),
+            (Side::Client, close),
+            (Side::Client, tail),
+        ] {
+            assert_eq!(carried.note(side, at), None);
+        }
+        assert_eq!(carried.client_write, Some((close, answer)));
+    }
+
+    /// A silence of [`EXTRA_SESSION_IDLE`] that a request ends is written
+    /// as an `idle` row when the client's next write starts, and a write
+    /// [`READ_STALL`] after the client's own byte is a write of its own.
+    #[test]
+    fn a_request_after_a_long_silence_is_an_idle_row() {
+        let opened = Instant::now();
+        let mut carried = Carried::new(opened);
+        let first = opened + Duration::from_millis(10);
+        let answer = first + Duration::from_millis(5);
+        let second = answer + EXTRA_SESSION_IDLE + Duration::from_secs(1);
+        let third = second + READ_STALL;
+        assert_eq!(carried.note(Side::Client, first), None);
+        assert_eq!(carried.note(Side::Node, answer), None);
+        assert_eq!(carried.note(Side::Client, second), None);
+        assert_eq!(carried.note(Side::Client, third), Some((answer, second)));
+        assert_eq!(carried.client_write, Some((third, second)));
+    }
 }

@@ -107,9 +107,12 @@ Four more measure:
   handshake. It writes a row when each connection opens and when it
   closes, so a session opened between two samples is still counted. The
   close row carries the session's last byte, either way, before the
-  tunnel's last write: a session the pool closes ends with the tunnel's
-  close record and the node's answering one, and neither is the session's
-  use. A silence inside a connection of at least `EXTRA_SESSION_IDLE`
+  tunnel's last write began: a session the pool closes ends with the
+  tunnel's close record and the node's answering one, and neither is the
+  session's use. A write is stamped at its first read. TCP can split a
+  record across reads, and a read that follows the tunnel's own byte by
+  less than the stream's `READ_STALL` (4 s, past which the stream closes a
+  stalled record) continues the write. A silence inside a connection of at least `EXTRA_SESSION_IDLE`
   that the tunnel's next write ends is an `idle` row, with its first and
   last times. Both are read on the monotonic clock and written on the
   epoch. A forwarder serves one tunnel, so the two-key arm's opens are
@@ -157,7 +160,8 @@ Four more measure:
   N are held throughout. Each second it records how many it holds and how
   many redials it made. It also sends one **enrolled probe** through a
   tunnel (`chain_height`), and records whether it was answered `ok` and
-  its latency.
+  its latency. It stamps the epoch before the first stranger dials, so
+  the daemon's memory in the second before the strangers arrive is read.
 
 **The samplers** take each sample at the middle of a whole epoch second,
 on deadlines counted from their start, so no second is skipped or taken
@@ -289,7 +293,8 @@ toolchain moved to rustc 1.97.1 (`71b51abfaa`). Its capture is
      whole run. A warm step opens no session, so it has none of its own.
 3. **Churn, `EXTRA_SESSION_IDLE`.**
    - After the warm-up, the steady steps open no session beyond the pool's
-     first fill: the forwarder counts nothing new.
+     first fill: the forwarder counts nothing new. The steady steps are the
+     one-key and two-key steps at or below the knee.
    - In the churn series, the pool's extra sessions close on their own
      idle, measured from each session's last byte (Rick, 2026-12-11). The
      series runs on tunnel 0, from the fill's last answer to the first
@@ -314,7 +319,9 @@ toolchain moved to rustc 1.97.1 (`71b51abfaa`). Its capture is
      times the handshake cell's daemon 99th percentile, over the cycle's
      length (the gap as run plus 30 s).
 4. **Failures.**
-   - No request ends other than `ok` at or below the knee.
+   - No request ends other than `ok` at or below the knee: the one-key and
+     two-key steps there, and the churn series, which runs at half the
+     knee rate.
    - Above the knee, every outcome is counted by class and never retried.
      `pool_full` and `session_cap` are counted separately.
    - **Any `session_cap` at any rate fails the run.**
@@ -337,10 +344,13 @@ step).
 
 **Gates.** A step is void if:
 - at 1 request per second, fewer than all of its requests end `ok`;
-- any sampler second is unread;
-- a tunnel the step uses has a client second without its CPU;
-- the floor device's under-voltage alarm is raised, or cannot be read,
-  during it;
+- any sampler second is unread, or the floor device's under-voltage alarm
+  is raised or cannot be read, in a load step's read window, the churn
+  series from the fill's last answer to the first idle burst, a burst, or
+  a stranger step from the second before its ramp (and, in the dry run,
+  the wait after its burst);
+- a load step's tunnel has a client second without its CPU, which the
+  step reports;
 - the forwarder saw no connection where a request ended `ok`, which shows
   the tunnel did not go through it; or
 - a `connect` was refused by the driver's own descriptor limit
@@ -362,7 +372,8 @@ reads and refuses in any other shape:
   the half-knee step among them;
 - `S2/<rate>.tsv` and `L2/<rate>.tsv`: the two-key arm's;
 - `churn/gap<g>_<k>.tsv`, `burst/<idle|warm>_<n>_<k>.tsv` and
-  `strangers/<raised|default>_<n>.tsv`;
+  `strangers/<raised|default>_<n>.tsv`, each stranger file with a `# ramp`
+  line, the epoch before its first stranger dials, before its `# start`;
 - `forward_0.tsv` and `forward_1.tsv`: the two forwarders' rows for the
   whole series, each the event (`open`, `idle` or `close`), the
   connection, the epoch time, the upstream connect's time on an `open`,
@@ -377,6 +388,11 @@ reads and refuses in any other shape:
 - `handshake_p99_ns`: the handshake cell's daemon 99th percentile.
 
 A forwarder's failed upstream connect, or a socket option it cannot set, makes the capture refused.
+So does a missing step or cell: a one-key series that does not reach two
+steps past the knee, a two-key, churn, burst or stranger cell the steps
+above name and the capture lacks, or a file whose requests by phase are
+not its rate times its window (N for a burst; each second of the read
+for a stranger step).
 
 **Captures:** `docs/benchmarks/rt_p10_tunnel_pool_load_<date>_captures/`.
 They hold that directory, the summary, the conditions, the scripts that

@@ -64,5 +64,10 @@ shekyl-spawn = { path = "../shekyl-spawn" }
 shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 
+# RT-P10's driver: its forwarder's bookkeeping has unit tests.
+[[example]]
+name = "rt_p10_tunnel_load"
+test = true
+
 [lints]
 workspace = true
