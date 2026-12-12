@@ -398,6 +398,14 @@ pub(crate) fn build(
     }
     let mut r = Reader::new(resolved);
     let data_dir = taken_path(&mut r, "data-dir");
+    // A service's data directory is never given: its clients find its
+    // console leg where these paths put it (Rick, 2026-12-11).
+    if run_mode == RunMode::Service && r.given("data-dir") {
+        r.conflict(
+            "data-dir",
+            "`service` is set: a service's data directory is its fixed root's, one per network",
+        );
+    }
     let log_file = taken_path(&mut r, "log-file");
     let logging = logging_section(&mut r, log_file);
     let clearnet = posture::clearnet(&mut r);
@@ -674,16 +682,22 @@ struct RpcRead {
     channel_listen: Vec<SocketAddr>,
 }
 
-/// The RPC rows, and the two rules between them and the run mode
+/// The RPC rows, and the rules between them and the run mode
 /// (`RPC_CHANNEL.md` §7.1): a named instance is a second node and names its
-/// own data home, so `instance` needs an explicit `data-dir`; and a service
-/// serves no owner socket, so `rpc-socket-dir` is refused with `service`
-/// (IG-Q105) rather than ignored.
+/// own data home, so `instance` needs an explicit `data-dir`; a service is
+/// its machine's one node of a network at a fixed data directory, so it
+/// takes no `instance`; and a service serves no owner socket, so
+/// `rpc-socket-dir` is refused with `service` (IG-Q105) rather than ignored.
 fn rpc_section(r: &mut Reader<'_>, run_mode: RunMode) -> RpcRead {
     let instance = match r.name("instance") {
         Read::Present(text) => match shekyl_rpc_rendezvous::InstanceName::parse(&text) {
             Ok(name) => {
-                if !r.given("data-dir") {
+                if run_mode == RunMode::Service {
+                    r.conflict(
+                        "instance",
+                        "`service` is set: a service is its machine's one node of the network",
+                    );
+                } else if !r.given("data-dir") {
                     r.requires(
                         "instance",
                         "an explicit `data-dir`: a named instance is a second node and keeps its own state",

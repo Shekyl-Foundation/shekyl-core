@@ -50,7 +50,17 @@ async fn sealed_store(dir: &Path, schedule: CappedEpoch) -> (Digest, ChainRules)
         )
         .expect("the copy opens");
         let read = opened.begin_read().expect("a snapshot");
-        read.tables_digest_v1().expect("the digest")
+        let streamed = read.tables_digest_v1().expect("the digest");
+        // Streamed from the store as it is read, it is the digest of the
+        // rows held whole.
+        assert_eq!(
+            streamed,
+            shekyl_chain_store::tables_digest::tables_digest_v1(
+                &read.table_rows().expect("the rows")
+            ),
+            "the streamed tables digest is the one over the rows held"
+        );
+        streamed
     };
     seal(dir, &key("event"), SequenceNo::FIRST).expect("sealed");
     (digest, rules)

@@ -375,7 +375,7 @@ mod tests {
     fn platform(session: Option<&Path>) -> Platform {
         Platform {
             home: Some(PathBuf::from("/srv/op")),
-            service_parent: None,
+            service_parent: Some(PathBuf::from("/var/lib")),
             session_dir: session.map(Path::to_path_buf),
             service_rendezvous: None,
         }
@@ -487,8 +487,6 @@ mod tests {
             "--network",
             "regtest",
             "--service",
-            "--data-dir",
-            "/var/lib/shekyl",
             "--log-file",
             "/var/log/shekyl/shekyld.log",
         ]);
@@ -571,8 +569,6 @@ mod tests {
             "--network",
             "regtest",
             "--service",
-            "--data-dir",
-            "/var/lib/shekyl",
             "--log-file",
             "/var/log/shekyl/shekyld.log",
         ])

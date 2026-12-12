@@ -35,15 +35,14 @@ fn the_tag_is_shekyl_slash_the_name() {
     }
 }
 
-/// NI-Q3 test (b), the half that needs no genesis: names, tags, ports,
-/// subdirectories and every address prefix are pairwise distinct across
-/// networks. The genesis hash, id and wire prefix join it with the pins.
+/// NI-Q3 test (b), the half that needs no genesis: names, tags, ports and
+/// every address prefix are pairwise distinct across networks; the names
+/// are the data directories too. The genesis hash, id and wire prefix join it with the pins.
 #[test]
 fn every_identifying_value_is_pairwise_distinct() {
     let mut names = HashSet::new();
     let mut tags = HashSet::new();
     let mut ports = HashSet::new();
-    let mut dirs = HashSet::new();
     let mut prefixes = HashSet::new();
     for n in Network::ALL {
         assert!(names.insert(n.name()), "{n}: name");
@@ -51,7 +50,6 @@ fn every_identifying_value_is_pairwise_distinct() {
         assert!(ports.insert(n.ports().p2p), "{n}: p2p port");
         assert!(ports.insert(n.ports().channel), "{n}: channel port");
         assert!(ports.insert(n.ports().view), "{n}: view port");
-        assert!(dirs.insert(n.subdirectory()), "{n}: subdirectory");
         for p in n.prefixes().all() {
             assert!(prefixes.insert(p), "{n}: prefix {p}");
         }

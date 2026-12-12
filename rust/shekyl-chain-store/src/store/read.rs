@@ -1026,7 +1026,8 @@ impl ReadSnapshot<'_> {
     }
 
     /// The tables digest of this snapshot: one commitment to every table
-    /// [`Self::table_rows`] reads, row for row ([`crate::tables_digest`]).
+    /// [`Self::table_rows`] reads, row for row ([`crate::tables_digest`]),
+    /// absorbed as the rows are read, so it holds one row at a time.
     /// What a forged chain's trace carries at each indexed event, and what
     /// a snapshot opened at that event is held to.
     ///
@@ -1034,7 +1035,15 @@ impl ReadSnapshot<'_> {
     ///
     /// Engine errors.
     pub fn tables_digest_v1(&self) -> Result<[u8; 32], StoreError> {
-        Ok(crate::tables_digest::tables_digest_v1(&self.table_rows()?))
+        // In name order, as `table_rows`' map holds them; each table's rows
+        // are absorbed as they are read, never held (`tables_digest` docs).
+        let mut targets: Vec<_> = crate::schema::undo_targets().iter().collect();
+        targets.sort_by(|a, b| a.name().cmp(b.name()));
+        let mut digest = crate::tables_digest::TablesDigest::new();
+        for target in targets {
+            target.digest_rows(&self.txn, &mut digest)?;
+        }
+        Ok(digest.finish())
     }
 
     /// The proof-of-work hash this node recorded for the block at `height`
