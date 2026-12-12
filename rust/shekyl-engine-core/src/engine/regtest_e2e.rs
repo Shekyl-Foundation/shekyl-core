@@ -5642,7 +5642,10 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     const SLOT: u32 = 0;
     const FUNDING_CUSHION: u64 = 200_000_000;
     let seed = [0x47u8; shekyl_crypto_pq::account::SEED_BYTES];
-    let daemon = RegtestDaemon::start_for_seed(&seed).await;
+    // A persona's host starts only under a daemon that follows the chain
+    // (`SINGLE_STAKE_ENTRY.md` §4.4), and an offline daemon says it does
+    // not: this daemon has a peer.
+    let (daemon, mut partner) = RegtestDaemon::start_for_seed_peered(&seed).await;
     let planned = plan_persona_stake(
         &daemon,
         &seed,
@@ -5825,6 +5828,17 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
         "bond-post",
         "e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six",
         None,
+    )
+    .await;
+
+    // The persona is bonded and its host is down (the cadence was shut
+    // down above). The tip gate's walk starts here.
+    tip_gate::a_restart_is_held_until_the_daemon_follows_the_chain(
+        &daemon,
+        &mut partner,
+        &arc,
+        &tor_file,
+        p_slot,
     )
     .await;
 }
@@ -8694,6 +8708,9 @@ mod chain_l;
 
 #[path = "regtest_e2e_sync.rs"]
 mod sync;
+
+#[path = "regtest_e2e_tip_gate.rs"]
+mod tip_gate;
 
 #[path = "regtest_e2e_tor.rs"]
 mod tor;
