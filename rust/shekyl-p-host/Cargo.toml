@@ -69,11 +69,15 @@ shekyl-p-host = { path = ".", features = ["test-signer"] }
 # Composition tests verify the served countersignature through the same
 # consensus function the daemon runs.
 shekyl-archival-retention = { path = "../shekyl-archival-retention" }
+# `test-util` pauses the clock: a wait for something the host must say
+# ends at once when nothing else can run, so a missing end fails the test
+# instead of hanging it.
 tokio = { version = "1", default-features = false, features = [
     "macros",
     "rt-multi-thread",
     "io-util",
     "net",
+    "test-util",
 ] }
 # The workspace's standard test fixture: a `DataDirectory` for the supervisor
 # under test (which never launches — the composition test drives it with a

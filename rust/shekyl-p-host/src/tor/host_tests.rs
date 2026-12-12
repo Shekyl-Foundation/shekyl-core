@@ -244,6 +244,12 @@ fn a_wake_is_a_line_and_moves_the_watch() {
     assert_eq!(lines[0].kind, LineKind::Resumed);
 }
 
+/// How long a test waits for the host to do something it must do at once.
+/// The tests that wait run on a paused clock, so the bound passes the moment
+/// nothing else can run: it is never slept through, and a missing step fails
+/// the test instead of hanging it.
+const AT_ONCE: Duration = Duration::from_secs(60);
+
 /// A host whose instance task is `run`, on the rig's shared state.
 fn running(
     rig: &Rig,
@@ -267,11 +273,11 @@ async fn a_returned_run_mints_the_witness() {
 /// §9): the stop does not return while the run has not, so no other
 /// persona is admitted on this one's say-so. Red edit: mint the witness
 /// before awaiting the run.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_pending_run_withholds_the_witness() {
     let rig = rig();
     let host = running(&rig, std::future::pending());
-    let stop = tokio::time::timeout(Duration::from_millis(50), host.stop()).await;
+    let stop = tokio::time::timeout(AT_ONCE, host.stop()).await;
     assert!(stop.is_err(), "no witness while the run is pending");
 }
 
@@ -280,12 +286,15 @@ async fn a_pending_run_withholds_the_witness() {
 /// verdict is withdrawn and the fault said when the task unwinds, not at
 /// the stop. Red edit: mint `OnionDropped` on the join error, or say the
 /// end only after the run returns.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_panicked_run_is_still_up_and_said_at_once() {
     let rig = rig();
     let mut posture = rig.shared.posture.subscribe();
     let host = running(&rig, async { panic!("the instance's task panicked") });
-    posture.changed().await.expect("the end is said");
+    tokio::time::timeout(AT_ONCE, posture.changed())
+        .await
+        .expect("the end is said when the task unwinds, before any stop")
+        .expect("the posture outlives the host");
     assert_eq!(
         rig.posture(),
         TorPosture::Ended {
