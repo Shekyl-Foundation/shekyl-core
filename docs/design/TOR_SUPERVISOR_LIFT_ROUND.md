@@ -937,9 +937,12 @@ below answer them, and **Rick ruled the first two** (§0.3 item 5).
        `VERDICT_FRESH`.
      - **Live:** `Unreachable`, at any age. It is an episode until reachable.
      - **Disarmed**, with a new reason (proposed "the first check is
-       pending"): `NotOffered`, and `Publishing` younger than the bound.
-     - **Past the bound** (`Publishing` or `Reachable` with no newer verdict):
-       a **live alarm** that reachability is unknown.
+       pending"): a route's stretch with no finding (no verdict yet,
+       `NotOffered`, or `Publishing`) younger than the bound. The stretch
+       runs from the route's rise, or from the moment a finding gave way to
+       a publish, and counts the sleep since, as evidence does.
+     - **Past the bound** (that stretch, or `Reachable` with no newer
+       verdict): a **live alarm** that reachability is unknown.
      - Neither unknown state is ever the clean one.
    - **The new names are `TSR-W3`'s.** The pending reason and the cause below
      belong to `TSR-W3`, which brings them to the grammar's rows. They are not

@@ -223,6 +223,73 @@ fn a_publish_with_no_verdict_goes_unchecked() {
     );
 }
 
+/// **A route on which no onion is offered goes unchecked at the bound,**
+/// whether the instance said nothing or said no onion is offered. Fails
+/// if an instance that never offers its onion reads as a first check
+/// pending for ever, which never raises the alarm the bond needs.
+#[test]
+fn a_route_with_no_onion_offered_goes_unchecked() {
+    for said in [None, Some(Inbound::NotOffered)] {
+        let rig = rig();
+        let mark = rig.verdicts.route_up();
+        if let Some(verdict) = said {
+            rig.verdicts.inbound(mark, verdict);
+        }
+        rig.at_seconds(bound() - 1);
+        assert_eq!(rig.readings.read(), OnionReading::Pending, "{said:?}");
+        rig.at_seconds(bound());
+        assert_eq!(
+            rig.readings.read(),
+            OnionReading::Unchecked { age: bound() },
+            "{said:?}"
+        );
+    }
+}
+
+/// **The machine's sleep ages a publish as it ages evidence.** Fails if a
+/// persona that published and then slept past the bound reads as a first
+/// check pending at the wake.
+#[test]
+fn a_sleep_ages_a_publish() {
+    let rig = rig();
+    let mark = rig.verdicts.route_up();
+    rig.verdicts.inbound(mark, Inbound::Publishing { since: 0 });
+    rig.clock.sleep((bound() - 1) * NANOS_PER_SECOND);
+    assert_eq!(rig.readings.read(), OnionReading::Pending);
+    rig.clock.sleep(NANOS_PER_SECOND);
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unchecked { age: bound() }
+    );
+}
+
+/// **A publish after a finding starts its own stretch.** A republish on a
+/// route that held a verdict is pending for the bound from the republish,
+/// not from the route's rise. Fails if the stretch is aged from the route,
+/// so a republish late in a long-lived route reads unchecked at once.
+#[test]
+fn a_publish_after_a_finding_starts_its_own_stretch() {
+    let rig = rig();
+    let mark = rig.verdicts.route_up();
+    rig.at_seconds(10);
+    rig.verdicts.inbound(mark, rig.reachable(Directories::Held));
+    let republished = 2 * bound();
+    rig.at_seconds(republished);
+    rig.verdicts.inbound(
+        mark,
+        Inbound::Publishing {
+            since: republished * NANOS_PER_SECOND,
+        },
+    );
+    rig.at_seconds(republished + bound() - 1);
+    assert_eq!(rig.readings.read(), OnionReading::Pending);
+    rig.at_seconds(republished + bound());
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unchecked { age: bound() }
+    );
+}
+
 /// **A verdict belongs to the route it was given on.** A verdict or a fall
 /// carrying an old route's mark changes nothing; a new route starts with
 /// no verdict; a fall of the current route, and a stop, leave none. Fails

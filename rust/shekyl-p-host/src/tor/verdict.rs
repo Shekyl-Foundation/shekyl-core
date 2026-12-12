@@ -43,12 +43,51 @@ pub(crate) fn process_clock() -> Now {
 
 #[derive(Debug, Default)]
 struct Standing {
-    /// The route that is up, by the host's own mark.
-    route: Option<RouteMark>,
+    /// The route that is up, and what stands on it.
+    route: Option<Route>,
     /// The host's counter for its marks.
     marks: u64,
-    /// The last verdict given on [`Self::route`].
+}
+
+/// A route that is up. A verdict exists only on one.
+#[derive(Debug)]
+struct Route {
+    /// The route, by the host's own mark.
+    mark: RouteMark,
+    /// The last verdict given on this route.
     verdict: Option<Inbound>,
+    /// When the route's stretch with no finding began: the route's rise,
+    /// or the moment a finding gave way to a publish or to no onion
+    /// offered. The stretch is aged as evidence is, so one that outlasts
+    /// the bound, a sleep included, is an instance that is not checking.
+    pending_from: Moment,
+}
+
+impl Route {
+    /// Keep `verdict`. A publish or no onion offered after a finding starts
+    /// a new stretch with no finding at `at`.
+    fn hear(&mut self, verdict: Inbound, at: Moment) {
+        if !is_finding(Some(verdict)) && is_finding(self.verdict) {
+            self.pending_from = at;
+        }
+        self.verdict = Some(verdict);
+    }
+}
+
+/// Whether `verdict` is a finding about the onion: reachable or not.
+/// Nothing, no onion offered, and a publish are the stretch before one.
+fn is_finding(verdict: Option<Inbound>) -> bool {
+    matches!(
+        verdict,
+        Some(Inbound::Reachable { .. } | Inbound::Unreachable { .. })
+    )
+}
+
+/// A moment on the engine's clock, with the machine's sleep total then.
+#[derive(Clone, Copy, Debug)]
+struct Moment {
+    at: u64,
+    asleep: Asleep,
 }
 
 /// What the reachability row shows, read at one moment
@@ -57,9 +96,9 @@ struct Standing {
 pub enum OnionReading {
     /// No route is up, so there is no onion to give a verdict on.
     NoRoute,
-    /// No verdict stands on the route that is up: no onion is offered on it
-    /// yet, or it is published and its first check has not come back. The
-    /// first check is pending.
+    /// No finding stands on the route that is up: no onion is offered on it
+    /// yet, or it is published and its check has not come back, for less
+    /// than the bound. The first check is pending.
     Pending,
     /// The probe came back, the directories held the descriptor, and that
     /// evidence is younger than the bound.
@@ -68,11 +107,12 @@ pub enum OnionReading {
     /// younger than the bound. Not a confirmation: the first check that
     /// counts the directories is still pending.
     ProbeAlone,
-    /// The last evidence, or a publish with no verdict after it, is older
-    /// than the bound: the instance has stopped checking. Nothing here says
-    /// the onion cannot be reached.
+    /// The last evidence, or the route's stretch with no finding (no onion
+    /// offered, or a publish no verdict followed), is older than the bound,
+    /// the sleep since counted: the instance has stopped checking. Nothing
+    /// here says the onion cannot be reached.
     Unchecked {
-        /// The age of that evidence or publish, in seconds, as the bound
+        /// The age of that evidence or stretch, in seconds, as the bound
         /// measured it.
         age: u64,
     },
@@ -113,14 +153,25 @@ impl Verdicts {
             .send_modify(|moves| *moves = moves.wrapping_add(1));
     }
 
-    /// A route is up: a new mark, and no verdict on it yet.
+    /// The clock's reading now, with the sleep total.
+    fn moment(&self) -> Moment {
+        let (at, asleep) = (self.now)();
+        Moment { at, asleep }
+    }
+
+    /// A route is up: a new mark, no verdict on it yet, and its stretch
+    /// with no finding begins.
     pub(crate) fn route_up(&self) -> RouteMark {
+        let now = self.moment();
         let mark = {
             let mut standing = self.lock();
             standing.marks = standing.marks.wrapping_add(1);
             let mark = RouteMark::new(standing.marks);
-            standing.route = Some(mark);
-            standing.verdict = None;
+            standing.route = Some(Route {
+                mark,
+                verdict: None,
+                pending_from: now,
+            });
             mark
         };
         self.bump();
@@ -132,10 +183,9 @@ impl Verdicts {
     pub(crate) fn route_down(&self, mark: RouteMark) -> bool {
         let current = {
             let mut standing = self.lock();
-            let current = standing.route == Some(mark);
+            let current = standing.route.as_ref().is_some_and(|r| r.mark == mark);
             if current {
                 standing.route = None;
-                standing.verdict = None;
             }
             current
         };
@@ -148,13 +198,16 @@ impl Verdicts {
     /// The instance's verdict on the route `mark`. A verdict for a route
     /// that is not the current one is not kept.
     pub(crate) fn inbound(&self, mark: RouteMark, verdict: Inbound) {
+        let now = self.moment();
         let kept = {
             let mut standing = self.lock();
-            let current = standing.route == Some(mark);
-            if current {
-                standing.verdict = Some(verdict);
+            match standing.route.as_mut() {
+                Some(route) if route.mark == mark => {
+                    route.hear(verdict, now);
+                    true
+                }
+                Some(_) | None => false,
             }
-            current
         };
         if kept {
             self.bump();
@@ -163,11 +216,7 @@ impl Verdicts {
 
     /// The host stopped: no route, and no verdict.
     pub(crate) fn stopped(&self) {
-        {
-            let mut standing = self.lock();
-            standing.route = None;
-            standing.verdict = None;
-        }
+        self.lock().route = None;
         self.bump();
     }
 
@@ -184,22 +233,22 @@ impl Verdicts {
 
     /// The reading now.
     pub(crate) fn read(&self) -> OnionReading {
-        let verdict = {
+        let (verdict, pending_from) = {
             let standing = self.lock();
-            if standing.route.is_none() {
+            let Some(route) = standing.route.as_ref() else {
                 return OnionReading::NoRoute;
-            }
-            standing.verdict
+            };
+            (route.verdict, route.pending_from)
         };
         let (now, asleep) = (self.now)();
         let bound = VERDICT_FRESH.as_secs();
         match verdict {
-            None | Some(Inbound::NotOffered) => OnionReading::Pending,
-            Some(Inbound::Publishing { since }) => {
-                // A publish is dated in awake time. One that has stood past
-                // the bound with no verdict is an instance that is not
-                // checking.
-                let age = now.saturating_sub(since) / NANOS_PER_SECOND;
+            None | Some(Inbound::NotOffered | Inbound::Publishing { .. }) => {
+                // No finding yet on this route. A stretch that has stood
+                // past the bound, the sleep since counted, is an instance
+                // that is not checking.
+                let age =
+                    asleep.elapsed(pending_from.at, pending_from.asleep, now) / NANOS_PER_SECOND;
                 if age < bound {
                     OnionReading::Pending
                 } else {

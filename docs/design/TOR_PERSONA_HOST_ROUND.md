@@ -349,9 +349,11 @@ round adds is how it is driven.
   `unchecked` at the wake and clears it when the next probe comes back.
 - **The states**, as the lift round's §7 item 8 lists them: clean only for
   `Reachable` with `Held` younger than the bound; live for `Unreachable`
-  at any age; disarmed as "the first check is pending" for `NotOffered`
-  and a young `Publishing`; and a live alarm with the `unchecked` cause
-  past the bound. `Reachable` with `Unmatched` (§1.1) is not clean: it is
+  at any age; disarmed as "the first check is pending" for a young
+  stretch with no finding on the route (no verdict yet, `NotOffered`, or
+  `Publishing`), aged from the route's rise or from the publish that
+  followed a finding, sleep counted; and a live alarm with the `unchecked`
+  cause past the bound. `Reachable` with `Unmatched` (§1.1) is not clean: it is
   `unchecked` once older than the bound and pending before it.
 - **`refused`** joins `ServeHealth` as its own cause, read from the serve
   counters the health probe already samples. The persona's words for
