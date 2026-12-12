@@ -34,7 +34,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
 use shekyl_rpc_channel::SESSIONS_PER_CLIENT;
 use shekyl_rpc_grants::GrantSet;
-use shekyl_rpc_stream::{READ_STALL, WRITE_STALL};
+use shekyl_rpc_stream::WRITE_STALL;
 use shekyl_rpc_transport::channel::{ChannelFault, ChannelTarget, Pool};
 use shekyl_rpc_types::endpoint::{browser_boundary, BrowserRefusal, HostRule, JSON_MEDIA_TYPE};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -269,7 +269,7 @@ async fn forward(
     }
     let (parts, body) = request.into_parts();
     let body = match tokio::time::timeout(
-        READ_STALL,
+        MESSAGE1_DEADLINE,
         Limited::new(body, shekyl_rpc_stream::SUBMISSION_CAP).collect(),
     )
     .await
