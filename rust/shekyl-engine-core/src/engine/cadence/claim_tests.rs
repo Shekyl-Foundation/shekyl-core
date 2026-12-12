@@ -367,6 +367,49 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
     );
 }
 
+/// **The claim leg clears "slept while serving" once the epoch the machine
+/// woke in has settled** (`SINGLE_STAKE_ENTRY.md` §4.4). It does so before
+/// its once-per-close return and with no engine, so a leg that has nothing
+/// to claim this close still clears it. Red edit: drop `epoch_reached`
+/// from `fire` and the alarm stands past its epoch.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_claim_leg_clears_a_sleep_once_its_epoch_has_settled() {
+    use shekyl_operator_alarm::serving_awake;
+
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 19).await;
+    let arc = Arc::new(RwLock::new(engine));
+    let alarms = Arc::new(OperatorAlarms::new());
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::clone(&alarms),
+        state: Arc::clone(&state),
+    };
+    let slept = || {
+        alarms
+            .board()
+            .condition(AlarmCondition::ServingAwake)
+            .live()
+            .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+    };
+    let blocks = shekyl_archival_retention::effective_settlement_epoch_blocks();
+    serving_awake::watching(&alarms);
+    serving_awake::slept(&alarms, Some(10));
+    // This close is already evaluated: the fire returns early, after the
+    // alarm's own check.
+    state.lock().expect("state").evaluated_at_epoch = Some(10);
+
+    leg.fire(10 * blocks + 3).await;
+    assert_eq!(
+        slept(),
+        Some(OperatorAlarm::SleptWhileServing { epoch: Some(10) }),
+        "cleared while the epoch the machine woke in was still open"
+    );
+    state.lock().expect("state").evaluated_at_epoch = Some(11);
+    leg.fire(11 * blocks).await;
+    assert_eq!(slept(), None, "its epoch settled and the alarm stood");
+}
+
 /// Seal `scan` of the persona at `slot`'s id as the engine's P-scan, and
 /// return the id.
 async fn seal_scan(
