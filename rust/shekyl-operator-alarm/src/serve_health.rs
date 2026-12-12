@@ -47,11 +47,13 @@
 //!    the fix; alone, it is the only sign a persona gets of a listener that
 //!    will never accept again, which is why `shekyl-p-serve` counts it.
 //!
-//! `ServeCounters::refused` — connections closed over the in-flight cap —
-//! is deliberately **not** an alarm: a persona at its cap is serving, and the
-//! cap is load discipline, not a fault. It reopens as a board row if a
-//! measurement shows the cap itself losing passes
-//! (`SERVING_MAX_STREAMS` is the carried placeholder that would move first).
+//! 4. connections were turned away at the in-flight cap
+//!    ([`OperatorAlarm::ServeCapacityFull`]). A persona at its cap is still
+//!    serving, so this ranks last. It is said because the probe of the
+//!    persona's own onion is recognised behind the cap: a full cap shows on
+//!    the onion row as a missed probe, and without this cause an operator
+//!    under load is sent to look at Tor
+//!    (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 9).
 
 use shekyl_p_host::ServeCounters;
 
@@ -123,6 +125,10 @@ pub fn apply(alarms: &OperatorAlarms, observation: ServeHealthObservation) {
             } else if window.accept_errors > 0 {
                 alarms.raise(OperatorAlarm::ServeListenerFailing {
                     accept_errors: window.accept_errors,
+                });
+            } else if window.refused > 0 {
+                alarms.raise(OperatorAlarm::ServeCapacityFull {
+                    refused: window.refused,
                 });
             } else {
                 alarms.clear(AlarmCondition::ServeHealth);
@@ -231,17 +237,33 @@ mod tests {
         );
     }
 
-    /// Connections closed over the in-flight cap are load, not a fault: a
-    /// persona at its cap is serving, and the row stays clear.
+    /// **Connections turned away at the cap are a cause of their own, and
+    /// rank last.** Alone they raise the capacity alarm; beside an accept
+    /// error the listener is what is said. Fails if a full cap stays
+    /// silent, which leaves the onion row's missed probe pointing at Tor,
+    /// or if it hides a fault that has a remedy.
     #[test]
-    fn refusals_over_the_cap_are_not_an_alarm() {
+    fn refusals_over_the_cap_are_their_own_cause_and_rank_last() {
         let alarms = OperatorAlarms::new();
         let mut w = window(0, 0, 0);
         w.refused = 40;
         apply(&alarms, ServeHealthObservation::Tick(w));
         let s = state(&alarms);
         assert_eq!(s.arming(), Arming::Armed);
-        assert!(s.live().is_none());
+        assert_eq!(
+            s.live().map(RaisedAlarm::alarm),
+            Some(OperatorAlarm::ServeCapacityFull { refused: 40 }),
+        );
+
+        w.accept_errors = 2;
+        apply(&alarms, ServeHealthObservation::Tick(w));
+        assert_eq!(
+            state(&alarms).live().map(RaisedAlarm::alarm),
+            Some(OperatorAlarm::ServeListenerFailing { accept_errors: 2 }),
+        );
+
+        apply(&alarms, ServeHealthObservation::Tick(window(0, 0, 0)));
+        assert!(state(&alarms).live().is_none());
     }
 
     /// A storm of 404s is not a fault of this persona: anyone can ask for a

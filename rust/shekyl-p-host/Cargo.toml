@@ -23,9 +23,24 @@ shekyl-p-store = { path = "../shekyl-p-store" }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # Inland daemon-tip cache is ordinal `BlockHeight` (WSS-24 top-block).
 shekyl-types = { path = "../shekyl-types" }
-# The onion half: the supervisor, the serving posture (vanguards + onion as one
-# indivisible knob), and the derived serving identity.
-shekyl-tor-control-wallet = { path = "../shekyl-tor-control-wallet" }
+# The persona's Tor is one instance of the shared supervisor
+# (`TOR_PERSONA_HOST_ROUND.md`): this crate is the host it reaches outside
+# itself through.
+shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor" }
+# The verdict's types (`Inbound`), the onion's identity, and the bound a
+# verdict is fresh within.
+shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
+# The instance's own status, whose states and cause kinds the transport
+# posture is read from.
+shekyl-tor-status = { path = "../shekyl-tor-status" }
+# The wallet process's timing engine, which the instance's waits are owned on.
+shekyl-timing-engine = { path = "../shekyl-timing-engine" }
+# `RelayRng`, the draw source the instance takes.
+shekyl-draw-rng = { path = "../shekyl-draw-rng" }
+# The probe's route: a SOCKS proxy on the instance's isolation pair.
+shekyl-socks = { path = "../shekyl-socks" }
+# The operating system's random source, behind the persona's draws.
+rand = "0.8"
 # Same runtime the two halves already use; `sync` for the posture watch this
 # crate re-exports, `time` for the bounded startup wait.
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
@@ -54,16 +69,23 @@ shekyl-p-host = { path = ".", features = ["test-signer"] }
 # Composition tests verify the served countersignature through the same
 # consensus function the daemon runs.
 shekyl-archival-retention = { path = "../shekyl-archival-retention" }
+# `test-util` pauses the clock: a wait for something the host must say
+# ends at once when nothing else can run, so a missing end fails the test
+# instead of hanging it.
 tokio = { version = "1", default-features = false, features = [
     "macros",
     "rt-multi-thread",
     "io-util",
     "net",
+    "test-util",
 ] }
 # The workspace's standard test fixture: a `DataDirectory` for the supervisor
 # under test (which never launches — the composition test drives it with a
 # binary that cannot pass the hash gate).
 tempfile = "3"
+# The tests' Tor instances own their waits on one engine, started here as
+# the wallet's serving task starts its own.
+shekyl-timing-engine = { path = "../shekyl-timing-engine" }
 # Composition tests mint an ephemeral onion. Production takes an
 # `OnionIdentity` and does not name the keypair crate.
 shekyl-onion-key = { path = "../shekyl-onion-key" }

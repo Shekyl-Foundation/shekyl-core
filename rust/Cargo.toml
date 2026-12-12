@@ -449,7 +449,7 @@ members = [
     "shekyl-p-serve",
 
     # The serving host: composes `shekyl-p-serve`'s loopback endpoint with
-    # `shekyl-tor-control-wallet`'s onion supervisor over a serve-set derived from the bond
+    # a persona's instance of the shared Tor supervisor, over a serve-set derived from the bond
     # record (ARCHIVAL_CHALLENGE_MECHANISM.md §9.5 item 3, §9.6 item 4). Holds
     # the read-only store handle and never a wallet seed — §7.2(iii) custody.
     "shekyl-p-host",
@@ -499,11 +499,9 @@ members = [
     "shekyl-heap-secret",
 
     # Capability families (PWD-E9): the client speaks the protocol for any
-    # owner; the wallet crate is archival-P's Tor instance (`WalletTorControl`);
-    # the daemon crate is the P2P overlay's ephemeral-per-boot instance
-    # (`DaemonTorControl`, PWD-E7 piece 2). Client is the only shared edge —
+    # owner. Archival-P's Tor and the daemon's are each an instance of the
+    # shared supervisor (`shekyl-tor-supervisor`), with their own hosts —
     # wallet and daemon never name each other.
-    "shekyl-tor-control-wallet",
     "shekyl-tor-control-client",
     # Spawning a child that inherits one end of a connected pair: the one spawn
     # lock, the child's descriptor hygiene, and the pair with its window. A

@@ -258,7 +258,7 @@ async fn bring_up(
         // third must return: `changed()` on a closed channel fails
         // immediately, so swallowing it would spin this loop hot until the
         // 300s deadline and then report a timeout for something that already
-        // died (the same arm `shekyl-tor-control-wallet`'s own service loop takes).
+        // died.
         if let Ok(Err(_closed)) =
             tokio::time::timeout(Duration::from_secs(5), ready_rx.changed()).await
         {

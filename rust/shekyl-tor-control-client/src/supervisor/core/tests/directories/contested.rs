@@ -10,7 +10,7 @@
 //! anchor stays; the probe and the directory check keep running, so a later
 //! check can clear the cause.
 
-use super::super::super::super::posture::{Inbound, InboundCause};
+use super::super::super::super::posture::{Directories, Inbound, InboundCause};
 use super::super::super::{Action, Counted, DirectoryAnswer, Exclusion, Input};
 use super::super::probe::{arrival, count, probes, refetches, republishes, secs, uploaded};
 use super::super::said_of;
@@ -70,7 +70,7 @@ fn a_newer_copy_names_another_publisher_and_sends_nothing() {
         // does (rule 47). This is the anchor that first upload would set;
         // within the four hours the check comes due and only the hold
         // keeps it hidden.
-        core.lifetime_from = Some(secs(15));
+        core.lifetime_from = Some(core.mark(secs(15)));
         let anchor = core.lifetime_from;
         assert!(core.overdue_due().is_none() && anchor.is_some());
         let later = drive(&mut core, secs(4 * 3_600), &mut None, &ours());
@@ -258,7 +258,9 @@ fn another_publisher_gone_is_reachable_at_the_next_held_check() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: at + secs(3)
+            evidence_at: at + secs(3),
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Held,
         }
     );
 }

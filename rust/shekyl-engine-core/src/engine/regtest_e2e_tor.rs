@@ -327,7 +327,7 @@ impl RegtestDaemon {
     /// `SHEKYL_TEST_TOR_BINARY`: the variable the live-Tor lane sets
     /// (`tor-pin-verify.yml`) to the bundle it fetched, checked against the
     /// pin and staged. Panics naming how to stage one when it is unset.
-    pub(super) fn live_tor_binary() -> PathBuf {
+    pub(in crate::engine) fn live_tor_binary() -> PathBuf {
         match std::env::var_os("SHEKYL_TEST_TOR_BINARY") {
             Some(path) => PathBuf::from(path),
             None => panic!(
@@ -442,6 +442,54 @@ impl RegtestDaemon {
         a.shown_pool = ShownPool::covering_origins();
         a.await_mesh(MESH_LIMIT).await;
         (a, relays.map(|(relay, _)| relay))
+    }
+
+    /// One daemon on a managed Tor running `tor_file`, returned once its
+    /// own onion reads `reachable`: the node beside a persona in the
+    /// two-process isolation run
+    /// (`a_persona_and_a_daemon_each_keep_their_own_tor`). That run names
+    /// a Tor by its command line, which is Unix.
+    #[cfg(unix)]
+    pub(in crate::engine) async fn start_with_reachable_onion(tor_file: PathBuf) -> RegtestDaemon {
+        let serial = serial_lock().lock_owned().await;
+        let daemon = Self::spawn(
+            RegtestSpawn::new(Some(serial))
+                .with_peering(Peering::Listening {
+                    p2p_port: Self::free_port(),
+                    requests: true,
+                })
+                .with_managed_tor(tor_file),
+        )
+        .await;
+        daemon.published_onion(TOR_PUBLISH_LIMIT).await;
+        daemon.await_onion_reachable(ONION_REACHABLE_LIMIT).await;
+        daemon
+    }
+
+    /// The directory this daemon's managed Tor keeps everything in. Its
+    /// Tor's command line carries it, which is how a test names that Tor.
+    #[cfg(unix)]
+    pub(in crate::engine) fn tor_root(&self) -> PathBuf {
+        self.data_dir.join("tor")
+    }
+
+    /// This daemon's onion state as `daemon_status` says it, or `None`
+    /// when no onion is offered.
+    #[cfg(unix)]
+    pub(in crate::engine) async fn onion_state(&self) -> Option<String> {
+        self.status()
+            .await
+            .tor_status()
+            .and_then(|status| status.tor)
+            .and_then(|managed| managed.onion)
+            .map(|onion| onion.state.keyword().to_owned())
+    }
+
+    /// [`Self::await_onion_reachable`] at its own limit, for a caller
+    /// outside this module.
+    #[cfg(unix)]
+    pub(in crate::engine) async fn await_own_onion_reachable(&self) {
+        self.await_onion_reachable(ONION_REACHABLE_LIMIT).await;
     }
 
     /// The mesh, rendered for a pool-wait failure. Empty when this daemon

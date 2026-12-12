@@ -109,7 +109,6 @@ CLIENT_CUT = (
     "shekyl-p-host",
     "shekyl-p-transport",
     "shekyl-tor-control-client",
-    "shekyl-tor-control-wallet",
     "shekyl-tor-supervisor",
 )
 

@@ -51,16 +51,13 @@ pub(crate) const CACHE_DIR_NAME: &str = "tor-directory-cache";
 
 /// The durable `DataDirectory`. Not a sweep target: it does not start with
 /// [`DIR_PREFIX`].
-pub(crate) const DURABLE_DIR_NAME: &str = "tor-data";
+pub const DURABLE_DIR_NAME: &str = "tor-data";
 
 /// The `DataDirectory` an instance's launches take (`TOR_SUPERVISOR_LIFT_ROUND.md`
 /// §6), a value at start.
 ///
-/// `Durable` is STAGED (rule 23): its consumer is the persona host
-/// (`TSR-W3`), and it lands under the reversion clause the host trait and
-/// [`crate::Beside`] carry (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.2 item 8): if
-/// `TSR-W3` is dropped, or re-scoped so that no persona host starts an
-/// instance, the PR that folds the trait back deletes this variant too.
+/// The daemon takes `Ephemeral`. `Durable` is the persona host's
+/// (`shekyl-p-host`), whose onion keeps its guards across wallet sessions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataDirs {
     /// A new directory per boot, kept for a respawn inside the boot and

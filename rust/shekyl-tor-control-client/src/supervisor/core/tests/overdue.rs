@@ -19,7 +19,7 @@ use super::probe::{
 use super::{policy, replied, takes_down};
 
 /// The policy's descriptor lifetime: three hours.
-fn lifetime() -> u64 {
+pub(super) fn lifetime() -> u64 {
     secs(3 * 60 * 60)
 }
 
@@ -27,7 +27,7 @@ fn overdue(step: &Step) -> usize {
     count(step, |action| matches!(action, Action::DescriptorOverdue))
 }
 
-fn jump_probes(step: &Step) -> usize {
+pub(super) fn jump_probes(step: &Step) -> usize {
     count(step, |action| matches!(action, Action::ProbeAfterJump))
 }
 
@@ -63,7 +63,7 @@ fn sample_answered(core: &mut Core, step: Step, at: u64) -> Step {
 
 /// [`overdue_to`], with the times a republish went out beside: in the
 /// deadline's step, or in the step of the sample's `Replied` that sends it.
-fn served_to(core: &mut Core, at: u64) -> (Vec<u64>, Vec<u64>) {
+pub(super) fn served_to(core: &mut Core, at: u64) -> (Vec<u64>, Vec<u64>) {
     let mut asked = Vec::new();
     let mut republished = Vec::new();
     let mut served = None;
@@ -99,7 +99,7 @@ fn jump_sample_answered(core: &mut Core, at: u64) {
 /// A published core whose round began at `round_at`, with its first upload
 /// then and its probe arrived. Returns the core and the first upload, from
 /// which the next lifetime counts.
-fn reached(round_at: u64) -> (Core, u64) {
+pub(super) fn reached(round_at: u64) -> (Core, u64) {
     let mut core = published();
     core.on(
         Input::UploadRoundStarted {

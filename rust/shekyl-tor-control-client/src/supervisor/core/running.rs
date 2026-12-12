@@ -44,6 +44,8 @@ impl Core {
         self.probe = Probe::Idle;
         self.probe_confirms = false;
         self.directories = None;
+        // The previous Tor's fetches died with it.
+        self.retired_fetches.clear();
         self.rounds.clear();
         self.service_republish = false;
         self.republish_new_tor();

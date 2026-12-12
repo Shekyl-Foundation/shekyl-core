@@ -93,6 +93,9 @@ pub enum InboundCause {
     /// network could not fill the set, so it is not published yet
     /// (`TOR_SUPERVISOR.md` §4.4, `TSR-W1`).
     GuardsUnfilled,
+    /// Tor says it cannot reach its network, or that no directory answers,
+    /// so nobody reaches the address through it (`TOR_SUPERVISOR.md` §4.5).
+    NetworkDown,
 }
 
 /// Can peers reach this node's address through the link

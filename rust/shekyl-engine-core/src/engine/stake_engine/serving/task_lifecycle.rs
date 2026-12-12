@@ -4,13 +4,20 @@
 // BSD-3-Clause
 
 //! The serving task's lifecycle, driven against the operator alarm board.
+//!
+//! A host here starts with an unpinnable Tor binary: the subject is the
+//! task, the admission and the board, and no real Tor is launched. The
+//! runs that publish an onion on the network are [`live_tor`].
+
+#![cfg(test)]
 
 use super::*;
+use crate::engine::stake_engine::serving::admission::Admission;
 use shekyl_curve_tree::{BlockHeight, LeafStore};
 use shekyl_onion_key::OnionKeypair;
 use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason};
+use shekyl_p_host::OnionIdentity;
 use shekyl_p_host::{PinReport as HostPinReport, StoreFacts, StoreIdentity};
-use shekyl_tor_control_wallet::service::OnionIdentity;
 
 use crate::engine::refresh::RefreshSlot;
 
@@ -160,24 +167,26 @@ impl ServeSetPinner for WedgingPinner {
     }
 }
 
-/// A tor config whose binary cannot pass the hash gate. `start` returns as
-/// soon as the supervisor is spawned (it does not await readiness), so this
-/// drives a *successful* host start without a real tor.
-fn churning_tor(dir: &tempfile::TempDir) -> WalletTorControlConfig {
+/// A Tor place whose binary cannot pass the pin. `start` returns as soon
+/// as the instance is started (it does not await readiness), and the
+/// instance refuses the binary before every launch, so this drives a
+/// *successful* host start with no Tor at all.
+fn churning_tor(dir: &tempfile::TempDir) -> TorPlace {
     let bogus = dir.path().join("not-tor");
     std::fs::write(&bogus, b"not a tor binary").expect("write");
-    WalletTorControlConfig {
-        binary: shekyl_tor_control_wallet::service::TorBinarySource::At(bogus),
-        data_dir: dir.path().join("data"),
-        events: shekyl_tor_control_wallet::service::EventSink::unsubscribed(),
-        policy: shekyl_tor_control_wallet::service::SupervisorPolicy::default(),
-        disable_network: true,
-        posture: shekyl_tor_control_wallet::service::ServingPosture::Client,
-    }
+    let tor_file =
+        crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(bogus))
+            .expect("a file");
+    crate::engine::stake_engine::serving::tor_config::tor_service_config(
+        &dir.path().join("wallet"),
+        &tor_file,
+    )
+    .expect("a private directory")
 }
 
 fn serving_identity() -> PersonaServing {
     PersonaServing {
+        slot: shekyl_types::PSlot::from_raw(0),
         identity: OnionIdentity::from_keypair(OnionKeypair::ephemeral().expect("OS CSPRNG")),
         virtual_port: SERVING_VIRTUAL_PORT,
         max_streams: SERVING_MAX_STREAMS,
@@ -220,11 +229,40 @@ fn store_path() -> PathBuf {
 /// Where the fixture wallet was opened: `store_fs_path`, synced at height 0.
 /// The fixture pinner's record is read at height 0, so it counts as caught up.
 fn site(store_fs_path: PathBuf) -> ServingSite {
+    site_on(store_fs_path, Admission::for_test())
+}
+
+/// [`site`], on an admission the test shares between hosts.
+fn site_on(store_fs_path: PathBuf, admission: &'static Admission) -> ServingSite {
     ServingSite {
         store_fs_path,
         synced_height: Arc::new(|| shekyl_types::BlockHeight::ZERO),
+        admission,
     }
 }
+
+/// Whether the serve-set row is armed: the host is up.
+async fn host_is_up(alarms: &OperatorAlarms) -> bool {
+    settle_until(alarms, |b| {
+        b.condition(AlarmCondition::ServeSetIntegrity).arming() == Arming::Armed
+    })
+    .await
+}
+
+/// The alarm live on the transport row.
+fn transport_alarm(alarms: &OperatorAlarms) -> Option<shekyl_operator_alarm::OperatorAlarm> {
+    alarms
+        .board()
+        .condition(AlarmCondition::TransportLiveness)
+        .live()
+        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+}
+
+/// What the board says when no host can start in this process again.
+const TOR_UNPROVEN: shekyl_operator_alarm::OperatorAlarm =
+    shekyl_operator_alarm::OperatorAlarm::TransportDegraded {
+        cause: Some(shekyl_operator_alarm::DegradedCause::Unproven),
+    };
 
 fn claim() -> SlotGuard {
     RefreshSlot::new()
@@ -616,3 +654,231 @@ async fn a_failed_start_lands_on_the_board() {
     );
     handle.shutdown().await;
 }
+
+/// **A second host starts on the first one's shutdown.** Two serving tasks
+/// run in sequence on one admission and one wallet directory. The first's
+/// shutdown mints the witness that its Tor has gone; the second claims it
+/// and comes up. Neither leaves the board saying a Tor is unproven. Fails
+/// if a clean shutdown does not settle the admission (a wallet closed and
+/// reopened in one program would never serve again). The Tor place's
+/// binary never passes the pin, so no instance here claims its root: what
+/// a stop does with a claimed root is the supervisor's own tests'.
+#[tokio::test]
+async fn a_second_host_starts_on_the_first_ones_shutdown() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let admission = Admission::for_test();
+    for round in ["first", "second"] {
+        let alarms = Arc::new(OperatorAlarms::new());
+        let handle = spawn_serving_task(
+            churning_tor(&dir),
+            serving_identity(),
+            pinner(false),
+            Arc::clone(&alarms),
+            immediate(),
+            site_on(store_path(), admission),
+            claim(),
+        );
+        assert!(host_is_up(&alarms).await, "the {round} host did not start");
+        handle.shutdown().await;
+        // The row keeps what this Tor place raised while it ran (its
+        // binary never passes the pin); what it must not say is that a
+        // Tor's exit went unproven.
+        assert_ne!(
+            transport_alarm(&alarms),
+            Some(TOR_UNPROVEN),
+            "the {round} host's shutdown left its Tor unproven"
+        );
+    }
+}
+
+/// **One host serves in a process at a time.** While the first host is up,
+/// a second serving task on the same admission does not start a host: its
+/// own board never arms the serve-set row. It also leaves the admission as
+/// it found it, so after the first shuts down a third starts. Fails if two
+/// persona Tors can run in one process, or if a refused start costs the
+/// process its admission.
+#[tokio::test]
+async fn a_second_host_is_refused_while_the_first_serves() {
+    let first_dir = tempfile::tempdir().expect("tmp");
+    let second_dir = tempfile::tempdir().expect("tmp");
+    let admission = Admission::for_test();
+    let start = |dir: &tempfile::TempDir, alarms: &Arc<OperatorAlarms>| {
+        spawn_serving_task(
+            churning_tor(dir),
+            serving_identity(),
+            pinner(false),
+            Arc::clone(alarms),
+            immediate(),
+            site_on(store_path(), admission),
+            claim(),
+        )
+    };
+
+    let first_alarms = Arc::new(OperatorAlarms::new());
+    let first = start(&first_dir, &first_alarms);
+    assert!(
+        host_is_up(&first_alarms).await,
+        "the first host did not start"
+    );
+
+    let second_alarms = Arc::new(OperatorAlarms::new());
+    let second = start(&second_dir, &second_alarms);
+    // No signal marks a refusal, so this waits out the time a start takes
+    // here (the first took milliseconds) and reads that nothing armed.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        second_alarms
+            .board()
+            .condition(AlarmCondition::ServeSetIntegrity)
+            .arming(),
+        Arming::Disarmed(DisarmedReason::NotServing),
+        "a second host started while the first was serving"
+    );
+    assert_eq!(transport_alarm(&second_alarms), None);
+    second.shutdown().await;
+    first.shutdown().await;
+
+    let third_alarms = Arc::new(OperatorAlarms::new());
+    let third = start(&second_dir, &third_alarms);
+    assert!(
+        host_is_up(&third_alarms).await,
+        "the refused start cost the process its admission"
+    );
+    third.shutdown().await;
+}
+
+/// **An abandoned hold is said on the board.** A serving task that
+/// panicked between its claim and its shutdown dropped its hold, and
+/// nothing proves its Tor has gone. The next serving task does not start a
+/// host and raises the transport alarm that tells the operator to restart.
+/// Fails if that task is refused silently, as it would be were the
+/// admission left held.
+#[tokio::test]
+async fn a_start_after_an_abandoned_hold_raises_the_transport_alarm() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let admission = Admission::for_test();
+    let (hold, _predecessor) = admission.claim().expect("the first start");
+    drop(hold);
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let handle = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site_on(store_path(), admission),
+        claim(),
+    );
+    let raised = settle_until(&alarms, |b| {
+        b.condition(AlarmCondition::TransportLiveness)
+            .live()
+            .is_some()
+    })
+    .await;
+    assert!(raised, "a start the process cannot admit said nothing");
+    assert_eq!(transport_alarm(&alarms), Some(TOR_UNPROVEN));
+    assert_eq!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ServeSetIntegrity)
+            .arming(),
+        Arming::Disarmed(DisarmedReason::NotServing),
+    );
+    handle.shutdown().await;
+}
+
+/// **A Tor directory another account can write is said on the transport
+/// row, as itself.** The instance refuses the directory before any Tor is
+/// launched, the start fails, and the board names that refusal. Fails if
+/// it is told as a failed refresh of the serve set, which sends the
+/// operator to their node, or if the failed start costs the process its
+/// admission.
+///
+/// On the pinned Tor: the instance checks its binary before it claims its
+/// directory, so a binary that fails the pin never reaches the refusal
+/// under test. No Tor is launched and the network is not used.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "live: requires a pinned Tor via SHEKYL_TEST_TOR_BINARY; the instance claims its directory only after the binary passes the pin"]
+async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tmp");
+    let admission = Admission::for_test();
+    // The wallet refuses a loose directory when it names the place. This
+    // one is loosened after that, which is the instance's own check.
+    let tor_file = crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(
+        crate::engine::regtest_e2e::RegtestDaemon::live_tor_binary(),
+    ))
+    .expect("the pinned Tor is a file");
+    let tor = crate::engine::stake_engine::serving::tor_config::tor_service_config(
+        &dir.path().join("wallet"),
+        &tor_file,
+    )
+    .expect("a private directory");
+    let root = dir.path().join("wallet.tor");
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777))
+        .expect("loosen the directory");
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let handle = spawn_serving_task(
+        tor,
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site_on(store_path(), admission),
+        claim(),
+    );
+    let raised = settle_until(&alarms, |b| {
+        b.condition(AlarmCondition::TransportLiveness)
+            .live()
+            .is_some()
+    })
+    .await;
+    assert!(raised, "a refused Tor directory said nothing");
+    assert_eq!(
+        transport_alarm(&alarms),
+        Some(shekyl_operator_alarm::OperatorAlarm::TransportDegraded {
+            cause: Some(shekyl_operator_alarm::DegradedCause::Ended(
+                shekyl_operator_alarm::InstanceFault::RootExposed
+            )),
+        })
+    );
+    assert!(
+        alarms
+            .board()
+            .condition(AlarmCondition::ServeSetIntegrity)
+            .live()
+            .is_none(),
+        "the serve set did nothing wrong"
+    );
+    handle.shutdown().await;
+
+    // The start handed its admission back: with the directory private
+    // again, the next host starts.
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+        .expect("tighten the directory");
+    let next_alarms = Arc::new(OperatorAlarms::new());
+    let next = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&next_alarms),
+        immediate(),
+        site_on(store_path(), admission),
+        claim(),
+    );
+    assert!(
+        host_is_up(&next_alarms).await,
+        "the next host did not start"
+    );
+    next.shutdown().await;
+}
+
+/// The persona's onion on a real Tor, beside a daemon and as the
+/// floor-device falsifier. A different subject from the lifecycle above:
+/// a pinned binary, the network, and runs CI does not carry.
+#[path = "task_live_tor.rs"]
+mod live_tor;

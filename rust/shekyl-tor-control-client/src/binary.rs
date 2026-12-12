@@ -262,7 +262,7 @@ impl VerifiedTorBinary {
     /// lifecycle tests exercise the launch a user gets.
     ///
     /// `pub` under a feature rather than `#[cfg(test)]`-private because the
-    /// supervisor that needs it (`WalletTorControl`'s `TorBinarySource`) is now a
+    /// supervisor that needs it (`shekyl-tor-supervisor`'s `PinSource`) is a
     /// different crate, and `cfg(test)` does not cross a crate boundary. The
     /// feature may be enabled on **dev-dependency edges only**; that is a CI
     /// gate (`scripts/ci/check_test_only_features.py`) reading `cargo metadata`,

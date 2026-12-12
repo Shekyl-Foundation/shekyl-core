@@ -24,7 +24,7 @@
 //! | Slice | Surface | This crate |
 //! |----|---------|------------|
 //! | **PR-A (here)** | Loopback serve + store serving read | owns |
-//! | **PR-B** | `WalletTorControl` `ADD_ONION` / `DEL_ONION` + derived-bundle custody (§7.2(iii)) | no surface here |
+//! | **PR-B** | The persona's onion (`shekyl-p-host` on the shared Tor supervisor) + derived-bundle custody (§7.2(iii)) | the probe table ([`probe`]) |
 //! | **VG-1…VG-3** | Native full-vanguards path selection | no surface here |
 //! | **SH-1** | The composition: endpoint + onion + record-derived serve-set, one lifetime | consumer of [`PServeEndpoint::addr`] + [`StoreShardProvider`] |
 //!
@@ -78,7 +78,7 @@
 //! # Privacy invariants (carried from the SP-T3 spike as tests, not memories)
 //!
 //! - loopback-only bind, enforced at bind and again at the `ADD_ONION`
-//!   target (`shekyl_tor_control_wallet`'s `OnionPort::loopback`, on the host side);
+//!   target (`shekyl-p-host` refuses a bound address that is not loopback);
 //! - two personas served from one wallet are byte-identical at the header
 //!   level ([`serve::RESPONSE_HEADER_NAMES`] is the complete set);
 //! - every **complete-head** request that is not valid — wrong path,
@@ -118,6 +118,7 @@
 #![forbid(unsafe_code)]
 
 pub mod countersign;
+pub mod probe;
 pub mod provider;
 pub mod serve;
 pub mod serve_counters;
@@ -128,6 +129,7 @@ pub use countersign::{
     anchor_within_gate, sign_receipt_transcript, PassKey, PassSigner, SignRefused,
     RECEIPT_ENVELOPE_LEN,
 };
+pub use probe::{probe_request, ProbeHold, ProbeNonce, ProbeSink, ProbeTable, Probes, PROBE_SLOTS};
 pub use provider::{HeldShardSource, ProviderError, ShardBody, ShardProvider, StoreShardProvider};
 #[cfg(any(test, feature = "bench-internals"))]
 pub use serve::{prehead_in_memory, read_and_fold_in_memory, serve_one_in_memory, InMemoryServe};
