@@ -3103,6 +3103,7 @@ dependencies = [
  "shekyl-rpc-rendezvous",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
+ "shekyl-service-install",
  "shekyl-shard-visual",
  "shekyl-spawn",
  "shekyl-tor-status",

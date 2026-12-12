@@ -185,6 +185,19 @@ fn verify(options: &Options) {
 /// conversation.
 fn session(options: &Options, logging: shekyl_logging::Config, words: Vec<String>) {
     let scripted = presentation_for(false, options.json, options.debug);
+    if let Some(word) = service_word(&words) {
+        // An installer runs a service word elevated: it needs no wallet
+        // server, no account data root and no probe of a daemon, so it runs
+        // before any session (`shekyl_cli::service`).
+        let ended = shekyl_cli::service::run(options.network, &word);
+        let _shown = shekyl_cli::outcome::present(&scripted, word.label(), ended.result, |text| {
+            shekyl_cli::out_line!("{text}");
+        });
+        if ended.status != 0 {
+            std::process::exit(ended.status);
+        }
+        return;
+    }
     let source = if words.is_empty() {
         match &options.script_file {
             Some(path) => match std::fs::read_to_string(path) {
@@ -212,6 +225,17 @@ fn session(options: &Options, logging: shekyl_logging::Config, words: Vec<String
     );
     if let Err(error) = run_session(&presentation, options, logging, source) {
         stop(&presentation, "session", refusal(error.to_string()));
+    }
+}
+
+/// The one-shot's words, when they are a service word.
+fn service_word(words: &[String]) -> Option<shekyl_cli::resolve::Service> {
+    if words.is_empty() {
+        return None;
+    }
+    match shekyl_cli::grammar::parse_argv(words) {
+        shekyl_cli::resolve::ResolvedCommand::Service(word) => Some(word),
+        _ => None,
     }
 }
 

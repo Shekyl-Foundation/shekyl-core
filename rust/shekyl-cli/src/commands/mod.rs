@@ -517,6 +517,19 @@ pub fn run(
                 crate::enroll::run(enroll, &word).map_err(crate::outcome::refusal),
                 |text| crate::out_line!("{text}"),
             ),
+            // A one-shot runs a service word before any session (`main`);
+            // a script or the prompt runs it here, with its own status.
+            ResolvedCommand::Service(word) => {
+                let ended = crate::service::run(network, &word);
+                let ok = present(&presentation, word.label(), ended.result, |text| {
+                    crate::out_line!("{text}");
+                });
+                if !ok && !presentation.interactive() {
+                    crate::rpc_client::exit_if_output_closed(rpc.shutdown());
+                    std::process::exit(ended.status);
+                }
+                ok
+            }
 
             ResolvedCommand::MineStart { threads } => present(
                 &presentation,
