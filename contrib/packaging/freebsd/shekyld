@@ -46,6 +46,13 @@
 # A refused start exits non-zero, so it is retried, and the refusal is in
 # syslog.
 #
+# A failure is retried for as long as it lasts: the platform owns the
+# restart policy, and rc.d has no "give up after N", so the service never
+# reaches a failed state (Rick, 2026-12-11, STAKING_WALLET_RESTART.md
+# SWR-Q4). What shows a failing service is the line the supervisor writes
+# to syslog for each failed exit, with the exit code, after the daemon's
+# own refusal.
+#
 # The daemon creates none of the directories below; it checks them and
 # refuses to start naming the one that is wrong. This script creates them
 # before every start, because /var/run is emptied at boot:
@@ -87,6 +94,7 @@ shekyld_supervise()
 		case "$status" in
 		0 | 129 | 130 | 141 | 143) exit 0 ;;
 		esac
+		echo "shekyld-supervise: shekyld exited with status $status; starting again in $restart_seconds seconds" >&2
 		sleep "$restart_seconds" &
 		child=$!
 		wait "$child"
