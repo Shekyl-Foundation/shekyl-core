@@ -16,7 +16,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason, OperatorAlarms};
+use shekyl_operator_alarm::{AlarmCondition, Arming, OperatorAlarms};
 
 use super::super::spawn_serving_task;
 use super::{claim, immediate, pinner, serving_identity, site, store_path};
@@ -54,7 +54,7 @@ fn onion_is_confirmed(alarms: &OperatorAlarms) -> bool {
 /// and an end are not the network, and read false.
 #[cfg(unix)]
 fn tor_has_not_reached_its_network(alarms: &OperatorAlarms) -> bool {
-    use shekyl_operator_alarm::{DegradedCause, OperatorAlarm, TransportFault};
+    use shekyl_operator_alarm::{DegradedCause, DisarmedReason, OperatorAlarm, TransportFault};
     let board = alarms.board();
     let transport = board.condition(AlarmCondition::TransportLiveness);
     let names_only_the_network = match transport_alarm(alarms) {
