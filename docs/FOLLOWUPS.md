@@ -1349,6 +1349,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the ownership round (its prepared-scan-batches package, `OW-R5` package 1) — [`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) (`OW-F6`); ruled in [`BENCHMARK_ALIGNMENT.md`](design/BENCHMARK_ALIGNMENT.md) (BA-D8, BA-Q6)
   - Target: pre-genesis
 
+- **The pool's embargo is re-derived under the one processor budget, and the release waits for it.** The embargo was derived from the relayed lane's wait on the floor device, with the pool's three proof workers holding their cores to themselves (`RV-Q1`; `POOL_OWNER_ROUND.md` §5g). Under `OW-R7` the pool draws its permits from the one processor budget, below the chain's classes, so that wait changes. The floor device times a pool batch while a block is being formed and while the miner runs, and the embargo is re-derived from the worst of the pool timings (Rick, 2026-12-12). Falsify by: the re-derived embargo committed with its derivation from those floor timings.
+  - Owner: the structural lane — [`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) (`OW-R7`)
+  - Target: pre-genesis (due: before the next release cut; release-blocking until done)
+
 ## Post-genesis
 
 Exceptional deferral with a named blocker. This list stays tiny.

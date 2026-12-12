@@ -1,14 +1,14 @@
 # One owner for each piece of shared state: the ownership round, Round 0 (`OW-`)
 
-**Status:** RULED, with one decision open. The direction is ruled: "the
-structure and ownership report" is the structural lane's last act (Rick,
-2026-12-11). On 2026-12-12 Rick ruled `OW-R1` to `OW-R6` (§5), changing five
-of the six proposals, and asked for `OW-Q7`, one processor budget across
-owners, which is open. `OW-R3` is final only after `OW-Q7`. The three
-defects in §4 are fixed in #1813.
+**Status:** RULED. The direction is ruled: "the structure and ownership
+report" is the structural lane's last act (Rick, 2026-12-11). On 2026-12-12
+Rick ruled `OW-R1` to `OW-R6` (§5), changing five of the six proposals, and
+then `OW-R7`, one processor budget across owners, which makes `OW-R3`
+final. The three defects in §4 are fixed in #1813.
 
 **Read at:** dev `d156609ba5` (2026-12-11) for §1 to §4 and §6; dev
-`e90786780e` (2026-12-12) for §5, `OW-F3`'s permit and the thread table.
+`e90786780e` (2026-12-12) for §5, `OW-F3`'s permit and the thread table;
+dev `54d358b8d1` for `OW-R7`'s ruling.
 Every `path:N` is at the commit of the section it is in, relative to
 `rust/` unless it names another root.
 
@@ -174,7 +174,7 @@ Three defects need no ruling. They are listed so they are not lost in the decisi
 
 Rick ruled `OW-Q1` to `OW-Q6` on 2026-12-12 as `OW-R1` to `OW-R6`. Five of
 the six carry a change from what was proposed, and each is written here as
-ruled. `OW-Q7` was added the same day and is open.
+ruled. He added `OW-Q7` the same day and ruled it as `OW-R7`.
 
 ### OW-R1. A monitor is an owner only if its core returns the wake as a command — **ruled, 2026-12-12**
 
@@ -193,10 +193,10 @@ ruled. `OW-Q7` was added the same day and is open.
   - the wallet's published spend readiness, written by the curve-tree actor (package 4).
 - **An owner that answers reads states its longest step, measured on the floor device** (the stated minimum device, [`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc)). A reader waits behind the owner's queue, so the owner's longest step is how long a read can wait. The rustdoc of each such owner gives the step and the figure.
 
-### OW-R3. A heavy owner runs on a thread of its own — **ruled, 2026-12-12; final only after `OW-Q7`**
+### OW-R3. A heavy owner runs on a thread of its own — **ruled, 2026-12-12; final with `OW-R7`**
 
 - **The rule.** An owner that does CPU-bound or blocking work runs on a thread or runtime of its own, as the pool owner (`RV-3`) and `BodyStoreActor` already do. Today `KeyActor` proves and `CurveTreeActor` writes redb on the shared runtime (`OW-F11`), and the connector commits on the node runtime (`OW-F2`).
-- **Why it waits.** Each such owner adds a thread, and the floor device has four cores. How many threads the processor carries is `OW-Q7`'s question.
+- **What the thread costs.** Its work that keeps a core busy takes a permit from the one processor budget (`OW-R7`), so the owner's own thread is coordination, and it adds no load to the processor.
 
 ### OW-R4. Every inbox states its bound, what a full inbox does, and no wait cycle — **ruled, 2026-12-12**
 
@@ -244,7 +244,8 @@ own tests. The wallet's packages follow Stage 4's ruled list.
 4. Package 6 is last, and precedes any GUI rewrite.
 
 Every ruling lands in a package: `OW-R1` in 10, `OW-R2` in 4 and 8, `OW-R3`
-in 3, 4 and 9, `OW-R4` in 9, `OW-R6` in 1.
+in 3, 4 and 9, `OW-R4` in 9, `OW-R6` in 1. `OW-R7` is built apart, by the
+structural lane.
 
 **Who builds.** The wallet packages are the wallet lane's. Packages 7 to 11
 are the p2p, relay, ingest and mining owners' lanes'. Rick names them.
@@ -256,9 +257,9 @@ are the p2p, relay, ingest and mining owners' lanes'. Rick names them.
 - **Which of the two is not ruled.** The lane's reading: a save per merge costs a seal and an fsync per refresh, and package 1 measures that on the floor device. If the floor carries it, every merge saves; if not, the block count is derived from that figure. Package 1 puts the figure and the choice to Rick.
 - **What it closes.** Today a crash costs a re-scan from the last save (`OW-F10`).
 
-### OW-Q7. One processor budget across owners — **OPEN**
+### OW-R7. One processor budget across owners — **ruled, 2026-12-12**
 
-- **Where it comes from.** The pool round handed it to this report ([`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §9): "block forming runs inside the hash budget, sized to the cores …; the owner's proof workers are in addition. One processor budget across owners is that report's question." `OW-R3` adds a thread per heavy owner, so it is final only after this.
+- **Where it comes from.** The pool round handed it to this report ([`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §9): "block forming runs inside the hash budget, sized to the cores …; the owner's proof workers are in addition. One processor budget across owners is that report's question." It was put as `OW-Q7`: one figure bounds the CPU-bound threads across owners on the floor device, so what is that figure, and how does each owner draw on it? `OW-R3` adds a thread per heavy owner, so it waited on this.
 
 **Every thread the daemon starts, by owner.** `P` is
 `available_parallelism()`, read once (`shekyl-node/src/lib.rs:347`); the
@@ -310,20 +311,50 @@ thread with `std::thread::Builder` or a scope are not in it.
   - What holds them is the arrival window. Each arrival holds its seat until it is answered (`shekyl-chain-ingest/src/service.rs:381-397`), and a sync span may take every seat but the one reserved for a mined block (`room.rs:42-49`). So during a sync up to 63 signature-and-proof checks can run on the node runtime's blocking threads at once, on four cores, beside the hasher's permits. That is the cap from the code; how many are in flight in a real sync is not traced (§6).
   - The node's sizing doc says a span "sends its next form only once the previous one's job was granted, so it has one of these at a time" (`shekyl-node/src/lib.rs:36-52`). That is true of hashed forms only. So is the pool round's "block forming runs inside the hash budget".
 
-**The question.** One figure bounds the CPU-bound threads across owners on
-the floor device, and each owner draws from it: the hasher's permits, the
-pool's proof workers, judged forms, prove and switch lanes, the miner, the
-clearnet handshake and the RPC's hashing. What is that figure, and how does
-each owner draw?
+**The ruling** (`OW-R7`, Rick, 2026-12-12). Read at dev `54d358b8d1`. No new
+mechanism: the hash budget already does the job. It has `P` permits, from
+`available_parallelism()`; it grants them by class, strictly by priority;
+the miner never takes the last free permit; and the RPC's `calc_pow` is
+already one of its classes (`shekyl-hash-budget/src/lib.rs:61-99`). It is
+called a hash budget only because it was written for RandomX first. Its own
+reason, "more hashers than cores thrash rather than hash", holds for any
+work that keeps a core busy. Past `P`, judged forms sync no faster; they add
+latency and memory, because each one in flight holds its block.
 
-**What an answer must settle.**
+1. **The hash budget is the processor budget.**
+   - A judged form takes a `Chain` permit on its blocking thread and sends the same "granted" signal a hashed form sends. The launcher already waits on that signal before it sends the next form, so it paces judged forms too: at most `P` judged checks run at once, not 63. This closes `OW-F15`.
+   - Each span is back to one form waiting for a permit at a time, so the node's sizing note (`shekyl-node/src/lib.rs:36-52`) and its blocking-thread count, permits + window + 1, hold again.
+   - Sync is no slower: four cores run four checks at a time whatever is in flight.
+   - The crate is renamed for what it counts.
+2. **The pool's proof workers draw from it.**
+   - The pool gets a class of its own, below `Evidence` and above `Miner`. The reason: pool work is generated by peers at will, and priority is strict, so a class below the pool's can be held off for as long as peers keep sending. Only the miner sits there. The order becomes `Chain`, `HeaderPow`, `Unsolicited`, `CalcPow`, `Evidence`, the pool's class, `Miner`.
+   - The pool's class needs two free permits to take one, or one on a one-permit budget. So the chain keeps the last permit wherever there is more than one, and a one-permit host still checks the pool's proofs. The miner's rule is unchanged: two free, on every budget.
+   - On the floor device's four permits that is at most three pool checks at once: the three the pool round ruled from the floor session ([`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5g), now a consequence of the rule and no longer a separate constant (`PROOF_WORKERS`, `shekyl-mempool/src/owner/lanes.rs:39-51`). On two cores the pool gets one permit, where today its fixed three threads would oversubscribe two cores. The pool's own split between its chain and relayed lanes is unchanged; both draw on the pool's class.
+3. **The fixed-size runtimes stay outside the budget.** The transport's clearnet handshake and the RPC each run on one blocking thread, so their thread count already bounds them. Their work is short, and it must answer quickly. Made to wait for a permit during a sync, handshakes would time out and peers would drop, which slows the sync. Any RandomX hash they do already takes a permit (`CalcPow`).
+4. **Build first, then measure.** `P` comes from the machine, not a chosen constant, so nothing waits on a figure. The floor device then measures, before and after the build:
+   - judged forms in flight during a sync;
+   - sync speed, in blocks per second;
+   - handshake latency during a sync;
+   - how late the timing engine's timers fire during a sync. This one is privacy: with the processor saturated, relay timing starts to track what the node itself is doing;
+   - a pool batch timed while a block is being formed, and a pool batch timed while the miner runs.
 
-- Whether the hash budget becomes the processor budget, judged forms taking a permit as hashed forms do.
-- How the pool's fixed three workers stand against it. Their count is ruled from the floor session (`RV-Q1`, `BA-T48`), and the embargo is derived from it.
-- The runtimes whose budgets are structural floors.
-- A floor-device sync with judged forms in flight, measured before the figure is set.
+   The embargo was derived from the relayed lane's wait with the pool's workers holding their cores to themselves (`RV-Q1`). It is re-derived from the worst of the pool timings above. Until that is done it blocks the release ([`FOLLOWUPS.md`](../FOLLOWUPS.md), the embargo re-derivation row).
 
-`OW-R3`'s threads are counted in this table when they exist.
+**No thread that holds a permit asks for another.** The hasher's docs state
+the rule today and say the crate cannot see it, because a permit belongs to
+no thread (`shekyl-hasher/src/lib.rs:51-54`). The budget asserts it, with a
+test that fails on a planted nested acquire.
+
+**It closes `OW-R3`.** An owner that does heavy work may have a thread of its
+own for coordination, but any work that keeps a core busy takes a permit, so
+an owner's own thread adds no load to the processor. The prove and switch
+lanes already take a permit per hash. The build checks every row of the
+thread table above against the same rule: anything that keeps a core busy
+holds a permit while it runs.
+
+**Who builds.** The structural lane. The rename lands first, as its own PR
+with no change in behaviour; then the budget's change: judged forms, the
+pool's class, and the assertion.
 
 ## 6. Not read
 
@@ -334,4 +365,4 @@ each owner draw?
 - The GUI wallet's own use of the engine lock, beyond its holding the type.
 - The persona host's move onto the shared Tor supervisor (#1793, merged after §3 was read). It changes the wallet's Tor owners, and §3.1 describes them before it.
 - Floor-device figures for every cost above: none is taken.
-- For `OW-Q7`: how many judged forms are in flight in a real sync (`OW-F15` gives the cap); how many switches run at once, each adding `P` lanes; which runtime the bundle fetch's signature checks run on; and the threads Windows starts for a console handler and I/O completion.
+- For `OW-R7`: how many judged forms are in flight in a real sync (`OW-F15` gives the cap); how many switches run at once, each adding `P` lanes; which runtime the bundle fetch's signature checks run on; and the threads Windows starts for a console handler and I/O completion.
