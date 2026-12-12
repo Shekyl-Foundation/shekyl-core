@@ -23,6 +23,9 @@ use shekyl_levin::{
     COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, HANDSHAKE_FIXED_MAX_BYTES,
     PEERLIST_ENTRY_MAX_ENCODED_BYTES,
 };
+
+#[path = "support/caps.rs"]
+mod caps;
 use shekyl_peer_bounds::DISCLOSE_COUNT;
 
 /// The largest entry: a v3 onion host (56 base32 characters and `.onion`)
@@ -136,10 +139,20 @@ fn the_largest_fixed_part_encodes_to_the_pinned_size() {
 /// tight to the count, not an envelope with room for a 13th.
 #[test]
 fn a_full_disclosure_fits_the_cap_and_one_more_entry_does_not() {
-    let cap = ingress_payload_cap(COMMAND_HANDSHAKE, Flags::RESPONSE).expect("defined");
+    let cap = ingress_payload_cap(
+        COMMAND_HANDSHAKE,
+        Flags::RESPONSE,
+        &caps::session().in_force(),
+    )
+    .expect("defined");
     assert_eq!(
         cap,
-        ingress_payload_cap(COMMAND_TIMED_SYNC, Flags::RESPONSE).expect("defined")
+        ingress_payload_cap(
+            COMMAND_TIMED_SYNC,
+            Flags::RESPONSE,
+            &caps::session().in_force()
+        )
+        .expect("defined")
     );
     for (full, one_more) in [
         (

@@ -26,9 +26,7 @@ use super::notifies::{
     NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
 };
 use super::PortableMap;
-use crate::ingress::{
-    hash_list_cap, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, MAX_OBJECT_REQUEST_COUNT, SECTION_ENVELOPE,
-};
+use crate::ingress::{hash_list_cap, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, MAX_OBJECT_REQUEST_COUNT};
 
 /// A full transaction body (`form` on the wire).
 const FORM_FULL: u8 = 1;
@@ -105,17 +103,13 @@ pub const CAP_RESPONSE_HEADERS: u64 = HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_
 /// [`MAX_OBJECT_REQUEST_COUNT`].
 pub const CAP_REQUEST_BODIES: u64 = hash_list_cap(MAX_OBJECT_REQUEST_COUNT);
 
-/// Encoded cap of [`ResponseBodies`]: [`SECTION_ENVELOPE`]. The first held
-/// block is sent whatever its size, and beside its block and transactions
-/// it carries its bundle section, whose bytes have no bound at arrival yet
-/// (`crate::CAP_NEW_BUNDLE`). [`BODIES_RESPONSE_BYTES`] is the budget later
-/// blocks are added under, not this cap.
-pub const CAP_RESPONSE_BODIES: u64 = SECTION_ENVELOPE;
+// [`ResponseBodies`] (2014) has no constant cap: each body carries its
+// bundle section, whose bytes grow with the drawable pairs `D`, so the
+// request fixes the cap of its answer (`super::section_caps`).
 
 const _: () = assert!(CAP_REQUEST_HEADERS == 1_200_256);
 const _: () = assert!(CAP_REQUEST_BODIES == 5_056);
 const _: () = assert!(CAP_RESPONSE_HEADERS == HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_OVERHEAD);
-const _: () = assert!(CAP_RESPONSE_BODIES == SECTION_ENVELOPE);
 const _: () = assert!(HEADERS_RESPONSE_BYTES == 2 * 1024 * 1024);
 const _: () = assert!(BODIES_RESPONSE_BYTES == 8 * 1024 * 1024);
 const _: () = assert!(MIN_POW_BLOB_SIZE as u64 >= TWO_BYTE_LENGTH_FROM);
@@ -192,13 +186,20 @@ pub const RESPONSE_HEADERS_MAX_STRINGS: usize = (cap_usize(CAP_RESPONSE_HEADERS)
     / (MIN_POW_BLOB_SIZE + cap_usize(PREIMAGE_LENGTH_PREFIX)))
     + RESPONSE_HEADERS_OWN_STRINGS;
 
-/// Transactions a body response may declare: the packet divided by the
-/// smaller transaction section.
-pub const RESPONSE_BODIES_MAX_TXS: usize = cap_usize(CAP_RESPONSE_BODIES) / MIN_TX_SECTION_BYTES;
+/// Transactions a body response of `payload_len` bytes may declare: its
+/// bytes divided by the smaller transaction section. Bounded by the
+/// payload, not a cap: the reader admitted it under the cap in force, and
+/// the decoder allocates from a declared count only under this limit.
+#[must_use]
+pub const fn response_bodies_max_txs(payload_len: usize) -> usize {
+    payload_len / MIN_TX_SECTION_BYTES
+}
 
 /// Objects: one per body, plus one per transaction.
-pub const RESPONSE_BODIES_MAX_OBJECTS: usize =
-    cap_usize(MAX_OBJECT_REQUEST_COUNT) + RESPONSE_BODIES_MAX_TXS;
+#[must_use]
+pub const fn response_bodies_max_objects(payload_len: usize) -> usize {
+    cap_usize(MAX_OBJECT_REQUEST_COUNT) + response_bodies_max_txs(payload_len)
+}
 
 /// Strings in the minimum (full) section: the blob. A body adds `block`
 /// and, at most, one per bundle reference and one per bundle body the
@@ -208,10 +209,13 @@ const FULL_TX_STRINGS: usize = 1;
 const BODY_STRINGS: usize = 1 + 2 * MAX_BUNDLE_REFERENCES;
 const ROOT_STRINGS: usize = 2;
 
-/// Strings a body response may declare, from the same two counts.
-pub const RESPONSE_BODIES_MAX_STRINGS: usize = ROOT_STRINGS
-    + cap_usize(MAX_OBJECT_REQUEST_COUNT) * BODY_STRINGS
-    + RESPONSE_BODIES_MAX_TXS * FULL_TX_STRINGS;
+/// Strings a body response of `payload_len` bytes may declare.
+#[must_use]
+pub const fn response_bodies_max_strings(payload_len: usize) -> usize {
+    ROOT_STRINGS
+        + cap_usize(MAX_OBJECT_REQUEST_COUNT) * BODY_STRINGS
+        + response_bodies_max_txs(payload_len) * FULL_TX_STRINGS
+}
 
 /// Fields: the root's three, at most four on a body (`block`, `txs`,
 /// `bundle_references`, `bundle_bodies`), two on the minimum transaction
@@ -220,21 +224,27 @@ const ROOT_FIELDS: usize = 3;
 const BODY_FIELDS: usize = 4;
 const FULL_TX_FIELDS: usize = 2;
 
-/// Fields a body response may declare, from the same two counts.
-pub const RESPONSE_BODIES_MAX_FIELDS: usize = ROOT_FIELDS
-    + cap_usize(MAX_OBJECT_REQUEST_COUNT) * BODY_FIELDS
-    + RESPONSE_BODIES_MAX_TXS * FULL_TX_FIELDS;
+/// Fields a body response of `payload_len` bytes may declare.
+#[must_use]
+pub const fn response_bodies_max_fields(payload_len: usize) -> usize {
+    ROOT_FIELDS
+        + cap_usize(MAX_OBJECT_REQUEST_COUNT) * BODY_FIELDS
+        + response_bodies_max_txs(payload_len) * FULL_TX_FIELDS
+}
+
+/// The decode limits of a body response of `payload_len` bytes.
+const fn response_bodies_limits(payload_len: usize) -> Limits {
+    Limits {
+        objects: response_bodies_max_objects(payload_len),
+        fields: response_bodies_max_fields(payload_len),
+        strings: response_bodies_max_strings(payload_len),
+    }
+}
 
 const RESPONSE_HEADERS_LIMITS: Limits = Limits {
     objects: 0,
     fields: RESPONSE_HEADERS_FIELDS,
     strings: RESPONSE_HEADERS_MAX_STRINGS,
-};
-
-const RESPONSE_BODIES_LIMITS: Limits = Limits {
-    objects: RESPONSE_BODIES_MAX_OBJECTS,
-    fields: RESPONSE_BODIES_MAX_FIELDS,
-    strings: RESPONSE_BODIES_MAX_STRINGS,
 };
 
 /// A request is one hash-list field and no object.
@@ -249,7 +259,6 @@ const _: () = assert!(MIN_TX_SECTION_BYTES == FULL_TX_SECTION_BYTES);
 const _: () = assert!(MIN_TX_SECTION_BYTES == 21);
 const _: () = assert!(SKELETON_TX_SECTION_BYTES == 145);
 const _: () = assert!(RESPONSE_HEADERS_MAX_STRINGS > 0);
-const _: () = assert!(RESPONSE_BODIES_MAX_OBJECTS > cap_usize(MAX_OBJECT_REQUEST_COUNT));
 const _: () = assert!(NOTIFY_REQUEST_HEADERS == 2011);
 const _: () = assert!(NOTIFY_RESPONSE_HEADERS == 2012);
 const _: () = assert!(NOTIFY_REQUEST_BODIES == 2013);
@@ -521,15 +530,22 @@ pub struct ResponseBodies {
 }
 
 impl ResponseBodies {
-    /// Decode, refusing a payload over [`CAP_RESPONSE_BODIES`] before the
-    /// codec runs, and a body list over [`BODIES_RESPONSE_BYTES`]. The
+    /// Decode, refusing a body list over [`BODIES_RESPONSE_BYTES`]. The
     /// first body is exempt, as it is in [`plan_bodies`].
+    ///
+    /// The payload's size is the reader's to bound: it admitted the answer
+    /// under the cap its request registered
+    /// ([`crate::CapsInForce::bodies`]). The decode limits are derived from
+    /// the payload's own length, so no declared count allocates past it.
     ///
     /// # Errors
     ///
-    /// [`Error::OverCap`], [`Error::OverBudget`], or a schema error.
+    /// [`Error::OverBudget`], or a schema error.
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        let value = capped::<Self>(bytes, CAP_RESPONSE_BODIES, RESPONSE_BODIES_LIMITS)?;
+        let value = Self::from_section(&load_from_binary(
+            bytes,
+            response_bodies_limits(bytes.len()),
+        )?)?;
         value.enforce_budget()?;
         Ok(value)
     }

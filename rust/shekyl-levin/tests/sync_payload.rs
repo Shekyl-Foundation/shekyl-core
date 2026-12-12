@@ -9,13 +9,22 @@
 //! body-response partition. The ids are [`Command`] arms.
 
 use shekyl_levin::{
-    body_budget_bytes, plan_bodies, BodiesFormFault, BodyPlanner, Command, PayloadError,
-    PortableMap, RequestBodies, RequestHeaders, ResponseBodies, ResponseHeaders,
-    BODIES_RESPONSE_BYTES, CAP_REQUEST_BODIES, CAP_REQUEST_HEADERS, CAP_RESPONSE_BODIES,
-    CAP_RESPONSE_HEADERS, HASH_SIZE, HEADERS_RESPONSE_BYTES, MIN_TX_SECTION_BYTES,
-    NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
-    RESPONSE_BODIES_MAX_OBJECTS, RESPONSE_BODIES_MAX_STRINGS, RESPONSE_HEADERS_MAX_STRINGS,
+    body_budget_bytes, plan_bodies, response_bodies_cap, response_bodies_max_objects,
+    response_bodies_max_strings, AnswerCommand, BodiesFormFault, BodyPlanner, Command, PayloadCap,
+    PayloadError, PortableMap, RequestBodies, RequestHeaders, ResponseBodies, ResponseHeaders,
+    BODIES_RESPONSE_BYTES, CAP_REQUEST_BODIES, CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS,
+    HASH_SIZE, HEADERS_RESPONSE_BYTES, MIN_TX_SECTION_BYTES, NOTIFY_REQUEST_BODIES,
+    NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
+    RESPONSE_HEADERS_MAX_STRINGS,
 };
+
+#[path = "support/caps.rs"]
+mod caps;
+
+/// A body response's cap at the test epoch's section bound.
+fn bodies_cap() -> usize {
+    usize::try_from(response_bodies_cap(caps::section()).expect("fits")).expect("fits usize")
+}
 use shekyl_portable_storage::{store_to_binary, Array, Section, Value};
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash};
 use shekyl_wire::transaction::{CT_TYPE_NULL, TAG_INPUT_GEN, TAG_OUTPUT_TAGGED_KEY};
@@ -90,10 +99,10 @@ fn sync_commands_are_admitted_at_ingress_under_their_caps() {
     assert_eq!(NOTIFY_REQUEST_BODIES, 2013);
     assert_eq!(NOTIFY_RESPONSE_BODIES, 2014);
     for (id, cap) in [
-        (2011, CAP_REQUEST_HEADERS),
-        (2012, CAP_RESPONSE_HEADERS),
-        (2013, CAP_REQUEST_BODIES),
-        (2014, CAP_RESPONSE_BODIES),
+        (2011, PayloadCap::Fixed(CAP_REQUEST_HEADERS)),
+        (2012, PayloadCap::Fixed(CAP_RESPONSE_HEADERS)),
+        (2013, PayloadCap::Fixed(CAP_REQUEST_BODIES)),
+        (2014, PayloadCap::Answer(AnswerCommand::Bodies)),
     ] {
         let command = Command::from_wire(id).expect("a chain-sync command is a Command");
         assert_eq!(command.wire_id(), id);
@@ -195,9 +204,6 @@ fn decoders_refuse_one_byte_over_the_cap() {
     });
     over_cap(CAP_REQUEST_BODIES, |bytes| {
         RequestBodies::decode(bytes).map(|_| ())
-    });
-    over_cap(CAP_RESPONSE_BODIES, |bytes| {
-        ResponseBodies::decode(bytes).map(|_| ())
     });
 }
 
@@ -815,8 +821,8 @@ fn the_minimum_sections_are_the_sizes_the_limits_use() {
 /// allocates it. The count is one past the derived object limit.
 #[test]
 fn a_cap_of_one_byte_objects_is_too_many() {
-    let cap = usize::try_from(CAP_RESPONSE_BODIES).expect("cap");
-    let bytes = object_array_at_cap(RESPONSE_BODIES_MAX_OBJECTS + 1, cap);
+    let cap = bodies_cap();
+    let bytes = object_array_at_cap(response_bodies_max_objects(cap) + 1, cap);
     assert_eq!(bytes.len(), cap);
     match ResponseBodies::decode(&bytes) {
         Err(PayloadError::Storage(shekyl_portable_storage::Error::TooManyObjects { .. })) => {}
@@ -835,8 +841,8 @@ fn a_cap_of_empty_strings_is_too_many() {
         Err(PayloadError::Storage(shekyl_portable_storage::Error::TooManyStrings { .. })) => {}
         other => panic!("expected TooManyStrings, got {other:?}"),
     }
-    let body_cap = usize::try_from(CAP_RESPONSE_BODIES).expect("cap");
-    let bodies = string_array_at_cap(RESPONSE_BODIES_MAX_STRINGS + 1, body_cap);
+    let body_cap = bodies_cap();
+    let bodies = string_array_at_cap(response_bodies_max_strings(body_cap) + 1, body_cap);
     assert_eq!(bodies.len(), body_cap);
     match ResponseBodies::decode(&bodies) {
         Err(PayloadError::Storage(shekyl_portable_storage::Error::TooManyStrings { .. })) => {}
@@ -915,14 +921,27 @@ fn a_budget_of_minimum_skeletons_decodes() {
 /// round-trips and each cap is the one its decoder uses.
 #[test]
 fn the_four_sync_commands_carry_their_decoders_caps() {
-    use shekyl_levin::{
-        CAP_REQUEST_BODIES, CAP_REQUEST_HEADERS, CAP_RESPONSE_BODIES, CAP_RESPONSE_HEADERS,
-    };
     let sync = [
-        (2011, Command::RequestHeaders, CAP_REQUEST_HEADERS),
-        (2012, Command::ResponseHeaders, CAP_RESPONSE_HEADERS),
-        (2013, Command::RequestBodies, CAP_REQUEST_BODIES),
-        (2014, Command::ResponseBodies, CAP_RESPONSE_BODIES),
+        (
+            2011,
+            Command::RequestHeaders,
+            PayloadCap::Fixed(CAP_REQUEST_HEADERS),
+        ),
+        (
+            2012,
+            Command::ResponseHeaders,
+            PayloadCap::Fixed(CAP_RESPONSE_HEADERS),
+        ),
+        (
+            2013,
+            Command::RequestBodies,
+            PayloadCap::Fixed(CAP_REQUEST_BODIES),
+        ),
+        (
+            2014,
+            Command::ResponseBodies,
+            PayloadCap::Answer(AnswerCommand::Bodies),
+        ),
     ];
     for (id, command, cap) in sync {
         assert_eq!(Command::from_wire(id), Some(command), "{id}");
