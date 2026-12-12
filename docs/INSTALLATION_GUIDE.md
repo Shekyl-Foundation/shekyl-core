@@ -313,7 +313,10 @@ The script runs the daemon as `shekyl` with `--service`, creates
 `/var/run/shekyl`, `/var/db/shekyl` and `/var/log/shekyl` before each
 start, and restarts it 30 seconds after a failed exit. A clean stop
 stays stopped. A refused start is a failed exit, so it is retried, and
-the refusal is in syslog.
+the refusal is in syslog. The retries go on for as long as the daemon
+fails: rc.d has no limit, so the service never shows a failed state. A
+failing service shows in syslog instead, as the daemon's refusal followed
+by a `shekyld-supervise` line naming the exit code, every 30 seconds.
 
 On macOS the release archive carries the daemon binary, its Tor bundle
 (`tor/`) and, in `launchd/`, an installer, the supervisor and the
@@ -376,7 +379,12 @@ supervisor checks the configuration with the same arguments, and starts
 the daemon only if the check passes; it restarts the daemon 30 seconds
 after a failed exit or a refused check. A clean stop stays
 stopped. If the supervisor itself is killed, launchd starts it again. A
-refused start is in `/var/log/shekyl/<network>/launchd.log`.
+refused start is in `/var/log/shekyl/<network>/launchd.log`. The retries
+go on for as long as the daemon fails: launchd has no limit, so the
+service never shows a failed state. A failing service shows in
+`launchd.log` instead, as the daemon's refusal followed by a
+`shekyld-supervise` line naming the step and its exit code, every 30
+seconds.
 `sudo launchctl bootout system/org.shekyl.shekyld.testnet` stops the
 service until the next boot; remove its plist from `/Library/LaunchDaemons`
 to keep it stopped.

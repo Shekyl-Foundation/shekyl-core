@@ -33,6 +33,13 @@
 # `launchctl bootout`, a shutdown and a SIGHUP, SIGINT or SIGTERM sent to
 # this script stop the daemon: the signal passes to it, the script waits
 # and exits 0. launchd kills what is left after the plist's ExitTimeOut.
+#
+# A failure is retried for as long as it lasts, as launchd itself would:
+# the platform owns the restart policy, and launchd has no "give up after
+# N" (Rick, 2026-12-11, STAKING_WALLET_RESTART.md SWR-Q4), so a macOS
+# service never reaches a failed state. What shows a failing service is the line this
+# script writes for each failed exit, with the exit code, after the
+# daemon's own refusal, in the plist's launchd.log.
 
 shekyld_supervise()
 {
@@ -50,6 +57,7 @@ shekyld_supervise()
 	}
 	trap on_stop HUP INT TERM
 	while :; do
+		step="the configuration check"
 		"$shekyld" "$@" --config-verify &
 		child=$!
 		wait "$child"
@@ -65,7 +73,9 @@ shekyld_supervise()
 			case "$status" in
 			0 | 129 | 130 | 141 | 143) exit 0 ;;
 			esac
+			step="shekyld"
 		fi
+		echo "shekyld-supervise: $step exited with status $status; starting again in $restart_seconds seconds" >&2
 		sleep "$restart_seconds" &
 		child=$!
 		wait "$child"

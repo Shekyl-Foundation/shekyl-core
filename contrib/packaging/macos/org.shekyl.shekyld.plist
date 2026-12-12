@@ -17,7 +17,11 @@
   daemon. It is the daemon's restart policy: launchd's KeepAlive counts
   only exit 0 as clean, and the Linux unit counts exit 130 clean too (Rick,
   2026-11-21). The script exits 0 at every clean end, so launchd restarts
-  it only when it was killed. The launch-recipe gate holds this file, the
+  it only when it was killed. A failing daemon is retried every 30 seconds
+  for as long as it fails: launchd has no "give up after N", so the service
+  never reaches a failed state (Rick, 2026-12-11; SWR-Q4). Each failed exit
+  is a line in launchd.log naming its exit code, after the daemon's own
+  refusal. The launch-recipe gate holds this file, the
   script and the installer to the Linux unit
   (scripts/ci/check_launch_recipes.py).
 -->
