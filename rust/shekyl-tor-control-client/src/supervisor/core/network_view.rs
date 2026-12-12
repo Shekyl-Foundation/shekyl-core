@@ -146,19 +146,12 @@ impl Core {
                 self.recovery_check_at = None;
                 self.place_floor_check(now, floor);
             }
-            Probe::Judging { .. } | Probe::Refetching => {
-                // Evidence from before the statement ended. A fetch already
-                // sent keeps its directory until that answer arrives, so the
-                // next check does not count it.
-                self.retire_open_fetches(now);
-                self.probe = Probe::Idle;
-                self.probe_confirms = false;
-                self.directories = None;
-                self.ask_recovery_check(now, floor);
-            }
-            Probe::Scheduled { .. } | Probe::Idle => {
-                self.probe = Probe::Idle;
-                self.probe_confirms = false;
+            Probe::Judging { .. } | Probe::Refetching | Probe::Scheduled { .. } | Probe::Idle => {
+                // A judgment or a refetch is evidence from before the
+                // statement ended; a check that cannot run is owed. Either
+                // way the check is closed, and the fetches it sent are held
+                // so the next check does not count their answers.
+                self.drop_check(now);
                 self.ask_recovery_check(now, floor);
             }
         }

@@ -244,7 +244,7 @@ impl Core {
             // A probe already in hand would judge the copy a republish
             // cannot replace. Drop it, including one this same deadline
             // armed before the sample was folded.
-            let mut actions = self.stand_down_probe();
+            let mut actions = self.stand_down_probe(now);
             if (newly && !named) || displaced {
                 actions.extend(self.say(now, Cadence::Due));
             } else {
@@ -337,7 +337,7 @@ impl Core {
         if self.republish.judging {
             self.republish_failed(now);
         }
-        let mut actions = self.stand_down_probe();
+        let mut actions = self.stand_down_probe(now);
         if self.clock_is_behind() || !newly {
             return actions;
         }
@@ -398,12 +398,17 @@ impl Core {
         self.clock_is_behind() || self.any_refused()
     }
 
-    /// No republish is sent: it cannot help, or another publisher is named
-    /// and a republish would only race it. Unlike standing down, another
-    /// publisher leaves the probe and the directory check running, so a
-    /// later check sees whether the other copy is still there.
+    /// No republish is sent: it cannot help, another publisher is named and
+    /// a republish would only race it, or Tor says its network is down and
+    /// no upload could leave (Rick, 2026-12-11). Every republish passes
+    /// here: the overdue check, an owed retry, and a send already queued
+    /// ([`Core::action_stands`], which withholds it and puts its anchor
+    /// back). A retry stays owed and an overdue check stays due, and each
+    /// runs once the hold clears. Unlike standing down, the other two leave
+    /// the probe as it is: another publisher's copy is still checked, and
+    /// a probe cannot run while Tor's network is down.
     pub(super) fn republish_held_off(&self) -> bool {
-        self.republish_cannot_help() || self.published_elsewhere()
+        self.republish_cannot_help() || self.published_elsewhere() || self.tor_says_unreachable()
     }
 
     /// Another Tor holding this onion's key is named as publishing it.
@@ -500,7 +505,7 @@ impl Core {
         self.republish.judging = true;
         self.republish.until = None;
         self.republish.owed = false;
-        let mut actions = self.disarm_probe();
+        let mut actions = self.disarm_probe(now);
         actions.push(Action::RepublishOnion);
         actions
     }

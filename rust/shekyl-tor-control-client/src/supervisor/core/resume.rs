@@ -60,6 +60,8 @@
 //! | `Probe::Scheduled::at` | this node's own wait before it checks | the wake plus the delay's floor, earlier or later than it stood |
 //! | `check_from` | where the check's fetches count their delays from | the wake, when it was earlier |
 //! | an open check's fetch times and answer windows | this node's own waits | from the wake (`DirectoryCheck::resumed`) |
+//! | a closed check's held fetch (`RetiredFetch::until`) | this node's own wait for an answer it will discard | the whole answer window from the wake ([`Core::holds_resumed`]) |
+//! | `recovery_check_at` | the check owed since Tor's network statement ended | the wake plus the delay's floor, when it was earlier |
 //! | `RoundTrack::started_at` | this node's wait for Tor's round to end, or to count as stuck | the wake |
 //! | `RoundTrack::first`'s moment | this node's wait for the round before its probe | the wake |
 //! | `lifetime_from` | the descriptor's lifetime at the directories, which their clocks run | left where it is; the sleep is counted ([`Core::overdue_due`]) |

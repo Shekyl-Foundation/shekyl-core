@@ -363,16 +363,30 @@ impl DirectoryCheck {
     }
 
     /// The next time the check needs the core: a fetch to send, or an
-    /// answer window ending.
-    pub(super) fn due(&self) -> Option<u64> {
+    /// answer window ending. A fetch to a directory in `held` is sent no
+    /// sooner than that directory's hold ends ([`Self::send_at`]).
+    pub(super) fn due(&self, held: &[RetiredFetch]) -> Option<u64> {
         if self.complete {
             return None;
         }
         self.asks
             .iter()
             .filter(|ask| ask.is_pending())
-            .filter_map(|ask| ask.due.or(ask.answer_by))
+            .filter_map(|ask| Self::send_at(ask, held).or(ask.answer_by))
             .min()
+    }
+
+    /// When a fetch not yet sent goes: its own drawn moment, or the end of
+    /// its directory's hold when that is later. The drawn moment is kept,
+    /// so a hold that ends early (its answer came) gives back exactly the
+    /// delay the check chose, and never an earlier one.
+    fn send_at(ask: &Ask, held: &[RetiredFetch]) -> Option<u64> {
+        let due = ask.due?;
+        Some(
+            held.iter()
+                .find(|row| row.hsdir == ask.hsdir)
+                .map_or(due, |row| due.max(row.until)),
+        )
     }
 
     /// The fetches whose time has come, to be sent; and a sent fetch whose
@@ -383,22 +397,13 @@ impl DirectoryCheck {
     /// `held` are directories whose previous check's fetch is still out.
     /// This check does not send there yet: an answer cannot say which
     /// fetch it belongs to, so the next send waits until that one ends.
-    /// The due moves to that end, and the deadline does not spin.
-    pub(super) fn on_deadline(
-        &mut self,
-        now: u64,
-        held: &[(RelayFingerprint, u64)],
-    ) -> Vec<RelayFingerprint> {
+    /// The send time is derived from the hold ([`Self::send_at`]), the same
+    /// one [`Self::due`] arms, so the deadline neither spins nor stalls.
+    pub(super) fn on_deadline(&mut self, now: u64, held: &[RetiredFetch]) -> Vec<RelayFingerprint> {
         self.expire(now);
         let mut fetch = Vec::new();
         for ask in &mut self.asks {
-            if ask.is_pending() && ask.due.is_some_and(|due| now >= due) {
-                if let Some((_, until)) = held.iter().find(|(hsdir, _)| *hsdir == ask.hsdir) {
-                    if *until > now {
-                        ask.due = Some(*until);
-                        continue;
-                    }
-                }
+            if ask.is_pending() && Self::send_at(ask, held).is_some_and(|at| now >= at) {
                 ask.due = None;
                 fetch.push(ask.hsdir);
             }
@@ -695,16 +700,6 @@ impl DirectoryCheck {
             .map(|ask| (ask.hsdir, ask.answer_by))
             .collect()
     }
-
-    /// A held directory's previous fetch ended. Send this check's fetch on
-    /// the next deadline.
-    pub(super) fn release_held(&mut self, hsdir: RelayFingerprint, now: u64) {
-        for ask in &mut self.asks {
-            if ask.hsdir == hsdir && ask.is_pending() && !ask.sent {
-                ask.due = Some(now);
-            }
-        }
-    }
 }
 
 /// A fetch whose check is gone, and Tor may still answer it.
@@ -720,50 +715,64 @@ pub(super) struct RetiredFetch {
 }
 
 impl super::Core {
-    /// The open check's sent fetches outlive the check. Remember them, so a
-    /// later check does not count their answers as its own.
-    pub(super) fn retire_open_fetches(&mut self, now: u64) {
-        let Some(DirectoryHalf::Open(check)) = &self.directories else {
-            return;
-        };
-        let within = super::duration_ns(self.policy.probe_within);
-        for (hsdir, answer_by) in check.fetches_in_flight() {
-            let until = answer_by.unwrap_or_else(|| now.saturating_add(within));
-            if until <= now {
-                continue;
-            }
-            if let Some(existing) = self
-                .retired_fetches
-                .iter_mut()
-                .find(|row| row.hsdir == hsdir)
-            {
-                existing.until = existing.until.max(until);
-            } else {
-                self.retired_fetches.push(RetiredFetch { hsdir, until });
+    /// Close the open check: its sent fetches outlive it, so they are
+    /// remembered ([`Self::hold_fetch`]) and a later check does not count
+    /// their answers as its own. Every path that ends a check before it is
+    /// judged comes here; only a Tor that is gone forgets them instead,
+    /// since its control connection took them along.
+    pub(super) fn close_check(&mut self, now: u64) {
+        if let Some(DirectoryHalf::Open(check)) = self.directories.take() {
+            let within = super::duration_ns(self.policy.probe_within);
+            for (hsdir, answer_by) in check.fetches_in_flight() {
+                self.hold_fetch(
+                    hsdir,
+                    answer_by.unwrap_or_else(|| now.saturating_add(within)),
+                    now,
+                );
             }
         }
     }
 
-    /// Directories whose previous fetch is still out, and when it ends.
-    /// A window that has passed is forgotten.
-    pub(super) fn fetches_held(&mut self, now: u64) -> Vec<(RelayFingerprint, u64)> {
+    /// Hold `hsdir` until `until`: a fetch there is out and its answer
+    /// would not say which fetch it is. A later end extends a hold already
+    /// there; an end already passed holds nothing.
+    fn hold_fetch(&mut self, hsdir: RelayFingerprint, until: u64, now: u64) {
+        if until <= now {
+            return;
+        }
+        match self
+            .retired_fetches
+            .iter_mut()
+            .find(|row| row.hsdir == hsdir)
+        {
+            Some(row) => row.until = row.until.max(until),
+            None => self.retired_fetches.push(RetiredFetch { hsdir, until }),
+        }
+    }
+
+    /// Forget the holds whose window has passed.
+    pub(super) fn forget_ended_holds(&mut self, now: u64) {
         self.retired_fetches.retain(|row| row.until > now);
-        self.retired_fetches
-            .iter()
-            .map(|row| (row.hsdir, row.until))
-            .collect()
     }
 
     /// Whether `hsdir` is still held. A passed window is not.
     pub(super) fn fetch_is_held(&mut self, hsdir: RelayFingerprint, now: u64) -> bool {
-        self.fetches_held(now)
-            .iter()
-            .any(|(held, _)| *held == hsdir)
+        self.forget_ended_holds(now);
+        self.retired_fetches.iter().any(|row| row.hsdir == hsdir)
     }
 
-    /// The answer is the previous check's. It does not count, and the next
-    /// check may send there now.
-    pub(super) fn take_retired_fetch(&mut self, hsdir: RelayFingerprint, now: u64) -> bool {
+    /// The machine slept (§5). A held fetch's answer window is this node's
+    /// own wait, as an open check's is: it runs again from the wake.
+    pub(super) fn holds_resumed(&mut self, now: u64) {
+        let until = now.saturating_add(super::duration_ns(self.policy.probe_within));
+        for row in &mut self.retired_fetches {
+            row.until = row.until.max(until);
+        }
+    }
+
+    /// The answer is the previous check's. It does not count, and the hold
+    /// ends: the next check's fetch goes at its own drawn moment.
+    fn take_retired_fetch(&mut self, hsdir: RelayFingerprint) -> bool {
         let Some(at) = self
             .retired_fetches
             .iter()
@@ -772,9 +781,6 @@ impl super::Core {
             return false;
         };
         self.retired_fetches.swap_remove(at);
-        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
-            check.release_held(hsdir, now);
-        }
         true
     }
 
@@ -798,13 +804,17 @@ impl super::Core {
     }
 
     /// Tor accepted one fetch. That fetch's answer window starts now.
-    /// An acceptance of a held directory does not start this check's window.
+    /// An acceptance of a held directory is the closed check's fetch: its
+    /// hold runs a whole window from the acceptance, and this check's
+    /// window does not start.
     pub(super) fn directory_fetch_accepted(
         &mut self,
         now: u64,
         hsdir: RelayFingerprint,
     ) -> Vec<super::Action> {
         if self.fetch_is_held(hsdir, now) {
+            let until = now.saturating_add(super::duration_ns(self.policy.probe_within));
+            self.hold_fetch(hsdir, until, now);
             return Vec::new();
         }
         if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
@@ -840,7 +850,7 @@ impl super::Core {
         descriptor_id: Option<&str>,
         answer: DirectoryAnswer,
     ) -> Vec<super::Produced> {
-        if self.take_retired_fetch(hsdir, now) {
+        if self.take_retired_fetch(hsdir) {
             return Vec::new();
         }
         if let Some(DirectoryHalf::Open(check)) = &mut self.directories {

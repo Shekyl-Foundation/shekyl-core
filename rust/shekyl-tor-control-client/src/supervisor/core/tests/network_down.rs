@@ -434,6 +434,115 @@ fn a_dropped_checks_answer_does_not_count_for_the_next() {
     );
 }
 
+/// A probe whose bound passes while Tor says its network is down is
+/// dropped, and the fetch its check already sent, which Tor accepted after
+/// the probe went out, is held: its answer is discarded, not counted for a
+/// later check. Red edit: clear `directories` at the bound without closing
+/// the check, and nothing is held.
+#[test]
+fn a_probe_timed_out_under_the_statement_holds_its_fetch() {
+    let (mut core, minted) = probe_with_a_fetch_still_out();
+    super::replied(&mut core, minted);
+    let hsdir = directories::hsdir(1);
+    core.on(Input::DirectoryFetchAccepted { hsdir }, minted + secs(10));
+    core.on(Input::ExternalBlocked, minted + secs(11));
+    let bound = minted + duration_ns(policy().probe_within);
+    // Tor stays up through the statement: its samples are answered.
+    let step = directories::drive(&mut core, bound, &mut None, &directories::ours());
+    assert!(step.actions().contains(&Action::CancelProbe), "{step:?}");
+    assert_eq!(core.probe, Probe::Idle, "the bound drops the probe");
+    assert!(
+        core.fetch_is_held(hsdir, bound),
+        "the dropped check's fetch is held"
+    );
+    core.on(
+        directories::answered(
+            1,
+            "cur",
+            DirectoryAnswer::Received {
+                revision_counter: Some(directories::OURS),
+            },
+        ),
+        bound + secs(1),
+    );
+    assert!(
+        !core.fetch_is_held(hsdir, bound + secs(1)),
+        "the answer is the held fetch's, and ends the hold"
+    );
+}
+
+/// The old answer ends the hold, and the next check's fetch to that
+/// directory goes at its own drawn moment, not at the answer. Red edit: on
+/// the answer, set the waiting fetch's due to now, and it is sent early.
+#[test]
+fn an_old_answer_does_not_bring_the_next_fetch_forward() {
+    let (mut core, cleared) = held_after_a_clear();
+    let probe_at = cleared + floor();
+    // The latest the draw can name: the delay's ceiling.
+    let drawn_late = duration_ns(policy().probe_after_max) - floor();
+    let step = directories::drive(
+        &mut core,
+        probe_at,
+        &mut Some(directories::sent(1..=1, "cur", drawn_late)),
+        &directories::ours(),
+    );
+    assert_eq!(probes(&step), 1, "the recovery probe: {step:?}");
+    assert!(directories::fetched(&step).is_empty(), "{step:?}");
+    let answered_at = probe_at + secs(1);
+    let step = core.on(
+        directories::answered(
+            1,
+            "cur",
+            DirectoryAnswer::Received {
+                revision_counter: Some(directories::OURS),
+            },
+        ),
+        answered_at,
+    );
+    assert!(directories::fetched(&step).is_empty(), "{step:?}");
+    let next = core.directories_due().expect("the fetch still waits");
+    assert!(
+        next > answered_at + secs(20),
+        "the fetch keeps its drawn moment, not the old answer's: {next} against {answered_at}"
+    );
+}
+
+/// Tor accepting the held fetch's command later than it was sent moves the
+/// end of its answer window, and the hold runs to that end. Red edit:
+/// return at a held acceptance without extending the hold, and the
+/// directory is released while the old answer can still come.
+#[test]
+fn a_held_fetchs_acceptance_extends_its_hold() {
+    let (mut core, cleared) = held_after_a_clear();
+    let hsdir = directories::hsdir(1);
+    let within = duration_ns(policy().probe_within);
+    let accepted_at = cleared + secs(10);
+    core.on(Input::DirectoryFetchAccepted { hsdir }, accepted_at);
+    assert!(
+        core.fetch_is_held(hsdir, accepted_at + within - secs(1)),
+        "the hold runs a whole window from the acceptance"
+    );
+    assert!(
+        !core.fetch_is_held(hsdir, accepted_at + within),
+        "and ends with it"
+    );
+}
+
+/// A probe's check with a fetch sent and not answered, dropped by Tor's
+/// network statement and its clear: the fetch is held. Returns the core
+/// and the clear's moment.
+fn held_after_a_clear() -> (Core, u64) {
+    let (mut core, minted) = probe_with_a_fetch_still_out();
+    super::replied(&mut core, minted);
+    let arrived = minted + secs(2);
+    core.on(arrival(minted, arrived), arrived);
+    core.on(Input::ExternalBlocked, arrived + secs(1));
+    let cleared = arrived + secs(2);
+    core.on(Input::ExternalCleared, cleared);
+    assert!(core.fetch_is_held(directories::hsdir(1), cleared));
+    (core, cleared)
+}
+
 /// A probe in flight with one directory fetch not yet answered, so an
 /// arrival is held as a judgment instead of decided.
 fn probe_with_a_fetch_still_out() -> (Core, u64) {

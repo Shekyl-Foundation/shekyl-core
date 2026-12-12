@@ -626,6 +626,75 @@ fn a_republish_held_while_suppressed_stays_owed() {
     assert_eq!(republishes(&step), 1, "it runs once a republish can help");
 }
 
+/// **Tor's statement that its network is down holds an owed retry as a
+/// named clock does** (Rick, 2026-12-11). The hold's instant passes while
+/// the statement stands and nothing is sent; once Tor clears it, that same
+/// instant sends. Red edit: leave `tor_says_unreachable` out of
+/// `republish_held_off`, and the retry is sent into the outage.
+#[test]
+fn a_republish_owed_while_the_network_is_down_waits_for_the_clear() {
+    let mut core = reachable();
+    let at = secs(100);
+    assert_eq!(core.republish(at), [Action::RepublishOnion]);
+    core.on(Input::OnionPublished, at);
+    core.republish_failed(at);
+    assert_eq!(core.republish(at), [], "held, so owed");
+    let due = core.republish.due().expect("the owed republish");
+    core.on(Input::ExternalBlocked, at + 1);
+    assert_eq!(
+        core.republish_due(),
+        None,
+        "hidden while the network is down"
+    );
+    let served = core.on_deadline(due + secs(1));
+    let served = sample_answered(&mut core, served, due + secs(1));
+    assert_eq!(republishes(&served), 0, "nothing is sent into the outage");
+    assert_eq!(core.republish.due(), Some(due), "the retry is still owed");
+    core.on(Input::ExternalCleared, due + secs(2));
+    assert_eq!(core.republish_due(), Some(due));
+    let step = core.on_deadline(due + secs(2));
+    let step = sample_answered(&mut core, step, due + secs(2));
+    assert_eq!(republishes(&step), 1, "it runs once Tor's network is back");
+}
+
+/// **A republish already queued is withheld when Tor says its network is
+/// down before it goes**, as one is when the sample ahead of it names the
+/// clock, and its anchor is put back. Red edit: leave
+/// `tor_says_unreachable` out of `republish_held_off`, and `action_stands`
+/// passes the send, which publishes into the outage and moves the anchor.
+#[test]
+fn a_queued_republish_is_withheld_when_the_network_goes_down() {
+    let mut core = reachable();
+    let anchor = core
+        .lifetime_from
+        .expect("the upload numbered the descriptor");
+    let due = anchor.at + super::super::duration_ns(policy().descriptor_lifetime);
+    core.alive_at = Some(due);
+    let step = core.on_deadline(due);
+    assert_eq!(overdues(&step), 1, "the overdue check asked the republish");
+    assert_eq!(
+        republishes(&step),
+        0,
+        "the republish waits behind the sample"
+    );
+    core.on(Input::ExternalBlocked, due);
+    assert!(
+        !core.action_stands(&Action::RepublishOnion),
+        "Tor's statement withholds the send already handed over"
+    );
+    let number = core.in_flight().expect("the sample is in flight");
+    let turn = core.on(Input::Replied { number }, due);
+    assert!(
+        !turn
+            .actions()
+            .iter()
+            .any(|action| matches!(action, Action::RepublishOnion | Action::AddOnion)),
+        "the republish is withheld at its turn, not sent: {turn:?}"
+    );
+    assert_eq!(core.lifetime_from, Some(anchor), "the anchor is put back");
+    assert!(!core.service_republish);
+}
+
 /// **A republish's lifetime starts when it is handed over**, not at the
 /// previous upload's remainder, and a descriptor that was never uploaded
 /// still starts one. Fails if `republish` leaves `lifetime_from` where it

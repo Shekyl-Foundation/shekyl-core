@@ -1175,13 +1175,19 @@ a new one, so a directory answer held across the clear does not restore
 cause that replaced the statement still stands a probe down — is owed, and
 goes out once a probe can, at this end's own floor. A statement that begins
 again drops that owed check. Arming it while it cannot run would have the
-deadline drop it. A fetch the dropped check already sent is still Tor's to
-answer: that answer does not count for the next check, and the next check
-does not ask that directory again until the answer arrives or its window
-ends. `Reachable` returns with that check and not before. The
-overdue republish waits out the statement the way it waits out another
-publisher: the anchor stays, so a lifetime that ran out during the statement
-is due when the statement ends, not a lifetime after it. A clear with no such
+deadline drop it. A fetch a dropped check already sent is still Tor's to
+answer, whatever dropped the check: the clear, a probe's bound passing under
+the statement, a republish, or a probe that could not be dialed. That
+answer does not count for the next check, and the next check does not ask
+that directory until the answer arrives or its window ends; the window runs
+from Tor's acceptance of the old fetch when that came later, and from the
+wake after a sleep. The next check's fetch then goes at its own drawn
+moment, never earlier. `Reachable` returns with that check and not before.
+No republish is sent while the statement stands, whatever asks for one: the
+overdue check, a retry the backoff owes, or a send already queued, which is
+withheld and its anchor put back. A lifetime that ran out during the
+statement is due when the statement ends, not a lifetime after it, and a
+retry is still owed. A clear with no such
 statement standing is not that edge and schedules nothing: Tor says
 `CIRCUIT_ESTABLISHED` often.
 

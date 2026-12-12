@@ -1159,7 +1159,7 @@ impl Core {
                 answer,
             } => self.directory_answered(now, hsdir, descriptor_id.as_deref(), answer),
             Input::ProbeDialed { minted_at } => produced(self.probe_dialed(minted_at)),
-            Input::ProbeNotDialed => produced(self.probe_not_dialed()),
+            Input::ProbeNotDialed => produced(self.probe_not_dialed(now)),
             Input::ProbeArrived {
                 minted_at,
                 arrived_at,
