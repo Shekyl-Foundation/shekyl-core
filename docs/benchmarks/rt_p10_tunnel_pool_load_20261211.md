@@ -60,16 +60,22 @@ run's arm L measured the forwarder's Nagle hold, not the tunnel.
 2026-12-12, after the run at `d5dcc8923a`, from review of the instrument:
 - the forwarder stamps a client write at its first read, and a read within
   `READ_STALL` of the client's last continues it;
+- the forwarder stamps each read under its connection's lock, so the two
+  directions note their reads in order;
 - a request's last byte is its last read;
 - each stranger file carries `# ramp`, and the memory before the strangers
   is the second before it;
 - the sampler and under-voltage gates also cover the churn series, the
   bursts, the stranger steps from before their ramp and the dry run's wait;
 - pass lines 3 and 4 read the two-key steps, and line 4 the churn series;
+- in a series with no knee, the summary's lines 3 and 4 read the steps up
+  to 500 requests per second, as registered, not up to the top rate;
 - the summary refuses an incomplete capture.
 
 Read by the amended summary, the run at `d5dcc8923a` gives the same
-verdict on every line. That run wrote no `# ramp`, so for that reading one
+verdict on every line. Neither of its arms reached a knee, so its lines 3
+and 4 now leave out the 1000/s step, which opened no session and failed no
+request. That run wrote no `# ramp`, so for that reading one
 was placed 10 s before each stranger step's start (5 s in the dry run).*
 
 **Subject.** `shekyl-rpc-tunnel` and `shekyld` at the commit carrying this
