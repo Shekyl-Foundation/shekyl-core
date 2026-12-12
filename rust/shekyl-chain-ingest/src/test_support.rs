@@ -825,12 +825,12 @@ pub struct OwnHasher {
 /// [`OwnHasher`] over a budget of this host's parallelism.
 #[cfg(feature = "pipeline")]
 pub fn own_hasher() -> OwnHasher {
-    own_hasher_on(shekyl_hash_budget::Budget::of_host())
+    own_hasher_on(shekyl_processor_budget::Budget::of_host())
 }
 
 /// [`OwnHasher`] over `budget`.
 #[cfg(feature = "pipeline")]
-pub fn own_hasher_on(budget: shekyl_hash_budget::Budget) -> OwnHasher {
+pub fn own_hasher_on(budget: shekyl_processor_budget::Budget) -> OwnHasher {
     let (hasher, owner) = shekyl_hasher::Hasher::start(budget).expect("the builder thread starts");
     let metrics = std::sync::Arc::new(crate::metrics::Metrics::new());
     OwnHasher {

@@ -67,7 +67,7 @@ fetch = ["dep:shekyl-rpc-client", "dep:shekyl-rpc-types"]
 # it: `harness` is TEST_ONLY and no feature of this crate may turn it on
 # (check_test_only_features.py). The bench target requires both, and the
 # capture script names both on its command line.
-bench-internals = ["pipeline", "dep:tempfile", "dep:shekyl-hash-budget"]
+bench-internals = ["pipeline", "dep:tempfile", "dep:shekyl-processor-budget"]
 # forged-snapshot: a hosted forged chain's snapshot at a named event
 # (`forged_snapshot.rs`, CHAIN_FORGE.md §8) for a reader outside this
 # crate: on Chain L the emission-claim bench row and shekyl-engine-core's
@@ -88,14 +88,14 @@ bench-internals = ["pipeline", "dep:tempfile", "dep:shekyl-hash-budget"]
 forged-snapshot = [
     "pipeline",
     "dep:sha2",
-    "dep:shekyl-hash-budget",
+    "dep:shekyl-processor-budget",
     "dep:shekyl-chain-forge",
 ]
 replay-cli = [
     "pipeline",
     "fetch",
     "dep:clap",
-    "dep:shekyl-hash-budget",
+    "dep:shekyl-processor-budget",
     "dep:shekyl-rpc-transport",
 ]
 # harness: the driver's emission-claim assembly (`emission_assembly.rs`,
@@ -150,7 +150,7 @@ forge = [
     # (`priced`, CHAIN_FORGE.md §11.4).
     "dep:shekyl-tx-weight",
     "dep:shekyl-genesis-tool",
-    "dep:shekyl-hash-budget",
+    "dep:shekyl-processor-budget",
     "dep:tempfile",
 ]
 
@@ -283,7 +283,7 @@ serde_json = { workspace = true }
 shekyl-hasher = { path = "../shekyl-hasher", optional = true }
 # replay-cli: the budget the replay binary starts its own hasher over, one
 # permit per `--hashers`. The library names no budget.
-shekyl-hash-budget = { path = "../shekyl-hash-budget", optional = true }
+shekyl-processor-budget = { path = "../shekyl-processor-budget", optional = true }
 # pipeline: the miner's job board and found-block sink, which the ingest
 # service's tip follower feeds and receives from (DX-Q2 item 5, DX-Q4).
 shekyl-miner = { path = "../shekyl-miner", optional = true }
@@ -365,7 +365,7 @@ shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
 shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 # The budget a test starts its own hasher over, and the one the service
 # tests' gate takes its jobs' permits from. The library names no budget.
-shekyl-hash-budget = { path = "../shekyl-hash-budget" }
+shekyl-processor-budget = { path = "../shekyl-processor-budget" }
 # The Tor status a store test hands `daemon_status`, as the daemon's
 # supervisor would answer it.
 shekyl-tor-status = { path = "../shekyl-tor-status" }

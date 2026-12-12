@@ -491,7 +491,7 @@ ingest deciding forks.**
        header proof is a `lend` job on its seed: the hasher builds the
        cache when it is not warm, inside its cap of three places, and
        each header's hash takes one permit of `Class::HeaderPow`
-       (`shekyl-hash-budget`). What keeps the cache between one response's
+       (`shekyl-processor-budget`). What keeps the cache between one response's
        headers and the next's is the ranked list, not the job: the owner
        publishes the run's seed and proven work as the header frontier,
        and the list takes it as its third place when the window does not
@@ -511,7 +511,7 @@ ingest deciding forks.**
        1. **Its own hasher class, `Class::Evidence`, between `CalcPow`
           and `Miner`.**
           - A class is granted only while no higher class waits
-            (`shekyl-hash-budget`, `grantable`), and miner workers wait
+            (`shekyl-processor-budget`, `grantable`), and miner workers wait
             whenever fewer than two permits are free (`free_needed`).
             So a class below `Miner` would never run on a mining node,
             which is the node most likely to be mining on an attacker's
@@ -519,7 +519,7 @@ ingest deciding forks.**
           - Above `Miner`, the miner yields at most one permit while a
             check runs.
           - **When it lands:** with chain sync's first caller, not
-            before (rule 21). `shekyl-hash-budget` is DRS-X's crate.
+            before (rule 21). `shekyl-processor-budget` is DRS-X's crate.
        2. **Its own cache, as a job inside the hasher's cap** (since
           the hashing actor's cutover, 2026-11-14,
           [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) HA-R3; as
@@ -1437,7 +1437,7 @@ does it meet ingest's backpressure?
     are spread across the hasher budget's permits, each under one permit
     of the job's class, and answered in item order; the answer ends at
     the first item not formed, and no later item is hashed once that is
-    known. `Class::Evidence` is in `shekyl-hash-budget`, above the miner,
+    known. `Class::Evidence` is in `shekyl-processor-budget`, above the miner,
     and needs one free permit. The executor's parallelism is the
     budget's, and so is the owner row's blocking-thread cap: no constant
     of its own.
