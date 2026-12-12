@@ -71,6 +71,7 @@ pub mod pass_anchor;
 pub mod release_cooldown;
 pub mod reward_arithmetic;
 pub mod secret_draw;
+pub mod section_bytes;
 pub mod segment_freeze;
 pub mod settlement_select;
 pub mod shard_coverage;

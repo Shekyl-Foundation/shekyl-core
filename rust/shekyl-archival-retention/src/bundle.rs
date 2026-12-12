@@ -1029,11 +1029,23 @@ pub fn section_budget(
     d_max: u64,
     seb: SettlementEpochBlocks,
 ) -> SectionBudget {
-    let cap = u128::from(d_max) * u128::from(params.count_cap_base_multiple())
-        / u128::from(seb.get())
-        + 1;
+    SectionBudget(section_budget_exact(params, d_max, seb).unwrap_or(u64::MAX))
+}
+
+/// `⌊9·D / SEB⌋ + 1`, the count cap: the most economy draws one block
+/// issues. A `u64` times the multiple fits 128 bits, so it is exact.
+pub(crate) fn count_cap(params: &ArchivalParams, d: u64, seb: SettlementEpochBlocks) -> u128 {
+    u128::from(d) * u128::from(params.count_cap_base_multiple()) / u128::from(seb.get()) + 1
+}
+
+/// [`section_budget`] unsaturated: `None` past `u64::MAX`.
+pub(crate) fn section_budget_exact(
+    params: &ArchivalParams,
+    d_max: u64,
+    seb: SettlementEpochBlocks,
+) -> Option<u64> {
     let c = u128::from(params.bundle_section_budget_multiple);
-    SectionBudget(u64::try_from(c.saturating_mul(cap)).unwrap_or(u64::MAX))
+    u64::try_from(c.checked_mul(count_cap(params, d_max, seb))?).ok()
 }
 
 /// The section budget, in draws: [`section_budget`]'s result.
