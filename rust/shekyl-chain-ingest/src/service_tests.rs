@@ -2621,9 +2621,10 @@ async fn a_judged_form_waits_for_a_chain_permit() {
 
 /// The service's stop ends a judged form's wait for its permit: the stop
 /// wakes the budget, the form reads the stop flag and gives up, and the
-/// stop returns while the permit is still held elsewhere. Red edit: the
-/// `Gated` fixture's `hold_permit` acquires with `Budget::acquire`, which
-/// reads no stop flag, and the stop hangs past the bound.
+/// stop returns while the permit is still held elsewhere. Red edit: in
+/// `spawn_form_judged`, hand `hold_permit` a stop flag of its own that is
+/// never set in place of the service's: the form waits on, and the stop
+/// does not return within the bound.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_ends_a_judged_forms_wait_for_its_permit() {
     /// How long the stop may take. It waits for nothing but the woken
