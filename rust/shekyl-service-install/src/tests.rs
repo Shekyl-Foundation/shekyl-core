@@ -141,6 +141,7 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
         |_| slept.set(slept.get() + 1),
         POLL,
         START_WITHIN,
+        Path::new("logs"),
     )
     .unwrap();
     assert_eq!((at.get(), slept.get()), (3, 2));
@@ -155,16 +156,21 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
         |_| {},
         POLL,
         START_WITHIN,
+        Path::new("logs"),
     )
     .unwrap_err();
     assert_eq!(
         stopped,
-        Refusal::Start(StartEnd::Stopped {
-            win32: ERROR_SERVICE_SPECIFIC_ERROR,
-            specific: 2
-        })
+        Refusal::Start {
+            end: StartEnd::Stopped {
+                win32: ERROR_SERVICE_SPECIFIC_ERROR,
+                specific: 2
+            },
+            log_dir: PathBuf::from("logs"),
+        }
     );
     assert!(stopped.to_string().contains("code 2"));
+    assert!(stopped.to_string().contains("in logs says why"));
 
     let reads = Cell::new(0);
     let late = wait_running(
@@ -175,11 +181,15 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
         |_| {},
         Duration::from_secs(1),
         Duration::from_secs(3),
+        Path::new("logs"),
     )
     .unwrap_err();
     assert_eq!(
         late,
-        Refusal::Start(StartEnd::NotRunningWithin(Duration::from_secs(3)))
+        Refusal::Start {
+            end: StartEnd::NotRunningWithin(Duration::from_secs(3)),
+            log_dir: PathBuf::from("logs"),
+        }
     );
     assert_eq!(reads.get(), 4, "a read at 0, 1, 2 and 3 s");
 }
@@ -220,11 +230,55 @@ fn each_refusal_kind_has_its_own_code() {
             step: "",
             error: String::new(),
         },
-        Refusal::Start(StartEnd::NotRunningWithin(Duration::ZERO)),
+        Refusal::Start {
+            end: StartEnd::NotRunningWithin(Duration::ZERO),
+            log_dir: PathBuf::new(),
+        },
     ];
     let mut codes: Vec<&str> = all.iter().map(Refusal::code).collect();
     codes.sort_unstable();
     let before = codes.len();
     codes.dedup();
     assert_eq!(codes.len(), before);
+}
+
+/// A failed install says what the person must do about what is left: a
+/// refusal before anything was made says nothing more; one after says the
+/// install was undone, or names what the undo could not remove and the
+/// word that removes it. Red edit: say "undone" whenever `left` is empty,
+/// and a refusal before anything was made claims an undo that never ran.
+#[test]
+fn a_failed_install_says_what_it_left() {
+    let refusal = Refusal::NotElevated;
+    let before = Failed {
+        refusal: refusal.clone(),
+        report: Report::default(),
+        undone: false,
+        left: Vec::new(),
+    };
+    assert_eq!(before.to_string(), refusal.to_string());
+
+    let undone = Failed {
+        undone: true,
+        report: Report {
+            moved_aside: vec![(PathBuf::from("home"), PathBuf::from("home.untrusted-1"))],
+        },
+        ..before.clone()
+    };
+    assert!(undone
+        .to_string()
+        .ends_with(" home was moved aside to home.untrusted-1. The install was undone."));
+
+    let left = Failed {
+        undone: true,
+        left: vec!["the service shekyld-testnet".to_owned()],
+        ..before
+    };
+    let text = left.to_string();
+    assert!(
+        text.contains("could not undo the service shekyld-testnet"),
+        "{text}"
+    );
+    assert!(text.ends_with("shekyl-cli service daemon remove"), "{text}");
+    assert!(!text.contains("was undone"), "{text}");
 }

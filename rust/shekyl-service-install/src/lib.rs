@@ -17,10 +17,16 @@
 //! `SERVICE_RUNNING`. Enrolling the installing person is `shekyl-cli`'s,
 //! over the console pipe, once the service runs.
 //!
-//! A failure after the registration undoes what this install created, in
-//! reverse, so a second install starts from the same place as the first. A
-//! data home found in place that is not exactly the installer's is moved
-//! aside and reported, never adopted and never deleted.
+//! A failure after the registration, a start that does not reach
+//! `SERVICE_RUNNING` included, undoes what this install created, newest
+//! first, so a second install starts from the same place as the first and
+//! no service is left to restart at every boot. A directory it created that
+//! now holds anything, such as the node's log of why its start failed, is
+//! kept: it carries exactly the installer's descriptor, which the next
+//! install keeps. Whatever the undo could not remove is reported
+//! ([`Failed`]). A data home found in place that is not exactly the
+//! installer's is moved aside and reported, never adopted and never
+//! deleted.
 //!
 //! This half of the crate is the policy, the same on every platform and
 //! tested on each: the names, the command line, the descriptors and the
@@ -37,7 +43,7 @@ use shekyl_network::Network;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{prepare, remove, start};
+pub use windows::{install, remove};
 
 /// The node's service name for a network is this, then the network's name
 /// (D3: one service, account, directory and subkey per network).
@@ -318,7 +324,8 @@ pub enum ServiceState {
 pub const ERROR_SERVICE_SPECIFIC_ERROR: u32 = 1066;
 
 /// Wait for a service to run: read its state every `poll` until it runs,
-/// stops, or `within` passes, counting each wait `sleep` makes.
+/// stops, or `within` passes, counting each wait `sleep` makes. `log_dir`
+/// is where the node's log of a failed start is.
 ///
 /// # Errors
 ///
@@ -328,7 +335,12 @@ pub fn wait_running(
     mut sleep: impl FnMut(Duration),
     poll: Duration,
     within: Duration,
+    log_dir: &Path,
 ) -> Result<(), Refusal> {
+    let ended = |end| Refusal::Start {
+        end,
+        log_dir: log_dir.to_path_buf(),
+    };
     let mut waited = Duration::ZERO;
     loop {
         match read().map_err(|error| Refusal::Os {
@@ -337,12 +349,12 @@ pub fn wait_running(
         })? {
             ServiceState::Running => return Ok(()),
             ServiceState::Stopped { win32, specific } => {
-                return Err(Refusal::Start(StartEnd::Stopped { win32, specific }))
+                return Err(ended(StartEnd::Stopped { win32, specific }))
             }
             ServiceState::StartPending | ServiceState::Other => {}
         }
         if waited >= within {
-            return Err(Refusal::Start(StartEnd::NotRunningWithin(within)));
+            return Err(ended(StartEnd::NotRunningWithin(within)));
         }
         sleep(poll);
         waited += poll;
@@ -413,7 +425,12 @@ pub enum Refusal {
         error: String,
     },
     /// The service did not reach `SERVICE_RUNNING`.
-    Start(StartEnd),
+    Start {
+        /// How the start ended.
+        end: StartEnd,
+        /// The network's data directory, which holds the node's log.
+        log_dir: PathBuf,
+    },
 }
 
 impl Refusal {
@@ -430,7 +447,7 @@ impl Refusal {
             Self::KeyExists(_) | Self::KeyDescriptor(_) => "service.registry",
             Self::Mismatch { .. } => "service.read-back",
             Self::Os { .. } => "service.os",
-            Self::Start(_) => "service.start",
+            Self::Start { .. } => "service.start",
         }
     }
 }
@@ -477,37 +494,69 @@ impl fmt::Display for Refusal {
                 "HKEY_LOCAL_MACHINE\\{key} has permissions an install did not give it. \
                  Delete it as an administrator, then install again."
             ),
-            Self::Mismatch { what, asked, found } => write!(
-                f,
-                "{what} was read back as {found}, not {asked}. The install was undone."
-            ),
-            Self::Os { step, error } => write!(f, "{step} failed: {error}."),
-            Self::Start(StartEnd::Stopped { win32, specific }) => {
-                if *win32 == ERROR_SERVICE_SPECIFIC_ERROR {
-                    write!(
-                        f,
-                        "The service is installed but stopped at its start, with the node's \
-                         code {specific}. Its log file, in its data directory, says why."
-                    )
-                } else {
-                    write!(
-                        f,
-                        "The service is installed but stopped at its start (Windows error \
-                         {win32}). Its log file, in its data directory, says why."
-                    )
-                }
+            Self::Mismatch { what, asked, found } => {
+                write!(f, "{what} was read back as {found}, not {asked}.")
             }
-            Self::Start(StartEnd::NotRunningWithin(within)) => write!(
-                f,
-                "The service is installed but was not running after {} s. Check it with: \
-                 sc query, and its log file in its data directory.",
-                within.as_secs()
-            ),
+            Self::Os { step, error } => write!(f, "{step} failed: {error}."),
+            Self::Start { end, log_dir } => {
+                match end {
+                    StartEnd::Stopped { win32, specific } => {
+                        if *win32 == ERROR_SERVICE_SPECIFIC_ERROR {
+                            write!(f, "The node stopped at its start, with its code {specific}.")?;
+                        } else {
+                            write!(f, "The node stopped at its start (Windows error {win32}).")?;
+                        }
+                    }
+                    StartEnd::NotRunningWithin(within) => write!(
+                        f,
+                        "The node was still not running after {} s.",
+                        within.as_secs()
+                    )?,
+                }
+                write!(f, " Its log file in {} says why.", log_dir.display())
+            }
         }
     }
 }
 
 impl std::error::Error for Refusal {}
+
+/// An install that did not finish: why, what it moved aside before it
+/// stopped, and whatever the undo of what it made could not remove.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    /// Why it stopped.
+    pub refusal: Refusal,
+    /// Each data home it found in place and moved aside.
+    pub report: Report,
+    /// Whether it had made anything, which the undo then removed.
+    pub undone: bool,
+    /// What the undo could not remove, each named for a person.
+    pub left: Vec<String>,
+}
+
+impl fmt::Display for Failed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.refusal)?;
+        for (from, to) in &self.report.moved_aside {
+            write!(f, " {} was moved aside to {}.", from.display(), to.display())?;
+        }
+        if !self.left.is_empty() {
+            write!(
+                f,
+                " The install could not undo {}; take them away with: shekyl-cli service \
+                 daemon remove",
+                self.left.join(", ")
+            )
+        } else if self.undone {
+            f.write_str(" The install was undone.")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl std::error::Error for Failed {}
 
 /// What an install did besides what it was asked: each data home it found
 /// in place and moved aside, from where to where.

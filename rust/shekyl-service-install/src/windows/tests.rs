@@ -6,9 +6,9 @@
 //! The install against the real service manager, registry and file
 //! system. Each test needs an elevated session (CI's Windows runner is
 //! one) and names its own service, keys and directories, removed on drop,
-//! so it never touches a node's. The service is never started: its
-//! program is `cmd.exe`, an executable only the platform can write, which
-//! is not a service.
+//! so it never touches a node's. The service's program is `cmd.exe`, an
+//! executable only the platform can write, which is not a service: the
+//! tests install without the start, and one shows a start that fails.
 
 use std::path::PathBuf;
 
@@ -47,6 +47,12 @@ impl Scratch {
     }
 }
 
+/// An install without the start: everything [`install`] makes, undone on
+/// a failure as it is.
+fn prepared(plan: &Plan) -> Result<Report, Box<Failed>> {
+    undoing(|made, report| prepare(plan, made, report))
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         if let Ok(manager) = Manager::to_install() {
@@ -70,7 +76,7 @@ impl Drop for Scratch {
 fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     let scratch = Scratch::new("full");
     let plan = &scratch.plan;
-    let report = prepare(plan).expect("the install");
+    let report = prepared(plan).expect("the install");
     assert_eq!(report, Report::default(), "nothing was found in place");
 
     let manager = Manager::to_install().unwrap();
@@ -127,11 +133,11 @@ fn service_marked_deleted(plan: &Plan) -> bool {
 fn a_kept_home_is_kept_and_a_foreign_one_moves_aside() {
     let scratch = Scratch::new("kept");
     let plan = &scratch.plan;
-    prepare(plan).expect("the first install");
+    prepared(plan).expect("the first install");
     std::fs::write(plan.data_dir.join("chain"), b"kept").unwrap_or(());
     remove(plan, false).expect("the removal");
     std::thread::sleep(Duration::from_secs(2));
-    let report = prepare(plan).expect("the second install");
+    let report = prepared(plan).expect("the second install");
     assert_eq!(
         report,
         Report::default(),
@@ -144,7 +150,7 @@ fn a_kept_home_is_kept_and_a_foreign_one_moves_aside() {
     std::thread::sleep(Duration::from_secs(2));
     std::fs::remove_dir_all(&plan.root).unwrap();
     std::fs::create_dir(&plan.root).unwrap();
-    let report = prepare(plan).expect("the install");
+    let report = prepared(plan).expect("the install");
     assert_eq!(report.moved_aside.len(), 1);
     assert_eq!(report.moved_aside[0].0, plan.root);
     assert!(report.moved_aside[0].1.exists());
@@ -158,8 +164,9 @@ fn a_kept_home_is_kept_and_a_foreign_one_moves_aside() {
 fn an_executable_others_can_write_is_refused() {
     let mut scratch = Scratch::new("path");
     scratch.plan.exe = std::env::current_exe().unwrap();
-    let refused = prepare(&scratch.plan).unwrap_err();
-    assert_eq!(refused.code(), "service.path", "{refused}");
+    let refused = prepared(&scratch.plan).unwrap_err();
+    assert_eq!(refused.refusal.code(), "service.path", "{refused}");
+    assert!(!refused.undone, "{refused}");
     assert!(Manager::to_install()
         .unwrap()
         .open(&scratch.plan.name)
@@ -178,14 +185,38 @@ fn an_existing_subkey_is_refused_before_anything_is_made() {
         shekyl_win_sec::install::create_key(key, &parent_key_sddl()).unwrap();
     }
     shekyl_win_sec::install::create_key(&plan.network_key(), &parent_key_sddl()).unwrap();
-    assert_eq!(
-        prepare(plan).unwrap_err(),
-        Refusal::KeyExists(plan.network_key())
-    );
+    let refused = prepared(plan).unwrap_err();
+    assert_eq!(refused.refusal, Refusal::KeyExists(plan.network_key()));
+    assert!(!refused.undone, "{refused}");
     assert!(Manager::to_install()
         .unwrap()
         .open(&plan.name)
         .unwrap()
         .is_none());
     assert!(key_exists(&plan.network_key()).unwrap());
+}
+
+/// A start that does not reach `SERVICE_RUNNING` undoes the install: no
+/// service is left to restart at every boot, and the subkey and the empty
+/// directories go. `cmd.exe` never answers the service manager, so its
+/// start fails once the manager stops waiting for it. Red edit: return
+/// `start`'s refusal from `install` without the undo, and the service is
+/// still registered.
+#[test]
+fn a_failed_start_undoes_the_install() {
+    let scratch = Scratch::new("start");
+    let plan = &scratch.plan;
+    let failed = install(plan).unwrap_err();
+    assert!(failed.undone, "{failed}");
+    assert_eq!(failed.left, Vec::<String>::new(), "{failed}");
+    assert!(
+        matches!(failed.refusal.code(), "service.os" | "service.start"),
+        "{failed}"
+    );
+    assert!(
+        Manager::to_install().unwrap().open(&plan.name).unwrap().is_none()
+            || service_marked_deleted(plan)
+    );
+    assert!(!key_exists(&plan.network_key()).unwrap());
+    assert!(!plan.data_dir.exists());
 }

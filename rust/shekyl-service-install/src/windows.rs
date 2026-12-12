@@ -20,8 +20,8 @@ use shekyl_win_sec::service::{
 
 use crate::{
     aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait_running,
-    with_status_for_all, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET, POLL,
-    PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
+    with_status_for_all, Failed, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET,
+    POLL, PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
 };
 
 /// `SERVICE_AUTO_START`.
@@ -38,14 +38,42 @@ enum Made {
     Key(String),
 }
 
-/// Register the service and make its data home and its rendezvous subkey,
-/// each read back; everything but the start. A failure after the
-/// registration undoes what this call made.
+/// Install the node's service: register it, make its data home and its
+/// rendezvous subkey, each read back, then start it and wait until it
+/// reports `SERVICE_RUNNING`, which it does once its rendezvous record is
+/// published. A failure after the registration, the start's included,
+/// undoes what this call made.
 ///
 /// # Errors
 ///
-/// [`Refusal`], naming the step.
-pub fn prepare(plan: &Plan) -> Result<Report, Refusal> {
+/// [`Failed`]: the step's [`Refusal`], and what the undo left.
+pub fn install(plan: &Plan) -> Result<Report, Box<Failed>> {
+    undoing(|made, report| {
+        prepare(plan, made, report)?;
+        start(plan)
+    })
+}
+
+/// Run `steps`, undoing what they made when they fail.
+fn undoing(
+    steps: impl FnOnce(&mut Vec<Made>, &mut Report) -> Result<(), Refusal>,
+) -> Result<Report, Box<Failed>> {
+    let mut made = Vec::new();
+    let mut report = Report::default();
+    match steps(&mut made, &mut report) {
+        Ok(()) => Ok(report),
+        Err(refusal) => Err(Box::new(Failed {
+            refusal,
+            report,
+            undone: !made.is_empty(),
+            left: undo(made),
+        })),
+    }
+}
+
+/// Register the service and make its data home and its rendezvous subkey,
+/// each read back; everything but the start.
+fn prepare(plan: &Plan, made: &mut Vec<Made>, report: &mut Report) -> Result<(), Refusal> {
     require_elevated()?;
     check_install_path(plan)?;
     let command_line = plan.command_line()?;
@@ -58,13 +86,7 @@ pub fn prepare(plan: &Plan) -> Result<Report, Refusal> {
         return Err(Refusal::Installed(plan.name.clone()));
     }
     check_keys(plan)?;
-
-    let mut made = Vec::new();
-    let result = make(plan, &manager, &command_line, &mut made);
-    if result.is_err() {
-        undo(&manager, made);
-    }
-    result
+    make(plan, &manager, &command_line, made, report)
 }
 
 fn make(
@@ -72,7 +94,8 @@ fn make(
     manager: &Manager,
     command_line: &str,
     made: &mut Vec<Made>,
-) -> Result<Report, Refusal> {
+    report: &mut Report,
+) -> Result<(), Refusal> {
     let account = plan.account();
     let service = manager
         .create(&ServiceSpec {
@@ -105,17 +128,15 @@ fn make(
         })?;
     let sid = sid.as_str();
 
-    let mut report = Report::default();
-    home(&plan.root, &root_sddl(), made, &mut report)?;
-    home(&plan.data_dir, &network_dir_sddl(sid), made, &mut report)?;
+    home(&plan.root, &root_sddl(), made, report)?;
+    home(&plan.data_dir, &network_dir_sddl(sid), made, report)?;
 
     for key in [&plan.shekyl_key, &plan.rendezvous_key] {
         if !key_exists(key).map_err(os("reading the registry"))? {
             new_key(key, &parent_key_sddl(), made)?;
         }
     }
-    new_key(&plan.network_key(), &network_key_sddl(sid), made)?;
-    Ok(report)
+    new_key(&plan.network_key(), &network_key_sddl(sid), made)
 }
 
 fn configure(service: &Service) -> Result<(), Refusal> {
@@ -262,36 +283,48 @@ fn check_keys(plan: &Plan) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Undo what an install made, newest first. A step that fails here is not
-/// reported over the refusal that caused the undo; what is left is what
-/// `remove` takes away.
-fn undo(manager: &Manager, made: Vec<Made>) {
+/// Undo what an install made, newest first: the service is asked to stop,
+/// then deleted. A directory that now holds anything (the node's log of a
+/// failed start) stays; it carries exactly the installer's descriptor. The
+/// refusal that caused the undo stays the one reported; whatever could not
+/// be removed is returned, named for a person.
+fn undo(made: Vec<Made>) -> Vec<String> {
+    let mut left = Vec::new();
+    let manager = Manager::to_install();
     for thing in made.into_iter().rev() {
         match thing {
             Made::Service(name) => {
-                if let Ok(Some(service)) = manager.open(&name) {
-                    drop(service.delete());
+                let deleted = match &manager {
+                    Ok(manager) => match manager.open(&name) {
+                        Ok(Some(service)) => {
+                            drop(service.stop());
+                            service.delete().is_ok()
+                        }
+                        Ok(None) => true,
+                        Err(_) => false,
+                    },
+                    Err(_) => false,
+                };
+                if !deleted {
+                    left.push(format!("the service {name}"));
                 }
             }
             Made::Directory(path) => {
                 drop(std::fs::remove_dir(path));
             }
             Made::Key(key) => {
-                drop(delete_key(&key));
+                if delete_key(&key).is_err() {
+                    left.push(format!(r"HKEY_LOCAL_MACHINE\{key}"));
+                }
             }
         }
     }
+    left
 }
 
-/// Start the prepared service and wait until it reports
-/// `SERVICE_RUNNING`, which it does once its rendezvous record is
-/// published. A start that fails leaves the service installed.
-///
-/// # Errors
-///
-/// [`Refusal::Start`], or the step that failed.
-pub fn start(plan: &Plan) -> Result<(), Refusal> {
-    require_elevated()?;
+/// Start the registered service and wait until it reports
+/// `SERVICE_RUNNING`.
+fn start(plan: &Plan) -> Result<(), Refusal> {
     let manager = Manager::to_install().map_err(os("opening the service manager"))?;
     let service = manager
         .open(&plan.name)
@@ -303,6 +336,7 @@ pub fn start(plan: &Plan) -> Result<(), Refusal> {
         std::thread::sleep,
         POLL,
         START_WITHIN,
+        &plan.data_dir,
     )
 }
 
