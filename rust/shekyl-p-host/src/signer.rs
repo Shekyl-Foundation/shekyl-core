@@ -175,7 +175,7 @@ impl PassSigner for HostSigner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const MAX_AGE: Duration = Duration::from_secs(120);
 
@@ -255,12 +255,14 @@ mod tests {
     /// `own_height`, not a stale height the gate would centre on.
     #[test]
     fn a_tip_past_the_age_bound_refuses_at_the_gate() {
-        let tip = Arc::new(DaemonTipCache::new(MAX_AGE));
+        let clock = shekyl_timing_engine::ManualClock::new(shekyl_timing_engine::Tick::new(0));
+        let tip = Arc::new(DaemonTipCache::on_clock(MAX_AGE, clock.clone()));
         let signer: HostSigner = HostSigner::new(Arc::clone(&tip), Arc::new(RefusingKey));
-        let long_ago = Instant::now()
-            .checked_sub(MAX_AGE + Duration::from_secs(1))
-            .expect("the test clock is past the age bound");
-        tip.stamp_synced_at(BlockHeight::from_raw(4_321), long_ago);
+        tip.stamp_synced(BlockHeight::from_raw(4_321));
+        let past_the_bound = MAX_AGE + Duration::from_secs(1);
+        clock.set(shekyl_timing_engine::Tick::new(
+            u64::try_from(past_the_bound.as_nanos()).expect("fits u64 nanoseconds"),
+        ));
         assert_eq!(signer.own_height(), None);
     }
 

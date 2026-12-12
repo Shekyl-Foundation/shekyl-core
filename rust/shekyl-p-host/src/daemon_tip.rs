@@ -56,22 +56,58 @@
 //! Past `max_age` the reading is [`None`], which is the same answer as
 //! "unreadable" and takes the same path: the 503 plus a
 //! `ServeCounters` lookup failure. No new error surface.
+//!
+//! # The age counts a sleep
+//!
+//! The chain does not stop when this machine sleeps. A stamp's age is the
+//! awake time since it plus the sleep since it
+//! ([`shekyl_timing_engine::Asleep::elapsed`]), so a tip stamped before a
+//! sleep longer than `max_age` is expired at the first read after the wake.
+//! Measured on awake time alone, that tip would read fresh, the gate would
+//! centre on a height the chain left behind while the machine slept, and an
+//! honest challenge would be answered with a 400 against a stale tip where
+//! the honest answer is the 503.
+//!
+//! A shorter sleep is refused as well. A stamp with more than
+//! [`RESUMED_AFTER`] of sleep behind it was read before a wake, by the same
+//! rule the persona's Tor instance calls a wake
+//! (`shekyl_tor_supervisor::driver::wake::lead`), and nothing read before a
+//! wake is evidence about the chain after it. The read decides this from
+//! the clock, so it holds before any wake is announced; the producer's part
+//! at a wake is [`DaemonTipCache::clear`] and reading the daemon again at
+//! once.
 
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
+use shekyl_timing_engine::{Asleep, Clock, MonotonicClock, Tick};
+use shekyl_tor_control_client::control::RESUMED_AFTER;
 use shekyl_types::BlockHeight;
+
+/// The clock a cache dates its stamps on: awake time, and the sleep total
+/// beside it.
+type TipClock = Arc<dyn Clock + Send + Sync>;
+
+/// One stamp: the tip, and the moment on both halves of the clock.
+#[derive(Clone, Copy, Debug)]
+struct Stamped {
+    top_block_height: BlockHeight,
+    at: Tick,
+    asleep: Asleep,
+}
 
 /// The daemon's tip as of a moment, or nothing.
 ///
 /// `None` from [`height`](Self::height) means the gate must refuse, and it
-/// means it for three different reasons that the serve loop deliberately
-/// does not distinguish (all three render the same 503):
+/// means it for four different reasons that the serve loop deliberately
+/// does not distinguish (all four render the same 503):
 ///
 /// - nothing has been stamped yet — the wallet has just started serving;
 /// - the daemon last said something that means it is **not following the
 ///   chain**, so its tip is not the chain's tip;
-/// - the last stamp is older than `max_age`.
+/// - the last stamp is older than `max_age`, the machine's sleep counted;
+/// - the machine has slept more than [`RESUMED_AFTER`] since the last
+///   stamp: it was read before a wake.
 ///
 /// # Reachability is absence of a fact, not a fact
 ///
@@ -87,27 +123,47 @@ use shekyl_types::BlockHeight;
 /// [`stamp_not_following`](Self::stamp_not_following) clears immediately
 /// regardless of age. What counts as such a statement is the producer's to
 /// decide — this type holds the consequence, not the diagnosis.
-#[derive(Debug)]
 pub struct DaemonTipCache {
     /// How old a stamp may be and still gate. Supplied by the caller that
     /// knows the block target (see the module doc).
     max_age: Duration,
-    /// `Some((top_block_height, stamped_at))`, or `None` for "no usable
-    /// tip". Plain data with no invariant across its fields, which is why a
-    /// poisoned lock is recovered rather than propagated.
-    state: Mutex<Option<(BlockHeight, Instant)>>,
+    /// Where stamps are dated and ages read.
+    clock: TipClock,
+    /// The last stamp, or `None` for "no usable tip". Plain data with no
+    /// invariant across its fields, which is why a poisoned lock is
+    /// recovered rather than propagated.
+    state: Mutex<Option<Stamped>>,
+}
+
+impl std::fmt::Debug for DaemonTipCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DaemonTipCache")
+            .field("max_age", &self.max_age)
+            .field("state", &*self.guard())
+            .finish_non_exhaustive()
+    }
 }
 
 impl DaemonTipCache {
-    /// An empty cache whose stamps expire after `max_age`.
+    /// An empty cache whose stamps expire after `max_age`, on the process
+    /// clock.
     ///
     /// Until the first [`stamp_synced`](Self::stamp_synced) the gate refuses
     /// everything, which is the correct direction: a persona that cannot say
     /// where the chain is must not certify where it was 720 blocks ago.
     #[must_use]
     pub fn new(max_age: Duration) -> Self {
+        Self::on_clock(max_age, MonotonicClock::new())
+    }
+
+    /// [`Self::new`], on a clock the caller holds: a test moves a
+    /// [`ManualClock`](shekyl_timing_engine::ManualClock) and puts the
+    /// machine to sleep with it.
+    #[must_use]
+    pub fn on_clock(max_age: Duration, clock: impl Clock + Send + Sync + 'static) -> Self {
         Self {
             max_age,
+            clock: Arc::new(clock),
             state: Mutex::new(None),
         }
     }
@@ -119,7 +175,14 @@ impl DaemonTipCache {
     /// chain height an info surface reports. See the module doc; getting
     /// this wrong centres the gate one block high.
     pub fn stamp_synced(&self, top_block_height: BlockHeight) {
-        self.stamp_synced_at(top_block_height, Instant::now());
+        // The sleep total first: a sleep between the two reads is then
+        // counted in this stamp's age, never left out of both halves.
+        let (at, asleep) = self.clock.asleep_then_now();
+        *self.guard() = Some(Stamped {
+            top_block_height,
+            at,
+            asleep,
+        });
     }
 
     /// Record that the daemon is **not following the chain** — it is still
@@ -135,28 +198,31 @@ impl DaemonTipCache {
         *self.guard() = None;
     }
 
+    /// Forget the held tip: the machine slept, or the persona's Tor was
+    /// started again, and what was read before is not evidence now. The
+    /// caller reads the daemon again at once; until that stamp the gate
+    /// answers the 503.
+    pub fn clear(&self) {
+        *self.guard() = None;
+    }
+
     /// The tip to gate on, or `None` per [`DaemonTipCache`]'s contract.
+    ///
+    /// A clock that reads before the stamp reads as age zero
+    /// (`Asleep::elapsed` saturates) rather than as an enormous age — the
+    /// tip is not *less* trustworthy for the clock having moved the wrong
+    /// way, and the next stamp fixes it.
     #[must_use]
     pub fn height(&self) -> Option<BlockHeight> {
-        self.height_at(Instant::now())
-    }
-
-    /// [`stamp_synced`](Self::stamp_synced) against a caller-supplied
-    /// instant, so the age policy is testable without sleeping.
-    pub(crate) fn stamp_synced_at(&self, top_block_height: BlockHeight, at: Instant) {
-        *self.guard() = Some((top_block_height, at));
-    }
-
-    /// [`height`](Self::height) against a caller-supplied `now`, so the age
-    /// policy is testable without sleeping.
-    ///
-    /// `now` before the stamp (a clock that went backwards, or a test
-    /// reading in the past) reads as age zero via `saturating_duration_since`
-    /// rather than as an enormous age — the tip is not *less* trustworthy
-    /// for the clock having moved the wrong way, and the next stamp fixes it.
-    pub(crate) fn height_at(&self, now: Instant) -> Option<BlockHeight> {
-        let (height, at) = (*self.guard())?;
-        (now.saturating_duration_since(at) <= self.max_age).then_some(height)
+        let stamped = (*self.guard())?;
+        // The tick first: a sleep between the two reads is then in the
+        // total, so this age counts it.
+        let (now, asleep) = self.clock.now_then_asleep();
+        if Duration::from_nanos(asleep.since(stamped.asleep)) > RESUMED_AFTER {
+            return None;
+        }
+        let age = Duration::from_nanos(asleep.elapsed(stamped.at.get(), stamped.asleep, now.get()));
+        (age <= self.max_age).then_some(stamped.top_block_height)
     }
 
     /// The state, recovering a poisoned lock.
@@ -165,7 +231,7 @@ impl DaemonTipCache {
     /// fields, so a panic elsewhere cannot have left it half-written. The
     /// alternative — propagating the poison — would turn an unrelated panic
     /// into a permanent refusal to serve, which is a slash.
-    fn guard(&self) -> std::sync::MutexGuard<'_, Option<(BlockHeight, Instant)>> {
+    fn guard(&self) -> std::sync::MutexGuard<'_, Option<Stamped>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -173,17 +239,30 @@ impl DaemonTipCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_timing_engine::ManualClock;
 
     const MAX_AGE: Duration = Duration::from_secs(120);
 
-    fn cache() -> DaemonTipCache {
-        DaemonTipCache::new(MAX_AGE)
+    fn nanos(span: Duration) -> u64 {
+        u64::try_from(span.as_nanos()).expect("a test span fits u64 nanoseconds")
+    }
+
+    /// A cache on a hand clock that starts well past its origin, so a test
+    /// can also read before a stamp.
+    fn cache() -> (DaemonTipCache, ManualClock) {
+        let clock = ManualClock::new(Tick::new(nanos(Duration::from_secs(3_600))));
+        (DaemonTipCache::on_clock(MAX_AGE, clock.clone()), clock)
+    }
+
+    /// Move the hand clock `span` of awake time on.
+    fn awake(clock: &ManualClock, span: Duration) {
+        clock.set(Tick::new(clock.now().get() + nanos(span)));
     }
 
     #[test]
     fn an_unstamped_cache_refuses() {
         assert_eq!(
-            cache().height(),
+            cache().0.height(),
             None,
             "a persona that has never read a tip must not gate on one"
         );
@@ -191,10 +270,9 @@ mod tests {
 
     #[test]
     fn a_fresh_stamp_is_the_tip_it_recorded() {
-        let c = cache();
-        let now = Instant::now();
-        c.stamp_synced_at(BlockHeight::from_raw(9_000), now);
-        assert_eq!(c.height_at(now), Some(BlockHeight::from_raw(9_000)));
+        let (c, _clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
+        assert_eq!(c.height(), Some(BlockHeight::from_raw(9_000)));
     }
 
     /// The age bound is a boundary, and the boundary is inclusive: a stamp
@@ -202,17 +280,18 @@ mod tests {
     /// on both sides so a `<` / `<=` flip cannot pass.
     #[test]
     fn a_stamp_gates_until_max_age_and_not_past_it() {
-        let c = cache();
-        let now = Instant::now();
-        c.stamp_synced_at(BlockHeight::from_raw(9_000), now);
+        let (c, clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
 
+        awake(&clock, MAX_AGE);
         assert_eq!(
-            c.height_at(now + MAX_AGE),
+            c.height(),
             Some(BlockHeight::from_raw(9_000)),
             "exactly at the bound is still fresh"
         );
+        awake(&clock, Duration::from_millis(1));
         assert_eq!(
-            c.height_at(now + MAX_AGE + Duration::from_millis(1)),
+            c.height(),
             None,
             "past the bound the tip is too old to centre a +/-4 block gate"
         );
@@ -222,13 +301,13 @@ mod tests {
     /// the latest stamp, not the first.
     #[test]
     fn restamping_restarts_the_age() {
-        let c = cache();
-        let t0 = Instant::now();
-        c.stamp_synced_at(BlockHeight::from_raw(9_000), t0);
-        let t1 = t0 + MAX_AGE;
-        c.stamp_synced_at(BlockHeight::from_raw(9_001), t1);
+        let (c, clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
+        awake(&clock, MAX_AGE);
+        c.stamp_synced(BlockHeight::from_raw(9_001));
+        awake(&clock, MAX_AGE);
         assert_eq!(
-            c.height_at(t1 + MAX_AGE),
+            c.height(),
             Some(BlockHeight::from_raw(9_001)),
             "the second stamp's age, not the first's"
         );
@@ -239,12 +318,11 @@ mod tests {
     /// kept gating on the pre-sync stamp for the rest of its window.
     #[test]
     fn a_daemon_that_stopped_following_clears_a_stamp_that_is_still_young() {
-        let c = cache();
-        let now = Instant::now();
-        c.stamp_synced_at(BlockHeight::from_raw(9_000), now);
+        let (c, _clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
         c.stamp_not_following();
         assert_eq!(
-            c.height_at(now),
+            c.height(),
             None,
             "not-following is an affirmative fact about the tip, not a stale reading"
         );
@@ -255,24 +333,84 @@ mod tests {
     /// daemon leaves the held tip alone, and it ages out on schedule.
     #[test]
     fn a_held_tip_survives_until_it_ages_out_when_nothing_is_stamped() {
-        let c = cache();
-        let now = Instant::now();
-        c.stamp_synced_at(BlockHeight::from_raw(9_000), now);
+        let (c, clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
         // No stamp at all — the producer's poll failed.
+        awake(&clock, MAX_AGE);
         assert_eq!(
-            c.height_at(now + MAX_AGE),
+            c.height(),
             Some(BlockHeight::from_raw(9_000)),
             "a dropped loopback poll must not refuse an in-window challenge"
         );
-        assert_eq!(c.height_at(now + MAX_AGE + Duration::from_secs(1)), None);
+        awake(&clock, Duration::from_secs(1));
+        assert_eq!(c.height(), None);
     }
 
     /// A clock that moves backwards must not read as an enormous age.
     #[test]
     fn a_reading_before_the_stamp_is_age_zero_not_expired() {
-        let c = cache();
-        let now = Instant::now();
-        c.stamp_synced_at(BlockHeight::from_raw(9_000), now + Duration::from_secs(5));
-        assert_eq!(c.height_at(now), Some(BlockHeight::from_raw(9_000)));
+        let (c, clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
+        clock.set(Tick::new(clock.now().get() - nanos(Duration::from_secs(5))));
+        assert_eq!(c.height(), Some(BlockHeight::from_raw(9_000)));
+    }
+
+    /// **A tip stamped before a sleep longer than `max_age` is expired at
+    /// the first read after the wake**, with no awake time passed and
+    /// nothing having told the cache of the wake. The chain moved on while
+    /// the machine slept; a gate centred on the stamped height would answer
+    /// an honest challenge with a 400.
+    ///
+    /// Red edit: take the age from the ticks alone (`now - at`, as
+    /// `std::time::Instant` would on Linux and macOS) and the tip reads
+    /// fresh here.
+    #[test]
+    fn a_stamp_ages_by_the_sleep_and_expires() {
+        let (c, clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
+        clock.sleep(nanos(MAX_AGE + Duration::from_secs(1)));
+        assert_eq!(
+            c.height(),
+            None,
+            "the machine slept past the bound and the tip read fresh"
+        );
+        c.stamp_synced(BlockHeight::from_raw(9_050));
+        assert_eq!(
+            c.height(),
+            Some(BlockHeight::from_raw(9_050)),
+            "the daemon was read again after the wake"
+        );
+    }
+
+    /// **A stamp from before a wake is refused, however short the sleep was
+    /// against `max_age`.** More than `RESUMED_AFTER` of sleep is a wake by
+    /// the Tor instance's own rule, and a tip read before a wake is not a
+    /// reading of the chain after it. Exactly `RESUMED_AFTER` is not a wake:
+    /// the boundary is the instance's.
+    ///
+    /// Red edit: drop the `RESUMED_AFTER` check in `height` and the first
+    /// assertion fails, the sleep being far inside `max_age`.
+    #[test]
+    fn a_stamp_from_before_a_wake_is_refused() {
+        let (c, clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
+        clock.sleep(nanos(RESUMED_AFTER));
+        assert_eq!(
+            c.height(),
+            Some(BlockHeight::from_raw(9_000)),
+            "a sleep the instance does not call a wake"
+        );
+        clock.sleep(1);
+        assert_eq!(c.height(), None, "a stamp from before a wake gated");
+    }
+
+    /// The producer's part at a wake or a Tor restart: the held tip is
+    /// forgotten at once, young as it is.
+    #[test]
+    fn clear_forgets_a_young_stamp() {
+        let (c, _clock) = cache();
+        c.stamp_synced(BlockHeight::from_raw(9_000));
+        c.clear();
+        assert_eq!(c.height(), None);
     }
 }
