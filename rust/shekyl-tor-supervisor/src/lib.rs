@@ -64,7 +64,9 @@ mod said;
 pub mod stand_in;
 mod start;
 
-pub use data_dir::{space_needed, sweep_stale_data_dirs, DataDirs, KeptLog, TOR_WRITE_HEADROOM};
+pub use data_dir::{
+    space_needed, sweep_stale_data_dirs, DataDirs, KeptLog, DURABLE_DIR_NAME, TOR_WRITE_HEADROOM,
+};
 pub use driver::inbox::{
     inbox as instance_inbox, DeadlinePost, HostInput, Inbox as InstanceInbox,
     Owner as InstanceOwner, Poster as InstancePoster, Timer, Wanted,

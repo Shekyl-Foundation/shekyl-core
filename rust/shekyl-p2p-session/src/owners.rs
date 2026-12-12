@@ -25,7 +25,7 @@ use shekyl_levin::{
     Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PeerlistEntry,
     ResponseTxpoolComplement,
 };
-use shekyl_timing_engine::Tick;
+use shekyl_timing_engine::{Asleep, Tick};
 use shekyl_transport_layer::{ConnectorId, DialEnd, Direction, SocketId};
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -216,6 +216,10 @@ pub struct ProbeArrival {
     pub minted_at: Tick,
     /// When the handshake carrying it was read, on the same clock.
     pub arrived_at: Tick,
+    /// The machine's sleep total read with `arrived_at`. The evidence is
+    /// aged by every sleep after this reading, so the two are one moment
+    /// on that clock.
+    pub asleep: Asleep,
 }
 
 /// Who hears a probe arrive: the managed Tor supervisor. Not a command's

@@ -30,8 +30,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 mod render;
 
 pub use render::{
-    fix_sentence, held_at_start_sentence, install_sentence, names_data_dir, render,
-    CONTRADICTS_SENTENCE, UNKNOWN_SENTENCE,
+    fix_sentence, held_at_start_sentence, install_sentence, names_data_dir, persona_onion_sentence,
+    render, CONTRADICTS_SENTENCE, UNKNOWN_SENTENCE,
 };
 
 /// A closed set of keywords, with an arm for a keyword this build does not
@@ -202,6 +202,18 @@ keywords! {
         Reachable = "reachable",
         /// Peers cannot reach it.
         Unreachable = "unreachable",
+    }
+}
+
+keywords! {
+    /// How the directories answered in the check that found the onion
+    /// reachable (`TSR-Q24`).
+    OnionDirectory {
+        /// More than half of the directories the check counted hold the
+        /// descriptor this node published.
+        Held = "held",
+        /// The check counted no directory, so the probe alone decided.
+        Unmatched = "unmatched",
     }
 }
 
@@ -546,11 +558,61 @@ pub enum OnionCause {
     /// The onion keeps its second-layer guards and Tor's view of the network
     /// could not fill the set, so it is not published yet (`TSR-W1`).
     GuardsUnfilled,
+    /// Tor says it cannot reach its network, or that no directory answers:
+    /// nobody reaches the onion through it until it does.
+    NetworkDown,
+    /// No check of the onion has come back within the bound a healthy
+    /// instance keeps: whether it can be reached is unknown. Not a finding
+    /// that it cannot. Said of a staking wallet's onion, on the wallet's
+    /// operator alarm (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8); the node
+    /// does not say it.
+    Unchecked,
     /// A key this build does not know.
     Unknown {
         /// The key as it arrived.
         tag: String,
     },
+}
+
+/// The causes this build knows, as a value an alarm can carry: `Copy`, with
+/// no text in it. [`OnionCause`] is the wire's type, whose unknown arm only
+/// decoding produces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OnionFault {
+    /// [`OnionCause::ProbeMissed`].
+    ProbeMissed,
+    /// [`OnionCause::UploadsRefused`].
+    UploadsRefused,
+    /// [`OnionCause::DescriptorMissing`].
+    DescriptorMissing,
+    /// [`OnionCause::ClockBehind`], with its seconds.
+    ClockBehind(u64),
+    /// [`OnionCause::PublishedElsewhere`].
+    PublishedElsewhere,
+    /// [`OnionCause::GuardsRefused`].
+    GuardsRefused,
+    /// [`OnionCause::GuardsUnfilled`].
+    GuardsUnfilled,
+    /// [`OnionCause::NetworkDown`].
+    NetworkDown,
+    /// [`OnionCause::Unchecked`].
+    Unchecked,
+}
+
+impl From<OnionFault> for OnionCause {
+    fn from(fault: OnionFault) -> Self {
+        match fault {
+            OnionFault::ProbeMissed => Self::ProbeMissed,
+            OnionFault::UploadsRefused => Self::UploadsRefused,
+            OnionFault::DescriptorMissing => Self::DescriptorMissing,
+            OnionFault::ClockBehind(seconds) => Self::ClockBehind(seconds),
+            OnionFault::PublishedElsewhere => Self::PublishedElsewhere,
+            OnionFault::GuardsRefused => Self::GuardsRefused,
+            OnionFault::GuardsUnfilled => Self::GuardsUnfilled,
+            OnionFault::NetworkDown => Self::NetworkDown,
+            OnionFault::Unchecked => Self::Unchecked,
+        }
+    }
 }
 
 impl Serialize for OnionCause {
@@ -563,6 +625,8 @@ impl Serialize for OnionCause {
             Self::PublishedElsewhere => one_key(serializer, "published-elsewhere", &()),
             Self::GuardsRefused => one_key(serializer, "guards-refused", &()),
             Self::GuardsUnfilled => one_key(serializer, "guards-unfilled", &()),
+            Self::NetworkDown => one_key(serializer, "network-down", &()),
+            Self::Unchecked => one_key(serializer, "unchecked", &()),
             Self::Unknown { tag } => one_key(serializer, tag, &()),
         }
     }
@@ -598,6 +662,14 @@ one_key_visitor!(
             "guards-unfilled" => {
                 map.next_value::<()>()?;
                 OnionCause::GuardsUnfilled
+            }
+            "network-down" => {
+                map.next_value::<()>()?;
+                OnionCause::NetworkDown
+            }
+            "unchecked" => {
+                map.next_value::<()>()?;
+                OnionCause::Unchecked
             }
             _ => return Ok(None),
         }))
@@ -679,10 +751,15 @@ pub struct Onion {
     /// Its state.
     pub state: OnionState,
     /// How long the state has stood, in seconds of awake time; for
-    /// `reachable`, since the last probe came back.
+    /// `reachable`, since the last probe came back, with the machine's
+    /// sleep since counted: that evidence aged through it.
     pub age: u64,
     /// Why it is unreachable; `None` unless `unreachable`.
     pub cause: Option<OnionCause>,
+    /// How the directories answered in the check the last probe settled;
+    /// `None` unless `reachable`. A `reachable` that stands on the probe
+    /// alone says `unmatched` here.
+    pub directory: Option<OnionDirectory>,
 }
 
 /// How a bootstrap is going (IG-Q98).
@@ -741,6 +818,7 @@ impl ManagedTor {
         let onion = self.onion.as_ref().is_some_and(|onion| {
             matches!(onion.state, OnionState::Unknown { .. })
                 || matches!(onion.cause, Some(OnionCause::Unknown { .. }))
+                || matches!(onion.directory, Some(OnionDirectory::Unknown { .. }))
         });
         cause
             || onion

@@ -720,6 +720,8 @@ stale_through = [
   { through = "7c51f485ab8ca56a3c04bce36632881e449dc223", note = "The serve-fault report (7c51f485ab). On a 200 that ends short of its signature (the store failing mid-body, a byte past the opened length, a body short of it), serve.rs calls ShardBody::report_fault after counting the lookup failure: for a held body that inserts the shard into the wallet's fault set and wakes the body-store leg, with no store read and no actor message. A served 200, a refusal and a requester that stops reading are unchanged. The pass the report wakes reads the reported shard's frame through the same one-worker actor, the contention a sweep already has, once per report and not again while that shard's alarm is unanswered. BodyStore gains test_tamper_chunk behind the test-only test-tamper feature; no shipped build compiles it. Not re-measured." },
   { through = "d27fc3fd00c43b41dd31f92e61bb4fdeefda8a9a", note = "The fault queue keeps fresh reports apart from shards a pass could not check (d27fc3fd00): report_fault still inserts one shard and wakes the leg, with no store read and no actor message, and a served 200, a refusal and a requester that stops reading are unchanged. Not re-measured." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", note = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
+  { through = "2917f41856e365a1870f64ac484aad522e8318c4", note = "TSR-W3: the serve endpoint recognises its persona's own reachability probe. Each connection's head, once read and before it is parsed, is looked up in the persona's probe table (a fixed, small number of slots); an endpoint bound without a table skips the step. A request that is not a probe goes on through the same gate, store, counters and signer as before. Not re-measured: the added work is one bounded in-memory comparison per connection, with no I/O." },
+  { through = "4f54dfb87283a50c025a14e2bf3ecd8090f44a53", note = "TSR-W3: the persona host moves onto the shared Tor supervisor. On these paths it rewrites two lines of the crate's module comment. No code line changed; no cost moved." },
 ]
 
 [[path_set]]
@@ -794,6 +796,8 @@ stale_through = [
   { through = "7c51f485ab8ca56a3c04bce36632881e449dc223", note = "The serve-fault report (7c51f485ab). On a 200 that ends short of its signature (the store failing mid-body, a byte past the opened length, a body short of it), serve.rs calls ShardBody::report_fault after counting the lookup failure: for a held body that inserts the shard into the wallet's fault set and wakes the body-store leg, with no store read and no actor message. A served 200, a refusal and a requester that stops reading are unchanged. The pass the report wakes reads the reported shard's frame through the same one-worker actor, the contention a sweep already has, once per report and not again while that shard's alarm is unanswered. BodyStore gains test_tamper_chunk behind the test-only test-tamper feature; no shipped build compiles it. Not re-measured." },
   { through = "d27fc3fd00c43b41dd31f92e61bb4fdeefda8a9a", note = "The fault queue keeps fresh reports apart from shards a pass could not check (d27fc3fd00): report_fault still inserts one shard and wakes the leg, with no store read and no actor message, and a served 200, a refusal and a requester that stops reading are unchanged. Not re-measured." },
   { through = "08ee35aaef58304227340e0bda03d8ccf5b31db3", note = "The rules sweep (structural PR 4a) rewrites rule-number citations in comments on these paths, the core-class rules having moved to 101-199. No code line changed; no cost moved." },
+  { through = "2917f41856e365a1870f64ac484aad522e8318c4", note = "TSR-W3: the serve endpoint recognises its persona's own reachability probe. Each connection's head, once read and before it is parsed, is looked up in the persona's probe table (a fixed, small number of slots); an endpoint bound without a table skips the step. A request that is not a probe goes on through the same gate, store, counters and signer as before. Not re-measured: the added work is one bounded in-memory comparison per connection, with no I/O." },
+  { through = "4f54dfb87283a50c025a14e2bf3ecd8090f44a53", note = "TSR-W3: the persona host moves onto the shared Tor supervisor. On these paths it rewrites two lines of the crate's module comment. No code line changed; no cost moved." },
 ]
 
 [[constant]]
@@ -1136,6 +1140,7 @@ stale_through = [
   { through = "b783a10ddba59467bb674906ab0ffa9cbc1ab59f", note = "TSR-W1, a persistent onion's guards (Rick, 2026-11-27): link.rs's InboundCause gains GuardsRefused and GuardsUnfilled, values the Tor supervisor publishes on the link's inbound facet while an onion is withheld for its guards. Enum variants only; no dial, handshake or gap I/O changes. Not re-measured; the rows stay stale." },
   { through = "43423d596cf8833dd7ed96aad22d8a1abf87c36f", note = "The pool refill (the pool has no file, Rick 2026-11-28): cause.rs gains a close kind (RefillUnasked, 24, the session-refusal class) the relay closes a session with when a pool refill answer arrives unasked, from another session, twice or late; the session layer gains a dispatch arm for the new 2018 notification, a message between established peers. No dial, handshake or gap I/O changes. Not re-measured; the rows stay stale." },
   { through = "7271b3636fd65c2c3ef28252ef1ff2e06d2e5a3e", note = "shekyl-p2p-transport takes the workspace's lints. The Noise responder drops its ephemeral X25519 secret right after the Diffie-Hellman that is its last use, so the same zeroize runs a few statements earlier; no I/O or computation is added. The other changes are in noise.rs's unit tests and the c5_iai bench, which the spans do not run. Dial, handshake and gap waits are unchanged. Not re-measured." },
+  { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", note = "In these paths the item-2 change (Rick, 2026-12-11) adds one variant, NetworkDown, to the link's inbound cause enum in link.rs, with its comment: a value the node layer carries when the managed Tor says its network is down. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
 ]
 
 [[constant]]
@@ -1295,6 +1300,7 @@ cleared = [
   { through = "43423d596cf8833dd7ed96aad22d8a1abf87c36f", reason = "The pool refill (the pool has no file, Rick 2026-11-28): cause.rs gains a close kind (RefillUnasked, 24, the session-refusal class) the relay closes a session with when a pool refill answer arrives unasked, from another session, twice or late; the session layer gains a dispatch arm for the new 2018 notification, a message between established peers. No dial, handshake or gap I/O changes." },
   { through = "8e262272db1bbb96da702715368d557d6be3d068", reason = "TSR-W2 folds shekyl-tor-control-daemon into shekyl-tor-supervisor: in these paths only publish.rs's two use lines change, naming the new crate for the same DaemonTorControl, DaemonTorPublishError and OnionPow. The moved files are the same code. The Tor dial, the gap, the shutdown wait and their I/O are unchanged, so the 2026-10-14 capture still prices this tree." },
   { through = "3bbfcac83ede387374eeb9f57112ef5fe66f5667", reason = "A listener test only: the closed-SOCKS-port test waits up to ten seconds for its cause, because Windows refuses a loopback connect to a closed port only after about two seconds. No code path changes; the Tor dial, the gap, the shutdown wait and their I/O are unchanged, so the 2026-10-14 capture still prices this tree." },
+  { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", reason = "In these paths the item-2 change (Rick, 2026-12-11) adds one variant, NetworkDown, to the link's inbound cause enum in link.rs, with its comment: a value the node layer carries when the managed Tor says its network is down. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
 ]
 
 [[constant]]
@@ -2431,3 +2437,39 @@ capture_rev = "c7d8418538e0c9e4e500a08a66a18e951c2aee4d"
 rev_source = "capture header. Eight rounds alternating #1632 (arm c) and its base (arm b): one proof step 174.34 to 174.46 ms at c, 182.53 to 182.66 ms at b; the worst form check 22.45 to 22.48 ms on both (a spend at the output cap); seven checks per proof at c in every round, rounded down as the registration fixed."
 path_set = "pool-owner"
 disposition = "floor"
+
+# How long after a wake the overdue check leaves Tor to start its own
+# upload round (`TOR_SUPERVISOR.md` §4.5, "Overdue"; Rick, 2026-12-05):
+# twice the worst time from a wake to Tor's first upload, on the floor
+# device. Tor's schedule and the network set that time, not this tree's
+# code.
+
+[[path_set]]
+id = "tor-wake"
+spec = [
+  "rust/shekyl-tor-control-client/src/supervisor/core",
+]
+cleared = [
+  { through = "4cf51449666fc9286c4bc174ca502f08d01d5863", reason = "4cf5144966 (Rick's review fix on #1791): the probe's sleep total is read beside the take and the status age uses the total the core has folded. It changes where the supervisor reads the machine's sleep, not when Tor begins an upload round after a wake, which is the reading; the run was a freeze, in which that total does not move." },
+  { through = "f0b3d887bd90a6a77b662b435bf13c66059cd8d6", reason = "f0b3d887bd sets WAKE_FLOOR to 152 s from this capture: the constant's own change, with no other code in the path set." },
+  { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", reason = "The onion's facet follows Tor's statement about its network (Rick, 2026-12-11): a new inbound cause while Tor says its network is down, and a check at probe_after_min when the statement ends. WAKE_FLOOR is read only by the overdue check after a wake, which this does not touch: no upload round is added or moved, and the measured span, from a wake to Tor's first upload, is Tor's." },
+  { through = "8c8368baefcbd63fd2fc6784103df627c72def1e", reason = "TSR-W3 on the wake branch: 5aa259995d adds how the directories answered to a Reachable verdict, 4f54dfb872 moves the persona's Tor onto the shared supervisor, and the merge 8c8368baef brings the two branches together. None changes when the core checks after a wake or what it waits for: WAKE_FLOOR is read only by the overdue check after a wake, and Tor's own schedule sets the measured span." },
+  { through = "d0761eaa8af2747e40b3bf8d565b2e383cce23a2", reason = "d0761eaa8a places the next reachability check at the delay's floor in one function, which a wake and a network return both call. A wake still restarts this node's own waits after that call. WAKE_FLOOR is read only by the overdue check after a wake, which this does not touch, and the measured span stays Tor's own upload." },
+  { through = "755ccd8309868f42dbcbb62b1f386203a51b25cd", reason = "5656da53d7 stores the sleep total once per pass and applies Tor's network statement before the posture line; while the statement stands the overdue republish waits without moving its anchor. 755ccd8309 sets the recovery check's floor again at each end of the statement. WAKE_FLOOR keeps its value and stays the overdue check's wait after a wake; no upload round is added, and the measured span, from a wake to Tor's first upload, is Tor's own." },
+  { through = "e716ef1b1166c7f9593a510b97d613f4c51504a4", reason = "e716ef1b11 merges the wake branch at 755ccd8309 into TSR-W3: a network return takes the wake branch's own recovery check, and a wake places its check through the same floor function as before. WAKE_FLOOR keeps its value and stays the overdue check's wait after a wake; the measured span is Tor's upload after a wake." },
+  { through = "adccb9162730d7e38cfc0d6e2249fca275b9daa1", reason = "adccb91627 holds the fetches of every check dropped before its judgment, and makes Tor's network statement one of the reasons a republish is held off, so an owed retry and a queued send wait as the overdue check already did. A wake extends the holds and re-floors the owed recovery check. WAKE_FLOOR keeps its value and its one reader; no upload round is added or moved, and the measured span, from a wake to Tor's first upload, is Tor's own." },
+  { through = "96a39dbabc854600c2a857fe3fb464d6347c7a77", reason = "96a39dbabc gives a held fetch's answer window its own deadline, so a hold is forgotten when it ends and a wake restarts only one still running. The holds gate a check's directory fetches, not an upload: WAKE_FLOOR keeps its value and its one reader, no upload round is added or moved, and the measured span, from a wake to Tor's first upload, is Tor's own." },
+]
+
+[[constant]]
+name = "tor_wake_floor_ns"
+defined_in = "rust/shekyl-tor-control-client/src/supervisor/core/mod.rs"
+needle = "pub const WAKE_FLOOR: Duration = Duration::from_secs(152);"
+measured_by = ["BA-T50"]
+status = "current"
+compiler_built = false
+compiler_independent_reason = "The time from a wake to Tor's own first upload round: set by Tor's wall-clock schedule and the network, not by this tree's codegen."
+capture = "docs/benchmarks/tor_wake_floor_20261211.md"
+capture_rev = "294b47c8abdb34e8c90c50c6651a9a1da9871ca2"
+rev_source = "the record names the build: #1791 at 294b47c8ab, a release build with Policy::wake_floor raised to 30 min for the run so a slow round is read and not cut off (Rick, 2026-12-11). A freeze, not a suspend: the daemon and its Tor stopped and the node's link down for 11,400 s. One wake, one reading, 75.646 s; twice it, to the second above, is 152 s (Rick, 2026-12-11: one long freeze, the floor at twice the worst reading). The short leg (300 s, 5 wakes, at the 180 s the constant held then) gave no reading."
+path_set = "tor-wake"

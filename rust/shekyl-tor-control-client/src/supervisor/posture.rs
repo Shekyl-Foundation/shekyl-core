@@ -7,6 +7,8 @@
 //! supervisor's snapshot puts this read in the wire's shape, and that
 //! crate's renderer is the one place it becomes words (`TSR-Q13`).
 
+use shekyl_timing_engine::Asleep;
+
 /// The phase the posture line shows (§4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
@@ -64,6 +66,54 @@ pub enum InboundCause {
     /// until they are pinned; the pin is asked again when Tor's consensus
     /// changes.
     GuardsUnfilled,
+    /// Tor says it cannot reach its network, or that no directory answers,
+    /// while it runs ([`Cause::ExternalBlocked`],
+    /// [`Cause::DirectoryUnreachable`]). Nobody reaches this onion through
+    /// a Tor that is cut off, whatever the last probe proved. Nothing is
+    /// wrong with the descriptor, so none is published again. Tor's own
+    /// statement sets this and Tor's own statement ends it: the facet is
+    /// `Publishing` from the moment Tor says it reaches its network, until
+    /// the check scheduled then comes back (Rick, 2026-12-11). An outage
+    /// Tor has not reported is not seen here.
+    NetworkDown,
+}
+
+impl InboundCause {
+    /// This cause as the status carries it ([`shekyl_tor_status::OnionFault`]).
+    ///
+    /// The wire's [`shekyl_tor_status::OnionCause`] is this value plus the
+    /// unknown arm only a decode produces. The clock's lag is whole seconds,
+    /// which is the unit the status names. `Unchecked` is not a cause the
+    /// instance gives: a reader derives it from the evidence's age.
+    #[must_use]
+    pub fn fault(self) -> shekyl_tor_status::OnionFault {
+        use shekyl_tor_status::OnionFault;
+        match self {
+            Self::ProbeTimedOut => OnionFault::ProbeMissed,
+            Self::UploadsRefused => OnionFault::UploadsRefused,
+            Self::ClockBehind { behind } => OnionFault::ClockBehind(behind.as_secs()),
+            Self::DescriptorNotFound => OnionFault::DescriptorMissing,
+            Self::PublishedElsewhere => OnionFault::PublishedElsewhere,
+            Self::GuardsRefused => OnionFault::GuardsRefused,
+            Self::GuardsUnfilled => OnionFault::GuardsUnfilled,
+            Self::NetworkDown => OnionFault::NetworkDown,
+        }
+    }
+}
+
+/// How the directories answered in the check that found the onion
+/// reachable (`TOR_PERSONA_HOST_ROUND.md` §1.1, `TSR-Q24`). The probe came
+/// back in both; they differ in what stands beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Directories {
+    /// More than half of the directories the check counted hold the
+    /// descriptor this node published.
+    Held,
+    /// The check counted no directory: none the round reached holds the
+    /// descriptor Tor's client asks for, or none answered about it. The
+    /// probe alone decided, and Tor answers that from its own cached
+    /// descriptor, so this is no fact about the directories.
+    Unmatched,
 }
 
 /// Can peers reach this node's onion (`TOR_SUPERVISOR.md` §4.1), in the
@@ -81,8 +131,15 @@ pub enum Inbound {
     },
     /// The last probe arrived, at `evidence_at`.
     Reachable {
-        /// When the probe's nonce came back.
+        /// When the probe's nonce came back, in the core's clock.
         evidence_at: u64,
+        /// The machine's sleep total at that moment. The core's clock
+        /// leaves a sleep out, and the evidence is as old as the world has
+        /// made it: its age adds the sleep since
+        /// ([`shekyl_timing_engine::Asleep::elapsed`]).
+        asleep: Asleep,
+        /// How the directories answered in the check that probe settled.
+        directories: Directories,
     },
     /// Not reachable since `since`, for `cause`. The onion is being
     /// published again.

@@ -18,20 +18,10 @@
 //! | Family | Crate | Capability type | Instance |
 //! |---|---|---|---|
 //! | **client** (this crate) | `shekyl-tor-control-client` | [`TorControlClient`](control::TorControlClient) | none — data directory, control port and service key are parameters |
-//! | **wallet** | `shekyl-tor-control-wallet` | `WalletTorControl` | durable archival-P onion, vanguards, SP-T0 supervisor |
-//! | **daemon** | `shekyl-tor-supervisor` (PWD-E7 piece 2; `TSR-W2`) | `DaemonTorControl` | a per-boot onion, or a persistent one whose guards are pinned (`TSR-W1`) |
+//! | **supervisor** | `shekyl-tor-supervisor` (`TSR-W2`) | `Instance` | one managed Tor per host: the daemon's (a per-boot onion, or a persistent one whose guards are pinned, `TSR-W1`) and a persona's (`shekyl-p-host`, `TSR-W3`: a durable archival-P onion behind managed guards) |
 //!
-//! `DaemonTorControl` is named so the sibling is grepable. It is **not**
-//! stubbed here: an empty daemon crate would be speculative scaffolding
-//! (rules 15/21). It lands with the daemon consumer, not ahead of it.
-//!
-//! This crate does not know which family is talking to it. A function that
+//! This crate does not know which host is talking to it. A function that
 //! defaulted, inferred, or discovered the instance cannot compile.
-//!
-//! The wallet crate does **not** re-export [`control::TorControlClient`],
-//! `ManagedTor`, or `AddOnion`. A caller that wants to launch or speak the protocol names
-//! this crate. A caller that only needs types already on `WalletTorControl`'s
-//! public surface names the wallet crate.
 
 #![deny(unsafe_code)]
 

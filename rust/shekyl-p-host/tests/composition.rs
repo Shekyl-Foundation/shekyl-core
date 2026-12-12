@@ -32,17 +32,15 @@ use shekyl_curve_tree::{
 use shekyl_onion_key::OnionKeypair;
 use shekyl_p_host::{
     DaemonTipCache, HostError, PassKey, PersonaServing, PersonaServingHost, PinError, PinReport,
-    PinnedServeSet, PriorityFailures, RefusingKey, ReportedSet, ServeCounters, ServeObligation,
-    ServeSetPinner, Staleness, StalenessBound, StoreFacts, StoreIdentity,
+    PinnedServeSet, PriorityFailures, RefusingKey, ReportedSet, ServeObligation, ServeSetPinner,
+    Staleness, StalenessBound, StoreFacts, StoreIdentity,
 };
+use shekyl_p_host::{FirstInProcess, NoLines, OnionIdentity, PersonaTor, PinSource, Predecessor};
 use shekyl_p_serve::HeldShardSource;
 use shekyl_p_serve::{TestReceiptKeySigner, RECEIPT_ENVELOPE_LEN};
 use shekyl_p_store::{BodyStore, StoreKey};
-use shekyl_tor_control_wallet::service::{
-    EventSink, OnionIdentity, ServingPosture, SupervisorPolicy, TorBinarySource, TorPosture,
-    WalletTorControlConfig,
-};
-use shekyl_types::ShardId;
+use shekyl_timing_engine::{EngineService, MonotonicClock};
+use shekyl_types::{PSlot, ShardId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -302,28 +300,43 @@ impl IncoherentPinner {
     const STORE: StoreIdentity = StoreIdentity::new(7);
 }
 
-/// A supervisor config whose binary cannot pass the gate, with a backoff
-/// short enough that several incarnations fail inside a test.
-fn churning_tor(dir: &tempfile::TempDir) -> WalletTorControlConfig {
+/// The timing engine the tests' Tor instances own their waits on: one for
+/// the test binary, as a wallet process has one.
+fn engine() -> &'static EngineService<MonotonicClock> {
+    static ENGINE: std::sync::OnceLock<EngineService<MonotonicClock>> = std::sync::OnceLock::new();
+    ENGINE.get_or_init(|| EngineService::start(MonotonicClock::new()))
+}
+
+/// Room for anything: these hosts launch no Tor.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the shape of the instance's free-space probe"
+)]
+fn plenty(_path: &std::path::Path) -> std::io::Result<u64> {
+    Ok(u64::MAX)
+}
+
+/// A persona's Tor whose binary cannot pass the pin: the instance refuses
+/// it before every launch, so the host runs with no Tor at all.
+fn churning_tor(dir: &tempfile::TempDir) -> PersonaTor {
     let bogus = dir.path().join("not-tor");
     std::fs::write(&bogus, b"not a tor binary").expect("write bogus binary");
-    let (events, _events) = EventSink::bounded();
-    WalletTorControlConfig {
-        binary: TorBinarySource::At(bogus),
-        data_dir: dir.path().join("data"),
-        events,
-        policy: SupervisorPolicy {
-            backoff_base: Duration::from_millis(5),
-            backoff_cap: Duration::from_millis(20),
-            trust_retry: Duration::from_millis(5),
-            ..SupervisorPolicy::default()
-        },
-        disable_network: true,
-        // Deliberately wrong: `start` is the sole author of the posture, and
-        // this asserts it does not inherit the caller's.
-        posture: ServingPosture::Client,
+    PersonaTor {
+        root: dir.path().join("tor"),
+        pin: PinSource::Discover(Some(bogus)),
+        engine: engine().handle(),
+        free_space: plenty,
+        lines: Arc::new(NoLines),
     }
 }
+
+/// What admits a test's host: each is the first of its own.
+fn first() -> Predecessor {
+    Predecessor::First(FirstInProcess::for_test())
+}
+
+/// The slot the tests' personas serve.
+const SLOT: PSlot = PSlot::from_raw(0);
 
 fn identity() -> OnionIdentity {
     OnionIdentity::from_keypair(OnionKeypair::ephemeral().expect("OS CSPRNG"))
@@ -580,169 +593,10 @@ async fn a_report_whose_outcomes_do_not_cover_its_own_set_mints_no_witness() {
 // The composition
 // ---------------------------------------------------------------------------
 
-#[tokio::test]
-async fn the_serving_endpoint_outlives_tor_incarnations() {
-    // The load-bearing invariant. `WalletTorControl` republishes the onion on every
-    // incarnation from one `OnionServiceSpec` holding one loopback target, so
-    // a listener that rebound per incarnation would leave the published
-    // address pointing at a dead port — the persona looks healthy, publishes,
-    // and answers nothing.
-    //
-    // The supervisor here cannot launch (its binary fails the hash gate), so
-    // it churns through failed incarnations for the length of the test. The
-    // serving endpoint must be untouched by that.
-    //
-    // What enforces the invariant is the *absence* of a rebind path, not this
-    // test — `serve_addr` reads a field nothing mutates. What this test
-    // genuinely establishes is the observable half: the listener is still
-    // answering, with the same bytes, after the supervisor has failed
-    // repeatedly. It is the guard against someone adding the rebind later.
-    let store = Arc::new(LeafStore::open_ephemeral().expect("open store"));
-    store
-        .append_block_deltas(&segment_entries(), &[], &[], BlockHeight::from_raw(10_000))
-        .expect("append and freeze segment 0");
-
-    let pinner = StorePinner::new(Arc::clone(&store), &[0], BlockHeight::from_raw(10_000));
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    let id = identity();
-    let expected_service_id = id.service_id().clone();
-    let key = test_key();
-    let host = PersonaServingHost::start(
-        churning_tor(&dir),
-        PersonaServing {
-            identity: id,
-            virtual_port: 80,
-            max_streams: 8,
-            key: Arc::clone(&key) as Arc<dyn PassKey>,
-            tip: tip_at(10_000),
-            bodies: bodies_holding(&[0]),
-        },
-        &pinner,
-        &PriorityFailures::new(),
-    )
-    .await
-    .expect("host starts without a working tor — the endpoint does not need one");
-
-    // Derived, so it is known before tor is.
-    assert_eq!(host.service_id(), &expected_service_id);
-
-    let addr = host.serve_addr();
-    assert!(addr.ip().is_loopback(), "the serve target is loopback");
-
-    let first = fetch(addr, "/shard/0", 10_000).await;
-    assert_eq!(
-        served_segment_len(&first),
-        HELD_FRAME.len() as u64,
-        "a whole shard, not a 404 that happens to be non-empty"
-    );
-    // The envelope verifies against the key the host was started with,
-    // over the transcript the request fixed — at a gate centred on the
-    // daemon tip the host was started with (`WSS-24`).
-    // The digest is recomputed here from the bytes that came over the wire,
-    // as a fetcher does: it verifies only if the persona signed for exactly
-    // these bytes under this request's nonce.
-    let (signature, framed) = envelope_of(&first);
-    verify_receipt_transcript(
-        key.public_key(),
-        &shekyl_archival_retention::PassTranscript::new(
-            shekyl_archival_retention::PassRequestHeader::from_parts(
-                shekyl_archival_retention::PassStream::Economy,
-                NONCE,
-                anchor_for(10_000),
-                shekyl_types::BlockHash::from_bytes(ANCHOR_HASH),
-            ),
-            0,
-            pass_delivery_digest(&NONCE, framed),
-        ),
-        &signature,
-    )
-    .expect("the served countersignature binds header, shard id and the delivered bytes");
-    let mut tampered = framed.to_vec();
-    *tampered.last_mut().expect("a served shard is not empty") ^= 1;
-    assert!(
-        verify_receipt_transcript(
-            key.public_key(),
-            &shekyl_archival_retention::PassTranscript::new(
-                shekyl_archival_retention::PassRequestHeader::from_parts(
-                    shekyl_archival_retention::PassStream::Economy,
-                    NONCE,
-                    anchor_for(10_000),
-                    shekyl_types::BlockHash::from_bytes(ANCHOR_HASH)
-                ),
-                0,
-                pass_delivery_digest(&NONCE, &tampered)
-            ),
-            &signature
-        )
-        .is_err(),
-        "the same signature must not cover a body that differs in one byte"
-    );
-
-    // Let the supervisor fail several incarnations.
-    let mut posture = host.posture();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    let mut failures = 0u32;
-    while failures < 3 {
-        tokio::select! {
-            changed = posture.changed() => {
-                changed.expect("supervisor alive");
-                if matches!(
-                    &*posture.borrow_and_update(),
-                    TorPosture::Degraded { .. } | TorPosture::Restarting { .. }
-                ) {
-                    failures += 1;
-                }
-            }
-            () = tokio::time::sleep_until(deadline) => {
-                panic!("supervisor never reported a failed incarnation");
-            }
-        }
-    }
-
-    assert_eq!(
-        host.serve_addr(),
-        addr,
-        "the loopback target must not move under incarnation churn"
-    );
-    let second = fetch(addr, "/shard/0", 10_000).await;
-    // "The same bytes" is the frame, not the whole body: hybrid signing is
-    // randomized, so two serves of one shard carry two valid envelopes over
-    // one identical payload. Compare what the persona is obligated to
-    // reproduce, and verify what it is obligated to bind.
-    let (second_signature, second_frame) = envelope_of(&second);
-    assert_eq!(
-        second_frame,
-        envelope_of(&first).1,
-        "and it must still be serving the same bytes"
-    );
-    verify_receipt_transcript(
-        key.public_key(),
-        &shekyl_archival_retention::PassTranscript::new(
-            shekyl_archival_retention::PassRequestHeader::from_parts(
-                shekyl_archival_retention::PassStream::Economy,
-                NONCE,
-                anchor_for(10_000),
-                shekyl_types::BlockHash::from_bytes(ANCHOR_HASH),
-            ),
-            0,
-            pass_delivery_digest(&NONCE, second_frame),
-        ),
-        &second_signature,
-    )
-    .expect("the second serve is countersigned too");
-    let ServeCounters {
-        served,
-        lookup_failures,
-        sign_failures,
-        ..
-    } = host.counters();
-    assert_eq!(served, 2);
-    assert_eq!(lookup_failures, 0);
-    assert_eq!(sign_failures, 0);
-
-    host.shutdown().await;
-}
+// `the_serving_endpoint_outlives_tor_incarnations` is not here: it kills a
+// real Tor and watches the endpoint stay and the onion return, in the live
+// two-process run (`TOR_PERSONA_HOST_ROUND.md` §9; Rick, 2026-12-11). It does
+// not run against a Tor that never starts.
 
 #[tokio::test]
 async fn shutdown_stops_the_listener() {
@@ -756,6 +610,7 @@ async fn shutdown_stops_the_listener() {
     let host = PersonaServingHost::start(
         churning_tor(&dir),
         PersonaServing {
+            slot: SLOT,
             identity: identity(),
             virtual_port: 80,
             max_streams: 8,
@@ -765,6 +620,7 @@ async fn shutdown_stops_the_listener() {
         },
         &pinner,
         &PriorityFailures::new(),
+        first(),
     )
     .await
     .expect("start");
@@ -775,7 +631,7 @@ async fn shutdown_stops_the_listener() {
         "serving before stop"
     );
 
-    host.shutdown().await;
+    let _dropped = host.shutdown().await.expect("the instance's run returned");
 
     assert!(
         TcpStream::connect(addr).await.is_err(),
@@ -832,6 +688,7 @@ async fn overlapping_refreshes_cannot_install_an_older_witness_last() {
     let host = PersonaServingHost::start(
         churning_tor(&dir),
         PersonaServing {
+            slot: SLOT,
             identity: identity(),
             virtual_port: 80,
             max_streams: 8,
@@ -841,6 +698,7 @@ async fn overlapping_refreshes_cannot_install_an_older_witness_last() {
         },
         &pinner,
         &PriorityFailures::new(),
+        first(),
     )
     .await
     .expect("start");
@@ -864,7 +722,7 @@ async fn overlapping_refreshes_cannot_install_an_older_witness_last() {
         "the stamp must come from the last attempt to run, not the last to finish"
     );
 
-    host.shutdown().await;
+    let _dropped = host.shutdown().await.expect("the instance's run returned");
 }
 
 #[tokio::test]
@@ -890,6 +748,7 @@ async fn a_refresh_pins_shards_gained_since_the_host_started() {
     let host = PersonaServingHost::start(
         churning_tor(&dir),
         PersonaServing {
+            slot: SLOT,
             identity: identity(),
             virtual_port: 80,
             max_streams: 8,
@@ -899,6 +758,7 @@ async fn a_refresh_pins_shards_gained_since_the_host_started() {
         },
         &pinner,
         &PriorityFailures::new(),
+        first(),
     )
     .await
     .expect("start");
@@ -930,7 +790,7 @@ async fn a_refresh_pins_shards_gained_since_the_host_started() {
         "the gained shard must be servable — an unrefreshed host loses it here"
     );
 
-    host.shutdown().await;
+    let _dropped = host.shutdown().await.expect("the instance's run returned");
 }
 
 #[tokio::test]
@@ -1267,6 +1127,7 @@ async fn a_failing_refresh_is_visible_when_both_store_clocks_are_frozen() {
     let host = PersonaServingHost::start(
         churning_tor(&dir),
         PersonaServing {
+            slot: SLOT,
             identity: identity(),
             virtual_port: 80,
             max_streams: 8,
@@ -1276,6 +1137,7 @@ async fn a_failing_refresh_is_visible_when_both_store_clocks_are_frozen() {
         },
         &pinner,
         &PriorityFailures::new(),
+        first(),
     )
     .await
     .expect("start");
@@ -1317,7 +1179,7 @@ async fn a_failing_refresh_is_visible_when_both_store_clocks_are_frozen() {
         Staleness::Current { lag: 0 }
     );
 
-    host.shutdown().await;
+    let _dropped = host.shutdown().await.expect("the instance's run returned");
 }
 
 #[tokio::test]
@@ -1335,6 +1197,7 @@ async fn a_failed_refresh_leaves_the_previous_pins_in_place() {
     let host = PersonaServingHost::start(
         churning_tor(&dir),
         PersonaServing {
+            slot: SLOT,
             identity: identity(),
             virtual_port: 80,
             max_streams: 8,
@@ -1344,6 +1207,7 @@ async fn a_failed_refresh_leaves_the_previous_pins_in_place() {
         },
         &pinner,
         &PriorityFailures::new(),
+        first(),
     )
     .await
     .expect("start");
@@ -1370,7 +1234,7 @@ async fn a_failed_refresh_leaves_the_previous_pins_in_place() {
         HELD_FRAME.len() as u64
     );
 
-    host.shutdown().await;
+    let _dropped = host.shutdown().await.expect("the instance's run returned");
 }
 
 #[tokio::test]
@@ -1381,6 +1245,7 @@ async fn start_refuses_a_pinner_that_cannot_pin() {
     let err = PersonaServingHost::start(
         churning_tor(&dir),
         PersonaServing {
+            slot: SLOT,
             identity: identity(),
             virtual_port: 80,
             max_streams: 8,
@@ -1390,10 +1255,14 @@ async fn start_refuses_a_pinner_that_cannot_pin() {
         },
         DeadPinner,
         &PriorityFailures::new(),
+        first(),
     )
     .await
     .expect_err("a dead pinner cannot start a host");
-    assert!(matches!(err, HostError::Pin(PinError::Pinner { .. })));
+    assert!(matches!(err.error, HostError::Pin(PinError::Pinner { .. })));
+    // No Tor of this start was launched, so what admitted it comes back
+    // and the caller may start again with it.
+    assert!(matches!(err.predecessor, Predecessor::First(_)));
 }
 
 #[tokio::test]
@@ -1499,6 +1368,7 @@ async fn host_staleness_uses_the_live_witness() {
     let host = PersonaServingHost::start(
         churning_tor(&dir),
         PersonaServing {
+            slot: SLOT,
             identity: identity(),
             virtual_port: 80,
             max_streams: 8,
@@ -1508,6 +1378,7 @@ async fn host_staleness_uses_the_live_witness() {
         },
         &pinner,
         &PriorityFailures::new(),
+        first(),
     )
     .await
     .expect("start");
@@ -1527,7 +1398,7 @@ async fn host_staleness_uses_the_live_witness() {
         "ingest without refresh is stale on the host"
     );
 
-    host.shutdown().await;
+    let _dropped = host.shutdown().await.expect("the instance's run returned");
 }
 
 // ---------------------------------------------------------------------------
@@ -1947,6 +1818,7 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
     let host = PersonaServingHost::start(
         churning_tor(&dir),
         PersonaServing {
+            slot: SLOT,
             identity: identity(),
             virtual_port: 80,
             max_streams: 8,
@@ -1956,6 +1828,7 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
         },
         &pinner,
         &PriorityFailures::new(),
+        first(),
     )
     .await
     .expect("start");
@@ -2031,5 +1904,5 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
         "a persona must recover when its daemon does"
     );
 
-    host.shutdown().await;
+    let _dropped = host.shutdown().await.expect("the instance's run returned");
 }

@@ -79,8 +79,8 @@ fn replies(kind: &str) -> Vec<(String, Value)> {
 /// The subject exists: each directory holds the vectors the README lists.
 #[test]
 fn the_vector_set_is_there() {
-    assert_eq!(replies("known").len(), 29);
-    assert_eq!(replies("unknown").len(), 14);
+    assert_eq!(replies("known").len(), 32);
+    assert_eq!(replies("unknown").len(), 15);
     assert_eq!(replies("refused").len(), 4);
 }
 

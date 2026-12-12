@@ -14,6 +14,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use shekyl_timing_engine::Asleep;
+
 use super::posture::{
     BootstrapLine, Carriage, Cause, Inbound, ProgressWindow, ReportedSkew, Shown, Space, Status,
 };
@@ -118,6 +120,12 @@ pub struct Policy {
     /// core's clock, restarted at a wake. The driver never waits on it; the
     /// request runs off the loop (Rick, 2026-11-10).
     pub reply_bound: Duration,
+    /// How long after a wake the overdue check leaves Tor to start its own
+    /// upload round (§4.5, "Overdue"; Rick, 2026-12-05). Tor's upload
+    /// schedule is on the wall clock, so a descriptor that came due in the
+    /// sleep is usually uploaded soon after the wake; the check is the
+    /// backstop for when it is not.
+    pub wake_floor: Duration,
     /// Whether this Tor's second-layer guards are pinned before its onion is
     /// published (`TSR-W1`): [`VanguardsMode::Managed`] for an onion that
     /// keeps its guards, [`VanguardsMode::Off`] for one whose Tor keeps its
@@ -169,6 +177,7 @@ impl Policy {
             // second; 30 s keeps a wedge a fault within about a minute with
             // `alive_every`.
             reply_bound: REPLY_BOUND,
+            wake_floor: WAKE_FLOOR,
             // A per-boot onion; an onion that keeps its guards sets Managed.
             vanguards: VanguardsMode::Off,
         }
@@ -227,10 +236,37 @@ pub const EARLY_CONSENSUS_SKEW: Duration = Duration::from_secs(60);
 pub const CLOCK_BEHIND_AFTER: Duration =
     Duration::from_secs(CONSENSUS_DIST_DELAY.as_secs() + EARLY_CONSENSUS_SKEW.as_secs());
 
+/// How long after a wake the overdue check waits for Tor's own upload
+/// round: twice the 75.646 s the floor device measured from a wake to
+/// that round's first upload, to the second above (`TSR-M17`,
+/// `TOR_SUPERVISOR.md` §10; the ledger's `tor_wake_floor_ns`). A republish
+/// before then would cost a second round where Tor was about to start its
+/// own.
+pub const WAKE_FLOOR: Duration = Duration::from_secs(152);
+
 /// Tor's `HS_DESC_DEFAULT_LIFETIME` at the pinned tor 0.4.9.14
 /// (`src/feature/hs/hs_descriptor.h:30`): 3 hours.
 pub const DESCRIPTOR_LIFETIME: Duration = Duration::from_secs(3 * 60 * 60);
 
+/// How old a `Reachable` verdict's evidence can be in a healthy instance
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8, `TSR-F25`;
+/// `TOR_PERSONA_HOST_ROUND.md` §4). A host that reads a verdict older than
+/// this reads one its instance has stopped checking.
+///
+/// A healthy instance begins an upload round within
+/// [`DESCRIPTOR_LIFETIME`], or the core republishes to force one. After a
+/// sleep that check waits [`WAKE_FLOOR`] for Tor's own round first. The
+/// round ages [`ROUND_WAIT`], the probe is delayed up to
+/// [`PROBE_AFTER_MAX`], and the verdict takes up to two probe bounds
+/// ([`PROBE_WITHIN`]): the first attempt, and the one after the refetch.
+/// The age is the evidence's on the wake's clock: awake time, with the
+/// machine's sleep since counted ([`shekyl_timing_engine::Asleep::elapsed`]).
+pub const VERDICT_FRESH: Duration = DESCRIPTOR_LIFETIME
+    .saturating_add(WAKE_FLOOR)
+    .saturating_add(ROUND_WAIT)
+    .saturating_add(PROBE_AFTER_MAX)
+    .saturating_add(PROBE_WITHIN)
+    .saturating_add(PROBE_WITHIN);
 /// The data directory a launch takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchDirectory {
@@ -507,10 +543,13 @@ pub enum Input {
     },
     /// Tor resumed and closed its circuits.
     ClockJumped,
-    /// The driver was waiting on a timer and found it more than
-    /// `control::RESUMED_AFTER` late ([`crate::control::resume_lateness`]).
-    /// The machine slept. Folded before the reply that wait produced, so
-    /// the reply is judged on windows that start at the wake.
+    /// The machine slept, or the process stalled: across the driver's
+    /// wait the sleep total moved more than `control::RESUMED_AFTER`, or
+    /// the wait returned that much late
+    /// ([`crate::control::resume_lateness`]). Folded before the reply that
+    /// wait produced, so the reply is judged on windows that start at the
+    /// wake. The total itself is not an input. The driver stores it with
+    /// [`Core::hear_asleep`] before this fold, so the ages below count it.
     Resumed {
         /// How far past its deadline the waited timer fired.
         late_by: Duration,
@@ -647,6 +686,10 @@ pub enum Input {
         /// Process time when the handshake took the nonce, on this core's
         /// clock. Evidence only when it is before the probe's bound.
         arrived_at: u64,
+        /// The machine's sleep total read at that take. The fold can come
+        /// after a sleep the take was before, so the core does not date the
+        /// take from its own total.
+        asleep: Asleep,
     },
     /// The consensus does not recommend this Tor.
     DangerousVersion,
@@ -943,7 +986,25 @@ pub struct Core {
     /// first of those and after the probe is dropped. Standing down because
     /// a republish cannot help does not move it, and a hand-over the driver
     /// then withholds puts back the anchor it moved.
-    lifetime_from: Option<u64>,
+    lifetime_from: Option<resume::Marked>,
+    /// The machine's sleep total last stored by [`Core::hear_asleep`].
+    asleep: Asleep,
+    /// The overdue check does not fire before this: a wake plus
+    /// `Policy::wake_floor`.
+    wake_floor_until: Option<u64>,
+    /// Tor said it cannot reach its network while it runs, as of the last
+    /// fold ([`Core::network_edge`]).
+    network_down: bool,
+    /// When a reachability check asked by the end of Tor's network
+    /// statement goes out, while no probe can run yet. None when none is
+    /// owed. Armed from [`Core::arm_owed_recovery`] once a probe can;
+    /// cleared when one is already in hand and can finish, when the
+    /// statement begins again, or when Tor leaves Running.
+    recovery_check_at: Option<u64>,
+    /// Fetches whose check was dropped while Tor may still answer them.
+    /// The next check does not count those answers, and does not send to
+    /// the same directory until the answer arrives or the window ends.
+    retired_fetches: Vec<directories::RetiredFetch>,
     /// The anchor and hold to restore if the remedial send in
     /// [`clock::QueuedSend`] is withheld before it is published.
     queued_send: Option<clock::QueuedSend>,
@@ -1005,6 +1066,11 @@ impl Core {
             rounds: Vec::new(),
             stuck_rounds: 0,
             lifetime_from: None,
+            asleep: Asleep::NONE,
+            wake_floor_until: None,
+            network_down: false,
+            recovery_check_at: None,
+            retired_fetches: Vec::new(),
             queued_send: None,
             check_from: 0,
             probe_confirms: false,
@@ -1093,11 +1159,19 @@ impl Core {
                 answer,
             } => self.directory_answered(now, hsdir, descriptor_id.as_deref(), answer),
             Input::ProbeDialed { minted_at } => produced(self.probe_dialed(minted_at)),
-            Input::ProbeNotDialed => produced(self.probe_not_dialed()),
+            Input::ProbeNotDialed => produced(self.probe_not_dialed(now)),
             Input::ProbeArrived {
                 minted_at,
                 arrived_at,
-            } => self.probe_arrived(now, minted_at, arrived_at),
+                asleep,
+            } => self.probe_arrived(
+                now,
+                minted_at,
+                resume::Marked {
+                    at: arrived_at,
+                    asleep,
+                },
+            ),
             Input::OnionRejected => produced(self.onion_refused(now)),
             Input::EndpointReady => produced(self.endpoint_ready()),
             Input::ExternalBlocked => produced(self.blocked(now)),
@@ -1255,6 +1329,9 @@ impl Core {
         if self.probe.due().is_some_and(|at| now >= at) {
             items.extend(self.on_probe_deadline(now));
         }
+        if self.holds_due().is_some_and(|at| now >= at) {
+            self.forget_ended_holds(now);
+        }
         if self.directories_due().is_some_and(|at| now >= at) {
             items.extend(self.on_directories_deadline(now));
         }
@@ -1306,6 +1383,7 @@ impl Core {
             self.probe.due(),
             self.round_due(),
             self.overdue_due(),
+            self.holds_due(),
             self.directories_due(),
             self.republish_due(),
             self.path_due(),
@@ -1670,6 +1748,11 @@ impl Core {
     }
 
     fn say(&mut self, now: u64, cadence: Cadence) -> Vec<Action> {
+        // The line's key includes the inbound facet. Tor's statement about
+        // its network is applied first, so the line carries the facet that
+        // statement just wrote and a later close of the fold does not say
+        // it again.
+        self.network_edge(now);
         if self.announcements.say(
             now,
             cadence,
@@ -1858,7 +1941,15 @@ impl Core {
         }
     }
 
-    fn step(&mut self, now: u64, items: Vec<Produced>) -> Step {
+    fn step(&mut self, now: u64, mut items: Vec<Produced>) -> Step {
+        // A fold that built no line still ends Tor's statement here: a
+        // cause another cause overwrote, or a phase that left Running.
+        // A line built in the handler already applied the edge, so this
+        // call says only when that handler did not.
+        if self.network_edge(now) {
+            items.extend(produced(self.say(now, Cadence::Due)));
+        }
+        self.arm_owed_recovery(now);
         let mut items = self.route_requests(now, items);
         self.settle_shown(now);
         let inbound = self.inbound;

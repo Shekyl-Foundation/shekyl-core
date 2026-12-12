@@ -19,7 +19,8 @@
       "age": 3,
       "cause": {
         "intro-dead": null
-      }
+      },
+      "directory": null
     },
     "bootstrap": null,
     "carriage": "carries"

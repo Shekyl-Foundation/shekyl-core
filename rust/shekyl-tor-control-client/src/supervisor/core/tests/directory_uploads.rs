@@ -9,7 +9,7 @@
 //! counts for depends on how that upload ended, and an upload still open is
 //! asked from the reading taken with the list.
 
-use super::super::super::posture::{Inbound, InboundCause};
+use super::super::super::posture::{Directories, Inbound, InboundCause};
 use super::super::{
     Action, Core, Counted, DirectoryAnswer, DirectoryFetch, DirectoryReport, Exclusion, Input,
     OpenUploads, Step,
@@ -105,7 +105,9 @@ fn an_unconfirmed_upload_counts_missing_unless_its_copy_matches() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: secs(18)
+            evidence_at: secs(18),
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Held,
         },
         "confirmed uploads saying nothing are not counted: four of five"
     );
@@ -124,7 +126,9 @@ fn an_unconfirmed_upload_counts_missing_unless_its_copy_matches() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: secs(18)
+            evidence_at: secs(18),
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Held,
         },
         "an unconfirmed upload holding our copy is found: five of eight"
     );
@@ -147,7 +151,9 @@ fn our_failure_to_ask_is_not_counted_whatever_the_upload() {
     assert_eq!(
         core.status().inbound,
         Inbound::Reachable {
-            evidence_at: secs(18)
+            evidence_at: secs(18),
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Held,
         }
     );
     assert!(settled(&step)[4..]
