@@ -196,6 +196,10 @@ pub use secret_draw::{
     SelectedDraw, CHALLENGE_NONCE_CUSTOMIZATION, CHALLENGE_READS, DRAW_ATTEMPTS,
     DRAW_COMMIT_CUSTOMIZATION, DRAW_CUSTOMIZATION,
 };
+pub use section_bytes::{
+    bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes, SectionBytesTooLarge,
+    REFERENCE_FIXED_BYTES,
+};
 pub use segment_freeze::SEGMENT_LEAF_COUNT;
 pub use shard_coverage::{
     join_scarcity_micro, order_shard_coverage, ShardCoverageIn, ShardCoverageOut,
