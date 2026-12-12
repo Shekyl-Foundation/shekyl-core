@@ -73,29 +73,6 @@ where
 /// A chain-read handle.
 pub type ChainReadHandle = Arc<dyn ChainRead>;
 
-static LIVE: std::sync::Mutex<Option<Handles>> = std::sync::Mutex::new(None);
-
-/// The handles the running daemon's console reads. Set when the RPC starts.
-pub fn publish_live(handles: &Handles) {
-    *LIVE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handles.clone());
-}
-
-/// The published handles, or `None` before the RPC has started.
-#[must_use]
-pub fn live_handles() -> Option<Handles> {
-    LIVE.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
-
-/// The published chain, or `None` before the RPC has started.
-#[must_use]
-pub fn live_chain() -> Option<ChainReadHandle> {
-    live_handles().map(|handles| handles.chain)
-}
-
 /// One pool entry, as a listing reads it: never when it arrived (S7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolEntryFacts {

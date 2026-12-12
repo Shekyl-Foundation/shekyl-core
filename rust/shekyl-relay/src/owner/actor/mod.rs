@@ -15,7 +15,7 @@
 //! and the published snapshot replaced.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{noise_notify, ResponseTxpoolComplement};
@@ -170,6 +170,13 @@ impl std::fmt::Debug for RelayNow {
 #[derive(Clone, Debug)]
 pub struct RelayHandle {
     inbox: mpsc::UnboundedSender<Cmd>,
+    /// Written by the task, read by the handle. Both sides take the value
+    /// from a poisoned lock (`PoisonError::into_inner`). The guarded value
+    /// is an `Arc` replaced in one assignment, so no panic can leave it
+    /// half-written; and every shipped build aborts on panic, so only a
+    /// test can poison it. Skipping the write would freeze every reader on
+    /// a stale snapshot; panicking on the read would turn one panic into
+    /// another. The same rule applies to `origins` (`OW-F14`).
     snapshot: Arc<Mutex<Arc<RelaySnapshot>>>,
     /// This node's origin arm times. Not a field of [`RelaySnapshot`]:
     /// that snapshot is what health projects, and a transaction id does
@@ -199,7 +206,7 @@ impl RelayHandle {
     /// The zone's published reads.
     #[must_use]
     pub fn snapshot(&self) -> Arc<RelaySnapshot> {
-        Arc::clone(&self.snapshot.lock().expect("relay snapshot"))
+        Arc::clone(&self.snapshot.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// This node's judgment of `tx`, if it still holds the origin
@@ -214,7 +221,7 @@ impl RelayHandle {
         let armed_at = self
             .origins
             .lock()
-            .expect("origin arms")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&tx)
             .copied()?;
         Some(OriginPublication::judge(armed_at, self.now.get()))
@@ -509,12 +516,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 .filter_map(|(connector, watch)| watch.snapshot().map(|snap| (*connector, snap)))
                 .collect(),
         };
-        if let Ok(mut slot) = self.snapshot.lock() {
-            *slot = Arc::new(snapshot);
-        }
-        if let Ok(mut slot) = self.origins.lock() {
-            *slot = Arc::new(zone.origin_armed());
-        }
+        *self.snapshot.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(snapshot);
+        *self.origins.lock().unwrap_or_else(PoisonError::into_inner) =
+            Arc::new(zone.origin_armed());
         let verdict = zone.origin_verdict();
         if verdict != self.last_verdict {
             self.last_verdict = verdict;

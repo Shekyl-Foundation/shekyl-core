@@ -313,7 +313,6 @@ pub fn start(
         }
         None => None,
     };
-    crate::handles::publish_live(&handles);
     let config = ServerConfig {
         cors_origins: section.cors_origins.clone(),
         conn_limits,
