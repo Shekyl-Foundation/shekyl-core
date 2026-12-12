@@ -1642,3 +1642,67 @@ fn a_support_pass_is_not_serve_credit() {
 fn wide_archive() -> shekyl_archival_retention::SupportRoster {
     shekyl_archival_retention::SupportRoster::empty(std::num::NonZeroU64::MAX)
 }
+
+/// **The widest bundle the chain admits encodes at its byte bound**
+/// (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md` §18.3). The world holds
+/// `D = 8` pairs, so the count cap is `⌊72 / SEB⌋ + 1 = 1`; its one economy
+/// draw passes, and three seats are drawn and pass. Admission requires one
+/// support bit per seat and one record per set bit, so the admitted bundle
+/// is the bound's widest case and its bytes equal the bound.
+///
+/// Red edits: drop the support records from `bundle_byte_bound`'s body
+/// term, or the support bitmap from its reference term.
+#[test]
+fn the_widest_admitted_bundle_encodes_at_its_byte_bound() {
+    use shekyl_archival_retention::{
+        archival_params, bundle_byte_bound, select_support_shard, support_challenge_nonce,
+        DrawableSizes, PassStream, SectionBytes,
+    };
+
+    let mut world = BundleWorld::new(1);
+    let width = std::num::NonZeroU64::new(64).expect("non-zero");
+    world.view.archive_width.insert(world.h, width);
+    let seats: Vec<SupportSeat> = world
+        .personas
+        .iter()
+        .map(|p| SupportSeat {
+            persona: p.persona,
+            receipt_key: p.receipt_key(),
+        })
+        .collect();
+    let members = u32::try_from(seats.len()).expect("three seats");
+    world.view.support_roster.insert(world.h, seats);
+    let hash = fixture_block_hash(world.h);
+    let mut records = vec![world.record(0, 0)];
+    for (index, persona) in world.personas.iter().enumerate() {
+        let draw = u32::try_from(index).expect("three seats");
+        let shard = select_support_shard(&world.seed, &hash, &persona.persona, draw, width)
+            .expect("a non-zero archive selects");
+        let nonce = support_challenge_nonce(&world.seed, &hash, draw, 0);
+        records.push(world.persona_record(index, shard, PassStream::Support, &nonce));
+    }
+    let (reference, body) = world.assemble_support(
+        PassBitmap::from_passes(1, [0]).expect("the one economy bit"),
+        PassBitmap::from_passes(members, 0..members).expect("every support bit"),
+        &records,
+    );
+    let admitted = judge(&world, &reference, &body).expect("the widest bundle verifies");
+    assert_eq!(admitted.draws.len(), 1);
+    assert_eq!(admitted.support.len(), 3);
+
+    let seb = RuleSet::GENESIS.settlement_schedule().blocks();
+    let sizes = DrawableSizes {
+        pairs: world.drawable_epoch().len(),
+        support_members: u64::from(members),
+    };
+    assert_eq!(sizes.pairs, 8);
+    let bound = bundle_byte_bound(archival_params(), sizes, seb).expect("fits");
+    assert_eq!(
+        bound,
+        SectionBytes {
+            references: reference.encode().len() as u64,
+            bodies: body.as_bytes().len() as u64,
+            elements: 1,
+        }
+    );
+}

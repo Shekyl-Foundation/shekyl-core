@@ -780,6 +780,35 @@ fn a_fork_below_the_tip_enters_when_it_is_heavier() {
         assert!(sync.contains_header(last), "count {}", sync.header_count());
         assert_eq!(sync.selected().hash, last);
         assert!(sync.header_count() >= 15);
+
+        // The bodies of a branch that diverges below the tip are asked for
+        // as the branch's (`SO-D12u` §18.4): the epochs it opened above
+        // the fork are not the local chain's, so the request names the
+        // fork. Red edit: label every span `LocalChain`.
+        let mut out = Vec::new();
+        sync.handle(
+            Event::Room { seats: 4 },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        let on = out
+            .iter()
+            .find_map(|command| match command {
+                Command::RequestBodies { on, .. } => Some(*on),
+                _ => None,
+            })
+            .expect("the branch's bodies are wanted");
+        assert_eq!(
+            on,
+            crate::SpanOn::Branch {
+                fork: BlockHeight::from_raw(10),
+                first: BlockHeight::from_raw(11),
+                last: BlockHeight::from_raw(14),
+            }
+        );
     });
 }
 

@@ -793,6 +793,103 @@ fn no_body_is_requested_off_the_selected_chain() {
     });
 }
 
+/// **A span extending the local chain stops at the next epoch opening**
+/// (`SO-D12u` §18.4). The local tip is 20 and the epoch is 7 blocks, so 21
+/// opens an epoch. Two headers, 21 and 22, are on `H*`, and four seats are
+/// free. 21's section names only blocks below it, all on the local chain,
+/// and 21 is asked for. 22's names 21, whose epoch the local chain has not
+/// opened, so its answer's cap has no sizes here and it is not asked for
+/// until 21 connects. The request states the heights it covers.
+///
+/// Red edit: drop the clip from `plan_bodies`; both bodies are asked for.
+#[test]
+fn a_span_extending_the_local_chain_stops_at_the_next_epoch_opening() {
+    let epoch = SettlementEpochBlocks::new(7).expect("7");
+    let schedule = CappedEpoch::new(epoch, BlockCount::from_raw(4)).expect("cap inside the epoch");
+    let rules = RuleSet::GENESIS.with_levers(core::num::NonZeroU128::new(1), schedule);
+    let main = chain_of(21);
+    let mut block = candidate_on(&main, Vec::new()).block;
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    main.with_view(|view| {
+        let tip = view.tip().unwrap().unwrap();
+        assert_eq!(tip.height, BlockHeight::from_raw(20));
+        assert_eq!(
+            rules.settlement_schedule().open_height(3),
+            21,
+            "21 opens an epoch"
+        );
+        let mut out = Vec::new();
+        sync.handle(
+            Event::Tip { tip },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .unwrap();
+        open_and_claim(&mut sync, &view, 1, u128::MAX);
+        let timestamp = match view.header_at(tip.height).unwrap() {
+            AtHeight::Recorded(record) => record.header.timestamp,
+            AtHeight::AboveTip => panic!("the tip"),
+        };
+        let hash_of = |block: &Block| {
+            let mut bytes = Vec::new();
+            block.write(&mut bytes).unwrap();
+            Block::from_bytes(&bytes).unwrap().hash()
+        };
+        let branch = sync.branch_of(&view, tip.hash).unwrap();
+        formed_on(&branch, &rules, &mut block, tip.hash, timestamp + 120);
+        let opening = hash_of(&block);
+        let first_pow = block.pow_blob();
+        block.header.previous = opening;
+        block.header.timestamp = timestamp + 240;
+        let above = hash_of(&block);
+        let bytes = ResponseHeaders {
+            blobs: vec![first_pow, block.pow_blob()],
+            tip_work: u128::MAX,
+            more: false,
+        }
+        .store()
+        .expect("the response encodes");
+        out.clear();
+        sync.handle(
+            Event::Headers { session: 1, bytes },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .unwrap();
+        resolve_proves(&mut sync, &view, &mut out);
+        assert!(sync.contains_header(opening) && sync.contains_header(above));
+        assert_eq!(sync.selected().hash, above);
+        out.clear();
+        sync.handle(
+            Event::Room { seats: 4 },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .unwrap();
+        let (asked, on) = out
+            .iter()
+            .find_map(|command| match command {
+                Command::RequestBodies { request, on, .. } => Some((request.hashes.clone(), *on)),
+                _ => None,
+            })
+            .expect("the opening's body is wanted");
+        assert_eq!(asked, vec![*opening.as_bytes()]);
+        assert_eq!(
+            on,
+            crate::SpanOn::LocalChain {
+                first: BlockHeight::from_raw(21),
+                last: BlockHeight::from_raw(21),
+            }
+        );
+    });
+}
+
 #[path = "past_cap_tests.rs"]
 mod past_cap;
 

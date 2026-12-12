@@ -14,7 +14,9 @@ use shekyl_levin::{BodiesFormFault, RequestBodies, ResponseBodies, MAX_OBJECT_RE
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 use shekyl_wire::Block;
 
-use crate::model::{BoundArrival, CloseCause, Command, OfferedBody, Sync, BODY_REQUESTS_IN_FLIGHT};
+use crate::model::{
+    BoundArrival, CloseCause, Command, OfferedBody, SpanOn, Sync, BODY_REQUESTS_IN_FLIGHT,
+};
 use crate::peer::{rate, BodySpan, Dispute};
 
 impl<K, R> Sync<K, R>
@@ -135,11 +137,22 @@ where
         let Some(mut height) = self.tree.branch_base(self.star.hash) else {
             return;
         };
+        let base = height;
+        let local_next = self
+            .local
+            .as_ref()
+            .and_then(|local| local.height)
+            .map_or(BlockHeight::ZERO, |tip| tip + BlockCount::ONE);
+        let clip = (base == local_next).then(|| self.section_clip(local_next));
         let mut hashes = Vec::new();
+        let mut heights = Vec::new();
         let span_cap = usize::try_from(MAX_OBJECT_REQUEST_COUNT).unwrap_or(0);
         let room = usize::try_from(seats).unwrap_or(span_cap);
         while height.to_raw() <= star_height.to_raw() && hashes.len() < span_cap.min(room) {
             if self.past_dispute(height) {
+                break;
+            }
+            if clip.is_some_and(|last| height > last) {
                 break;
             }
             let Some(hash) = self.tree.ancestor_at(self.star.hash, height) else {
@@ -151,12 +164,21 @@ where
             let reserved = self.body_accounted(hash) || self.awaiting.contains_key(&hash);
             if !reserved {
                 hashes.push(hash);
+                heights.push(height);
             }
             height = height + BlockCount::ONE;
         }
-        if hashes.is_empty() {
+        let (Some(&first), Some(&last)) = (heights.first(), heights.last()) else {
             return;
-        }
+        };
+        let on = match (clip, base.checked_sub_count(BlockCount::ONE)) {
+            (Some(_), _) => SpanOn::LocalChain { first, last },
+            (None, Some(fork)) => SpanOn::Branch { fork, first, last },
+            // A branch based at genesis that is not the local chain's
+            // extension shares no block with it. Genesis is pinned, so none
+            // reaches the walk; it is asked for nothing.
+            (None, None) => return,
+        };
         let end = *hashes.last().expect("non-empty");
         let Some(session) = self.body_source(end) else {
             return;
@@ -179,7 +201,23 @@ where
             id,
             deadline,
             request: RequestBodies { hashes: wire },
+            on,
         });
+    }
+
+    /// The highest block a span extending the local chain asks for, when
+    /// the next block is `next` (`SO-D12u` §18.4): the first epoch opening
+    /// above the local tip. A block's section names the blocks of the
+    /// `W₂` below it, so every block up to that opening names only epochs
+    /// the local chain has opened, and the answer's cap is set from sizes
+    /// this node holds. The opening itself is asked for; once it connects,
+    /// its epoch is held and the next span runs on to the opening after.
+    fn section_clip(&self, next: BlockHeight) -> BlockHeight {
+        let schedule = (self.rules)(next).settlement_schedule();
+        let opens = next.checked_sub_count(BlockCount::ONE).map_or(0, |tip| {
+            schedule.open_height(schedule.epoch_at(tip).to_raw().saturating_add(1))
+        });
+        BlockHeight::from_raw(opens)
     }
 
     pub(in crate::runs) fn flush_offers(&mut self, out: &mut Vec<Command<K>>) {

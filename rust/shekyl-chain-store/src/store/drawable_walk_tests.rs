@@ -795,3 +795,68 @@ mod admission_chain_tests;
 
 #[path = "support_seats_chain_tests.rs"]
 mod support_seats_chain_tests;
+
+/// **The tip's section sizes reach back by the reorg cap** (`SO-D12u`,
+/// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). Epoch 2's complete trees are its
+/// support members; one is released half way through epoch 2 and one in
+/// epoch 3's open block, so the roster falls at the rollover. At a tip
+/// `W₂ + 1` past that open, the next block's own window names epoch 3
+/// alone, but a peer may still relay a block up to the reorg cap below the
+/// tip, whose window names epoch 2. The tip's sizes are epoch 2's roster;
+/// the next block's own are epoch 3's. A cold memo over a read snapshot,
+/// as the node reads them, rebuilds both epochs and agrees with the walk.
+///
+/// Red edit: drop the reach-back from `tip_section_sizes` (span from
+/// `tip + 1` alone); its roster is then epoch 3's.
+#[test]
+fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
+    use shekyl_archival_retention::DrawableSizes;
+    use shekyl_chain_rules::{span_section_sizes, tip_section_sizes, DrawableMemo};
+
+    let schedule = RULES.settlement_schedule();
+    let window = schedule
+        .challenge_response_blocks()
+        .expect("the harness schedule has a response window")
+        .get();
+    let reach = RULES.reorg_cap().to_raw();
+    let open = h_open(shifted(3));
+    let tip = open + window + 1;
+    let next = tip + 1;
+    assert!(next - window > open, "the next block's window is epoch 3's");
+    assert!(next - reach - window < open, "the reach-back names epoch 2");
+    let chain = released_chain("section-sizes", tip);
+    let connecting = BlockHeight::from_raw(next);
+    assert!(horizon_holds(connecting, shifted(2)));
+
+    let sizes_of = |epoch: u64| {
+        let drawable = walked(&chain.store, epoch, connecting).expect("the epoch is opened");
+        let members = drawable
+            .support_roster()
+            .map_or(0, |roster| roster.members().len());
+        DrawableSizes {
+            pairs: drawable.len(),
+            support_members: u64::try_from(members).expect("small"),
+        }
+    };
+    let (two, three) = (sizes_of(shifted(2)), sizes_of(shifted(3)));
+    assert!(
+        three.support_members < two.support_members,
+        "the roster falls at epoch 3's open: {two:?} then {three:?}"
+    );
+
+    let snap = chain.store.begin_read().expect("read");
+    let view = SnapshotView::new(&snap);
+    let mut memo = DrawableMemo::new();
+    let at_tip = tip_section_sizes(&view, BlockHeight::from_raw(tip), &RULES, &mut memo)
+        .expect("the window's epochs rebuild from a cold memo");
+    assert_eq!(
+        at_tip,
+        DrawableSizes {
+            pairs: two.pairs.max(three.pairs),
+            support_members: two.support_members,
+        }
+    );
+    let own = span_section_sizes(&view, connecting, connecting, &RULES, &mut memo)
+        .expect("a warm memo answers");
+    assert_eq!(own, three);
+}
