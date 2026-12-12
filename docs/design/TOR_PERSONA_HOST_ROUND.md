@@ -309,16 +309,19 @@ it (Rick, 2026-12-11).
 The record is the lift round's §7, agreed with the wallet lane. What this
 round adds is how it is driven.
 
-- **The row** is `AlarmCondition::OnionReachability`, an `Episode`. The
-  producer holds its `check_guard` for the instance's life, and the
-  serving task's not-serving report takes the row too.
-- **The bound.** `VERDICT_FRESH = DESCRIPTOR_LIFETIME + ROUND_WAIT +
-  PROBE_AFTER_MAX + 2 × PROBE_WITHIN`, a `const` built from the core's
-  constants and never a literal: 3 h 4 min as they stand
-  (`shekyl-tor-control-client/src/supervisor/core/mod.rs:180–232`). After
-  a wake the core's own next check is due at the wake plus its floor, so
-  the wake PR's `WAKE_FLOOR` joins the sum if its measured value is not
-  already inside it.
+- **The row** is `AlarmCondition::OnionReachability`. Its alarm is
+  `AlarmLifetime::WhileWatched`: an episode that also ends whenever the row
+  is disarmed (lift round §7 item 6), so the disarm reason, not a finding
+  whose age no longer moves, is what the row says while the check cannot
+  look. The producer holds its `check_guard` for the instance's life, and
+  the serving task's not-serving report takes the row too.
+- **The bound.** `VERDICT_FRESH = DESCRIPTOR_LIFETIME + WAKE_FLOOR +
+  CHECK_LONGEST + REPLY_BOUND`, a `const` built from the core's constants
+  and never a literal: 3 h 8 min 2 s as they stand
+  (`shekyl-tor-control-client/src/supervisor/core/mod.rs`). After a wake
+  the overdue check waits `WAKE_FLOOR` for Tor's own round; then one whole
+  check, its first attempt held by the young round and its second with a
+  delay of its own, and the refetch between them.
 - **What re-reads the age.** `inbound` is called only when the verdict
   changes, so a verdict that goes stale produces no call, and a deadline
   on the timing engine counts awake time, so it would fire late by any

@@ -920,12 +920,18 @@ below answer them, and **Rick ruled the first two** (§0.3 item 5).
      - `DESCRIPTOR_LIFETIME`, 3 h (`core/mod.rs:231`). A healthy instance
        begins a round within it, or the core republishes to force one
        (`core/probe.rs:315–335`);
-     - plus `ROUND_WAIT`;
-     - plus `PROBE_AFTER_MAX`;
-     - plus two probe bounds (`PROBE_WITHIN`), for the first attempt and the
-       attempt after the refetch.
+     - plus `WAKE_FLOOR`: after a sleep the overdue check waits it for
+       Tor's own round first;
+     - plus one whole check, `CHECK_LONGEST`: the first attempt held by
+       the young round (`PROBE_AFTER_MAX`, `ROUND_WAIT`, `PROBE_WITHIN`)
+       and the second with a delay drawn anew (`PROBE_AFTER_MAX`,
+       `PROBE_WITHIN`);
+     - plus the refetch between the two attempts (`REPLY_BOUND`).
 
-     In a healthy instance a verdict is never older than that.
+     In a healthy instance a verdict is older than that only when a check
+     runs past `CHECK_LONGEST` (its directory fetches wait their turn behind
+     the request queue), and it then reads `unchecked` until the check
+     lands: the side that withholds a confirmation.
    - **The row**, by state:
      - **Armed and clean:** only a `Reachable` verdict younger than
        `VERDICT_FRESH`.
