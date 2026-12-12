@@ -325,9 +325,11 @@ create_account()
 [ "$(id -u)" -eq 0 ] || die "run it as root: sudo $0 <network>"
 usage="sudo $0 <network> [--rpc-client-fingerprint <fingerprint>]"
 fingerprint=""
+given=0
 case $# in
 1) ;;
 3) [ "$2" = --rpc-client-fingerprint ] || die "$2 is not an option this takes: $usage"
+	given=1
 	fingerprint="$3" ;;
 *) die "name one network, and at most one fingerprint: $usage" ;;
 esac
@@ -337,7 +339,8 @@ mainnet | testnet | stagenet) ;;
 *) die "$network is not a network this installs: mainnet, testnet or stagenet" ;;
 esac
 # A fingerprint is 64 hexadecimal digits, checked before anything changes.
-if [ -n "$fingerprint" ]; then
+# An empty value was still given, so it is refused rather than skipped.
+if [ "$given" -eq 1 ]; then
 	case "$fingerprint" in
 	*[!0-9a-fA-F]*) die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli rpc key show prints" ;;
 	esac
@@ -395,6 +398,7 @@ stop_job()
 # back, and the service is started again only if it was running. Set by
 # the steps below; the lock is set once it is held.
 created=""
+blank=""
 accepted=""
 staged=""
 rendered=""
@@ -469,6 +473,7 @@ cleanup()
 		[ -z "$removed" ] || echo "shekyld-install: the account and group this run created are removed again." >&2
 	fi
 	[ -z "$lock" ] || rm -f "$lock"
+	[ -z "$blank" ] || rm -f "$blank"
 	exit "$status"
 }
 trap cleanup EXIT
@@ -591,15 +596,20 @@ fi
 # for its enrolled clients until it answers, for as long as a start may
 # take, then enroll once: a second add of an enrolled fingerprint is
 # refused, so a retried enrollment could report a failure that was a
-# success. The question goes over the service console, as the add does;
-# a word over the wallet channel, daemon status among them, needs a
-# client key the node has enrolled, which root has not, so it would never
-# answer here. A fingerprint the node already holds, as a reinstall over
-# a kept data directory finds it, is enrolled: its ceiling, which an
-# operator may have set, is left as it was.
+# success. Both words take an empty configuration, so a daemon-endpoint
+# in root's own file cannot send them to another node. With none set,
+# the word is this computer's, and a published service record makes that
+# the service console: a word over the wallet channel, daemon status
+# among them, needs a client key the node has enrolled, which root has
+# not. A fingerprint the node already holds, as a reinstall over a kept
+# data directory finds it, is enrolled: its ceiling, which an operator
+# may have set, is left as it was.
 cli="$archive/shekyl-cli"
+blank="$(mktemp)"
+: > "$blank"
+chmod 600 "$blank"
 waited=0
-until enrolled="$("$cli" --network "$network" rpc client list 2>/dev/null)"; do
+until enrolled="$("$cli" --config-file "$blank" --network "$network" rpc client list 2>/dev/null)"; do
 	if [ "$waited" -ge 120 ]; then
 		echo "shekyld-install: $label did not answer within 120 seconds, so no one is enrolled;" \
 			"the service keeps running. Once it answers, enroll the fingerprint with:" \
@@ -616,7 +626,7 @@ case "$enrolled" in
 	exit 0
 	;;
 esac
-if ! "$cli" --network "$network" rpc client add "$fingerprint" wallet; then
+if ! "$cli" --config-file "$blank" --network "$network" rpc client add "$fingerprint" wallet; then
 	echo "shekyld-install: enrolling $fingerprint failed (above); the service keeps" \
 		"running. Enroll it with: $enroll_command" >&2
 	exit 3
