@@ -22,10 +22,10 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use shekyl_levin::{
-    notify, Command, GetTxpoolComplement, NewBundle, NewCompactBlock, NewTransactions,
-    PayloadError, PortableMap, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
-    RequestHeaders, ResponseBodies, ResponseBundleBodies, ResponseHeaders,
-    ResponseTxpoolComplement,
+    notify, AnswerCommand, Command, GetTxpoolComplement, NewBundle, NewCompactBlock,
+    NewTransactions, PayloadCap, PayloadError, PortableMap, ReceiveCaps, RequestBodies,
+    RequestBundleBodies, RequestCompactMissingTx, RequestHeaders, ResponseBodies,
+    ResponseBundleBodies, ResponseHeaders, ResponseTxpoolComplement,
 };
 use shekyl_transport_layer::{CloseCause, ConnectorId, Direction, SocketId};
 
@@ -82,14 +82,29 @@ impl Message {
         }
     }
 
+    /// The answer command whose cap this request fixes: a body request's
+    /// and a bundle body request's. `None` for every other message.
+    #[must_use]
+    pub const fn answer(&self) -> Option<AnswerCommand> {
+        AnswerCommand::to(self.command())
+    }
+
     /// The bucket, framed as a notification. Encode once and send the
     /// same [`Encoded`] to every session that gets it.
     ///
     /// # Errors
     /// The payload did not serialize: a value the codec's bounds refuse,
-    /// or a payload over its command's cap
+    /// or a payload over its command's fixed cap
     /// ([`PayloadError::OverCap`]), which the peer's ingress refuses and
     /// closes the session for, so it is never queued.
+    ///
+    /// The four commands that carry a bundle section (2008, 2014, 2015,
+    /// 2017) have no constant cap: the receiver's moves with chain state
+    /// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). What this node sends of
+    /// them is a block it connected, a bundle it admitted, or bodies it
+    /// holds, and every section the rules admit encodes within the bound at
+    /// its epochs' sizes (§18.3); the relay gate sends a block or a bundle
+    /// only to a peer whose claim covers those epochs.
     pub fn encode(&self) -> Result<Encoded, PayloadError> {
         let payload = match self {
             Self::NewTransactions(m) => m.store()?,
@@ -106,12 +121,14 @@ impl Message {
             Self::ResponseTxpoolComplement(m) => m.store()?,
         };
         let command = self.command();
-        let max = usize::try_from(command.payload_cap()).unwrap_or(usize::MAX);
-        if payload.len() > max {
-            return Err(PayloadError::OverCap {
-                got: payload.len(),
-                max,
-            });
+        if let PayloadCap::Fixed(cap) = command.payload_cap() {
+            let max = usize::try_from(cap).unwrap_or(usize::MAX);
+            if payload.len() > max {
+                return Err(PayloadError::OverCap {
+                    got: payload.len(),
+                    max,
+                });
+            }
         }
         Ok(Encoded {
             command,
@@ -162,6 +179,10 @@ pub enum SendRefused {
     Closed,
     /// The message did not serialize. Nothing was sent.
     Encoding(PayloadError),
+    /// A request whose answer's cap was not given: a body request (2013)
+    /// or a bundle body request (2016) goes through
+    /// [`SessionHandle::request`]. Nothing was sent.
+    NoAnswerCap,
 }
 
 impl fmt::Display for SendRefused {
@@ -170,6 +191,7 @@ impl fmt::Display for SendRefused {
             Self::QueueFull => f.write_str("the session's send queue is full; it is closing"),
             Self::Closed => f.write_str("the session is closed"),
             Self::Encoding(err) => write!(f, "the message did not encode: {err}"),
+            Self::NoAnswerCap => f.write_str("a request was sent without its answer's cap"),
         }
     }
 }
@@ -193,6 +215,9 @@ pub struct SessionHandle {
     id: SocketId,
     endpoint: Endpoint,
     control: Arc<dyn Control>,
+    /// The caps the session's reader applies: a request registers its
+    /// answer's here before it is queued.
+    caps: ReceiveCaps,
 }
 
 impl fmt::Debug for SessionHandle {
@@ -205,11 +230,17 @@ impl fmt::Debug for SessionHandle {
 }
 
 impl SessionHandle {
-    pub(crate) fn new(id: SocketId, endpoint: Endpoint, control: Arc<dyn Control>) -> Self {
+    pub(crate) fn new(
+        id: SocketId,
+        endpoint: Endpoint,
+        control: Arc<dyn Control>,
+        caps: ReceiveCaps,
+    ) -> Self {
         Self {
             id,
             endpoint,
             control,
+            caps,
         }
     }
 
@@ -241,18 +272,50 @@ impl SessionHandle {
     ///
     /// # Errors
     /// [`SendRefused`]: the queue is full (the session is then closing),
-    /// the session is closed, or the message did not encode.
+    /// the session is closed, the message did not encode, or it is a
+    /// request whose answer needs a cap ([`SendRefused::NoAnswerCap`]).
     pub fn send(&self, message: &Message) -> Result<(), SendRefused> {
+        if message.answer().is_some() {
+            return Err(SendRefused::NoAnswerCap);
+        }
         let encoded = message.encode().map_err(SendRefused::Encoding)?;
         self.send_encoded(&encoded)
+    }
+
+    /// Send a request whose answer is capped by the request (2013, 2016):
+    /// `answer_cap` is registered with the session's reader first, so the
+    /// answer cannot arrive before its cap is in force, and spent when the
+    /// answer is delivered (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
+    ///
+    /// # Errors
+    /// [`SendRefused`]: as [`Self::send`]; and [`SendRefused::NoAnswerCap`]
+    /// for a message that is not such a request. Nothing is registered for
+    /// a message that does not encode.
+    pub fn request(&self, message: &Message, answer_cap: u64) -> Result<(), SendRefused> {
+        let Some(answer) = message.answer() else {
+            return Err(SendRefused::NoAnswerCap);
+        };
+        let encoded = message.encode().map_err(SendRefused::Encoding)?;
+        self.caps.await_answer(answer, answer_cap);
+        self.queue(&encoded)
     }
 
     /// Queue an already-encoded message. The bytes are copied: one
     /// [`Encoded`] goes to many sessions.
     ///
     /// # Errors
-    /// [`SendRefused::QueueFull`] or [`SendRefused::Closed`].
+    /// [`SendRefused::QueueFull`] or [`SendRefused::Closed`]; and
+    /// [`SendRefused::NoAnswerCap`] for a request whose answer needs a cap,
+    /// which goes through [`Self::request`].
     pub fn send_encoded(&self, encoded: &Encoded) -> Result<(), SendRefused> {
+        if AnswerCommand::to(encoded.command()).is_some() {
+            return Err(SendRefused::NoAnswerCap);
+        }
+        self.queue(encoded)
+    }
+
+    /// Queue `encoded` on the connector's send queue, unchecked.
+    fn queue(&self, encoded: &Encoded) -> Result<(), SendRefused> {
         self.control.send(self.id, encoded.bytes().to_vec())
     }
 
@@ -312,7 +375,11 @@ mod tests {
     /// the peer's ingress would close the session for is ever queued.
     #[test]
     fn a_payload_over_its_commands_cap_is_not_encoded() {
-        let cap = usize::try_from(Command::GetTxpoolComplement.payload_cap()).expect("fits");
+        let shekyl_levin::PayloadCap::Fixed(cap) = Command::GetTxpoolComplement.payload_cap()
+        else {
+            panic!("2010's cap is fixed");
+        };
+        let cap = usize::try_from(cap).expect("fits");
         let over = Message::GetTxpoolComplement(GetTxpoolComplement {
             hashes: vec![[7u8; 32]; cap / 32 + 1],
         });

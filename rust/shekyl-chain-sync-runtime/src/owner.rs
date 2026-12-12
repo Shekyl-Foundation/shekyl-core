@@ -74,7 +74,7 @@ use shekyl_chain_ingest::service::{
     Alarm, ArrivalTag, BoundArrival as EntryArrival, Door, Frontier, Reply, SessionId,
 };
 use shekyl_chain_ingest::{ChainRules, TipChanged};
-use shekyl_chain_rules::Tip;
+use shekyl_chain_rules::{DrawableMemo, Tip};
 use shekyl_chain_store::codec::FollowingDegraded;
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_difficulty::CumulativeDifficulty;
@@ -107,7 +107,7 @@ use crate::session::Session;
 use crate::transit::{micros, Transit};
 use shekyl_chain_sync::{
     BoundArrival, ClaimError, Command, Declaration, Event, Job, Outcome, PeerClaim, Proved,
-    Requesting, Sync as Model, SyncState, SyncView,
+    Requesting, SpanOn, Sync as Model, SyncState, SyncView,
 };
 
 /// The owner row's name in the thread ledger.
@@ -462,12 +462,48 @@ fn encode(message: &Message) -> Result<Encoded, String> {
     message.encode().map_err(|err| err.to_string())
 }
 
+/// The answer to the body request `request`, served as `served`. One this
+/// node cannot serve is still answered, every hash missed: the asker holds
+/// the answer's cap until an answer comes (`shekyl_levin::ReceiveCaps`).
+fn answer_bodies(
+    request: &RequestBodies,
+    served: Result<shekyl_levin::ResponseBodies, String>,
+) -> Result<Encoded, String> {
+    served
+        .and_then(|response| encode(&Message::ResponseBodies(response)))
+        .or_else(|err| {
+            tracing::error!(%err, "a body request is answered with every hash missed");
+            encode(&Message::ResponseBodies(shekyl_levin::ResponseBodies {
+                bodies: Vec::new(),
+                deferred: Vec::new(),
+                missed_ids: request.hashes.clone(),
+            }))
+        })
+}
+
+/// The answer to a bundle body request, served as `served`. One this node
+/// cannot serve is still answered, with nothing (`SCS-P27`), as
+/// [`answer_bodies`].
+fn answer_bundle_bodies(
+    served: Result<shekyl_levin::ResponseBundleBodies, String>,
+) -> Result<Encoded, String> {
+    served
+        .and_then(|response| encode(&Message::ResponseBundleBodies(response)))
+        .or_else(|err| {
+            tracing::error!(%err, "a bundle body request is answered with nothing");
+            encode(&Message::ResponseBundleBodies(
+                shekyl_levin::ResponseBundleBodies { bodies: Vec::new() },
+            ))
+        })
+}
+
 /// What serving one request came to.
 enum Served {
     /// The answer, framed.
     Send(Encoded),
-    /// Nothing is sent: the store could not answer, or the block left the
-    /// main chain after it was announced.
+    /// Nothing is sent: a header or missing-transaction request the store
+    /// could not answer, or a block that left the main chain after it was
+    /// announced. A body or bundle body request is always answered.
     Nothing,
     /// The request was the peer's fault: the session closes.
     Close(MissingTxsRefused),
@@ -513,6 +549,12 @@ struct Owner<C: Clock + Clone, R> {
     /// session answers in the order it was asked, so a 2017 answers the
     /// first.
     bundle_asks: HashMap<Session, VecDeque<BundleAsk>>,
+    /// The rules in force at each height: a body request's answer cap is
+    /// read under the rules of the span it asks for.
+    rules: ChainRules,
+    /// The drawable sets the answer caps of body requests were read from,
+    /// one memo for the owner's life (`SO-D12u`).
+    memo: DrawableMemo,
 }
 
 /// One 2016 this owner sent: the block whose section names the bodies, and
@@ -612,6 +654,8 @@ async fn run<C, R>(
         state_tx,
         published,
         bundle_asks: HashMap::new(),
+        rules,
+        memo: DrawableMemo::new(),
     };
     // The fill does not exist yet: the frontier is genesis (§4.7).
     owner.event(Event::Fill {
@@ -1186,7 +1230,15 @@ where
                 .map(|reference| *reference.prunable_hash())
                 .collect(),
         };
-        self.send(session, &Message::RequestBundleBodies(request));
+        let Ok(cap) = crate::caps::bundle_bodies_answer_cap(&references) else {
+            // The bodies the references fix cannot be one message: no
+            // receiver admits the answer, so none is asked for.
+            tracing::debug!(%session, "a bundle body request whose answer cannot be framed");
+            return false;
+        };
+        if !self.request(session, &Message::RequestBundleBodies(request), cap) {
+            return false;
+        }
         self.bundle_asks
             .entry(session)
             .or_default()
@@ -1262,14 +1314,15 @@ where
                     .map_err(|err| err.to_string())
                     .and_then(|response| encode(&Message::ResponseHeaders(response)))
                     .map(Served::Send),
-                ServeRequest::Bodies(request) => serve_bodies(&store, &request)
-                    .map_err(|err| err.to_string())
-                    .and_then(|response| encode(&Message::ResponseBodies(response)))
-                    .map(Served::Send),
-                ServeRequest::BundleBodies(request) => serve_bundle_bodies(&store, &request)
-                    .map_err(|err| err.to_string())
-                    .and_then(|response| encode(&Message::ResponseBundleBodies(response)))
-                    .map(Served::Send),
+                ServeRequest::Bodies(request) => answer_bodies(
+                    &request,
+                    serve_bodies(&store, &request).map_err(|err| err.to_string()),
+                )
+                .map(Served::Send),
+                ServeRequest::BundleBodies(request) => answer_bundle_bodies(
+                    serve_bundle_bodies(&store, &request).map_err(|err| err.to_string()),
+                )
+                .map(Served::Send),
                 ServeRequest::MissingTxs(request) => serve_missing_txs(&store, &request)
                     .map_err(|err| err.to_string())
                     .and_then(|served| match served {
@@ -1575,6 +1628,61 @@ where
         }
     }
 
+    /// Send a request whose answer the request caps (2013, 2016), its
+    /// answer's cap registered with the session's reader first. `false`
+    /// when the session is gone or the send was refused; a refused send is
+    /// the transport's close, as in [`Self::send`].
+    fn request(&mut self, session: Session, message: &Message, answer_cap: u64) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|handle| handle.request(message, answer_cap).is_ok())
+    }
+
+    /// The cap of the answer to a body request over `on` (2014), or `None`
+    /// when it cannot be read: nothing is then sent, and the request's
+    /// deadline returns the span to the model to be planned again.
+    ///
+    /// A span on a branch below the local tip has no size source: the
+    /// epochs the branch opened are not this node's (§18.4). Its request is
+    /// not sent (the `SO-D12u` blocker on §18.4 item 1).
+    fn bodies_cap(&mut self, session: Session, on: SpanOn) -> Option<u64> {
+        let (first, last) = match on {
+            SpanOn::LocalChain { first, last } => (first, last),
+            SpanOn::Branch { fork, first, last } => {
+                tracing::debug!(
+                    %session,
+                    ?fork,
+                    ?first,
+                    ?last,
+                    "a body request on a branch has no answer cap: not sent"
+                );
+                return None;
+            }
+        };
+        let rule_set = self.rules.in_force(last);
+        let read = match self.store.begin_read() {
+            Ok(snap) => {
+                let view = SnapshotView::new(&snap);
+                crate::caps::bodies_answer_cap(&view, first, last, &rule_set, &mut self.memo)
+                    .map_err(|fault| format!("{fault:?}"))
+            }
+            Err(err) => Err(err.to_string()),
+        };
+        match read {
+            Ok(cap) => Some(cap),
+            Err(fault) => {
+                tracing::error!(
+                    %session,
+                    ?first,
+                    ?last,
+                    %fault,
+                    "a body request's answer cap did not read: not sent"
+                );
+                None
+            }
+        }
+    }
+
     /// Publish the model's view. The stall is logged once when it sets,
     /// at `warn`, and once when it clears (CS-5 F5, rule 82). Nothing here
     /// acts on it: new sessions clear it on their next event (CS-Q7).
@@ -1656,13 +1764,16 @@ where
                     id,
                     request,
                     deadline,
-                    // The answer's byte cap is set from `on` where the
-                    // session's caps are wired (`SO-D12u` §18.5).
-                    on: _,
+                    on,
                 } => {
+                    // Armed whether or not it went out: a request not sent
+                    // expires and the model plans its span again.
                     let hashes = request.hashes.len();
-                    self.send(session, &Message::RequestBodies(request));
-                    self.transit.note_bodies(session, Instant::now(), hashes);
+                    if let Some(cap) = self.bodies_cap(session, on) {
+                        if self.request(session, &Message::RequestBodies(request), cap) {
+                            self.transit.note_bodies(session, Instant::now(), hashes);
+                        }
+                    }
                     self.arm(deadline, session, id);
                 }
                 Command::Prove {

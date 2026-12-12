@@ -24,9 +24,9 @@ use shekyl_levin::{
 };
 use shekyl_p2p_session::harness::{self, Loopback, Wire};
 use shekyl_p2p_session::{
-    ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome, Direction, Endpoint,
-    Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink,
-    SessionConfig, SessionFacts, SessionLayer, SocketId, SyncInbound, SyncOwner, Taken,
+    AdvertisedTip, ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome, Direction,
+    Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival,
+    ProbeSink, SessionConfig, SessionFacts, SessionLayer, SocketId, SyncInbound, SyncOwner, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
@@ -442,7 +442,7 @@ pub struct Rig {
     pub others: Arc<Others>,
     send_cap: usize,
     /// Outlives the layer, which reads it.
-    tip: watch::Sender<CoreSyncData>,
+    tip: watch::Sender<AdvertisedTip>,
     /// A manual clock does not wake the engine by moving: a command does.
     /// This owner's `clear` is that command.
     nudge: OwnerHandle<ManualClock>,
@@ -493,7 +493,10 @@ impl Rig {
         })
         .expect("the relay owner starts");
         let others = Arc::new(Others::default());
-        let (tip_tx, tip_rx) = watch::channel(tip());
+        let (tip_tx, tip_rx) = watch::channel(AdvertisedTip {
+            sync: tip(),
+            caps: shekyl_levin::TipCaps::of_empty_sections(),
+        });
         let layer = SessionLayer::new(Parts {
             sockets: sockets.clone(),
             config: SessionConfig {

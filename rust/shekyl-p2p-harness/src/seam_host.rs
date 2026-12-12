@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use shekyl_clearnet::{listen, Config, Listener, Session};
 use shekyl_levin::{
-    response, BucketReader, HandshakeRequest, PortableMap, Received, COMMAND_HANDSHAKE,
+    response, BucketReader, HandshakeRequest, PortableMap, ReceiveCaps, Received, COMMAND_HANDSHAKE,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_runtime::{runtime, RuntimeBudget, ThreadName};
@@ -26,7 +26,8 @@ use shekyl_timing_engine::{EngineService, MonotonicClock, Tick};
 use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, Sockets};
 
 use crate::script::{
-    script, AfterHandshake, Script, READ_PAUSE, SEAM_NETWORK_ID, SEND_OVER_SETTLE, SEND_QUEUE_BYTES,
+    host_caps, script, AfterHandshake, Script, READ_PAUSE, SEAM_NETWORK_ID, SEND_OVER_SETTLE,
+    SEND_QUEUE_BYTES,
 };
 use crate::transcript::{End, Event, Role, Transcript, TranscriptVersion};
 use crate::Error;
@@ -143,7 +144,7 @@ fn serve(
                 }
                 end = End::Established;
                 if !raised {
-                    reader.complete_handshake();
+                    reader.complete_handshake(ReceiveCaps::new(host_caps()));
                     raised = true;
                 }
                 apply_after(&mut session, plan, &mut sent, &mut events)?;

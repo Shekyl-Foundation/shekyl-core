@@ -17,15 +17,15 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use shekyl_capped_stream::{InboundEnd, QueueHold, StreamEnds};
 use shekyl_levin::{
-    invoke, response, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest,
-    HandshakeResponse, PortableMap, Received, TimedSyncResponse,
+    invoke, response, AnswerCommand, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest,
+    HandshakeResponse, PortableMap, ReceiveCaps, Received, TimedSyncResponse,
 };
-use shekyl_p2p_session::{Channel, Command, ConnectFuture, Dial, Endpoint};
+use shekyl_p2p_session::{AdvertisedTip, Channel, Command, ConnectFuture, Dial, Endpoint};
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::Tick;
 use shekyl_transport_layer::{
@@ -110,8 +110,17 @@ pub fn empty_claim() -> CoreSyncData {
     }
 }
 
+/// The cap a far side sets for the answer to a request frame it writes:
+/// `None` when the frame is not a request whose answer it caps (2013,
+/// 2016). The far side is a peer on the node's chain, so the node builds
+/// this over its own store, as its owner caps its own requests.
+pub type AnswerCap = Arc<dyn Fn(&[u8]) -> Option<(AnswerCommand, u64)> + Send + Sync>;
+
 struct Slot {
     inject: Option<InboundEnd>,
+    /// The far reader's caps: an injected request registers its answer's
+    /// cap here before it is sent.
+    caps: ReceiveCaps,
     hold: Option<QueueHold>,
     writer: Option<JoinHandle<()>>,
 }
@@ -130,17 +139,25 @@ pub struct PeerDial {
     expected: Mutex<HashMap<IpAddr, Expected>>,
     slots: Mutex<HashMap<SocketId, Slot>>,
     nonces: AtomicU32,
+    /// The node's advertised tip: a far side on the node's chain applies
+    /// the node's section caps to what the node relays it.
+    tip: tokio::sync::watch::Receiver<AdvertisedTip>,
+    answer_cap: AnswerCap,
 }
 
 impl PeerDial {
     /// Channels on `sockets` under `ceiling`, each with an outbound cap of
-    /// `send_cap`; the far sides name `network_id` in their handshakes.
+    /// `send_cap`; the far sides name `network_id` in their handshakes and
+    /// read under the caps `tip` carries, the node's own, awaiting each
+    /// answer to a request they write under `answer_cap`.
     #[must_use]
     pub fn new(
         sockets: Sockets,
         network_id: [u8; 16],
         ceiling: InboundCeiling,
         send_cap: usize,
+        tip: tokio::sync::watch::Receiver<AdvertisedTip>,
+        answer_cap: AnswerCap,
     ) -> Self {
         Self {
             sockets,
@@ -150,6 +167,8 @@ impl PeerDial {
             expected: Mutex::new(HashMap::new()),
             slots: Mutex::new(HashMap::new()),
             nonces: AtomicU32::new(1),
+            tip,
+            answer_cap,
         }
     }
 
@@ -191,8 +210,17 @@ impl PeerDial {
     /// Push `frame` into `id`'s channel as its peer. `false` when the
     /// channel is gone or the node stopped reading it.
     pub fn inject(&self, id: SocketId, frame: Vec<u8>) -> bool {
-        let sender = self.slots().get(&id).and_then(|slot| slot.inject.clone());
-        sender.is_some_and(|sender| sender.blocking_send(frame).is_ok())
+        let (sender, caps) = match self.slots().get(&id) {
+            Some(slot) => (slot.inject.clone(), slot.caps.clone()),
+            None => return false,
+        };
+        let Some(sender) = sender else {
+            return false;
+        };
+        if let Some((answer, cap)) = (self.answer_cap)(&frame) {
+            caps.await_answer(answer, cap);
+        }
+        sender.blocking_send(frame).is_ok()
     }
 
     /// Whether `id`'s channel is still open on this side.
@@ -237,8 +265,12 @@ impl PeerDial {
             claim,
             network_id: self.network_id,
             reader: BucketReader::new(),
+            caps: ReceiveCaps::new(self.tip.borrow().caps),
+            tip: self.tip.clone(),
+            answer_cap: Arc::clone(&self.answer_cap),
         };
-        far.reader.complete_handshake();
+        far.reader.complete_handshake(far.caps.clone());
+        let caps = far.caps.clone();
         let writer = thread::spawn(move || {
             while let Ok(bytes) = writer_queue.pop_blocking() {
                 writer_queue.release(bytes.len());
@@ -256,6 +288,7 @@ impl PeerDial {
             id,
             Slot {
                 inject: Some(ends.inbound.clone()),
+                caps,
                 hold: Some(ends.hold),
                 writer: Some(writer),
             },
@@ -308,19 +341,31 @@ struct Far {
     claim: CoreSyncData,
     network_id: [u8; 16],
     reader: BucketReader,
+    /// The reader's caps, kept at the node's tip caps.
+    caps: ReceiveCaps,
+    tip: tokio::sync::watch::Receiver<AdvertisedTip>,
+    answer_cap: AnswerCap,
 }
 
 impl Far {
     /// The frames to push back for `bytes`. `None` once the node wrote
     /// something that does not frame: a real peer would close.
     fn feed(&mut self, bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+        self.caps.set_tip(self.tip.borrow().caps);
         if self.reader.feed(bytes).is_err() {
             return None;
         }
         let mut out = Vec::new();
         loop {
             match self.reader.next_message() {
-                Ok(Some(received)) => out.extend(self.answer(received)),
+                Ok(Some(received)) => {
+                    for frame in self.answer(received) {
+                        if let Some((answer, cap)) = (self.answer_cap)(&frame) {
+                            self.caps.await_answer(answer, cap);
+                        }
+                        out.push(frame);
+                    }
+                }
                 Ok(None) => return Some(out),
                 Err(_) => return None,
             }

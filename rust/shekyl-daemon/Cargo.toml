@@ -78,6 +78,8 @@ shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-ove
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 shekyl-network = { path = "../shekyl-network" }
+# The Tor loop test's tip watch carries the reader's section caps.
+shekyl-levin = { path = "../shekyl-levin" }
 # The reservation test mines through a parsed address. The address crate
 # owns that grammar.
 shekyl-address = { path = "../shekyl-address" }

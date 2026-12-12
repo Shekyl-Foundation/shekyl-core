@@ -30,8 +30,8 @@ pub enum Error {
 
     /// More bytes were buffered than the ceiling in force allows: one
     /// handshake bucket before the session
-    /// ([`crate::RECEIVE_BUFFER_BEFORE_SESSION`]), and
-    /// [`crate::RECEIVE_BUFFER_BYTES`] after it.
+    /// ([`crate::RECEIVE_BUFFER_BEFORE_SESSION`]), and one bucket at the
+    /// largest cap in force, or at the message being read, after it.
     #[error("receive buffer would exceed {limit} bytes")]
     BufferLimit {
         /// The ceiling in force.

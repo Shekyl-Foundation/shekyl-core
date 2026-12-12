@@ -29,7 +29,9 @@ use shekyl_bundle_producer::WitnessRing;
 use shekyl_chain_ingest::follower::{JobSeat, MinerFeed, NoJob, Posting};
 use shekyl_chain_ingest::service::Follow;
 use shekyl_chain_ingest::Metrics;
+use shekyl_chain_rules::DrawableMemo;
 use shekyl_chain_sync::SyncState;
+use shekyl_chain_sync_runtime::caps::advertised_tip;
 use shekyl_chain_sync_runtime::executor::Executor;
 use shekyl_chain_sync_runtime::owner::{self, OwnerParts, Running};
 use shekyl_chain_sync_runtime::port;
@@ -37,16 +39,16 @@ use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{GetTxpoolComplement, NewTransactions, PeerlistEntry, ResponseTxpoolComplement};
 use shekyl_miner::{FoundBlocks, JobBoard};
 use shekyl_p2p_session::{
-    CoreSyncData, DialAim, DialOutcome, Endpoint, Established, Intervals, Owners, Parts, PeerOwner,
-    PerConnector, ProbeArrival, ProbeSink, RelayOwner, SessionConfig, SessionFacts, SessionLayer,
-    SocketId, Taken,
+    AdvertisedTip, CoreSyncData, DialAim, DialOutcome, Endpoint, Established, Intervals, Owners,
+    Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, SessionConfig,
+    SessionFacts, SessionLayer, SocketId, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::{Clock, EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_transport_layer::{CloseKind, ConnectorId, DialEnd, Direction, Sockets};
 
 use super::chain::{own_hasher, Chain};
-use super::dial::{empty_claim, PeerDial, SyncPeer};
+use super::dial::{AnswerCap, PeerDial, SyncPeer};
 
 /// The network every harness node and peer names in its handshake.
 pub const NETWORK_ID: [u8; 16] = [0x5a; 16];
@@ -159,7 +161,7 @@ pub struct Node {
     running: Option<Running>,
     /// What this node claims to its peers, as the layer sends it; the
     /// layer holds the receiver.
-    tip: tokio::sync::watch::Sender<CoreSyncData>,
+    tip: tokio::sync::watch::Sender<AdvertisedTip>,
     next_ip: u8,
 }
 
@@ -269,6 +271,26 @@ impl Node {
         let timing = engine.handle();
         let timer = timing.register(OwnerClass::Sync).expect("registered");
         let executor = Arc::new(Executor::new(sync_pow));
+        // The handshake's tip and the section caps, as the daemon's node
+        // publishes them: read from one snapshot on every change.
+        let mut tips = chain.service.watch_tip().await.expect("the tip watch");
+        tips.borrow_and_update();
+        let mut memo = DrawableMemo::new();
+        let first =
+            advertised_tip(&chain.store, &rules, &mut memo).expect("the tip and its caps read");
+        let (tip_tx, tip_rx) = tokio::sync::watch::channel(first);
+        {
+            let tip_tx = tip_tx.clone();
+            let store = Arc::clone(&chain.store);
+            tokio::spawn(async move {
+                while tips.changed().await.is_ok() {
+                    tips.borrow_and_update();
+                    let next = advertised_tip(&store, &rules, &mut memo)
+                        .expect("the tip and its caps read");
+                    tip_tx.send_replace(next);
+                }
+            });
+        }
         // No accept-rate gate: the harness admits at a fixed tick.
         let sockets = Sockets::with_clearnet_gate(None);
         let dial = Arc::new(PeerDial::new(
@@ -276,23 +298,11 @@ impl Node {
             NETWORK_ID,
             InboundCeiling::Bounded(64),
             SEND_CAP,
+            tip_rx.clone(),
+            far_answer_cap(Arc::clone(&chain.store), rules),
         ));
         let recorder = Arc::new(Recorder::default());
         let (sync_port, inbound) = port::port();
-        // The handshake's tip, as the daemon's node publishes it: the
-        // chain's tip, re-read on every change.
-        let mut tips = chain.service.watch_tip().await.expect("the tip watch");
-        let (tip_tx, tip_rx) =
-            tokio::sync::watch::channel(core_sync_data(tips.borrow_and_update().tip));
-        {
-            let tip_tx = tip_tx.clone();
-            tokio::spawn(async move {
-                while tips.changed().await.is_ok() {
-                    let tip = tips.borrow_and_update().tip;
-                    tip_tx.send_replace(core_sync_data(tip));
-                }
-            });
-        }
         let layer = SessionLayer::new(Parts {
             sockets,
             config: SessionConfig {
@@ -426,7 +436,7 @@ impl Node {
     /// refused by the sync owner (`PayloadRefused::Height`), so a scripted
     /// peer that is to be no source claims this instead.
     fn level(&self) -> CoreSyncData {
-        self.tip.borrow().clone()
+        self.tip.borrow().sync.clone()
     }
 
     fn next_endpoint(&mut self, direction: Direction) -> (IpAddr, Endpoint) {
@@ -591,18 +601,71 @@ impl Node {
     }
 }
 
-/// The chain tip as the handshake and timed sync carry it; no tip is the
-/// empty claim.
-fn core_sync_data(tip: Option<shekyl_chain_ingest::ChainTip>) -> CoreSyncData {
-    tip.map_or_else(empty_claim, |tip| {
-        let wide = tip.cumulative_difficulty.to_raw();
-        CoreSyncData {
-            current_height: tip.count.to_raw(),
-            cumulative_difficulty: u64::try_from(wide & u128::from(u64::MAX))
-                .expect("masked to the low 64 bits"),
-            cumulative_difficulty_top64: u64::try_from(wide >> 64)
-                .expect("a u128 shifted by 64 fits"),
-            top_id: tip.top_id.to_bytes(),
+/// The cap a far side on this node's chain sets for the answer to a
+/// request it writes, read from the node's store as a peer holding the
+/// same chain reads its own: a body request's (2013) over the heights of
+/// the blocks it names that the chain holds, a bundle body request's (2016)
+/// over the bodies the store holds. The node answers with no more.
+fn far_answer_cap(
+    store: Arc<shekyl_chain_store::store::ChainStore>,
+    rules: shekyl_chain_ingest::ChainRules,
+) -> AnswerCap {
+    use shekyl_chain_store::store::SnapshotView;
+    use shekyl_chain_sync_runtime::caps::bodies_answer_cap;
+    use shekyl_levin::{
+        response_bodies_cap, AnswerCommand, BucketHead, Command, PortableMap, RequestBodies,
+        RequestBundleBodies, ResponseBundleBodiesSize, SectionBound, HEADER_SIZE,
+    };
+    use shekyl_types::{BlockHash, BlockHeight};
+    let memo = std::sync::Mutex::new(DrawableMemo::new());
+    Arc::new(move |frame: &[u8]| {
+        let head = frame.get(..HEADER_SIZE)?;
+        let head = BucketHead::read(head.try_into().ok()?).ok()?;
+        let payload = frame.get(HEADER_SIZE..)?;
+        let snap = store.begin_read().expect("the node's store reads");
+        match Command::from_wire(head.command) {
+            Some(Command::RequestBodies) => {
+                let request = RequestBodies::decode(payload).ok()?;
+                let heights: Vec<BlockHeight> = request
+                    .hashes
+                    .iter()
+                    .filter_map(|hash| {
+                        snap.height_of(&BlockHash::from_bytes(*hash))
+                            .expect("the node's store reads")
+                    })
+                    .collect();
+                let cap = match (heights.iter().min(), heights.iter().max()) {
+                    (Some(&first), Some(&last)) => {
+                        let view = SnapshotView::new(&snap);
+                        let mut memo = memo.lock().expect("the memo");
+                        bodies_answer_cap(&view, first, last, &rules.in_force(last), &mut memo)
+                            .expect("the span's cap reads")
+                    }
+                    _ => response_bodies_cap(SectionBound::EMPTY).expect("an empty section fits"),
+                };
+                Some((AnswerCommand::Bodies, cap))
+            }
+            Some(Command::RequestBundleBodies) => {
+                let request = RequestBundleBodies::load(payload).ok()?;
+                let size =
+                    request
+                        .hashes
+                        .iter()
+                        .fold(ResponseBundleBodiesSize::EMPTY, |size, hash| {
+                            match snap.bundle_body(hash).expect("the node's store reads") {
+                                Some(body) => size.with(
+                                    u64::try_from(body.as_bytes().len())
+                                        .expect("a body length fits u64"),
+                                ),
+                                None => size,
+                            }
+                        });
+                Some((
+                    AnswerCommand::BundleBodies,
+                    size.encoded_len().expect("the held bodies fit one answer"),
+                ))
+            }
+            _ => None,
         }
     })
 }

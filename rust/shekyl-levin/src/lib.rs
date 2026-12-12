@@ -176,9 +176,9 @@ pub use header::{
     LEVIN_SIGNATURE, PROTOCOL_VERSION_1,
 };
 pub use ingress::{
-    ingress_payload_cap, Command, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, CAP_BEFORE_SESSION,
-    CAP_NOISE_CLASS, FLAGS_DEFINED, HANDSHAKE_FIXED_MAX_BYTES, LARGEST_ADMITTED_PAYLOAD,
-    MAX_OBJECT_REQUEST_COUNT, PEERLIST_ENTRY_MAX_ENCODED_BYTES,
+    ingress_payload_cap, AnswerCommand, CapsInForce, Command, PayloadCap, TipCommand,
+    BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, CAP_BEFORE_SESSION, CAP_NOISE_CLASS, FLAGS_DEFINED,
+    HANDSHAKE_FIXED_MAX_BYTES, MAX_OBJECT_REQUEST_COUNT, PEERLIST_ENTRY_MAX_ENCODED_BYTES,
 };
 pub use message::{invoke, notify, response};
 pub use payload::Error as PayloadError;
@@ -189,22 +189,26 @@ pub use payload::{
     NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 pub use payload::{
-    BasicNodeData, BlockCompleteEntry, CoreSyncData, GetTxpoolComplement, HandshakeRequest,
-    HandshakeResponse, NetworkAddress, NewCompactBlock, NewTransactions, NewTransactionsSize,
-    PeerlistEntry, PortableMap, RequestBodies, RequestCompactMissingTx, RequestHeaders,
-    ResponseBodies, ResponseHeaders, TimedSyncRequest, TimedSyncResponse, TxBlobEntry, ADDR_IPV4,
-    ADDR_IPV6, ADDR_TOR, BODIES_RESPONSE_BYTES, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES,
-    CAP_REQUEST_HEADERS, CAP_RESPONSE_BODIES, CAP_RESPONSE_HEADERS, COMMAND_HANDSHAKE,
+    new_bundle_cap, new_compact_block_cap, response_bodies_cap, CapTooLarge,
+    ResponseBundleBodiesSize, SectionBound, TipCaps,
+};
+pub use payload::{
+    response_bodies_max_fields, response_bodies_max_objects, response_bodies_max_strings,
+    response_bodies_max_txs, BasicNodeData, BlockCompleteEntry, CoreSyncData, GetTxpoolComplement,
+    HandshakeRequest, HandshakeResponse, NetworkAddress, NewCompactBlock, NewTransactions,
+    NewTransactionsSize, PeerlistEntry, PortableMap, RequestBodies, RequestCompactMissingTx,
+    RequestHeaders, ResponseBodies, ResponseHeaders, TimedSyncRequest, TimedSyncResponse,
+    TxBlobEntry, ADDR_IPV4, ADDR_IPV6, ADDR_TOR, BODIES_RESPONSE_BYTES, CAP_NEW_TRANSACTIONS,
+    CAP_REQUEST_BODIES, CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS, COMMAND_HANDSHAKE,
     COMMAND_TIMED_SYNC, HASH_SIZE, HEADERS_RESPONSE_BYTES, MAX_BUNDLE_REFERENCES,
     MIN_TX_SECTION_BYTES, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_COMPACT_BLOCK,
     NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_COMPACT_MISSING_TX,
     NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
-    RESPONSE_BODIES_MAX_FIELDS, RESPONSE_BODIES_MAX_OBJECTS, RESPONSE_BODIES_MAX_STRINGS,
-    RESPONSE_BODIES_MAX_TXS, RESPONSE_HEADERS_MAX_STRINGS, SYNC_RATE_FLOOR,
+    RESPONSE_HEADERS_MAX_STRINGS, SYNC_RATE_FLOOR,
 };
 pub use payload::{
-    HeldBundleBody, NewBundle, RequestBundleBodies, ResponseBundleBodies, CAP_NEW_BUNDLE,
-    CAP_REQUEST_BUNDLE_BODIES, CAP_RESPONSE_BUNDLE_BODIES, MAX_BUNDLE_BODY_REQUEST_COUNT,
-    NOTIFY_NEW_BUNDLE, NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES,
+    HeldBundleBody, NewBundle, RequestBundleBodies, ResponseBundleBodies,
+    CAP_REQUEST_BUNDLE_BODIES, MAX_BUNDLE_BODY_REQUEST_COUNT, NOTIFY_NEW_BUNDLE,
+    NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES,
 };
-pub use reader::{BucketReader, Received, RECEIVE_BUFFER_BEFORE_SESSION, RECEIVE_BUFFER_BYTES};
+pub use reader::{BucketReader, ReceiveCaps, Received, RECEIVE_BUFFER_BEFORE_SESSION};

@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use shekyl_capped_stream::SendHalf;
 use shekyl_draw_rng::RelayRng;
-use shekyl_levin::{BasicNodeData, CoreSyncData, PeerlistEntry};
+use shekyl_levin::{BasicNodeData, CoreSyncData, PeerlistEntry, ReceiveCaps, TipCaps};
 use shekyl_timing_engine::{Clock, Handle, Stamp, Tick};
 use shekyl_transport_layer::{
     monotonic_ms, CloseCause, CloseKind, ConnectorId, DialEnd, DialFailure, Direction, Ipv4Subnet,
@@ -230,6 +230,22 @@ impl<C: Clock + Clone + Send + Sync + 'static> Drop for Abandon<C> {
     }
 }
 
+/// This node's tip as the session layer advertises it, beside the caps that
+/// tip fixes on what peers may send (`ARCHIVAL_SETTLEMENT_WRITER.md`
+/// §18.5): the compact block (2008) and the bundle relay (2015).
+///
+/// One value, published whole, so no session advertises a height before
+/// the caps that cover what peers send at that height are in force: a
+/// peer's relay is gated on the height this node claims, and this node's
+/// reader takes its caps from the same value the claim was read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdvertisedTip {
+    /// The tip as the handshake and timed sync carry it.
+    pub sync: CoreSyncData,
+    /// The caps at that tip.
+    pub caps: TipCaps,
+}
+
 /// What the composition hands the layer.
 pub struct Parts<C: Clock + Clone> {
     /// The admission table, shared with the connectors.
@@ -240,9 +256,9 @@ pub struct Parts<C: Clock + Clone> {
     pub connectors: Arc<dyn Dial>,
     /// The daemon's one timing engine.
     pub timing: Handle<C>,
-    /// This node's tip, published by the chain. Read at each handshake
-    /// and each timed sync.
-    pub tip: watch::Receiver<CoreSyncData>,
+    /// This node's tip and the caps it fixes, published by the chain. Read
+    /// at each handshake and each timed sync, and by each session's reader.
+    pub tip: watch::Receiver<AdvertisedTip>,
     /// Where session tasks run: the transport runtime.
     pub runtime: tokio::runtime::Handle,
     /// The nonce bytes and the timed-sync jitter.
@@ -382,7 +398,7 @@ pub(crate) struct Shared<C: Clock + Clone> {
     pub(crate) owners: Owners,
     pub(crate) connectors: Arc<dyn Dial>,
     pub(crate) timing: Handle<C>,
-    pub(crate) tip: watch::Receiver<CoreSyncData>,
+    pub(crate) tip: watch::Receiver<AdvertisedTip>,
     runtime: tokio::runtime::Handle,
     pub(crate) rng: Mutex<Box<dyn RelayRng + Send>>,
     pub(crate) nonces: HandshakeNonceSet,
@@ -451,7 +467,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
     /// This node's tip as the layer last read it.
     #[must_use]
     pub fn tip(&self) -> CoreSyncData {
-        self.shared.tip.borrow().clone()
+        self.shared.tip.borrow().sync.clone()
     }
 
     /// The rows at this moment.
@@ -506,7 +522,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
             let mut rng = shared.rng.lock().expect("session rng");
             shared.nonces.mint(connector, &mut **rng)
         };
-        let tip = shared.tip.borrow().clone();
+        let tip = shared.tip.borrow().sync.clone();
         let Some(request) =
             handshake::request_bucket(shared.config.network_id, tip, *nonce.bytes())
         else {
@@ -543,7 +559,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
                 .nonces
                 .mint_probe(ConnectorId::Tor, minted_at, &mut **rng)
         };
-        let tip = shared.tip.borrow().clone();
+        let tip = shared.tip.borrow().sync.clone();
         let request = handshake::request_bucket(shared.config.network_id, tip, *nonce.bytes())?;
         Some(ProbeHandshake {
             nonce,
@@ -736,7 +752,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
 
     /// The session's handshake completed: the row is established, the
     /// board republished.
-    pub(crate) fn establish(self: &Arc<Self>, id: SocketId) -> Option<Established> {
+    pub(crate) fn establish(
+        self: &Arc<Self>,
+        id: SocketId,
+        caps: ReceiveCaps,
+    ) -> Option<Established> {
         let (endpoint, report) = {
             let mut table = self.table.lock().expect("session table");
             let slot = table.slots.get_mut(&id)?;
@@ -749,7 +769,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
         };
         self.deliver_sessions(report);
         let control: Arc<dyn Control> = Arc::clone(self) as Arc<dyn Control>;
-        Some(Established::mint(SessionHandle::new(id, endpoint, control)))
+        Some(Established::mint(SessionHandle::new(
+            id, endpoint, control, caps,
+        )))
     }
 
     /// The task ended: take the row out, republish, tell the owners. The

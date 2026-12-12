@@ -18,7 +18,7 @@ mod node;
 mod peer;
 
 pub use chain::{fork_headers, open_store, own_hasher, Chain, Corpus, OwnHasher, Step};
-pub use dial::{empty_claim, PeerDial, Silent, SyncPeer};
+pub use dial::{empty_claim, AnswerCap, PeerDial, Silent, SyncPeer};
 pub use node::{MinerSeat, Node, Record, NETWORK_ID};
 pub use peer::{
     announcement, frame, request_headers, Bodies, HeaderChainPeer, MutePeer, Seen, ServingPeer,

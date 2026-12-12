@@ -23,7 +23,7 @@ use std::sync::Arc;
 use shekyl_capped_stream::Session;
 use shekyl_levin::{
     BucketReader, Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PortableMap,
-    Received, ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse,
+    ReceiveCaps, Received, ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse,
 };
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId, StreamEnd};
@@ -114,6 +114,9 @@ struct Task<'a, C: Clock + Clone> {
     id: SocketId,
     session: Session,
     reader: BucketReader,
+    /// The caps the reader applies once the session is established,
+    /// shared with the session's handle.
+    caps: Option<ReceiveCaps>,
     deadlines: Deadlines<C>,
     permits: Arc<Semaphore>,
     gap: Option<oneshot::Sender<()>>,
@@ -142,6 +145,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             id,
             session,
             reader: BucketReader::new(),
+            caps: None,
             deadlines: Deadlines::new(owner),
             permits: Arc::new(Semaphore::new(SESSION_QUEUE_DEPTH)),
             gap,
@@ -151,8 +155,19 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         })
     }
 
-    /// Hand the reader as much of [`Self::unread`] as the ceiling allows.
+    /// Hand the reader as much of [`Self::unread`] as the ceiling allows,
+    /// under this node's tip caps as now advertised. The bytes arrived
+    /// after any claim a peer sent them against. The caps at a tip cover
+    /// every block within the reorg cap below its successor, so a tip that
+    /// moved forward still covers a block sent against the one before it.
+    /// A reorg onto a shorter chain is the exception: a block sent against
+    /// the higher tip it left can name an epoch only that branch opened,
+    /// which the caps at the new tip do not read (the branch sizes of
+    /// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.4, the `SO-D12u` blocker).
     fn feed_unread(&mut self) -> Result<(), shekyl_levin::Error> {
+        if let Some(caps) = &self.caps {
+            caps.set_tip(self.shared.tip.borrow().caps);
+        }
         self.reader.feed_pending(&mut self.unread)
     }
 
@@ -361,7 +376,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         if self.deadlines.invoke_pending() {
             return;
         }
-        let tip = self.shared.tip.borrow().clone();
+        let tip = self.shared.tip.borrow().sync.clone();
         let Some(bucket) = handshake::timed_sync_request_bucket(tip) else {
             self.close(DialEnd::local_close_after_channel());
             return;
@@ -488,7 +503,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             }
         }
         // The response goes ahead of anything an owner may send.
-        let tip = self.shared.tip.borrow().clone();
+        let tip = self.shared.tip.borrow().sync.clone();
         let disclosure = self.shared.owners.peers.disclosure(self.connector);
         let Some(bucket) = handshake::response_bucket(network_id, tip, disclosure) else {
             self.close(DialEnd::local_close_after_channel());
@@ -569,8 +584,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     /// The handshake completed: lift the ingress cap, fire the gap, mark
     /// the row, tell the owners, draw the first timed sync.
     fn establish(&mut self) -> Option<Established> {
-        let session = self.shared.establish(self.id)?;
-        self.reader.complete_handshake();
+        let caps = ReceiveCaps::new(self.shared.tip.borrow().caps);
+        let session = self.shared.establish(self.id, caps.clone())?;
+        self.reader.complete_handshake(caps.clone());
+        self.caps = Some(caps);
         if let Some(gap) = self.gap.take() {
             // A connector that no longer waits is one that closed the
             // channel; the row's end says so.
@@ -719,7 +736,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.close(handshake::form_failure());
             return;
         };
-        let tip = self.shared.tip.borrow().clone();
+        let tip = self.shared.tip.borrow().sync.clone();
         let disclosure = self.shared.owners.peers.disclosure(self.connector);
         let Some(bucket) = handshake::timed_sync_response_bucket(tip, disclosure) else {
             self.close(DialEnd::local_close_after_channel());

@@ -46,10 +46,12 @@
 //!   There is no packet limit (`PWD-T6`): before the session is
 //!   established every bucket is held to the Levin handshake's cap
 //!   ([`crate::CAP_BEFORE_SESSION`]), the only legal message in that state,
-//!   and the caller lifts that with [`BucketReader::complete_handshake`];
+//!   and the caller lifts that with [`BucketReader::complete_handshake`],
+//!   handing over the session's [`ReceiveCaps`];
 //! - total buffered-bytes cap (cache + fragment buffer) against the
 //!   ceiling in force: [`RECEIVE_BUFFER_BEFORE_SESSION`] until the
-//!   handshake completes, [`RECEIVE_BUFFER_BYTES`] after it;
+//!   handshake completes, then one bucket of the largest cap in force (or
+//!   of the message being read, if larger) beside one transaction notice;
 //! - noise/fragment class = header with **neither** `Q` nor `S` set: `B|E`
 //!   is a dummy (discarded), `B` restarts reassembly, `E` completes it and
 //!   the reassembled bytes must open with an inner Levin header, which
@@ -85,10 +87,13 @@
 //! docs ([`crate`]) carry the single authoritative divergence census; the
 //! sites below point at it by name rather than restating it.
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use crate::error::Error;
 use crate::header::{signature_matches, BucketHead, Flags, HEADER_SIZE, PROTOCOL_VERSION_1};
-use crate::ingress::{self, CAP_BEFORE_SESSION, LARGEST_ADMITTED_PAYLOAD};
-use crate::CAP_NEW_TRANSACTIONS;
+use crate::ingress::{self, AnswerCommand, CapsInForce, CAP_BEFORE_SESSION, CAP_NOISE_CLASS};
+use crate::{TipCaps, CAP_NEW_TRANSACTIONS};
 
 /// One bucket: its header and a payload of `payload` bytes.
 const fn bucket_bytes(payload: u64) -> u64 {
@@ -100,14 +105,128 @@ const fn bucket_bytes(payload: u64) -> u64 {
 /// handshake, and it is not a fragment train.
 pub const RECEIVE_BUFFER_BEFORE_SESSION: u64 = bucket_bytes(CAP_BEFORE_SESSION);
 
-/// The most a reader buffers once the session is established: one bucket
-/// of the largest payload any command admits, beside a reassembly buffer
-/// of at most one inner transaction notice (module docs, "a fragment train
-/// is bounded by its own inner header"). Derived from the caps, not chosen.
-pub const RECEIVE_BUFFER_BYTES: u64 =
-    bucket_bytes(LARGEST_ADMITTED_PAYLOAD) + bucket_bytes(CAP_NEW_TRANSACTIONS);
+/// The most a reader buffers once the session is established, under
+/// `largest`, the largest payload it admits: one bucket of it, beside a
+/// reassembly buffer of at most one inner transaction notice (module docs,
+/// "a fragment train is bounded by its own inner header"). Derived from
+/// the caps in force, not chosen.
+const fn receive_buffer_bytes(largest: u64) -> u64 {
+    bucket_bytes(largest).saturating_add(bucket_bytes(CAP_NEW_TRANSACTIONS))
+}
 
-const _: () = assert!(RECEIVE_BUFFER_BEFORE_SESSION < RECEIVE_BUFFER_BYTES);
+const _: () = assert!(RECEIVE_BUFFER_BEFORE_SESSION < receive_buffer_bytes(CAP_NOISE_CLASS));
+
+/// The caps one established session's reader applies, shared with the
+/// session's send path (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
+///
+/// Two kinds. This node's tip caps ([`TipCaps`]) follow its tip, and the
+/// session sets them from the same value it advertises its height from.
+/// An answer's cap is registered by the request it answers, **before**
+/// that request is sent, so the answer can never arrive ahead of its cap,
+/// and a delivered answer spends it. With none registered, an answer
+/// command takes [`CAP_BEFORE_SESSION`], so an answer nobody asked for is
+/// refused at its header.
+///
+/// The two answer commands hold their caps differently, as their askers
+/// hold their requests:
+///
+/// - **A body response (2014)** has one slot. The asker holds one body
+///   request per session, and a request past its deadline is not withdrawn
+///   from the peer: a later request replaces it here as it does in the
+///   asker. So a request that is never answered leaves no cap behind for
+///   the next answer to be read against; its late answer, if one comes, is
+///   read against the request that replaced it, and the asker judges it
+///   against that request too.
+/// - **A bundle body response (2017)** has a queue: several requests are
+///   in flight, every one is answered, if only with nothing (`SCS-P27`),
+///   and answers come in request order, so each delivered answer spends
+///   the oldest cap. The asker closes a session that leaves its asks
+///   unanswered past its bound, and the queue goes with the session.
+///
+/// Clones name the same caps: the reader holds one, the session's send
+/// path another.
+#[derive(Clone, Debug)]
+pub struct ReceiveCaps {
+    inner: Arc<Mutex<CapsState>>,
+}
+
+#[derive(Debug)]
+struct CapsState {
+    tip: TipCaps,
+    /// The awaited body response's cap: one slot (type docs).
+    bodies: Option<u64>,
+    /// The awaited bundle body responses' caps, oldest first.
+    bundle_bodies: VecDeque<u64>,
+}
+
+impl ReceiveCaps {
+    /// Caps at `tip`, with no answer awaited.
+    #[must_use]
+    pub fn new(tip: TipCaps) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(CapsState {
+                tip,
+                bodies: None,
+                bundle_bodies: VecDeque::new(),
+            })),
+        }
+    }
+
+    /// The state, whatever a panicking holder left: every field is a plain
+    /// value written whole, so no holder can leave it half-written.
+    fn state(&self) -> std::sync::MutexGuard<'_, CapsState> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// This node's tip moved: from the next header on, 2008 and 2015 take
+    /// `tip`. A message admitted under the old caps completes under them.
+    pub fn set_tip(&self, tip: TipCaps) {
+        self.state().tip = tip;
+    }
+
+    /// A request whose answer is `answer` is about to be sent: that answer
+    /// takes `cap`. Call before the request is queued. A body request
+    /// replaces the one awaited before it (type docs).
+    pub fn await_answer(&self, answer: AnswerCommand, cap: u64) {
+        let mut state = self.state();
+        match answer {
+            AnswerCommand::Bodies => state.bodies = Some(cap),
+            AnswerCommand::BundleBodies => state.bundle_bodies.push_back(cap),
+        }
+    }
+
+    /// The caps in force now.
+    #[must_use]
+    pub fn in_force(&self) -> CapsInForce {
+        let state = self.state();
+        CapsInForce {
+            tip: state.tip,
+            bodies: state.bodies,
+            bundle_bodies: state.bundle_bodies.front().copied(),
+        }
+    }
+
+    /// An answer of `answer` was delivered: its cap is spent.
+    fn answered(&self, answer: AnswerCommand) {
+        let mut state = self.state();
+        match answer {
+            AnswerCommand::Bodies => state.bodies = None,
+            AnswerCommand::BundleBodies => {
+                state.bundle_bodies.pop_front();
+            }
+        }
+    }
+}
+
+/// The caps before the session: every command at the handshake's cap.
+const BEFORE_SESSION: CapsInForce = CapsInForce {
+    tip: TipCaps {
+        compact_block: CAP_BEFORE_SESSION,
+        new_bundle: CAP_BEFORE_SESSION,
+    },
+    bodies: None,
+    bundle_bodies: None,
+};
 
 /// A complete message delivered by [`BucketReader::next_message`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,9 +275,9 @@ pub struct BucketReader {
     /// less than a header; reset wherever the buffer is cleared or taken.
     inner: Option<BucketHead>,
     state: State,
-    /// The Levin handshake has completed: each bucket takes its command's
-    /// cap, not [`CAP_BEFORE_SESSION`].
-    established: bool,
+    /// The session's caps, once the Levin handshake has completed: each
+    /// bucket takes its command's cap in force, not [`CAP_BEFORE_SESSION`].
+    established: Option<ReceiveCaps>,
     /// Set by the first [`Error`]. Every framing error is connection-fatal in
     /// the oracle, where returning `false` *is* the disconnect; here the
     /// guard and the consequence are separate statements, so the reader
@@ -183,31 +302,39 @@ impl BucketReader {
             fragment: Vec::new(),
             inner: None,
             state: State::Head,
-            established: false,
+            established: None,
             failed: false,
         }
     }
 
     /// The Levin handshake has completed: from the next bucket on, each
-    /// bucket takes its own command's cap in place of
-    /// [`CAP_BEFORE_SESSION`].
+    /// bucket takes its own command's cap in force under `caps`, in place
+    /// of [`CAP_BEFORE_SESSION`].
     ///
-    /// This is the **only** way the cap in force moves, and it is not a
-    /// general setter. A fresh reader holds every bucket to the
-    /// handshake's cap, which is what structurally caps a peer with no
-    /// session (`PWD-T6`). Framing cannot detect handshake completion on
-    /// its own — it does not decode command bodies — so the caller must
-    /// make this call at that moment and no earlier.
-    pub fn complete_handshake(&mut self) {
-        self.established = true;
+    /// A fresh reader holds every bucket to the handshake's cap, which is
+    /// what structurally caps a peer with no session (`PWD-T6`). Framing
+    /// cannot detect handshake completion on its own — it does not decode
+    /// command bodies — so the caller must make this call at that moment
+    /// and no earlier. From then on the caps move only through `caps`
+    /// ([`ReceiveCaps::set_tip`], [`ReceiveCaps::await_answer`]), read once
+    /// at each header.
+    pub fn complete_handshake(&mut self, caps: ReceiveCaps) {
+        self.established = Some(caps);
+    }
+
+    /// The caps in force, before the session or after it.
+    fn caps_in_force(&self) -> CapsInForce {
+        self.established
+            .as_ref()
+            .map_or(BEFORE_SESSION, ReceiveCaps::in_force)
     }
 
     /// The limit in force for one parsed header: the PWD-B3 command cap
     /// (the class cap for the noise/fragment class), held to
     /// [`CAP_BEFORE_SESSION`] until the handshake completes.
     fn limit_for(&self, command: u32, flags: Flags) -> Result<u64, Error> {
-        let admitted = ingress::ingress_payload_cap(command, flags)?;
-        Ok(if self.established {
+        let admitted = ingress::ingress_payload_cap(command, flags, &self.caps_in_force())?;
+        Ok(if self.established.is_some() {
             admitted
         } else {
             admitted.min(CAP_BEFORE_SESSION)
@@ -219,8 +346,8 @@ impl BucketReader {
         &self.cache[self.read_pos..]
     }
 
-    /// Bytes held by this reader and counted toward the ceiling in force
-    /// ([`Self::buffer_ceiling`]): buffered-but-unparsed input plus the
+    /// Bytes held by this reader and counted toward the buffer ceiling in
+    /// force: buffered-but-unparsed input plus the
     /// fragment reassembly buffer. The consumed-but-not-yet-compacted prefix
     /// is not charged — it is already accounted for by delivered messages.
     ///
@@ -265,13 +392,19 @@ impl BucketReader {
     }
 
     /// The ceiling on [`Self::buffered_bytes`]: one handshake bucket before
-    /// the session, [`RECEIVE_BUFFER_BYTES`] after [`Self::complete_handshake`].
+    /// the session; after [`Self::complete_handshake`], one bucket of the
+    /// largest cap in force beside one transaction notice. A message whose
+    /// header was admitted under a larger cap than the one now in force is
+    /// read whole: the ceiling is its bucket while it is being read.
     fn buffer_ceiling(&self) -> u64 {
-        if self.established {
-            RECEIVE_BUFFER_BYTES
-        } else {
-            RECEIVE_BUFFER_BEFORE_SESSION
-        }
+        let Some(caps) = &self.established else {
+            return RECEIVE_BUFFER_BEFORE_SESSION;
+        };
+        let reading = match self.state {
+            State::Head => 0,
+            State::Body(head) => head.payload_len,
+        };
+        receive_buffer_bytes(caps.in_force().largest().max(reading))
     }
 
     /// How many more bytes fit under [`Self::buffer_ceiling`].
@@ -393,7 +526,9 @@ impl BucketReader {
                         .expect("static header slice");
                     let head = BucketHead::read(header_bytes)?;
                     let limit = self.limit_for(head.command, head.flags)?;
-                    if head.payload_len > limit {
+                    // A length this target cannot address is over any cap
+                    // it can hold.
+                    if head.payload_len > limit || usize::try_from(head.payload_len).is_err() {
                         return Err(Error::OversizePacket {
                             claimed: head.payload_len,
                             limit,
@@ -403,8 +538,13 @@ impl BucketReader {
                     self.state = State::Body(head);
                 }
                 State::Body(head) => {
-                    let need = usize::try_from(head.payload_len)
-                        .expect("payload_len bounded by its command's cap");
+                    let Ok(need) = usize::try_from(head.payload_len) else {
+                        // Refused at its header (above); never reached.
+                        return Err(Error::OversizePacket {
+                            claimed: head.payload_len,
+                            limit: 0,
+                        });
+                    };
                     if self.pending().len() < need {
                         self.compact();
                         return Ok(None);
@@ -434,6 +574,12 @@ impl BucketReader {
         body: core::ops::Range<usize>,
     ) -> Result<Option<Received>, Error> {
         let (head, payload) = if head.flags.intersects(Flags::REQUEST.union(Flags::RESPONSE)) {
+            // An answer this session awaited spends its cap. A train
+            // carries only a transaction notice, so only here.
+            if let (Some(caps), Some(answer)) = (&self.established, AnswerCommand::of(head.command))
+            {
+                caps.answered(answer);
+            }
             (head, self.cache[body].to_vec())
         } else {
             match self.absorb_noise_or_fragment(&head, body)? {

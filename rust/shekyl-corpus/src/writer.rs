@@ -21,7 +21,7 @@ use crate::fault::{CorpusFault, RecordAt};
 use crate::lineage::{Lineage, Placed};
 use crate::record::note_one_more;
 use crate::verify::{parse_block, verified_block};
-use crate::{header, tag, COUNT_OFFSET, MAX_SECTION_BLOB, REWIND_RECORD_LEN};
+use crate::{header, tag, COUNT_OFFSET, REWIND_RECORD_LEN};
 
 /// Writes a corpus, verifying every record before it lands (RD-F15).
 pub struct CorpusWriter<W: Write + Seek> {
@@ -204,7 +204,7 @@ fn encode_block(
     references: &[Vec<u8>],
     bodies: &[Vec<u8>],
 ) -> Result<(), CorpusFault> {
-    write_len(buf, "block", block_blob.len(), MAX_BLOCK_BLOB_SIZE)?;
+    write_len(buf, "block", block_blob.len(), Some(MAX_BLOCK_BLOB_SIZE))?;
     buf.write_all(block_blob)?;
     let tx_count = u32::try_from(tx_blobs.len()).map_err(|_| CorpusFault::Oversized {
         what: "transaction count",
@@ -212,7 +212,7 @@ fn encode_block(
     })?;
     buf.write_all(&tx_count.to_le_bytes())?;
     for blob in tx_blobs {
-        write_len(buf, "transaction", blob.len(), MAX_TX_SIZE)?;
+        write_len(buf, "transaction", blob.len(), Some(MAX_TX_SIZE))?;
         buf.write_all(blob)?;
     }
     // `verified_section` held the counts equal and under the section bound.
@@ -222,24 +222,26 @@ fn encode_block(
     })?;
     buf.write_all(&ref_count.to_le_bytes())?;
     for blob in references {
-        write_len(buf, "bundle reference", blob.len(), MAX_SECTION_BLOB)?;
+        write_len(buf, "bundle reference", blob.len(), None)?;
         buf.write_all(blob)?;
     }
     for blob in bodies {
-        write_len(buf, "bundle body", blob.len(), MAX_SECTION_BLOB)?;
+        write_len(buf, "bundle body", blob.len(), None)?;
         buf.write_all(blob)?;
     }
     Ok(())
 }
 
-/// A blob's length prefix ([`crate::LEN_PREFIX`] bytes), refused above `cap`.
+/// A blob's length prefix ([`crate::LEN_PREFIX`] bytes), refused above
+/// `cap` where the blob has one (a section blob has none: the reader's
+/// `read_section_blob`) and wherever it does not fit the prefix.
 fn write_len<W: Write>(
     out: &mut W,
     what: &'static str,
     len: usize,
-    cap: usize,
+    cap: Option<usize>,
 ) -> Result<(), CorpusFault> {
-    if len > cap {
+    if cap.is_some_and(|cap| len > cap) {
         return Err(CorpusFault::Oversized {
             what,
             len: width_u64(len),

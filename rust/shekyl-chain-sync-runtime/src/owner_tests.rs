@@ -388,3 +388,36 @@ fn an_unjudged_input_leaves_the_rest_unread() {
         "the latch watch was marked seen"
     );
 }
+
+/// A body or bundle body request this node cannot serve is still answered:
+/// a body request with every hash missed, a bundle body request with
+/// nothing. The asker holds the answer's cap until an answer comes.
+///
+/// Red edit: drop the `or_else` from `answer_bodies` or
+/// `answer_bundle_bodies`. The fault then comes back and nothing is sent.
+#[test]
+fn a_body_request_not_served_is_answered() {
+    let request = shekyl_levin::RequestBodies {
+        hashes: vec![[1; 32], [2; 32]],
+    };
+    let missed = super::encode(&shekyl_p2p_session::Message::ResponseBodies(
+        shekyl_levin::ResponseBodies {
+            bodies: Vec::new(),
+            deferred: Vec::new(),
+            missed_ids: request.hashes.clone(),
+        },
+    ));
+    assert_eq!(
+        super::answer_bodies(&request, Err("the store did not read".into())),
+        missed,
+        "every hash missed"
+    );
+    let nothing = super::encode(&shekyl_p2p_session::Message::ResponseBundleBodies(
+        shekyl_levin::ResponseBundleBodies { bodies: Vec::new() },
+    ));
+    assert_eq!(
+        super::answer_bundle_bodies(Err("the store did not read".into())),
+        nothing,
+        "nothing"
+    );
+}

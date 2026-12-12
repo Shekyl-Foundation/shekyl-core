@@ -216,6 +216,10 @@ pub enum OpenError {
     /// The pinned genesis did not connect.
     #[error("genesis did not connect: {0}")]
     Genesis(String),
+    /// The section caps at the tip did not read: no session may start
+    /// without the caps its reader applies (`SO-D12u`).
+    #[error("the section caps at the tip did not read: {0}")]
+    Caps(String),
     /// The ingest service did not answer at open.
     #[error("the ingest service did not answer: {0}")]
     Service(String),

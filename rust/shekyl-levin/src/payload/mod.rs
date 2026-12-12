@@ -19,15 +19,16 @@ mod commands;
 mod error;
 mod get;
 mod notifies;
+mod section_caps;
 mod sync;
 mod types;
 
 pub use address::{NetworkAddress, ADDR_IPV4, ADDR_IPV6, ADDR_TOR};
 pub use block::{BlockCompleteEntry, TxBlobEntry, MAX_BUNDLE_REFERENCES};
 pub use bundles::{
-    HeldBundleBody, NewBundle, RequestBundleBodies, ResponseBundleBodies, CAP_NEW_BUNDLE,
-    CAP_REQUEST_BUNDLE_BODIES, CAP_RESPONSE_BUNDLE_BODIES, MAX_BUNDLE_BODY_REQUEST_COUNT,
-    NOTIFY_NEW_BUNDLE, NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES,
+    HeldBundleBody, NewBundle, RequestBundleBodies, ResponseBundleBodies,
+    CAP_REQUEST_BUNDLE_BODIES, MAX_BUNDLE_BODY_REQUEST_COUNT, NOTIFY_NEW_BUNDLE,
+    NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES,
 };
 pub use commands::{
     HandshakeRequest, HandshakeResponse, TimedSyncRequest, TimedSyncResponse, COMMAND_HANDSHAKE,
@@ -44,13 +45,16 @@ pub use notifies::{
     NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
     NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
+pub use section_caps::{
+    new_bundle_cap, new_compact_block_cap, response_bodies_cap, CapTooLarge,
+    ResponseBundleBodiesSize, SectionBound, TipCaps,
+};
 pub use sync::{
-    body_budget_bytes, plan_bodies, BodiesFormFault, BodyPlan, BodyPlanner, RequestBodies,
-    RequestHeaders, ResponseBodies, ResponseHeaders, BODIES_RESPONSE_BYTES, CAP_REQUEST_BODIES,
-    CAP_REQUEST_HEADERS, CAP_RESPONSE_BODIES, CAP_RESPONSE_HEADERS, HEADERS_RESPONSE_BYTES,
-    MIN_TX_SECTION_BYTES, RESPONSE_BODIES_MAX_FIELDS, RESPONSE_BODIES_MAX_OBJECTS,
-    RESPONSE_BODIES_MAX_STRINGS, RESPONSE_BODIES_MAX_TXS, RESPONSE_HEADERS_MAX_STRINGS,
-    SYNC_RATE_FLOOR,
+    body_budget_bytes, plan_bodies, response_bodies_max_fields, response_bodies_max_objects,
+    response_bodies_max_strings, response_bodies_max_txs, BodiesFormFault, BodyPlan, BodyPlanner,
+    RequestBodies, RequestHeaders, ResponseBodies, ResponseHeaders, BODIES_RESPONSE_BYTES,
+    CAP_REQUEST_BODIES, CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS, HEADERS_RESPONSE_BYTES,
+    MIN_TX_SECTION_BYTES, RESPONSE_HEADERS_MAX_STRINGS, SYNC_RATE_FLOOR,
 };
 pub use types::{BasicNodeData, CoreSyncData, PeerlistEntry};
 
