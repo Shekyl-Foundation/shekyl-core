@@ -10,7 +10,8 @@
 //! it refuses unless elevated, and refuses an install directory anyone but
 //! the platform can write; it registers the service, with its quoted
 //! command line, its virtual account, a restricted service SID, one
-//! required privilege, restart on failure and a delayed automatic start,
+//! required privilege, two restarts after a failure and a delayed automatic
+//! start,
 //! and reads every setting back; it creates the data home and the
 //! network's registry subkey with their final descriptors in the create
 //! call, and reads them back; then it starts the service and waits for
@@ -54,14 +55,13 @@ pub const DAEMON_SERVICE_PREFIX: &str = "shekyld-";
 pub const PRIVILEGES: &[&str] = &["SeChangeNotifyPrivilege"];
 
 /// How long the service manager waits before each restart after a failure,
-/// in turn; the last repeats.
-pub const RESTART_DELAYS: [Duration; 3] = [
-    Duration::from_secs(10),
-    Duration::from_secs(60),
-    Duration::from_secs(300),
-];
+/// in turn. A failure after the last restart is given no action, so a
+/// service that keeps failing ends stopped: the service manager owns the
+/// retries and the giving up, and the daemon's exit code and log name the
+/// cause (Rick, 2026-12-11).
+pub const RESTART_DELAYS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
 
-/// A day without a failure counts the restarts afresh.
+/// A day without a failure counts the failures afresh.
 pub const FAILURE_RESET: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How long an install waits for the service to report `SERVICE_RUNNING`,

@@ -124,7 +124,11 @@ repairing) at each step:
    - `SERVICE_SID_TYPE_RESTRICTED`;
    - required privileges `SeChangeNotifyPrivilege` alone, unless RT-P8
      item 5 shows another is needed;
-   - failure actions: restart with back-off, and a reset period;
+   - failure actions: a restart after 10 s, another after 60 s, then no
+     action, with a day's reset period: a service that fails a third time
+     within a day ends stopped, and the daemon's exit code and log name the
+     cause (Rick, 2026-12-11: the service manager owns the retries and the
+     giving up);
    - start type automatic, delayed (ruled 2026-12-10);
    - its security descriptor read back, with Authenticated Users'
      `SERVICE_QUERY_STATUS` added when it is missing (§2.1);
@@ -368,7 +372,8 @@ service still runs.
 3. **Never SYSTEM:** the service's process token, and Tor's, is the virtual
    account's, restricted, holding only the listed privileges.
 4. **Stop:** stopping the service, and shutting Windows down, both run the
-   clean stop inside the pre-shutdown timeout. A crash is restarted.
+   clean stop inside the pre-shutdown timeout. A crash is restarted twice;
+   a third failure within a day leaves the service stopped.
 5. **Cross-network:** the testnet service's account cannot write mainnet's
    subkey or directory.
 6. **Side by side:** a run-as-me default daemon refuses to start beside a

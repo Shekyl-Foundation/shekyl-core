@@ -27,15 +27,16 @@ use windows_sys::Win32::System::Services::{
     ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
     OpenSCManagerW, OpenServiceW, QueryServiceConfig2W, QueryServiceConfigW,
     QueryServiceObjectSecurity, QueryServiceStatusEx, SetServiceObjectSecurity, StartServiceW,
-    QUERY_SERVICE_CONFIGW, SC_ACTION, SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_CONNECT,
-    SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG,
-    SERVICE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, SERVICE_CONFIG_FAILURE_ACTIONS,
-    SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, SERVICE_CONFIG_SERVICE_SID_INFO,
-    SERVICE_CONTINUE_PENDING, SERVICE_CONTROL_STOP, SERVICE_DELAYED_AUTO_START_INFO,
-    SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_PAUSED, SERVICE_PAUSE_PENDING,
-    SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING,
-    SERVICE_SID_INFO, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
-    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
+    QUERY_SERVICE_CONFIGW, SC_ACTION, SC_ACTION_NONE, SC_ACTION_RESTART, SC_HANDLE,
+    SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_AUTO_START,
+    SERVICE_CHANGE_CONFIG, SERVICE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
+    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO,
+    SERVICE_CONFIG_SERVICE_SID_INFO, SERVICE_CONTINUE_PENDING, SERVICE_CONTROL_STOP,
+    SERVICE_DELAYED_AUTO_START_INFO, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
+    SERVICE_PAUSED, SERVICE_PAUSE_PENDING, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+    SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING, SERVICE_SID_INFO, SERVICE_START,
+    SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOPPED,
+    SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
 };
 
 use crate::sddl::{sddl_of, OwnerOnlyDescriptor};
@@ -173,6 +174,9 @@ pub enum SidKind {
 pub enum FailureAction {
     /// `SC_ACTION_RESTART`, after `delay`.
     Restart(Duration),
+    /// `SC_ACTION_NONE`: the service manager leaves the service stopped.
+    /// Its delay is not read.
+    None,
     /// Another action type, by its number, after `delay`.
     Other {
         /// `SC_ACTION::Type`.
@@ -244,6 +248,7 @@ impl std::fmt::Display for FailureAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Restart(delay) => write!(f, "restart after {}", delay_words(*delay)),
+            Self::None => f.write_str("no action"),
             Self::Other { kind, delay } => {
                 write!(f, "action {kind} after {}", delay_words(*delay))
             }
@@ -291,10 +296,10 @@ fn sid_kind(sid_type: u32) -> SidKind {
 }
 
 fn failure_action(kind: i32, delay: Duration) -> FailureAction {
-    if kind == SC_ACTION_RESTART {
-        FailureAction::Restart(delay)
-    } else {
-        FailureAction::Other { kind, delay }
+    match kind {
+        SC_ACTION_RESTART => FailureAction::Restart(delay),
+        SC_ACTION_NONE => FailureAction::None,
+        _ => FailureAction::Other { kind, delay },
     }
 }
 
@@ -427,21 +432,37 @@ impl Service {
         )
     }
 
-    /// Restart the service after each failure, waiting `delays` in turn
-    /// (the last repeats), counting failures afresh after `reset` without
-    /// one.
+    /// What the service manager does after each failure, `actions` in
+    /// turn (the last repeats for every later failure), counting failures
+    /// afresh after `reset` without one. [`Settings::failure_actions`] reads
+    /// the same list back.
     ///
     /// # Errors
     ///
     /// The OS error; [`io::ErrorKind::InvalidInput`] for a delay or a reset
     /// beyond what the service manager stores.
-    pub fn set_restart_on_failure(&self, delays: &[Duration], reset: Duration) -> io::Result<()> {
-        let mut actions = delays
+    pub fn set_failure_actions(
+        &self,
+        actions: &[FailureAction],
+        reset: Duration,
+    ) -> io::Result<()> {
+        let millis = |delay: Duration| u32::try_from(delay.as_millis()).map_err(|_| too_long());
+        let mut actions = actions
             .iter()
-            .map(|delay| {
-                Ok(SC_ACTION {
-                    Type: SC_ACTION_RESTART,
-                    Delay: u32::try_from(delay.as_millis()).map_err(|_| too_long())?,
+            .map(|action| {
+                Ok(match *action {
+                    FailureAction::Restart(delay) => SC_ACTION {
+                        Type: SC_ACTION_RESTART,
+                        Delay: millis(delay)?,
+                    },
+                    FailureAction::None => SC_ACTION {
+                        Type: SC_ACTION_NONE,
+                        Delay: 0,
+                    },
+                    FailureAction::Other { kind, delay } => SC_ACTION {
+                        Type: kind,
+                        Delay: millis(delay)?,
+                    },
                 })
             })
             .collect::<io::Result<Vec<_>>>()?;
@@ -818,7 +839,7 @@ fn too_long() -> io::Error {
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Services::{
-        SC_ACTION_RESTART, SERVICE_AUTO_START, SERVICE_WIN32_OWN_PROCESS,
+        SC_ACTION_NONE, SC_ACTION_RESTART, SERVICE_AUTO_START, SERVICE_WIN32_OWN_PROCESS,
     };
 
     /// The privilege list is one NUL per item and one more; read back, it
@@ -856,6 +877,9 @@ mod tests {
         let restart = failure_action(SC_ACTION_RESTART, Duration::from_secs(10));
         assert_eq!(restart, FailureAction::Restart(Duration::from_secs(10)));
         assert_eq!(restart.to_string(), "restart after 10 s");
+        let none = failure_action(SC_ACTION_NONE, Duration::ZERO);
+        assert_eq!(none, FailureAction::None);
+        assert_eq!(none.to_string(), "no action");
         assert_eq!(
             StartMode::Automatic { delayed: true }.to_string(),
             "automatic, delayed"

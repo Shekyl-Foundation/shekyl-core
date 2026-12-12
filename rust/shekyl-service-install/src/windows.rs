@@ -134,8 +134,8 @@ fn configure(service: &Service) -> Result<(), Refusal> {
         .set_required_privileges(PRIVILEGES)
         .map_err(os("setting the service's privileges"))?;
     service
-        .set_restart_on_failure(&RESTART_DELAYS, FAILURE_RESET)
-        .map_err(os("setting the service's restarts"))?;
+        .set_failure_actions(&failure_actions(), FAILURE_RESET)
+        .map_err(os("setting the service's failure actions"))?;
     service
         .set_delayed_start(true)
         .map_err(os("delaying the service's start"))
@@ -176,15 +176,11 @@ fn check_settings(service: &Service, command_line: &str, account: &str) -> Resul
             &delay_words(settings.failure_reset),
         ));
     }
-    let restarts: Vec<FailureAction> = RESTART_DELAYS
-        .iter()
-        .copied()
-        .map(FailureAction::Restart)
-        .collect();
-    if settings.failure_actions != restarts {
+    let actions = failure_actions();
+    if settings.failure_actions != actions {
         return Err(read_back(
             "failure actions",
-            &action_words(&restarts),
+            &action_words(&actions),
             &action_words(&settings.failure_actions),
         ));
     }
@@ -210,6 +206,18 @@ fn read_back(what: &str, asked: &str, found: &str) -> Refusal {
         asked: asked.to_owned(),
         found: found.to_owned(),
     }
+}
+
+/// The failure actions an install writes and reads back: a restart after
+/// each of [`RESTART_DELAYS`], then no action, which the service manager
+/// repeats for every later failure.
+pub(crate) fn failure_actions() -> Vec<FailureAction> {
+    RESTART_DELAYS
+        .iter()
+        .copied()
+        .map(FailureAction::Restart)
+        .chain([FailureAction::None])
+        .collect()
 }
 
 fn action_words(actions: &[FailureAction]) -> String {
