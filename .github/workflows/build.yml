@@ -581,13 +581,14 @@ jobs:
       # needs an elevated session, which this runner is; it refuses with the
       # reason, never skips, when it is not.
       #
-      # The step's own timeout: its green runs took 42 to 76 min (nine runs
-      # before 2026-12-12, median 59), and the one hang on record ran to the
-      # job's 180 (run 48934643196, 2026-12-12). A hang now ends here, and
-      # the step below prints what cargo wrote before it.
+      # The step's own timeout, about twice its p90 as the job timeouts are
+      # sized: 15 green runs on 2026-12-12 took 42 to 84 min (median 61, p90
+      # 70), and the one hang on record ran to the job's 180 (run
+      # 48934643196). A hang now ends here, and the step below prints what
+      # cargo wrote before it.
       - name: "DC-F39: the daemon crates' tests link and pass on MSVC"
         id: dc-f39
-        timeout-minutes: 110
+        timeout-minutes: 140
         shell: pwsh
         working-directory: rust
         run: |
