@@ -570,11 +570,32 @@ impl RegtestDaemon {
             }
             if Instant::now() >= deadline {
                 self.panic_with_log(
-                    "the managed Tor's onion did not read reachable",
+                    self.missed_for("the managed Tor's onion did not read reachable")
+                        .await,
                     format!("after {limit:?}: {onion:?}"),
                 );
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    /// What a wait on this daemon's onion says when it runs out: that its
+    /// Tor did not bootstrap when `daemon_status` still reads
+    /// `bootstrapping`, and `otherwise` in any other state. The live-Tor
+    /// runner retries a step once when every failure in it says "did not
+    /// bootstrap" (`scripts/ci/run_live_tor_tests.sh`); the state decides,
+    /// not the wait that ran out.
+    async fn missed_for(&self, otherwise: &'static str) -> &'static str {
+        let bootstrapping = self
+            .status()
+            .await
+            .tor_status()
+            .and_then(|status| status.tor)
+            .is_some_and(|managed| managed.state.keyword() == "bootstrapping");
+        if bootstrapping {
+            "the managed Tor did not bootstrap"
+        } else {
+            otherwise
         }
     }
 
@@ -599,7 +620,8 @@ impl RegtestDaemon {
             }
             if Instant::now() >= deadline {
                 self.panic_with_log(
-                    "the managed Tor published no inbound onion",
+                    self.missed_for("the managed Tor published no inbound onion")
+                        .await,
                     format!("within {limit:?}"),
                 );
             }
