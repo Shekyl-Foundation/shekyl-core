@@ -314,8 +314,61 @@ FOLLOWUPS row.
   held by a persona that has left the claimants are forfeited at the
   window floor.
 
+### 4.4 The tip gate (Rick, 2026-12-11)
+
+The persona's host answers a read against the daemon's tip
+(`shekyl-p-host` `DaemonTipCache`). A host started before the daemon
+follows the chain has no tip to answer against, and a tip from before a
+crash or a sleep is the wrong one.
+
+- **Every start waits for the tip.** The serving task holds a start until
+  the cache has a synced stamp: at open, after a crash, and when the
+  persona's Tor is started again. The producer reads the daemon at once
+  on a start, not one polling interval later.
+- **The hold says why.** While held, the `serve-start` row carries
+  `serve-held {cause}`: the daemon is offline, degraded, behind, without
+  peers, or could not be read. It clears at the first synced reading and
+  when the start is cancelled.
+- **Order.** Hold for the tip, then the launch standoff, then ask the tip
+  again, then claim the process's `Admission`. The standoff comes after
+  the hold so the onion does not appear at the moment the daemon syncs,
+  which an observer of both could link. The claim comes last so a wallet
+  closed while held costs the process nothing.
+- **Once the host is up, an old or not-following tip never takes the
+  onion down.** Reads get 503 until the next stamp.
+- **A wake is a start for the tip, not for the onion.** The cache ages a
+  stamp on the sleep-counting clock (`shekyl-timing-engine` `Asleep`), so
+  the read itself refuses a stamp from before a sleep: older than
+  `max_age` with the sleep counted, or with more than the supervisor's
+  wake threshold slept since. The instance's resumed line is the trigger
+  to clear the cache and read the daemon at once. The shared supervisor
+  republishes and re-checks the onion. A read between the wake and the
+  stamp gets 503, never a 400 against the stale tip.
+- **A Tor started again** (`Ready`, then `Starting`) clears the cache and
+  asks for a read the same way. A Tor that degrades and recovers is the
+  same Tor and re-reads nothing.
+- **A wake under a persona that owes reads tells the operator.** The
+  `serve-awake` row raises `serve-slept {epoch}`: "This machine slept
+  while serving. Reads during the sleep and just after it are missed, and
+  missed reads can cost an epoch's reward." `epoch` is null until the
+  first synced reading after the wake names it, and the claim cadence
+  clears the alarm once that epoch has settled. A persona owes reads when
+  its pinned serve set is not empty. The alarm lives in the process: a
+  wallet program restarted before the epoch settles does not show it
+  again.
+- **Other ages.** The claim cadence's chain-stall age counts the sleep
+  too. Every other age in the wallet and the persona host is a wait on
+  this machine's own work, or has no reader yet and says so in place.
+
 ## 5. Tests
 
+- **The tip gate.** A held start and a cancelled one under the serving
+  task (`task_lifecycle`); the wake, the alarm and its epoch, and the Tor
+  restart edge (`tip_gate`); 503 and not 400 after a sleep past `max_age`
+  (`shekyl-p-host` composition); the stall that counts a sleep
+  (`cadence_tests`). On real hosts: a bonded persona's host restarts with
+  the daemon unsynced, the onion stays down and the alarm shows, and the
+  onion comes up only once the daemon syncs. Each names its red edit.
 - W1, W2, W3, unfunded, the two-candidates alarm, and a crash between a
   persisted stop and its shutdown: each with a red edit named in the test.
 - **The walk.** One real-host run through `shekyl-wallet-rpc` at

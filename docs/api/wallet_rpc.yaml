@@ -743,6 +743,13 @@ info:
   # -29503 like every other moved record. operator_alarm gains the
   # condition serve-persona and its alarm serve-persona-ambiguous
   # {persona_count} (SV-Q4: more than one persona may serve, so none does).
+  # It gains the condition serve-start and its alarm serve-held {cause}: a
+  # start of the persona's host waits for the daemon to follow the chain,
+  # and cause is one key with a null value (offline, degraded, behind,
+  # peerless, unread). It gains the condition serve-awake and its alarm
+  # serve-slept {epoch}: the machine slept while a persona owed reads;
+  # epoch is null until the first reading after the wake names it, and the
+  # alarm clears when that epoch has settled (SINGLE_STAKE_ENTRY.md §4.4).
   # unstake stops the persona and sends nothing (SV-Q5): its stop is
   # saved, its onion is taken down, and the wallet sends the Release by
   # itself once the cooldown ends and the slashes are settled; stake
@@ -2966,7 +2973,8 @@ components:
       enum: [transport-liveness, onion-reachability, vanguard-integrity,
              serve-set-integrity, serve-disk-headroom, serve-health,
              chain-progress, epoch-claim, claim-forfeiture,
-             pending-funds-integrity, serve-persona]
+             pending-funds-integrity, serve-persona, serve-start,
+             serve-awake]
       description: >
         transport-liveness: the persona's Tor is up and staying up (the
         principal runs no Tor; its traffic goes through its daemon).
@@ -2981,6 +2989,9 @@ components:
         epoch-claim: settled epochs are claimed. claim-forfeiture: no
         claimable value was let expire. pending-funds-integrity: reserved
         staking funds were spent only by their own records.
+        serve-start: a start of the persona's host is not waiting for the
+        daemon to follow the chain. serve-awake: the machine has not slept
+        while a persona owed reads.
         serve-persona: the wallet's record names at most one persona to
         serve (SINGLE_STAKE_ENTRY.md SV-Q4); read once at open, unreported
         in a wallet that does not stake.
@@ -3056,7 +3067,17 @@ components:
         {record_count, held_count}. serve-signing-refused {pre_flight,
         late}. serve-lookup-failing {count}. serve-listener-failing
         {count}. serve-persona-ambiguous {persona_count}: more than one
-        persona may serve, so none does. serve-capacity-full {count}:
+        persona may serve, so none does. serve-held {cause}: the start of
+        the persona's host is waiting for the daemon to follow the chain,
+        and the onion stays down until it does. cause is one key with a
+        null value: offline (the daemon runs with no network), degraded
+        (it refuses to follow), behind (it is still catching up), peerless
+        (it has no peers), unread (the wallet could not read it). A key
+        this build does not know is a cause to render as unknown.
+        serve-slept {epoch}: the machine slept while a persona owed reads;
+        reads during the sleep and just after it are missed. epoch is the
+        settlement epoch of the first reading after the wake, null until
+        that reading; the alarm clears once that epoch has settled. serve-capacity-full {count}:
         connections turned away at the host's in-flight cap in the last
         window; a check that arrives
         then is turned away too. onion-unreachable {cause, age}: the
