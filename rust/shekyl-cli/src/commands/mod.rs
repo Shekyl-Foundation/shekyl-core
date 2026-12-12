@@ -516,6 +516,8 @@ pub fn run(
                 daemon_view::command(daemon_client, &view),
                 |text| crate::out_line!("{text}"),
             ),
+            // A one-shot runs an enrollment word before any session
+            // (`main`). A script or the prompt runs it here.
             ResolvedCommand::Enroll(word) => present(
                 &presentation,
                 word.label(),

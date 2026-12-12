@@ -203,6 +203,14 @@ reading. Their post-install message prints the one command an
 administrator runs with the console key. macOS `shekyld-install` takes the
 same optional `--rpc-client-fingerprint`.
 
+An install leaves nothing in the elevated account's home (Rick,
+2026-12-12). The enrollment words (`rpc client add`, `set`, `remove`,
+`list`, `rpc bundle show`) run before any wallet session, as the service
+words do, so they start no wallet server and make no per-account root. No
+status check makes a client key: with none, it says the node was not
+reached and why (IG-Q109). A key is made when a wallet opens its channel,
+or by `rpc key create`.
+
 ### D5. Side by side, on every platform
 
 - A run-as-me default daemon refuses to start while a service default
