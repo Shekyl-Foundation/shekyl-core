@@ -18,8 +18,10 @@
 //! over the service's console pipe, and only there: never through another
 //! leg. A failed enrollment leaves the service running, exits with
 //! [`EXIT_NOT_ENROLLED`], and prints the command that enrolls it (Rick,
-//! 2026-12-11). With no fingerprint, no one is enrolled, and the install
-//! says how to enroll one.
+//! 2026-12-11). A fingerprint the node already holds, as a reinstall over a
+//! kept data directory finds it, is enrolled: the install says so and
+//! leaves its ceiling as it was, which an operator may have set. With no
+//! fingerprint, no one is enrolled, and the install says how to enroll one.
 
 use serde_json::json;
 use shekyl_daemon_config::exit::EXIT_FAILED;
@@ -35,6 +37,22 @@ use crate::resolve::Service;
 /// Its own status, so an installer can tell it from a success and from an
 /// install that did not happen (`EXIT_FAILED`).
 pub const EXIT_NOT_ENROLLED: i32 = 3;
+
+/// The code the daemon refuses an `rpc_client_add` of an enrolled
+/// fingerprint with (`shekyl_daemon_rpc::channel::codes::ENROLLED`, which a
+/// test holds this to).
+#[cfg(any(windows, test))]
+const ENROLLED: &str = "rpc.client.enrolled";
+
+/// How an enrollment ended that left the fingerprint enrolled.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Enrollment {
+    /// This install enrolled it, with the `wallet` preset.
+    Added,
+    /// The node already held it; its ceiling is as it was.
+    Held,
+}
 
 /// How a service word ended: what it says, and the process's status.
 #[derive(Debug)]
@@ -105,19 +123,28 @@ fn plan(network: Network) -> Result<Plan, Refusal> {
 /// Enroll `fingerprint` with the `wallet` preset on the service at `plan`,
 /// over its console pipe.
 #[cfg(windows)]
-fn enroll(plan: &Plan, network: Network, fingerprint: &str) -> Result<(), String> {
+fn enroll(plan: &Plan, network: Network, fingerprint: &str) -> Result<Enrollment, String> {
+    use crate::node_leg::LegError;
     use shekyl_rpc_client::wire;
     use shekyl_rpc_grants::GrantSet;
+    use shekyl_rpc_transport::JsonRpcError;
     use shekyl_rpc_types::hash::HashHex;
     use shekyl_rpc_types::wire::rpc::{CeilingWord, ClientCeiling};
 
     let fingerprint = HashHex::from_hex(fingerprint).map_err(|error| error.to_string())?;
     let leg = crate::node_leg::console_leg(&plan.data_dir, network, GrantSet::ALL)?;
-    leg.call_text::<wire::RpcClientAdd>(&ClientCeiling {
+    match leg.call::<wire::RpcClientAdd>(&ClientCeiling {
         fingerprint,
         ceiling: vec![CeilingWord::Wallet],
-    })
-    .map(|_| ())
+    }) {
+        Ok(_) => Ok(Enrollment::Added),
+        Err(LegError::Channel(JsonRpcError::Refusal(refusal)))
+            if refusal.diagnostic.code == ENROLLED =>
+        {
+            Ok(Enrollment::Held)
+        }
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -128,7 +155,7 @@ fn installed(
     plan: &Plan,
     fingerprint: Option<&str>,
     install: Result<Report, Box<Failed>>,
-    enroll: impl FnOnce(&str) -> Result<(), String>,
+    enroll: impl FnOnce(&str) -> Result<Enrollment, String>,
 ) -> Ended {
     let report = match install {
         Ok(report) => report,
@@ -153,8 +180,14 @@ fn installed(
         };
     };
     match enroll(fingerprint) {
-        Ok(()) => {
-            said.push_str(&format!(" {fingerprint} is enrolled as a wallet."));
+        Ok(enrollment) => {
+            said.push_str(&match enrollment {
+                Enrollment::Added => format!(" {fingerprint} is enrolled as a wallet."),
+                Enrollment::Held => format!(
+                    " {fingerprint} was already enrolled; its ceiling is as it was \
+                     (`rpc client set` changes it)."
+                ),
+            });
             Ended {
                 result: Ok(said),
                 status: 0,

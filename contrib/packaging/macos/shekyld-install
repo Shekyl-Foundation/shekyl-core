@@ -13,7 +13,8 @@
 # With --rpc-client-fingerprint, once the service answers, the installer
 # enrolls that fingerprint with the wallet preset (RT-W14 D4): a wallet on
 # this computer prints its fingerprint with `shekyl-cli rpc key show`. The
-# installer never makes or reads anyone's key. A failed enrollment leaves
+# installer never makes or reads anyone's key. A fingerprint the node
+# already holds is left with the ceiling it has. A failed enrollment leaves
 # the service running, exits 3 and prints the command that enrolls it.
 #
 # Run it as root from the unpacked release archive, which holds shekyld and
@@ -341,6 +342,8 @@ if [ -n "$fingerprint" ]; then
 	*[!0-9a-fA-F]*) die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli rpc key show prints" ;;
 	esac
 	[ "${#fingerprint}" -eq 64 ] || die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli rpc key show prints"
+	# The node lists fingerprints in lower case.
+	fingerprint="$(printf '%s' "$fingerprint" | tr 'A-F' 'a-f')"
 fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -584,13 +587,19 @@ if [ -z "$fingerprint" ]; then
 fi
 
 # The service answers once its record is published: until then this
-# computer's node is not the service, and a word reaches no node. Ask its
-# status until it answers, for as long as a start may take, then enroll
-# once: a second add of an enrolled fingerprint is refused, so a retried
-# enrollment could report a failure that was a success.
+# computer's node is not the service, and a word reaches no node. Ask it
+# for its enrolled clients until it answers, for as long as a start may
+# take, then enroll once: a second add of an enrolled fingerprint is
+# refused, so a retried enrollment could report a failure that was a
+# success. The question goes over the service console, as the add does;
+# a word over the wallet channel, daemon status among them, needs a
+# client key the node has enrolled, which root has not, so it would never
+# answer here. A fingerprint the node already holds, as a reinstall over
+# a kept data directory finds it, is enrolled: its ceiling, which an
+# operator may have set, is left as it was.
 cli="$archive/shekyl-cli"
 waited=0
-until "$cli" --network "$network" daemon status >/dev/null 2>&1; do
+until enrolled="$("$cli" --network "$network" rpc client list 2>/dev/null)"; do
 	if [ "$waited" -ge 120 ]; then
 		echo "shekyld-install: $label did not answer within 120 seconds, so no one is enrolled;" \
 			"the service keeps running. Once it answers, enroll the fingerprint with:" \
@@ -600,6 +609,13 @@ until "$cli" --network "$network" daemon status >/dev/null 2>&1; do
 	sleep 2
 	waited=$((waited + 2))
 done
+case "$enrolled" in
+*"$fingerprint"*)
+	echo "shekyld-install: $fingerprint was already enrolled; its ceiling is as it" \
+		"was (shekyl-cli rpc client set changes it)"
+	exit 0
+	;;
+esac
 if ! "$cli" --network "$network" rpc client add "$fingerprint" wallet; then
 	echo "shekyld-install: enrolling $fingerprint failed (above); the service keeps" \
 		"running. Enroll it with: $enroll_command" >&2

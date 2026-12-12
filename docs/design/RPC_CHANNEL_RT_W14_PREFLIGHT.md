@@ -138,9 +138,11 @@ repairing) at each step:
    and again at every boot. A directory the node wrote its log into stays,
    with exactly the installer's descriptor, so the log says why.
 7. **Enrolls the installing person** (D4) as the administrator, over the
-   console pipe, with the `wallet` preset. A failed enrollment leaves the
-   service running, exits with its own install code (never plain success),
-   and prints the enrollment command.
+   console pipe, with the `wallet` preset. A fingerprint the node already
+   holds, as a reinstall over a kept data directory finds it, is enrolled:
+   the install says so and leaves its ceiling as it was. A failed
+   enrollment leaves the service running, exits with its own install code
+   (never plain success), and prints the enrollment command.
 
 `remove` stops and deletes the service and deletes its network's registry
 subkey. It keeps the data home and its keys unless `--data` is given

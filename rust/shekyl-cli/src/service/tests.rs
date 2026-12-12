@@ -39,7 +39,7 @@ fn an_install_that_runs_enrolls_the_fingerprint_once() {
         |fingerprint| {
             assert_eq!(fingerprint, FINGERPRINT);
             calls.set(calls.get() + 1);
-            Ok(())
+            Ok(Enrollment::Added)
         },
     );
     assert_eq!(ended.status, 0);
@@ -117,6 +117,37 @@ fn a_failed_enrollment_has_its_own_status_and_prints_the_command() {
     );
 }
 
+/// A fingerprint the node already holds, as a reinstall over a kept data
+/// directory finds it, is enrolled: the install exits 0 and says its
+/// ceiling was left as it was, never that it failed or that no one is
+/// enrolled. Red edit: map `Enrollment::Held` to the failed arm, and the
+/// status is `EXIT_NOT_ENROLLED`.
+#[test]
+fn a_fingerprint_already_held_is_enrolled() {
+    let ended = installed(
+        Network::Testnet,
+        &plan(),
+        Some(FINGERPRINT),
+        Ok(Report::default()),
+        |_| Ok(Enrollment::Held),
+    );
+    assert_eq!(ended.status, 0);
+    let said = ended.result.unwrap();
+    assert!(
+        said.ends_with(&format!(
+            "{FINGERPRINT} was already enrolled; its ceiling is as it was \
+             (`rpc client set` changes it)."
+        )),
+        "{said}"
+    );
+}
+
+/// The code an enrolled fingerprint's add is refused with is the daemon's.
+#[test]
+fn the_enrolled_refusal_is_the_daemons_code() {
+    assert_eq!(ENROLLED, shekyl_daemon_rpc::channel::codes::ENROLLED);
+}
+
 /// The enrollment command is the one spelling `shekyl-rpc-client` prints,
 /// with the network named when it is not the default.
 #[test]
@@ -140,7 +171,7 @@ fn a_home_moved_aside_is_said_first() {
         Ok(Report {
             moved_aside: vec![(PathBuf::from("home"), PathBuf::from("home.untrusted-1"))],
         }),
-        |_| Ok(()),
+        |_| Ok(Enrollment::Added),
     );
     let said = ended.result.unwrap();
     assert!(

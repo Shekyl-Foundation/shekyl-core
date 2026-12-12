@@ -327,7 +327,8 @@ sudo ./launchd/shekyld-install testnet
 With `--rpc-client-fingerprint <fingerprint>` after the network, the
 installer also enrolls that fingerprint as a wallet once the service
 answers. A wallet prints its fingerprint with `shekyl-cli rpc key show`.
-If the enrollment fails, the service keeps running, the installer exits
+A fingerprint the node already holds keeps the ceiling it has. If the
+enrollment fails, the service keeps running, the installer exits
 with status 3, and it prints the command that enrolls the fingerprint.
 Without the option, it enrolls no one and prints that command.
 
