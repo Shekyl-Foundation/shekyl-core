@@ -2229,8 +2229,12 @@ The caps reach the session reader in two ways:
   at its header instead of being buffered and refused afterwards.
 
 `SECTION_ENVELOPE` is deleted, with its assertion. The largest admitted
-payload and the receive buffer become per-reader figures, and decode and
-encode take the cap in force, not a constant.
+payload and the receive buffer become per-reader figures. Decode takes the
+cap in force through the reader. Encode checks only the fixed caps. A
+section command's size is bounded by what it carries (a connected block,
+an admitted bundle, held bodies) and by the sender's gate, and the cap that
+judges it is the receiver's, set from the receiver's own tip, not the
+sender's.
 
 - **Which sizes set the 2008 and 2015 caps.** At tip `t`, the next block
   names only connected blocks. Peers still relay blocks this node already
