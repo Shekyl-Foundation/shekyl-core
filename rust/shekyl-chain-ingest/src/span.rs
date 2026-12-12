@@ -414,6 +414,7 @@ where
         if abandon.load(Ordering::Acquire) {
             return None;
         }
+        let _forming = metrics.as_deref().map(crate::metrics::Metrics::judged_form);
         let started = std::time::Instant::now();
         let verdict = form_judged(candidate, &judged, &claims.references, &claims.network);
         if let Some(metrics) = &metrics {
