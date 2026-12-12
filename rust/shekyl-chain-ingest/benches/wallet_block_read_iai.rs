@@ -43,8 +43,8 @@ use shekyl_daemon_rpc::info_facts::{PeerFacts, PoolCounts, PoolScope, SessionCou
 use shekyl_daemon_rpc::reads::block_list;
 use shekyl_daemon_rpc::store_facts::{NodeFacts, NodeIdentity, PoolBody, StoreFacts, SyncFacts};
 use shekyl_daemon_rpc::sync_facts::SyncViewFacts;
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::{Hasher, Owner};
+use shekyl_processor_budget::Budget;
 use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::wire::block::BlockListQuery;
 use shekyl_rpc_types::wire::shared::Slot;

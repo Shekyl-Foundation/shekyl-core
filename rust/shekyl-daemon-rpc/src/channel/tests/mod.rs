@@ -732,26 +732,6 @@ async fn enrollment_is_bounded_by_the_callers_grant() {
     );
 }
 
-/// **A silent connection is closed at the message-1 deadline** (§4.3).
-/// Red edit: drop the message-1 timeout, and the connection stays open
-/// until the 11-second handshake deadline.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_silent_connection_is_closed_at_the_message_1_deadline() {
-    let served = Served::start(false).await;
-    let mut tcp = TcpStream::connect(served.addr).await.expect("connect");
-    let started = Instant::now();
-    let mut byte = [0u8; 1];
-    let read = tokio::time::timeout(Duration::from_secs(9), tcp.read(&mut byte))
-        .await
-        .expect("closed before the handshake deadline");
-    assert_eq!(read.ok(), Some(0), "closed, nothing sent");
-    let waited = started.elapsed();
-    assert!(
-        waited >= Duration::from_secs(3) && waited < Duration::from_secs(8),
-        "{waited:?}"
-    );
-}
-
 /// **A stop waits for every connection** (Copilot's review of #1377,
 /// finding 5): the listener returns only once a live session and a
 /// connection still in its handshake have both closed, and the handshake
@@ -882,5 +862,6 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
     );
 }
 
+mod handshake_close;
 mod pool;
 mod wallet_client;

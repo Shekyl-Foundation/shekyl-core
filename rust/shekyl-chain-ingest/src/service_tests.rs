@@ -29,8 +29,8 @@ use crate::connector::Rewind;
 use crate::pow::{LendJob, Pow, RunJob};
 use crate::scenario::{Mined, Scenario, CLOCK_START, RULES};
 use crate::test_support::{open_store, tmp, TestPath};
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::{Class, Ranked, Resident};
+use shekyl_processor_budget::Budget;
 
 /// The free longhash under a clock ahead of the scenarios', with a gate.
 pub(crate) struct Gated {

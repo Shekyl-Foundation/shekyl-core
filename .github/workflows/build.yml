@@ -580,7 +580,15 @@ jobs:
       # `LocalDumps` policy under HKLM for its own binary (DC-F44) and so
       # needs an elevated session, which this runner is; it refuses with the
       # reason, never skips, when it is not.
+      #
+      # The step's own timeout, about twice its p90 as the job timeouts are
+      # sized: 15 green runs on 2026-12-12 took 42 to 84 min (median 61, p90
+      # 70), and the one hang on record ran to the job's 180 (run
+      # 48934643196). A hang now ends here, and the step below prints what
+      # cargo wrote before it.
       - name: "DC-F39: the daemon crates' tests link and pass on MSVC"
+        id: dc-f39
+        timeout-minutes: 140
         shell: pwsh
         working-directory: rust
         run: |
@@ -602,6 +610,8 @@ jobs:
           cmd /c "cargo test --locked --color never -p shekyl-win-sec --lib >> daemon-crates.out 2>&1"
           $rc_winsec = $LASTEXITCODE
           Get-Content daemon-crates.out
+          # Printed: the step below need not print it again.
+          New-Item -ItemType File daemon-crates.printed | Out-Null
           if ($rc -ne 0) { exit $rc }
           if ($rc_winsec -ne 0) { exit $rc_winsec }
           # A floor is per test binary, keyed by its name under deps\. The
@@ -667,6 +677,19 @@ jobs:
               exit 1
             }
           }
+
+      # The tests' output when the step above ended before printing it: its
+      # timeout, or the job's. cargo writes to a file the step prints only
+      # once cargo exits, so a hang left the log empty. libtest's "has been
+      # running for over 60 seconds" line in it names the test that hung.
+      - name: "DC-F39: the output of a step that ended before printing it"
+        if: (failure() || cancelled()) && steps.dc-f39.outcome != 'skipped'
+        shell: pwsh
+        working-directory: rust
+        run: |
+          if (Test-Path daemon-crates.printed) { exit 0 }
+          if (-not (Test-Path daemon-crates.out)) { Write-Output "cargo wrote no output file"; exit 0 }
+          Get-Content daemon-crates.out
 
       # The pre-registered probes (docs/design/WINDOWS_WALLET_PROBE_SHEET.md).
       # BLOCKING, and that is the point of writing them down first: each probe

@@ -45,7 +45,7 @@ tracing = "0.1"
 shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
 # The budget a test starts its own hasher over, and holds a permit of to
 # watch which class a job waits in.
-shekyl-hash-budget = { path = "../shekyl-hash-budget" }
+shekyl-processor-budget = { path = "../shekyl-processor-budget" }
 
 [lints]
 workspace = true

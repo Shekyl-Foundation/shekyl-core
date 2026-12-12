@@ -34,8 +34,8 @@
 
 use std::collections::VecDeque;
 
-use shekyl_hash_budget::Class;
 use shekyl_pow_randomx::Seedhash;
+use shekyl_processor_budget::Class;
 
 use crate::{Ranked, CAP};
 

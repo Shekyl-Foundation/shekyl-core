@@ -1736,14 +1736,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "shekyl-hash-budget"
+name = "shekyl-processor-budget"
 version = "3.1.0"
 
 [[package]]
 name = "shekyl-hasher"
 version = "3.1.0"
 dependencies = [
- "shekyl-hash-budget",
+ "shekyl-processor-budget",
  "shekyl-pow-randomx",
  "shekyl-thread-ledger",
  "tokio",

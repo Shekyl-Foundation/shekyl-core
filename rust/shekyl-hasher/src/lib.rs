@@ -81,9 +81,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use shekyl_hash_budget::Budget;
-pub use shekyl_hash_budget::Class;
 use shekyl_pow_randomx::{compute_hash, PreparedCache, Seedhash};
+use shekyl_processor_budget::Budget;
+pub use shekyl_processor_budget::Class;
 use shekyl_thread_ledger::{spawn_dedicated, DedicatedThread, ThreadName};
 
 use crate::core::{Core, Decision, LeaseId, WarmRefused};
