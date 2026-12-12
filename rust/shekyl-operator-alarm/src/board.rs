@@ -497,7 +497,7 @@ impl OperatorAlarms {
 /// named for them: a guard is the owner, not a list.
 ///
 /// A clean exit calls [`Self::defuse`] after it has written the real reason,
-/// or [`Self::settle`], which writes the reason on each row still armed. A
+/// or `settle`, which writes the reason on each row still armed. A
 /// row already disarmed keeps the reason it was given. What a live alarm
 /// does is its lifetime. An [`AlarmLifetime::Episode`] or a
 /// [`AlarmLifetime::LatchedRederived`] stays, because a check that stopped
