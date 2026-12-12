@@ -19,9 +19,11 @@ core	is_loopback	rust/shekyl-tor/src/publish.rs	std IpAddr::is_loopback; the rem
 core	is_loopback	scripts/ci/check_launch_recipes.py	Python ipaddress.is_loopback; the removed name was DaemonClient::is_loopback
 core	proxy	rust/shekyl-p-fetch/src/client.rs	Debug field of the fetch client's SOCKS proxy, not the retired wallet option
 core	proxy	scripts/ci/followups_owner_grandfather.txt	a copied FOLLOWUPS heading that still spells the retired flag
+core	rpc-admin-listen	rust/shekyl-engine-core/src/engine/regtest_e2e.rs	the released alpha.11 peer's own admin listener, which predates the retirement; this build's daemon is never given it, and the module is test code gated in engine/mod.rs
 gui	LocalRpc	src-tauri/src/daemon_manager/latch.rs	core's LocalRpc, taken up again after the GUI's use of it was removed
 gui	admits	src-tauri/src/node_link.rs	the English verb in two of the link's messages; the removed name was EngineNode::admits
 gui	refuse	scripts/release/core_archive.py	help prose, the English verb; the removed name was DaemonManager::refuse
+gui	this_computer	src-tauri/src/daemon_manager.rs	the manager's field and LocalTarget::this_computer; the removed name was the free function that built DaemonTarget
 gui	this_computer	src-tauri/src/daemon_manager/engine.rs	the manager's method; the removed name was the free function that built DaemonTarget
 gui	this_computer	src-tauri/src/daemon_manager/latch.rs	the manager's method; the removed name was the free function that built DaemonTarget
 gui	this_computer	src-tauri/src/daemon_manager/replace.rs	the manager's method; the removed name was the free function that built DaemonTarget

@@ -9,9 +9,11 @@ Every tracked file but the documentation, the rules and the sweep's own two
 files is read (`PATHS`, `scope`): the sources, the scripts in every language
 (PowerShell included), the workflows and the launch recipes. For each merge, against its first parent, a name is one of:
 
-- **gone**: an identifier of six or more characters, or a quoted hyphenated
-  option name, on the merge's removed lines (comments aside) that the tree
-  held before the merge and does not hold after it.
+- **gone**: an identifier of six or more characters, or a hyphenated
+  option name (quoted, with or without its `--`, or after `--` on a command
+  line), on the merge's removed lines (comment lines aside) that the tree
+  held before the merge and does not hold after it. A hyphenated name is
+  held as one token (`name_form`), never as part of a longer name.
 - **undeclared**: a Rust or TypeScript declaration (`DECL`) of six or more
   characters on the merge's removed code lines whose name nothing declares
   after the merge, though
@@ -22,24 +24,33 @@ files is read (`PATHS`, `scope`): the sources, the scripts in every language
 - **retired**: an option the merge gave a refusal row (`REFUSAL`). A
   one-word option is matched in its option forms alone (`--name`,
   `"name"`, `'name'`, a `name =` key, and in YAML a `name:` key), since
-  the bare word is prose. A source names an option in its binary's one
+  the bare word is prose; a hyphenated one as one token, with or without
+  its `--`. A source names an option in its binary's one
   table, as a string (INPUT_GRAMMAR's rule of one table per binary), so a
   Rust field or parameter of the same word is not an option form.
 
-A comment is read by its file's kind (`comment_mark`): `//` and `/*` in a
-C-family source, where a block comment's later lines are comment too, and
-`#` in a script or a configuration file. A line of any other kind, and a
-line that does not open with its kind's mark, is code: `#[...]` is a Rust
-attribute and `*` a dereference or a splat.
+A comment line is read by its file's kind (`comment_mark`): `//` and `/*`
+in a C-family source, where a block comment's later lines are comment too,
+and `#` in a script or a configuration file. A line is comment only when
+nothing but comment is on it (`comment_lines`): a line of any other kind,
+a line that does not open with its kind's mark, and a line with code
+before or after a comment are code. `#[...]` is a Rust attribute and `*` a
+dereference or a splat.
 
 Each use of a name at the tip is sorted as a refusal row, a comment, a
 test (a test file, or the item a Rust file gates with `#[cfg(test)]`) or a
 reader; every name used at the tip is listed with its sorts. A gated item
-is its one line when that line ends it (`mod tests;`), and otherwise runs
-to the first line that is the item's indentation and `}`, where rustfmt,
-which CI holds every Rust file to, closes it. A gated item with no such
-line is not test code, so a use there is a reader: what the sweep cannot
-place, a person judges.
+is its one line when that line ends it (`mod tests;`, a trailing comment
+aside), and otherwise runs to the first later line at its indentation that
+starts with `}`, where rustfmt, which CI holds every Rust file to, closes
+it (`test_spans`). A gated line that is no item, and a gated item with no
+such line, is not test code, so a use there is a reader.
+
+Every error in these readings goes one way: a use the sweep cannot place,
+or places unsure, is a reader, which a person judges. The one known way to
+take a reader for a comment is a line inside a multi-line string or a
+heredoc that opens with its file's comment mark: the sweep does not read
+strings across lines.
 
 The sweep does not read itself or the judgment file it is given: their
 names are its instruments, not readers.
@@ -70,7 +81,12 @@ import sys
 import tempfile
 
 IDENT = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{5,}\b")
-QUOTED_OPTION = re.compile(r'"([a-z][a-z0-9]*(?:-[a-z0-9]+)+)"')
+# A hyphenated option name as a source writes it: quoted, with or without
+# its dashes, or after `--` on a command line.
+HYPHENATED = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+"
+QUOTED_OPTION = re.compile(
+    rf"""["'](?:--)?({HYPHENATED})["']|(?<![A-Za-z0-9_-])--({HYPHENATED})(?![A-Za-z0-9_-])"""
+)
 DECL = re.compile(
     r"^\s*(?:export\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern|default)\s+)*"
     r"(?:fn|struct|enum|trait|type|const|static|mod|function|interface|class)\s+([A-Za-z_][A-Za-z0-9_]*)"
@@ -119,23 +135,37 @@ def scope(repo, *own):
 
 
 def word_uses(repo, rev, names, paths):
-    """Each name's uses as a word at `rev`, and their files, from one grep."""
+    """Each name's uses at `rev`, and their files. An identifier is a word as
+    `git grep -w` reads one. A hyphenated name is a use only in its own
+    form (`name_form`): `-w` takes a hyphen for a boundary, so it would
+    count `x-daemon-address` as `daemon-address`."""
     times = collections.Counter()
     files = collections.defaultdict(set)
-    if not names:
-        return times, files
+    plain = {n for n in names if "-" not in n}
+    if plain:
+        for line in grep_names(repo, rev, plain, paths, "-o", "-w").splitlines():
+            path, word = strip_rev(rev, line)
+            if word in plain:
+                times[word] += 1
+                files[word].add(path)
+    for name in sorted(names - plain):
+        form = name_form(name)
+        for line in git(repo, "grep", "-I", "-F", "-e", name, rev, *paths).splitlines():
+            path, text = strip_rev(rev, line)
+            if found := len(form.findall(text)):
+                times[name] += found
+                files[name].add(path)
+    return times, files
+
+
+def grep_names(repo, rev, names, paths, *flags):
+    """`git grep` at `rev` for any of `names`, fixed strings."""
     with tempfile.NamedTemporaryFile("w", suffix=".pat", delete=False) as pat:
         pat.write("\n".join(sorted(names)) + "\n")
     try:
-        out = git(repo, "grep", "-I", "-o", "-w", "-F", "-f", pat.name, rev, *paths)
+        return git(repo, "grep", "-I", *flags, "-F", "-f", pat.name, rev, *paths)
     finally:
         os.unlink(pat.name)
-    for line in out.splitlines():
-        path, word = strip_rev(rev, line)
-        if word in names:
-            times[word] += 1
-            files[word].add(path)
-    return times, files
 
 
 def declared_at(repo, rev, names):
@@ -152,8 +182,8 @@ def declared_at(repo, rev, names):
 
 
 def comment_mark(path):
-    """The marks that open a comment line in `path`'s kind of file, or ()
-    for a kind whose comments the sweep does not read: its lines are code."""
+    """The marks that open a comment in `path`'s kind of file, or () for a
+    kind whose comments the sweep does not read: its lines are code."""
     if path.endswith(SLASH_COMMENTS):
         return ("//", "/*")
     if path.endswith(HASH_COMMENTS) or path.rsplit("/", 1)[-1] in HASH_NAMES:
@@ -161,35 +191,53 @@ def comment_mark(path):
     return ()
 
 
-def opens_comment(path, text):
-    """Whether `text`, a line of `path`, opens with its kind's comment mark.
-    A diff's line carries no block context, so a block comment's later
-    lines are code here."""
-    marks = comment_mark(path)
-    return bool(marks) and text.lstrip().startswith(marks)
-
-
 def comment_lines(path, lines):
-    """The 1-based numbers of `lines`, the whole of `path`, that are comment:
-    each line that opens with its kind's mark, and in a C-family file each
-    later line of a block comment a line opened with `/*`, up to its `*/`.
-    A `/*` after code on a line opens nothing, since a string may hold one,
-    and a line with code after its `*/` is code: what is unsure is code."""
+    """The 1-based numbers of `lines`, read in order from `path`, that are
+    comment and nothing else. A line is comment when it opens with its
+    kind's mark and nothing but comment follows: in a C-family file a
+    `/* ... */` may close on the line, and what follows its `*/` is read
+    again, so `/* c */ code` is code. A `/*` that does not close carries
+    its block onto the next lines, which are comment up to the `*/`, and a
+    line with code after that `*/` is code. A `/*` after code opens
+    nothing, since a string may hold one, and a comment after code leaves
+    the line code: what is unsure is code, a reader a person judges. A
+    single line, as a diff gives one, is read with no block open before
+    it."""
     marks = comment_mark(path)
     found = set()
     inside = False
     for number, raw in enumerate(lines, start=1):
-        text = raw.strip()
+        rest = raw.strip()
         if inside:
-            before, closed, after = text.partition("*/")
-            inside = not closed
-            if not after.strip():
+            _, closed, rest = rest.partition("*/")
+            if not closed:
                 found.add(number)
+                continue
+            inside = False
+            if not rest.strip():
+                found.add(number)
+                continue
+        elif not (marks and rest.startswith(marks)):
             continue
-        if marks and text.startswith(marks):
+        comment, inside = only_comment(rest, marks)
+        if comment:
             found.add(number)
-            inside = text.startswith("/*") and "*/" not in text[2:]
     return found
+
+
+def only_comment(rest, marks):
+    """`(comment, open)`: whether `rest`, a line's text from one of `marks`
+    on, is comment to its end, and whether a `/*` in it is still open."""
+    while True:
+        rest = rest.strip()
+        if not rest or rest.startswith(tuple(m for m in marks if m != "/*")):
+            return True, False
+        if "/*" not in marks or not rest.startswith("/*"):
+            return False, False
+        close = rest.find("*/", 2)
+        if close < 0:
+            return True, True
+        rest = rest[close + 2 :]
 
 
 def parse_diff(text):
@@ -215,9 +263,9 @@ def parse_diff(text):
                 header = False
             continue
         body = line[1:]
-        if line.startswith("-") and not opens_comment(old, body):
+        if line.startswith("-") and not comment_lines(old, [body]):
             removed.append((old, body))
-        elif line.startswith("+") and not opens_comment(new, body):
+        elif line.startswith("+") and not comment_lines(new, [body]):
             added.append((new, body))
     return removed, added
 
@@ -233,7 +281,7 @@ def kinds(repo, merge, paths):
     words = set()
     declared = set()
     for path, body in removed:
-        words |= set(IDENT.findall(body)) | set(QUOTED_OPTION.findall(body))
+        words |= set(IDENT.findall(body)) | {a or b for a, b in QUOTED_OPTION.findall(body)}
         if path.endswith(DECL_FILES) and (found := DECL.match(body)) and IDENT.fullmatch(found.group(1)):
             declared.add(found.group(1))
     words -= COMMON
@@ -247,45 +295,113 @@ def kinds(repo, merge, paths):
     return {"gone": gone, "undeclared": undeclared, "retired": retired}
 
 
+def name_form(name):
+    """A hyphenated name as one token, with or without the `--` of a
+    command line: `--daemon-address`, `"daemon-address"`, `daemon-address =`,
+    never part of a longer name such as `x-daemon-address`."""
+    return re.compile(rf"(?<![A-Za-z0-9_-])(?:--)?{re.escape(name)}(?![A-Za-z0-9_-])")
+
+
 def option_forms(name):
     """How a use of option `name` is written: a test of a line of a path."""
     word = re.escape(name)
     if "-" in name:
-        hyphenated = re.compile(rf"(?<![A-Za-z0-9_-]){word}(?![A-Za-z0-9_-])")
+        hyphenated = name_form(name)
         return lambda path, text: bool(hyphenated.search(text))
-    written = re.compile(rf"--{word}(?![A-Za-z0-9_-])|\"{word}\"|'{word}'|^\s*#?\s*{word}\s*=")
+    written = re.compile(
+        rf"(?<![A-Za-z0-9_-])--{word}(?![A-Za-z0-9_-])|\"{word}\"|'{word}'|^\s*#?\s*{word}\s*="
+    )
     yaml_key = re.compile(rf"^\s*-?\s*{word}\s*:(?!:)")
     return lambda path, text: bool(
         written.search(text) or (path.endswith(YAML_FILES) and yaml_key.search(text))
     )
 
 
-def test_spans(lines):
+# The start of a Rust item or statement a `#[cfg(test)]` can gate.
+ITEM = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern|default)\s+(?:\"[^\"]*\"\s+)?)*"
+    r"(?:mod|fn|impl|struct|enum|union|trait|type|const|static|use|let|macro_rules!)\b"
+)
+
+
+def without_comment(line):
+    """`line`, a line of Rust, without a trailing `//` or `/*` comment. A
+    mark inside a string (`"http://x"`) or a character (`'"'`) is not one."""
+    at = 0
+    quoted = False
+    while at < len(line):
+        if quoted:
+            if line[at] == "\\":
+                at += 2
+                continue
+            quoted = line[at] != '"'
+        elif line[at] == '"':
+            quoted = True
+        elif CHAR.match(line, at):
+            at = CHAR.match(line, at).end()
+            continue
+        elif line.startswith(("//", "/*"), at):
+            return line[:at].rstrip()
+        at += 1
+    return line.rstrip()
+
+
+# A Rust character literal, so its `"` opens no string: `'"'`, `'\''`.
+CHAR = re.compile(r"'(?:\\.|[^\\'])'")
+
+
+def test_spans(lines, comments=None):
     """The 1-based `(first, last)` line spans of the items `lines`, a
     rustfmt-formatted Rust file, gates with `#[cfg(test)]`, the attribute
-    included. The item is the next line that is not an attribute, a
-    comment or blank; it ends
-    on that line when the line ends it (`;`, or a `}` closing every brace
-    it opened), and otherwise at the first later line that is its
-    indentation and `}`. A gated item with no such line has no span."""
+    included; `comments` is `comment_lines` of the file.
+
+    The item is the next line that is not blank, a comment or an attribute
+    (one may run over several lines). It ends on that line when the line,
+    as written or with a trailing comment cut, ends it: `;`, `,`, or a `}`
+    closing every brace it opened. Otherwise an item, a `let`, or a line
+    that opens a block runs to the first later line at its indentation
+    that starts with `}`, which is where rustfmt closes it, a trailing
+    comment or `;` after it included. Any other line gets no span, nor
+    does an item with no closing line, nor a gate written another way
+    (`#![cfg(test)]`, `#[cfg(all(test, ...))]`): a use there is a reader,
+    for a person to judge. Every error of this reading ends test code
+    early or not at all, never late."""
+    if comments is None:
+        comments = comment_lines(".rs", lines)
     spans = []
     for at, raw in enumerate(lines):
-        if raw.strip() != "#[cfg(test)]":
+        if not raw.strip().startswith("#[cfg(test)]") or not only_comment(
+            raw.strip()[len("#[cfg(test)]") :] or "//", ("//", "/*")
+        )[0]:
             continue
         item = at + 1
-        while item < len(lines) and (
-            not lines[item].strip() or lines[item].lstrip().startswith(("#[", "//"))
-        ):
+        depth = 0
+        while item < len(lines):
+            text = lines[item].strip()
+            if depth or text.startswith("#["):
+                depth += text.count("[") - text.count("]")
+            elif text and item + 1 not in comments:
+                break
             item += 1
         if item == len(lines):
             continue
         head = lines[item].rstrip()
-        if head.endswith(";") or (head.endswith("}") and head.count("{") == head.count("}")):
+        code = without_comment(head)
+        if any(
+            text.endswith((";", ",")) or (text.endswith("}") and text.count("{") == text.count("}"))
+            for text in (head, code)
+        ):
             spans.append((at + 1, item + 1))
+            continue
+        if not (ITEM.match(code) or code.endswith("{")):
             continue
         indent = head[: len(head) - len(head.lstrip())]
         close = next(
-            (n for n in range(item + 1, len(lines)) if lines[n].rstrip() in (indent + "}", indent + "};")),
+            (
+                n
+                for n in range(item + 1, len(lines))
+                if lines[n].startswith(indent + "}")
+            ),
             None,
         )
         if close is not None:
@@ -298,17 +414,15 @@ def file_reading(repo, rev, path, cache):
     for a Rust file, its test spans (`test_spans`)."""
     if path not in cache:
         lines = git(repo, "show", f"{rev}:{path}").splitlines()
-        cache[path] = (comment_lines(path, lines), test_spans(lines) if path.endswith(".rs") else [])
+        comments = comment_lines(path, lines)
+        cache[path] = (comments, test_spans(lines, comments) if path.endswith(".rs") else [])
     return cache[path]
 
 
-def is_comment(repo, rev, path, number, text, cache):
-    """Whether line `number` of `path`, `text`, is a comment. A C-family
-    file is read whole for its block comments; another kind's line opens
-    with its mark or is code."""
-    if path.endswith(SLASH_COMMENTS):
-        return number in file_reading(repo, rev, path, cache)[0]
-    return opens_comment(path, text)
+def is_comment(repo, rev, path, number, cache):
+    """Whether line `number` of `path` is comment and nothing else
+    (`comment_lines`), the file read whole for its block comments."""
+    return number in file_reading(repo, rev, path, cache)[0]
 
 
 def in_tests(repo, rev, path, number, cache):
@@ -328,12 +442,12 @@ def word_form(name):
     return lambda path, text: bool(word.search(text))
 
 
-def sorted_uses(repo, rev, name, forms, paths):
+def sorted_uses(repo, rev, name, forms, paths, cache):
     """`name`'s uses at `rev` written as `forms`, sorted as a refusal row, a
-    comment, a test or a reader; and the readers' files."""
+    comment, a test or a reader; and the readers' files. `cache` holds each
+    file's reading at `rev` (`file_reading`), shared across names."""
     sorts = collections.Counter()
     files = set()
-    cache = {}
     out = git(repo, "grep", "-I", "-n", "-F", "-e", name, rev, *paths)
     for line in out.splitlines():
         path, rest = strip_rev(rev, line)
@@ -342,7 +456,7 @@ def sorted_uses(repo, rev, name, forms, paths):
             continue
         if name in REFUSAL.findall(text):
             sorts["refusal"] += 1
-        elif is_comment(repo, rev, path, int(number), text, cache):
+        elif is_comment(repo, rev, path, int(number), cache):
             sorts["comment"] += 1
         elif in_tests(repo, rev, path, int(number), cache):
             sorts["test"] += 1
@@ -428,6 +542,7 @@ def main(argv):
     found = set()
     names = set()
     empty = []
+    cache = {}
     for merge in merges:
         named = kinds(repo, merge, paths)
         if not set().union(*named.values()):
@@ -440,8 +555,8 @@ def main(argv):
             for name in sorted(named[kind]):
                 if kind != "retired" and not times[name]:
                     continue
-                forms = option_forms(name) if kind == "retired" else word_form(name)
-                sorts, where = sorted_uses(repo, tip, name, forms, paths)
+                forms = option_forms(name) if kind == "retired" or "-" in name else word_form(name)
+                sorts, where = sorted_uses(repo, tip, name, forms, paths, cache)
                 sorted_out.append(
                     f"{kind} {name} ({', '.join(f'{k} {v}' for k, v in sorted(sorts.items())) or 'no use'})"
                 )
@@ -508,7 +623,7 @@ def selftest():
             continue
         raise SystemExit(f"accepted a judgment file that cannot be read: {bad!r}")
     selftest_scan()
-    print("selftest: judgment file, reader verdict, diff files, test spans, own files, comments, option forms")
+    print("selftest: judgment file, reader verdict, diff files, test spans, own files, comments, option names and forms")
     return 0
 
 
@@ -516,8 +631,10 @@ def selftest_scan():
     """What the sweep reads. Red edits: name a removed line by the file
     before it, end the test code at the end of the file, read the sweep's
     own files, read `#` or `*` as a comment in every kind of file, take a
-    comment after `#[cfg(test)]` for its item, or drop a one-word option's
-    single-quoted or key form."""
+    comment after `#[cfg(test)]` for its item, drop a one-word option's
+    single-quoted or key form, refuse a hyphenated option its `--`, read a
+    line that opens with `/*` as comment whatever follows, close a gated
+    item only on a bare `}`, or give a span to a head that is no item."""
     diff = "\n".join(
         [
             "diff --git a/kept.rs b/kept.rs",
@@ -593,8 +710,54 @@ def selftest_scan():
     ]
     assert test_spans(spaced) == [(2, 7)], test_spans(spaced)
 
-    # A comment is its file kind's: `#` opens a Rust attribute and `*` a
-    # dereference or a splat, and a block comment's lines are comment.
+    # A gated item's close or head may carry a trailing comment; a gate
+    # with a trailing comment still gates; a multi-line attribute, a block
+    # comment and a doc comment sit between a gate and its item.
+    trailing = [
+        "#[cfg(test)] // the suite",
+        "mod tests {",
+        "    fn t() {}",
+        "} // mod tests",
+        "pub fn production() {}",
+        "#[cfg(test)]",
+        "mod more; // the rest",
+        "pub fn also_production() {}",
+        "}",
+    ]
+    assert test_spans(trailing) == [(1, 4), (6, 7)], test_spans(trailing)
+    attributed = [
+        "#[cfg(test)]",
+        "#[allow(",
+        "    clippy::unwrap_used,",
+        ")]",
+        "/* a block",
+        "   comment */",
+        "mod tests;",
+        "pub fn production() {}",
+        "}",
+    ]
+    assert test_spans(attributed) == [(1, 7)], test_spans(attributed)
+    fields = [
+        "pub struct S {",
+        "    #[cfg(test)]",
+        "    seen: u32,",
+        "    kept: u32,",
+        "}",
+        "impl S {",
+        "    pub fn get(&self) -> u32 {",
+        "        self.kept",
+        "    }",
+        "}",
+    ]
+    assert test_spans(fields) == [(2, 3)], test_spans(fields)
+    unknown = ["#[cfg(test)]", "some_macro!(", "    x", ");", "pub fn production() {}", "}"]
+    assert test_spans(unknown) == [], test_spans(unknown)
+    url = ["#[cfg(test)]", 'const URL: &str = "http://x"; // c', "pub fn p() {}", "}"]
+    assert test_spans(url) == [(1, 2)], test_spans(url)
+
+    # A comment is its file kind's, and a line is comment only when nothing
+    # but comment is on it: `#` opens a Rust attribute, `*` a dereference
+    # or a splat, and code after a closed `/* */` keeps the line code.
     rs = [
         '#[arg(long = "proxy")]',
         "// a comment",
@@ -604,25 +767,49 @@ def selftest_scan():
         "*ptr = 1;",
         'let glob = "a/*";',
         "next();",
+        "/* lead */ code();",
+        "/* one */ // two",
+        "/* opens */ /* and stays",
+        "   open",
+        "*/ after();",
+        "call(); // trailing",
+        "/* a */ #define X",
     ]
-    assert comment_lines("x.rs", rs) == {2, 3, 4, 5}, comment_lines("x.rs", rs)
-    assert opens_comment("x.py", "# a comment") and opens_comment("w.yml", "  # a comment")
-    assert not opens_comment("x.py", "    *args,")
-    assert not opens_comment("x.rs", '#[arg(long = "proxy")]')
-    assert not opens_comment("notes.txt", "# not a kind the sweep reads")
+    assert comment_lines("x.rs", rs) == {2, 3, 4, 5, 10, 11, 12}, comment_lines("x.rs", rs)
+    for path, line in (("x.py", "# a comment"), ("w.yml", "  # a comment"), ("x.rs", "/* c */"),
+                       ("x.ts", "// c")):
+        assert comment_lines(path, [line]) == {1}, (path, line)
+    for path, line in (("x.py", "    *args,"), ("x.rs", '#[arg(long = "proxy")]'),
+                       ("notes.txt", "# not a kind the sweep reads"), ("x.rs", "/* c */ code();"),
+                       ("x.py", "x = 1  # c")):
+        assert comment_lines(path, [line]) == set(), (path, line)
     removed, _ = parse_diff(
-        "\n".join(["diff --git a/c.rs b/c.rs", "--- a/c.rs", "+++ b/c.rs", "@@ -1,2 +1 @@",
-                   '-    #[arg(long = "proxy")]', "-    // gone_word"])
+        "\n".join(["diff --git a/c.rs b/c.rs", "--- a/c.rs", "+++ b/c.rs", "@@ -1,3 +1 @@",
+                   '-    #[arg(long = "proxy")]', "-    // gone_word", "-    /* c */ kept_word();"])
     )
-    assert removed == [("c.rs", '    #[arg(long = "proxy")]')], removed
+    assert removed == [("c.rs", '    #[arg(long = "proxy")]'), ("c.rs", "    /* c */ kept_word();")], removed
+
+    # An option name is taken from a removed line in each way a source
+    # writes one.
+    for line, name in (('"daemon-address"', "daemon-address"), ('"--daemon-address"', "daemon-address"),
+                       ("'rpc-bind'", "rpc-bind"), ("run --rpc-bind 1", "rpc-bind")):
+        assert {a or b for a, b in QUOTED_OPTION.findall(line)} == {name}, line
+    for line in ("well-known", "x--rpc-bind", "--rpc-bind-port"):
+        assert "rpc-bind" not in {a or b for a, b in QUOTED_OPTION.findall(line)}, line
 
     forms = option_forms("proxy")
-    for written in ("--proxy", '"proxy"', "'proxy'", "proxy = 1"):
+    for written in ("--proxy", '"proxy"', "'proxy'", "proxy = 1", "run --proxy=x"):
         assert forms("x.py", written) and forms("x.rs", written), written
     for key in ("proxy: on", "  - proxy: on"):
         assert forms("w.yml", key) and not forms("x.rs", key), key
-    for prose in ("a proxy here", "proxy::Client", "proxyish: 1"):
+    for prose in ("a proxy here", "proxy::Client", "proxyish: 1", "--socks-proxy", "x--proxy"):
         assert not forms("w.yml", prose), prose
+    forms = option_forms("daemon-address")
+    for written in ("--daemon-address", '"--daemon-address"', '"daemon-address"', "daemon-address = x",
+                    "run --daemon-address=1.2.3.4", "'daemon-address'"):
+        assert forms("x.sh", written), written
+    for other in ("--old-daemon-address", "x-daemon-address", "--daemon-address-file", "daemon_address"):
+        assert not forms("x.sh", other), other
 
     with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as away:
         inside = os.path.join(repo, "scripts", "sweep.py")
