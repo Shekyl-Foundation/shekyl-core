@@ -1,6 +1,6 @@
 # Market stake entry: users pick their own shards and `stake` bonds them
 
-**Status:** OPEN, Round 0 (posed 2026-12-12; SL-D9…SL-D18 PROPOSED, not
+**Status:** OPEN, Round 0 (posed 2026-12-12; SL-D9…SL-D19 PROPOSED, not
 ruled, each with a recommendation). The maintainer opened this round on
 2026-12-12 as the discharge of `StakeError::NoShardsAvailable` (`-29505`).
 Target alpha.14; alpha.13 does not wait for it. No code is built for it.
@@ -364,11 +364,12 @@ and is never cut by it. Before the first settlement pass the reply's
 `profit` is null and no row can be judged; the pick is then bounded by
 the amount alone, and the reply says the payout is not known yet.
 
-Two things in that are the build's to fix and the ruling's to see: the
-fee share is the post's and the exit's fees divided over the set, and
-`profit` is one epoch's expected payout, so "loses money" compares one
-epoch's payout to a one-time fee. If the ruling wants a longer horizon,
-it is a named constant.
+The fee share is the post's and the exit's fees divided over the set,
+and `profit` is one epoch's expected payout, so "loses money" compares
+one epoch's payout to a one-time fee. The recommendation is that
+comparison as it stands, with no horizon. It needs no constant, and it
+turns down only rows that pay almost nothing. A longer horizon would be
+a number someone picks.
 
 SL §14 item 4 says the filter "stays FOLLOWUPS", and FOLLOWUPS has no row
 for it. With this built for the automatic pick, what stays unbuilt is the
@@ -434,11 +435,18 @@ what ends a plan?
   whose request fills and funds, and adds a window before SV-Q2's W1:
   a plan saved with nothing funded. It ends with nothing to drain, and
   `unstake` withdraws it.
-- **The funding is sent on the request's approval, later.** The amount is
-  the request's. If the principal's balance no longer covers it when the
-  shards are held, or the amount gate no longer passes at that day's
-  fee, the plan ends with a typed outcome and nothing is sent. A wallet
-  closed while gathering resumes at the next open, as W2 does.
+- **The funding is sent later, by a session that holds the principal's
+  spend key.** The amount is the request's. If the principal's balance
+  no longer covers it when the shards are held, or the amount gate no
+  longer passes at that day's fee, the plan ends with a typed outcome
+  and nothing is sent. A wallet closed while gathering resumes the
+  gather at the next open, as W2 does. Who sends the funding when the
+  session that approved it is gone is SL-D19.
+- **Where the order is built.** In this round's build, for alpha.14.
+  `feat/single-stake-entry` builds SV-Q1's order, fill then fund, for
+  alpha.13, and that order is correct for everything alpha.13 does: the
+  seeds start with the chain and fill from their own nodes. This round
+  does not grow that branch.
 - **A fetch that fails is a limited wait.** `Exhausted`, a busy desk and
   a node with no Tor are limited reasons: retried, shown in
   `staking_info`, and counted toward a maximum. While gathering, the
@@ -656,6 +664,37 @@ to a stake?
   §6.5.7 rules no mitigation is warranted. A market set of several
   fetched shards is the same observation once a shard, each on its own
   circuit (SF-D3), and the bond names the set in public anyway.
+
+### SL-D19 — PROPOSED — who sends the funding when the approving session is gone
+
+**Problem.** Under SL-D11 the funding goes out when the last shard
+arrives, which can be hours after the request. Funding a persona spends
+the principal's funds, so it needs the principal's spend key. SWR-Q3
+([`STAKING_WALLET_RESTART.md`](STAKING_WALLET_RESTART.md) §2, ruled
+2026-12-11) has a staking wallet that stays open drop that key after
+alpha.13. By the time the gather finishes, the session that approved the
+stake may be closed, or reduced to an open that cannot send principal
+funds.
+
+**Question.** Who sends the funding when the session that approved it is
+gone?
+
+**Recommendation.**
+
+- **The approving session sends it if it is still open** when the gather
+  finishes, after the balance and amount checks of SL-D11.
+- **Otherwise the plan waits with nothing funded.** `staking_info` shows
+  it as ready to fund. An open that holds no spend key never sends it.
+- **The next attended open asks the user to confirm before it sends.**
+  The earlier approval was given against that moment's balance and fee,
+  so it is not carried across a close.
+- **That wait has no limit.** Nothing is funded while it lasts, so
+  nothing is at risk. It still holds the wallet's one stake in flight,
+  and `unstake` withdraws it as it withdraws any unfunded plan.
+
+What "the approving session" is in code, and how the confirmation is
+asked through `shekyl-wallet-rpc`, are read at the build against SWR-Q3's
+key layout check, which that round still owes.
 
 ## 5. Scope
 
