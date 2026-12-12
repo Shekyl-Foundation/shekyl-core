@@ -4,7 +4,7 @@
 # BSD-3-Clause
 
 [package]
-name = "shekyl-hash-budget"
+name = "shekyl-processor-budget"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

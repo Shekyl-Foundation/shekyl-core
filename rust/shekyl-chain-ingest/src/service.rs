@@ -491,7 +491,7 @@ struct Accepted {
 
 /// The service's knobs, each with its reason. How many `form` workers hash at
 /// once is not one: it is the daemon's one hasher
-/// [`Budget`](shekyl_hash_budget::Budget), handed to [`Service::start`].
+/// [`Budget`](shekyl_processor_budget::Budget), handed to [`Service::start`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServiceConfig {
     /// The arrival window: arrivals accepted and not yet answered, at most.

@@ -9,8 +9,8 @@
 use std::collections::BTreeSet;
 
 use proptest::prelude::*;
-use shekyl_hash_budget::Class;
 use shekyl_pow_randomx::Seedhash;
+use shekyl_processor_budget::Class;
 
 use super::{Core, Decision, EntryState, LeaseId, Ticket, WarmRefused};
 use crate::{Ranked, CAP};
