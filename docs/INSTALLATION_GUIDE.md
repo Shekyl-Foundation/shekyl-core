@@ -254,6 +254,15 @@ as the daemon's account:
 sudo systemctl enable --now shekyld@testnet
 ```
 
+A package enrolls no one, because it has no installing user to take a
+key from. It prints the command that does. A wallet prints its
+fingerprint with `shekyl-cli rpc key show`; once the node runs, an
+administrator enrolls it:
+
+```bash
+sudo shekyl-cli --network testnet rpc client add <fingerprint> wallet
+```
+
 Without a package, apply the same two declarations first, because
 systemd refuses to start a unit whose account does not exist. They also
 declare the RPC tunnel's account `shekyl-tunnel` and its configuration
@@ -296,8 +305,11 @@ sysrc shekyld_enable=YES
 service shekyld start
 ```
 
-`sysrc shekyld_args="--network testnet"` selects another network. The
-script runs the daemon as `shekyl` with `--service`, creates
+`sysrc shekyld_args="--network testnet"` selects another network. Once
+the node runs, enroll a wallet's fingerprint (`shekyl-cli rpc key show`
+prints it) as root with
+`shekyl-cli --network <network> rpc client add <fingerprint> wallet`.
+The script runs the daemon as `shekyl` with `--service`, creates
 `/var/run/shekyl`, `/var/db/shekyl` and `/var/log/shekyl` before each
 start, and restarts it 30 seconds after a failed exit. A clean stop
 stays stopped. A refused start is a failed exit, so it is retried, and
@@ -311,6 +323,13 @@ unpacked archive, install and start one network's instance:
 ```bash
 sudo ./launchd/shekyld-install testnet
 ```
+
+With `--rpc-client-fingerprint <fingerprint>` after the network, the
+installer also enrolls that fingerprint as a wallet once the service
+answers. A wallet prints its fingerprint with `shekyl-cli rpc key show`.
+If the enrollment fails, the service keeps running, the installer exits
+with status 3, and it prints the command that enrolls the fingerprint.
+Without the option, it enrolls no one and prints that command.
 
 The installer creates `shekyl`, a hidden system account with no login, no
 home and no administrator rights. It refuses to continue if an account or

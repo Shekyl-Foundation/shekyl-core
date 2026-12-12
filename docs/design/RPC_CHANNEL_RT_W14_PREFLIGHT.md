@@ -44,16 +44,23 @@ library (§2, D2).
 - **The GUI** latches on a service (`Standing::Latched`, from
   `LocalFault::Service` or `LocalFault::PeerCheck`) and shows the
   enrollment command.
+- **The install library** (`shekyl-service-install`, over
+  `shekyl-win-sec`'s `service` and `install` modules) and
+  `shekyl-cli service daemon install|remove` (IG-Q123), step 1. An install
+  runs D2's steps and ends with the service running or undone. Until
+  step 2's dispatcher, the daemon refuses its start, so an install on
+  Windows is undone at the start.
+- **Enroll at install** (D4): the Windows word and macOS `shekyld-install`
+  take `--rpc-client-fingerprint`; the Linux packages print the command.
 
 **Not built (RT-W14's job):**
 - **The Windows dispatcher.** A Windows start refuses `service` with
   `config.service.platform` (`windows_service_not_yet`).
-- **Any service installation.** Nothing calls `CreateServiceW`. The NSIS
-  installer copies binaries and Tor and sets PATH; it writes
-  `HKLM\Software\Shekyl` `InstallDir` with an inherited ACL, and its
-  uninstall runs `DeleteRegKey HKLM "Software\Shekyl"`, which would also
-  delete every network's rendezvous subkey (§2.6).
-- **Enroll at install,** on every platform.
+- **The NSIS section.** The NSIS installer copies binaries and Tor and
+  sets PATH; it writes `HKLM\Software\Shekyl` `InstallDir` with an
+  inherited ACL, and its uninstall runs `DeleteRegKey HKLM
+  "Software\Shekyl"`, which would also delete every network's rendezvous
+  subkey (§2.6).
 - **The side-by-side rule** (RT-16), on every platform. The two clients
   also disagree on order: the wallet's resolver is owner-first and the
   CLI's console path (`shekyl-cli/src/node_leg.rs`) is service-first.
@@ -125,7 +132,11 @@ repairing) at each step:
 4. **Creates the data home** with its final descriptor at creation, and
    reads it back (D3).
 5. **Creates the network's registry subkey** with its final DACL (D3).
-6. **Starts the service** and waits for `SERVICE_RUNNING`.
+6. **Starts the service** and waits for `SERVICE_RUNNING`. A start that
+   does not reach it undoes the install, as any failure after the
+   registration does: a service left registered would restart on failure
+   and again at every boot. A directory the node wrote its log into stays,
+   with exactly the installer's descriptor, so the log says why.
 7. **Enrolls the installing person** (D4) as the administrator, over the
    console pipe, with the `wallet` preset. A failed enrollment leaves the
    service running, exits with its own install code (never plain success),
