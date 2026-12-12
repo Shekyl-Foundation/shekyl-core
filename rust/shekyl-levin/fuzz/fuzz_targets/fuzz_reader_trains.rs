@@ -17,8 +17,10 @@
 //! - the reader does not panic, and after its first error every call
 //!   answers `Poisoned`;
 //! - a delivered message names a command this protocol defines and its
-//!   payload is within that command's cap, whether it came as one bucket
-//!   or out of a train;
+//!   payload is within that command's cap in force when its bucket was
+//!   fed (the tip caps and the awaited answers' caps the input set, or
+//!   the handshake's cap before the session), whether it came as one
+//!   bucket or out of a train;
 //! - a train whose first 29 bytes are in has an inner header the reader
 //!   was right to accept (a request or a response, the transaction
 //!   notice and no other command, a length within its cap, and within the
@@ -35,8 +37,9 @@
 
 use libfuzzer_sys::fuzz_target;
 use shekyl_levin::{
-    ingress_payload_cap, noise_notify, BucketHead, BucketReader, Command, Error, Flags, Received,
-    CAP_BEFORE_SESSION, HEADER_SIZE, NOTIFY_NEW_TRANSACTIONS,
+    ingress_payload_cap, noise_notify, AnswerCommand, BucketHead, BucketReader, CapsInForce,
+    Command, Error, Flags, ReceiveCaps, Received, TipCaps, CAP_BEFORE_SESSION, HEADER_SIZE,
+    NOTIFY_NEW_TRANSACTIONS,
 };
 
 /// The input, read front to back. A read past the end answers zero, so
@@ -128,7 +131,9 @@ fn feed(reader: &mut BucketReader, wire: &[u8], piece: usize) -> Result<Vec<Rece
     Ok(delivered)
 }
 
-fn check_delivered(message: &Received) {
+/// `in_force` is the caps the session held when the bucket was fed, and
+/// `None` before the session.
+fn check_delivered(message: &Received, in_force: Option<&CapsInForce>) {
     let (command, payload) = match message {
         Received::Notification { command, payload }
         | Received::Request { command, payload }
@@ -137,10 +142,10 @@ fn check_delivered(message: &Received) {
     let defined = Command::from_wire(command)
         .unwrap_or_else(|| panic!("a message of undefined command {command} was delivered"));
     let len = u64::try_from(payload.len()).expect("a payload length");
+    let cap = in_force.map_or(CAP_BEFORE_SESSION, |caps| caps.cap(defined.payload_cap()));
     assert!(
-        len <= defined.payload_cap(),
-        "command {command} delivered {len} bytes over its cap {}",
-        defined.payload_cap()
+        len <= cap,
+        "command {command} delivered {len} bytes over its cap {cap}"
     );
 }
 
@@ -148,7 +153,12 @@ fn check_delivered(message: &Received) {
 ///
 /// `before_session` is the cap that holds every bucket before the session
 /// is established, and `None` once it is.
-fn check_unfinished(reader: &BucketReader, train: &Train, before_session: Option<u64>) {
+fn check_unfinished(
+    reader: &BucketReader,
+    train: &Train,
+    before_session: Option<u64>,
+    in_force: &CapsInForce,
+) {
     let held = u64::try_from(train.held).expect("a small train");
     assert_eq!(
         reader.buffered_bytes(),
@@ -172,7 +182,7 @@ fn check_unfinished(reader: &BucketReader, train: &Train, before_session: Option
         inner.command, NOTIFY_NEW_TRANSACTIONS,
         "the reader took a train whose inner message is not the transaction notice"
     );
-    let cap = ingress_payload_cap(inner.command, inner.flags)
+    let cap = ingress_payload_cap(inner.command, inner.flags, in_force)
         .expect("the reader took a train whose inner header ingress refuses");
     assert!(
         inner.payload_len <= before_session.map_or(cap, |held_to| cap.min(held_to)),
@@ -190,8 +200,29 @@ fuzz_target!(|data: &[u8]| {
     let mut script = Script { rest: data };
     let mut reader = BucketReader::new();
     let mut before_session = Some(CAP_BEFORE_SESSION);
+    let mut caps = None;
     if script.byte() & 1 == 1 {
-        reader.complete_handshake();
+        // The tip caps of empty sections, or any the input names; then up
+        // to three answers awaited, each at a cap the input names.
+        let tip = if script.byte() & 1 == 1 {
+            TipCaps::of_empty_sections()
+        } else {
+            TipCaps {
+                compact_block: u64::from(script.u32()),
+                new_bundle: u64::from(script.u32()),
+            }
+        };
+        let session = ReceiveCaps::new(tip);
+        for _ in 0..script.byte() % 4 {
+            let answer = if script.byte() & 1 == 1 {
+                AnswerCommand::Bodies
+            } else {
+                AnswerCommand::BundleBodies
+            };
+            session.await_answer(answer, u64::from(script.u32()));
+        }
+        reader.complete_handshake(session.clone());
+        caps = Some(session);
         before_session = None;
     }
     let mut train = Train::default();
@@ -263,10 +294,13 @@ fuzz_target!(|data: &[u8]| {
             (None, None) => unreachable!("every step frames a bucket"),
         };
 
+        // One bucket delivers at most one message, so the caps before the
+        // feed are the caps it was read under.
+        let in_force = caps.as_ref().map(ReceiveCaps::in_force);
         match feed(&mut reader, &wire, piece) {
             Ok(delivered) => {
                 for message in &delivered {
-                    check_delivered(message);
+                    check_delivered(message, in_force.as_ref());
                 }
                 if let Some((flags, body)) = &fragment {
                     train.absorb(*flags, body);
@@ -278,7 +312,15 @@ fuzz_target!(|data: &[u8]| {
                         train = Train::default();
                     }
                 }
-                check_unfinished(&reader, &train, before_session);
+                let ingress = caps.as_ref().map_or(
+                    CapsInForce {
+                        tip: TipCaps::of_empty_sections(),
+                        bodies: None,
+                        bundle_bodies: None,
+                    },
+                    ReceiveCaps::in_force,
+                );
+                check_unfinished(&reader, &train, before_session, &ingress);
             }
             Err(_) => {
                 // Every framing error is fatal and latches.

@@ -87,6 +87,17 @@ impl TipCaps {
             new_bundle: new_bundle_cap(bundle)?,
         })
     }
+
+    /// The caps of empty sections, for a peer that keeps no chain to read
+    /// its caps from (a test rig, the seam host, a regtest peer). A node
+    /// reads its own from chain state, at no tip as at any other
+    /// (`shekyl_chain_sync_runtime::caps::tip_caps`). The block part alone
+    /// is a few megabytes, so these fit `u64`.
+    #[must_use]
+    pub fn of_empty_sections() -> Self {
+        Self::at(SectionBound::EMPTY, SectionBound::EMPTY)
+            .expect("the caps of an empty section fit u64")
+    }
 }
 
 /// A `u64` as `u128`, for the checked sums below.
@@ -112,10 +123,15 @@ const TYPE_TAG: u128 = 1;
 const fn ps_varint(n: u128) -> u128 {
     // A length or count past `u64` is past any cap this module returns; the
     // eight-byte width is the largest the encoding has.
-    if n > u64::MAX as u128 {
+    let bytes = n.to_le_bytes();
+    if n > wide(u64::MAX) {
         8
     } else {
-        wide(varint_len(n as u64))
+        // Its high eight bytes are zero, so the low eight are `n`.
+        let low = [
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ];
+        wide(varint_len(u64::from_le_bytes(low)))
     }
 }
 

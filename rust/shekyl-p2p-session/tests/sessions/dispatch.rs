@@ -76,7 +76,7 @@ session_test!(
         let mut rig = Rig::new(Settings::default());
         let (mut wire, _gap) = rig.accept(inbound_clearnet(31));
         let _session = rig.establish_inbound(&mut wire).await;
-        let over = Command::NewTransactions.payload_cap() + 1;
+        let over = shekyl_levin::CAP_NEW_TRANSACTIONS + 1;
         let inner = BucketHead::make(
             Command::NewTransactions.wire_id(),
             over,

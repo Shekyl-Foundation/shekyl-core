@@ -422,13 +422,11 @@ pub fn ingress_payload_cap(command: u32, flags: Flags, caps: &CapsInForce) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SectionBound;
 
-    /// The caps at a tip whose epochs hold no drawable pair: a node with
-    /// no recorded tip, or a chain before its first bond.
+    /// The caps of empty sections, with no answer awaited.
     fn caps() -> CapsInForce {
         CapsInForce {
-            tip: TipCaps::at(SectionBound::EMPTY, SectionBound::EMPTY).expect("fits"),
+            tip: TipCaps::of_empty_sections(),
             bodies: None,
             bundle_bodies: None,
         }

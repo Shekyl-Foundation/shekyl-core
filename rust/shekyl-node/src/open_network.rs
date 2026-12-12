@@ -22,12 +22,14 @@ use std::sync::{Arc, OnceLock};
 
 use shekyl_chain_ingest::service::{Alarm, Door};
 use shekyl_chain_ingest::{ChainRules, ProductionPow, TipChanged};
+use shekyl_chain_rules::DrawableMemo;
 use shekyl_chain_store::store::ChainStore;
 use shekyl_chain_sync::{Declaration, Requesting, SyncState};
+use shekyl_chain_sync_runtime::caps::{advertised_tip, AdvertisedFault};
 use shekyl_chain_sync_runtime::executor::Executor;
 use shekyl_daemon_rpc::submit::{RelayNudge, SubmitEngine};
 use shekyl_mempool::owner::{DoorMaker, NodeDoor};
-use shekyl_p2p::{CoreSyncData, Network, NetworkParts, NetworkPlan, NodeSync, SupervisorFeeds};
+use shekyl_p2p::{AdvertisedTip, Network, NetworkParts, NetworkPlan, NodeSync, SupervisorFeeds};
 use shekyl_relay::owner::{PoolDoor, RelayHandle};
 use shekyl_relay::{OriginPublication as RelayOrigin, TxId};
 use shekyl_transport_layer::Sockets;
@@ -115,7 +117,14 @@ pub(crate) fn start(parts: Parts<'_>) -> Result<Started, OpenError> {
         pool_doors,
         offline,
     } = parts;
-    let (tip, node_sync) = publish_watches(runtime, tips.clone(), sync, pool_doors.node());
+    let (tip, node_sync) = publish_watches(
+        runtime,
+        Arc::clone(&store),
+        rules,
+        tips.clone(),
+        sync,
+        pool_doors.node(),
+    )?;
     let (sync_port, inbound) = shekyl_chain_sync_runtime::port::port();
     let network = Network::start(NetworkParts {
         plan,
@@ -173,20 +182,51 @@ pub(crate) fn start(parts: Parts<'_>) -> Result<Started, OpenError> {
 /// current on `runtime` for as long as the runtime runs. The pool is told
 /// each turn behind and back (A4): while behind, relayed offers wait at the
 /// owner and are not judged.
+///
+/// The advertised tip and the section caps the readers apply are read from
+/// one snapshot each time the tip moves ([`advertised_tip`]), so a session never
+/// holds a tip with the caps of another. A tip whose caps do not read is
+/// not published: the sessions keep the last pair, and the next tip
+/// change reads again.
+///
+/// # Errors
+///
+/// [`OpenError::Store`] or [`OpenError::Caps`] when the first pair does not
+/// read: no session may start without caps.
 fn publish_watches(
     runtime: &shekyl_runtime::Pool,
+    store: Arc<ChainStore>,
+    rules: ChainRules,
     mut tips: tokio::sync::watch::Receiver<TipChanged>,
     mut sync: tokio::sync::watch::Receiver<SyncState>,
     pool: NodeDoor,
-) -> (
-    tokio::sync::watch::Receiver<CoreSyncData>,
-    tokio::sync::watch::Receiver<NodeSync>,
-) {
-    let (tip_tx, tip) = tokio::sync::watch::channel(core_sync_data(tips.borrow_and_update().tip));
+) -> Result<
+    (
+        tokio::sync::watch::Receiver<AdvertisedTip>,
+        tokio::sync::watch::Receiver<NodeSync>,
+    ),
+    OpenError,
+> {
+    let mut memo = DrawableMemo::new();
+    tips.borrow_and_update();
+    let first = advertised_tip(&store, &rules, &mut memo).map_err(OpenError::from)?;
+    let (tip_tx, tip) = tokio::sync::watch::channel(first);
     runtime.spawn(async move {
         while tips.changed().await.is_ok() {
-            let tip = tips.borrow_and_update().tip;
-            tip_tx.send_replace(core_sync_data(tip));
+            // The published value only wakes this task: the tip read is
+            // the snapshot's, the one the caps are read from.
+            tips.borrow_and_update();
+            match advertised_tip(&store, &rules, &mut memo) {
+                Ok(next) => {
+                    tip_tx.send_replace(next);
+                }
+                Err(fault) => {
+                    tracing::error!(
+                        ?fault,
+                        "the tip's section caps did not read: the last tip and caps stay advertised"
+                    );
+                }
+            }
         }
     });
     let first = node_sync_of(*sync.borrow_and_update());
@@ -205,31 +245,16 @@ fn publish_watches(
             }
         }
     });
-    (tip, node_sync)
+    Ok((tip, node_sync))
 }
 
-/// The chain tip as the handshake and timed sync carry it
-/// (`CORE_SYNC_DATA`). No tip is the empty claim: height zero, no work.
-fn core_sync_data(tip: Option<shekyl_chain_ingest::ChainTip>) -> CoreSyncData {
-    tip.map_or(
-        CoreSyncData {
-            current_height: 0,
-            cumulative_difficulty: 0,
-            cumulative_difficulty_top64: 0,
-            top_id: [0; 32],
-        },
-        |tip| {
-            let wide = tip.cumulative_difficulty.to_raw();
-            CoreSyncData {
-                current_height: tip.count.to_raw(),
-                cumulative_difficulty: u64::try_from(wide & u128::from(u64::MAX))
-                    .expect("masked to the low 64 bits"),
-                cumulative_difficulty_top64: u64::try_from(wide >> 64)
-                    .expect("a u128 shifted by 64 fits"),
-                top_id: tip.top_id.to_bytes(),
-            }
-        },
-    )
+impl From<AdvertisedFault> for OpenError {
+    fn from(fault: AdvertisedFault) -> Self {
+        match fault {
+            AdvertisedFault::Store(error) => Self::Store(error),
+            AdvertisedFault::Caps(fault) => Self::Caps(format!("{fault:?}")),
+        }
+    }
 }
 
 /// The relay owner's reading of chain sync's state: it relays what it

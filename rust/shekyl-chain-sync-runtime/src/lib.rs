@@ -25,6 +25,7 @@
 #![deny(unsafe_code)]
 
 pub mod bundles;
+pub mod caps;
 pub mod executor;
 pub mod owner;
 pub mod port;

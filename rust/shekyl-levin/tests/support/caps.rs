@@ -24,6 +24,14 @@ pub const SIZES: DrawableSizes = DrawableSizes {
     support_members: 100,
 };
 
+/// Four times [`SIZES`]'s pairs. `D` has no ceiling (Rick, 2026-12-12), and
+/// past the production shape a section's bodies outweigh the framing every
+/// body response cap carries, so a test there sees a lost bodies term.
+pub const LARGE: DrawableSizes = DrawableSizes {
+    pairs: 4 * SIZES.pairs,
+    support_members: SIZES.support_members,
+};
+
 fn bound(bytes: SectionBytes) -> SectionBound {
     SectionBound {
         references: bytes.references,
@@ -39,7 +47,11 @@ fn seb() -> SettlementEpochBlocks {
 
 /// A section's bound at [`SIZES`].
 pub fn section() -> SectionBound {
-    bound(section_byte_bound(&ArchivalParams::SHIPPED, SIZES, seb()).expect("fits"))
+    section_at(SIZES)
+}
+
+pub fn section_at(sizes: DrawableSizes) -> SectionBound {
+    bound(section_byte_bound(&ArchivalParams::SHIPPED, sizes, seb()).expect("fits"))
 }
 
 /// One bundle's bound at [`SIZES`].

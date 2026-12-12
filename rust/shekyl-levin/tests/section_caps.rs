@@ -177,13 +177,21 @@ fn hashes(count: usize) -> Vec<[u8; HASH_SIZE]> {
 }
 
 /// One largest body, the rest of the request deferred: the block and its
-/// skeletons filling block weight, and the whole section at the bound.
+/// skeletons filling block weight, and the whole section at the bound. At
+/// [`caps::SIZES`] and at [`caps::LARGE`].
 ///
 /// Red edit: drop the bodies term from `response_bodies_cap`'s largest
-/// body. The answer is then over the cap.
+/// body. The answer at `LARGE` is then over the cap. (At `SIZES` the
+/// framing of a hundred bodies, which the cap carries for the framing-heavy
+/// answer, outweighs the section's bodies.)
 #[test]
 fn one_largest_body_is_within_the_bodies_cap() {
-    let section = caps::section();
+    for sizes in [caps::SIZES, caps::LARGE] {
+        one_largest_body_at(caps::section_at(sizes));
+    }
+}
+
+fn one_largest_body_at(section: SectionBound) {
     let body = BlockBody {
         block: block_blob(),
         txs: skeletons(
@@ -208,7 +216,10 @@ fn one_largest_body_is_within_the_bodies_cap() {
 /// The budget filled with as many sections as fit, the framing-heaviest
 /// answer: every requested block sent, each listing its most transactions
 /// as minimum skeletons and carrying the section's most references and
-/// bodies, every one as short as its encoding allows.
+/// bodies, the references as short as their encoding allows and the
+/// bundle bodies sharing the rest of the block's share of the budget. The
+/// bodies charge the whole budget, so the transactions' framing is past
+/// it.
 ///
 /// Red edit: drop the per-transaction framing from `response_bodies_cap`.
 /// The answer is then over the cap.
@@ -218,13 +229,20 @@ fn a_budget_of_framing_is_within_the_bodies_cap() {
     let count = usize_of(MAX_OBJECT_REQUEST_COUNT);
     let txs = u64::try_from(MAX_BLOCK_TXS).expect("fits");
     let segment = u64::try_from(MIN_PRUNED_SEGMENT).expect("fits");
-    let body = BlockBody {
+    let short = BlockBody {
         block: block_blob(),
         txs: skeletons(txs, txs * segment),
         bundle_references: blobs(section.elements, section.elements),
         bundle_bodies: blobs(section.elements, section.elements),
     };
+    let share = BODIES_RESPONSE_BYTES / MAX_OBJECT_REQUEST_COUNT;
+    let pad = share - u64::try_from(body_budget_bytes(&short)).expect("fits");
+    let body = BlockBody {
+        bundle_bodies: blobs(section.elements, section.elements + pad),
+        ..short
+    };
     let one = u64::try_from(body_budget_bytes(&body)).expect("fits");
+    assert_eq!(one, share, "each body charges its share");
     assert!(
         one * MAX_OBJECT_REQUEST_COUNT <= BODIES_RESPONSE_BYTES,
         "every body fits the budget"
