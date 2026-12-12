@@ -21,7 +21,8 @@
       "age": 30,
       "cause": {
         "network-down": null
-      }
+      },
+      "directory": null
     },
     "bootstrap": null,
     "carriage": "carries"

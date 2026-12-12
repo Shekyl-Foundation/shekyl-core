@@ -1128,7 +1128,7 @@ fn a_space_shortfall_names_the_path_and_both_sizes() {
 /// ask, or if the onion's age reads another state's start.
 #[test]
 fn every_age_on_the_wire_grows_with_the_asking_clock() {
-    use super::super::posture::{Inbound, InboundCause};
+    use super::super::posture::{Directories, Inbound, InboundCause};
     let second = duration_ns(Duration::from_secs(1));
     let ten = 10 * second;
     for inbound in [
@@ -1136,6 +1136,7 @@ fn every_age_on_the_wire_grows_with_the_asking_clock() {
         Inbound::Reachable {
             evidence_at: 7 * second,
             asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Held,
         },
         Inbound::Unreachable {
             cause: InboundCause::ProbeTimedOut,

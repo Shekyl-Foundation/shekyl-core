@@ -1854,7 +1854,7 @@ listener, and so a connection in the gap phase.
    to every honest Tor peer. PoW charges the attacker. Honest clients
    pay nothing until the service is under attack (SPIKE-F-18). The
    wallet's serving personas already run with it
-   (`shekyl-tor-control-wallet/src/onion_service.rs:146-163`).
+   (`shekyl-tor-supervisor/src/driver/requests.rs`, `OnionPow::Enabled`).
 
 5. **The gap between channel established and session established.**
    Every connection that has a channel but no session gets a

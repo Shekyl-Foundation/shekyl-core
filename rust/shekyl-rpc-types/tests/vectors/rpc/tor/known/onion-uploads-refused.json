@@ -19,7 +19,8 @@
       "age": 30,
       "cause": {
         "uploads-refused": null
-      }
+      },
+      "directory": null
     },
     "bootstrap": null,
     "carriage": "carries"

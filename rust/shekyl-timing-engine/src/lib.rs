@@ -94,6 +94,25 @@ pub trait Clock: sealed::Sealed {
     /// How long the machine has slept since this clock's origin.
     fn asleep(&self) -> Asleep;
 
+    /// The tick, then the sleep total: a reading of age now.
+    ///
+    /// The tick is first. A sleep between the two reads is in the total,
+    /// so the age counts it.
+    fn now_then_asleep(&self) -> (Tick, Asleep) {
+        let at = self.now();
+        (at, self.asleep())
+    }
+
+    /// The sleep total, then the tick: a probe's arrival.
+    ///
+    /// The total is first. A sleep between the two reads is not in it, so
+    /// the age counted later includes that sleep. Reading the tick first
+    /// leaves the sleep out of both halves.
+    fn asleep_then_now(&self) -> (Tick, Asleep) {
+        let asleep = self.asleep();
+        (self.now(), asleep)
+    }
+
     /// How long to sleep before `deadline`.
     ///
     /// `Some(Duration::ZERO)` means the deadline is already due.

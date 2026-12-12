@@ -53,16 +53,15 @@
 # full tor install until a gencert source is wired.
 #
 # Each entry carries the facts that differ by platform: the runner, the
-# pinned host, the client floor, and the client tests. The wallet's four
-# live tests and the daemon's seven are one list each (`WALLET_LIVE_TESTS`,
-# `DAEMON_LIVE_TESTS`), required by name on every entry
+# pinned host, the client floor, and the client tests. The daemon's seven
+# live tests are one list (`DAEMON_LIVE_TESTS`), required by name on every entry
 # (scripts/ci/require_live_tests.sh), and their floors are the same
 # everywhere. Those tests kill tor from outside (`shekyl-tor-control-client`
 # `outside_kill`). The client's descriptor-inheritance test is Linux-only,
 # so it is on the Linux entries and off the others. A test that one platform
 # cannot run is left off that entry's list, never skipped by a condition
-# inside a step. A later platform that drops a wallet or daemon test puts
-# that list and its floor back on the entry.
+# inside a step. A later platform that drops a daemon test puts that list
+# and its floor back on the entry.
 #
 # Every step runs in bash, Git for Windows' on the Windows runner, so one
 # script serves both.
@@ -141,13 +140,7 @@ jobs:
       # One list for every entry. See the note above the job: a platform
       # that cannot run one of these puts the list and the floor back on
       # that entry.
-      WALLET_LIVE_FLOOR: 4
       DAEMON_LIVE_FLOOR: 7
-      WALLET_LIVE_TESTS: >-
-        service::live_tests::crash_is_survived_respawn_reaches_ready_again
-        service::live_tests::onion_is_republished_on_every_incarnation
-        service::live_tests::degraded_episode_clears_only_after_sustained_ready
-        service::live_tests::bootstrap_timeout_restart_does_not_self_lock
       DAEMON_LIVE_TESTS: >-
         ephemeral::tests::ephemeral_onion_publishes_and_rotates_across_boots
         ephemeral::tests::a_death_watcher_hears_tor_exit_and_tells_it_from_a_stop
@@ -268,7 +261,7 @@ jobs:
 
       # TWO invocations, not one, because the pinned-tor set now spans two
       # crates: the control protocol and the pin gate live in
-      # `shekyl-tor-control-client`, the supervisor that drives them in `shekyl-tor-control-wallet`.
+      # `shekyl-tor-control-client`, the supervisor that drives them in `shekyl-tor-supervisor`.
       # One `-p a -p b` run would print TWO "test result:" lines, and the
       # single-valued count below would silently grade only the first — a crate
       # could stop running its ignored set entirely and the floor would still
@@ -323,24 +316,6 @@ jobs:
           passed=$(sed -n '/^test result: ok\. [0-9]* passed/{s/^test result: ok\. \([0-9]*\) passed.*/\1/p;q;}' ignored-control.out)
           echo "ran ${passed:-0} pinned-tor control tests (floor ${{ matrix.target.client_floor }})"
           [ "${passed:-0}" -ge ${{ matrix.target.client_floor }} ]
-
-      - name: live supervisor lifecycle (shekyl-tor-control-wallet)
-        run: |
-          set -o pipefail
-          cd rust
-          SHEKYL_TEST_PINNED_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
-          SHEKYL_TEST_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
-            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-control-wallet ignored.out
-          # All four wallet live tests, by name, on every platform: the three
-          # that kill tor from outside (`outside_kill`) and the
-          # bootstrap-timeout restart. Floor = that count. Same `-ge`
-          # discipline as above. Unquoted so each name is one argument.
-          ../scripts/ci/require_live_tests.sh ignored.out $WALLET_LIVE_TESTS
-          passed=$(sed -n '/^test result: ok\. [0-9]* passed/{s/^test result: ok\. \([0-9]*\) passed.*/\1/p;q;}' ignored.out)
-          echo "ran ${passed:-0} pinned-tor supervisor tests (floor $WALLET_LIVE_FLOOR)"
-          [ "${passed:-0}" -ge "$WALLET_LIVE_FLOOR" ]
-          # No tor WE launched may survive the run (the reap/shutdown guarantee).
-          ../scripts/ci/check_no_orphan_tor.sh "$TOR_DIR/$TOR_EXE"
 
       - name: the owning connection under a managed Tor (shekyl-daemon, Linux)
         # GS-C3 test 4: with the managed Tor running, the daemon's owning

@@ -45,7 +45,7 @@
 //! cause, and a probe that cannot be judged (outbound left usable while it
 //! was in flight) is dropped without a verdict.
 
-use super::super::posture::{Cause, Inbound, InboundCause};
+use super::super::posture::{Cause, Directories, Inbound, InboundCause};
 use super::announce::Cadence;
 use super::directories::{
     Counted, DirectoryCheck, DirectoryFetch, DirectoryHalf, DirectoryRow, DirectoryVerdict,
@@ -403,26 +403,38 @@ impl Core {
         self.trigger(now, draw, false)
     }
 
+    /// Place the next reachability check at `now` plus the delay's floor.
+    ///
+    /// A scheduled probe moves there, and its fetches count from `now`
+    /// when that is later than they did. With none in hand, one is
+    /// scheduled under a round's gates. The floor is not a draw: a draw
+    /// hides an upload from the fetch that follows it, and neither a wake
+    /// nor a network return is an upload, so the arrival confirms no
+    /// republish. A probe in flight, a refetch and a judgment are left to
+    /// finish.
+    ///
+    /// Returns the floor. A wake restarts this node's own waits with that
+    /// same span ([`Self::probe_resumed`]).
+    pub(super) fn schedule_at_floor(&mut self, now: u64) -> u64 {
+        let floor = duration_ns(self.policy.probe_after_min);
+        self.place_floor_check(now, floor);
+        floor
+    }
+
     /// The machine slept (§5, "Resumed from suspend"; Rick, 2026-12-05).
     /// Each moment moves by the kind named in [`super::resume`]. The next
-    /// check is at the wake plus the delay's floor: long enough
-    /// that it does not dial while Tor rebuilds the circuits it closed (7 s
-    /// in the VM suspend, §7), and no later, because the verdict standing
-    /// is from before the sleep. A scheduled probe moves there, and with
-    /// none in hand one is scheduled there under a round's gates. It is the
-    /// floor and not a draw: the draw hides an upload from the fetch that
-    /// follows it, and a wake is no upload. The check Tor's own
-    /// `CLOCK_JUMPED` asks for finds this one in hand.
+    /// check is [`Self::schedule_at_floor`]: long enough that it does not
+    /// dial while Tor rebuilds the circuits it closed (7 s in the VM
+    /// suspend, §7), and no later, because the verdict standing is from
+    /// before the sleep. The check Tor's own `CLOCK_JUMPED` asks for finds
+    /// this one in hand. This node's own waits restart from the wake: an
+    /// in-flight probe's bound, an open directory check, and the round
+    /// anchors. The descriptor's lifetime does not; other clocks age it.
     pub(super) fn probe_resumed(&mut self, now: u64) {
-        let floor = duration_ns(self.policy.probe_after_min);
-        let within = duration_ns(self.policy.probe_within);
         if let Probe::InFlight { bound_at, .. } = &mut self.probe {
-            *bound_at = now.saturating_add(within);
-        } else {
-            // A scheduled probe moves to the floor. With none in hand one
-            // is scheduled there. A refetch and a judgment are left.
-            self.place_floor_check(now, floor);
+            *bound_at = now.saturating_add(duration_ns(self.policy.probe_within));
         }
+        let floor = self.schedule_at_floor(now);
         if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
             check.resumed(now, floor, duration_ns(self.policy.probe_within));
         }
@@ -692,11 +704,16 @@ impl Core {
             return items;
         }
         match (arrived, verdict) {
-            (Some(taken), DirectoryVerdict::Held | DirectoryVerdict::Unmatched) => {
+            (Some(taken), answer @ (DirectoryVerdict::Held | DirectoryVerdict::Unmatched)) => {
                 let recovered = matches!(self.inbound, Inbound::Unreachable { .. });
                 self.inbound = Inbound::Reachable {
                     evidence_at: taken.at,
                     asleep: taken.asleep,
+                    directories: if answer == DirectoryVerdict::Held {
+                        Directories::Held
+                    } else {
+                        Directories::Unmatched
+                    },
                 };
                 // A Reachable while nothing is waiting on a round resets the
                 // backoff. While a republish is waiting, only the probe its

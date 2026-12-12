@@ -10,7 +10,7 @@
 //! anchor stays; the probe and the directory check keep running, so a later
 //! check can clear the cause.
 
-use super::super::super::super::posture::{Inbound, InboundCause};
+use super::super::super::super::posture::{Directories, Inbound, InboundCause};
 use super::super::super::{Action, Counted, DirectoryAnswer, Exclusion, Input};
 use super::super::probe::{arrival, count, probes, refetches, republishes, secs, uploaded};
 use super::super::said_of;
@@ -259,7 +259,8 @@ fn another_publisher_gone_is_reachable_at_the_next_held_check() {
         core.status().inbound,
         Inbound::Reachable {
             evidence_at: at + secs(3),
-            asleep: shekyl_timing_engine::Asleep::NONE
+            asleep: shekyl_timing_engine::Asleep::NONE,
+            directories: Directories::Held,
         }
     );
 }

@@ -78,13 +78,21 @@ fn operator_alarm_lines(board: &OperatorAlarmResult) -> Vec<String> {
     let mut faults = Vec::new();
     let mut clean = Vec::new();
     let mut unchecked = Vec::new();
+    // The onion row's words point at the serving row when the cap is what
+    // is turning the checks away.
+    let serving_full = board.conditions.iter().any(|row| {
+        matches!(
+            row.fault.0.as_ref().map(|fault| &fault.alarm),
+            Some(AlarmView::ServeCapacityFull { .. })
+        )
+    });
     for row in &board.conditions {
         let name = condition_name(row.condition);
-        let fault = row.fault.into_option();
+        let fault = row.fault.0.as_ref();
         if let Some(fault) = fault {
             faults.push(format!(
                 "  {name}: {} [incident {}]",
-                alarm_sentence(fault.alarm),
+                alarm_sentence(&fault.alarm, serving_full),
                 fault.incident
             ));
         }
@@ -118,7 +126,7 @@ fn operator_alarm_lines(board: &OperatorAlarmResult) -> Vec<String> {
             lines.push(format!(
                 "  {}: {} Run `operator alarm acknowledge {}`.",
                 condition_name(fault.condition),
-                alarm_sentence(fault.alarm),
+                alarm_sentence(&fault.alarm, serving_full),
                 fault.incident,
             ));
         }
@@ -163,15 +171,21 @@ fn disarmed_reason(reason: DisarmedReasonView) -> &'static str {
         DisarmedReasonView::CheckStopped => {
             "because its check stopped unexpectedly; reopen the wallet, and report it if it recurs"
         }
+        DisarmedReasonView::FirstCheckPending => {
+            "because the first check of the staking address has not come back yet"
+        }
     }
 }
 
 /// One fault: what is wrong, then what to do.
-fn alarm_sentence(alarm: AlarmView) -> String {
-    match alarm {
-        AlarmView::TransportDegraded { cause } => format!(
-            "the staking Tor connection keeps failing and is retrying slowly{}.",
-            transport_cause(cause)
+fn alarm_sentence(alarm: &AlarmView, serving_full: bool) -> String {
+    match *alarm {
+        // The alarm stands for a Tor still retrying and for one that ended
+        // and will not be started again; the cause says which and what to
+        // do, so the opening promises neither.
+        AlarmView::TransportDegraded { ref cause } => format!(
+            "the staking Tor connection is not working{}.",
+            transport_cause(*cause)
         ),
         AlarmView::VanguardStateRedrawn(()) => "the saved Tor guard set could not be used, so a \
             new one was drawn, which weakens your privacy each time it happens. Remove the \
@@ -259,35 +273,85 @@ fn alarm_sentence(alarm: AlarmView) -> String {
             "the staking service failed to accept {count} connections. If it keeps happening, \
              reopen the wallet."
         ),
+        AlarmView::ServeCapacityFull { count } => format!(
+            "the staking service turned {count} connections away because it was answering as \
+             many as it allows. A check of your stake that arrives then is turned away too. \
+             Nothing to do if this passes; report it if it stays."
+        ),
+        // The words are the status crate's: the CLI writes no Tor sentence
+        // for an onion of its own.
+        AlarmView::OnionUnreachable { ref cause, age } => {
+            shekyl_tor_status::persona_onion_sentence(cause, age, serving_full).unwrap_or_else(
+                || {
+                    "the checks of your stake may not reach this wallet, for a reason this \
+                     version of the wallet does not know. Update the wallet."
+                        .to_owned()
+                },
+            )
+        }
     }
 }
 
 fn transport_cause(cause: Nullable<TransportCauseView>) -> &'static str {
     match cause.into_option() {
         None => "",
-        Some(TransportCauseView::InstallDefect(())) => {
-            ": the Tor program was refused or not found; reinstall the Tor that \
-            came with this release"
+        Some(TransportCauseView::OutboundBlocked(())) => {
+            ": Tor cannot reach its network; check this computer's network \
+            connection and whether Tor is blocked on it"
         }
-        Some(TransportCauseView::ControlChannelFailed(())) => {
-            ": the wallet lost its control connection to Tor"
+        Some(TransportCauseView::DirectoryUnreachable(())) => {
+            ": Tor cannot fetch its view of the network; check this \
+            computer's network connection"
         }
-        Some(TransportCauseView::SocksMissing(())) => {
-            ": Tor started without a port to connect through"
+        Some(TransportCauseView::ClockSkew(())) => {
+            ": this computer's clock disagrees with the Tor network's; set \
+            the clock"
         }
-        Some(TransportCauseView::LaunchFailed(())) => {
-            ": Tor did not finish starting in time; check this computer's \
-            network connection"
+        Some(TransportCauseView::DescriptorLimit(())) => {
+            ": Tor ran out of open files; raise this account's open-file limit"
         }
         Some(TransportCauseView::Exited(())) => ": the Tor process ended",
-        Some(TransportCauseView::Internal(())) => {
-            ": a fault in the wallet, not in Tor; please report it"
+        Some(TransportCauseView::Unanswered(())) => ": Tor stopped answering the wallet",
+        Some(TransportCauseView::LaunchFailed(())) => ": Tor did not start",
+        Some(TransportCauseView::InstallDefect(())) => {
+            ": the Tor program found is not the one that came with this \
+            release; reinstall it"
+        }
+        Some(TransportCauseView::Missing(())) => {
+            ": no Tor program was found; reinstall the Tor that came with \
+            this release"
+        }
+        Some(TransportCauseView::Unavailable(())) => {
+            ": this release has no Tor for this kind of computer"
+        }
+        Some(TransportCauseView::Unusable(())) => {
+            ": the folder Tor keeps its files in cannot be used; check its \
+            permissions and the free space"
         }
         Some(TransportCauseView::OnionRefused(())) => {
             ": Tor would not publish your staking address"
         }
-        Some(TransportCauseView::GuardsRefused(())) => {
-            ": Tor refused the wallet's guard settings; please report it"
+        Some(TransportCauseView::Stranded(())) => {
+            ": Tor did not reconnect after this computer's clock changed"
+        }
+        Some(TransportCauseView::Internal(())) => {
+            ": a fault in the wallet, not in Tor; close this program and \
+            start it again, and please report it"
+        }
+        Some(TransportCauseView::HeldElsewhere(())) => {
+            ": another program on this computer is already using this \
+            wallet's Tor; close the other copy of this wallet, then reopen \
+            this one"
+        }
+        Some(TransportCauseView::Exposed(())) => {
+            ": another account on this computer can change the folder this \
+            wallet's Tor keeps its files in, so the wallet will not use it; \
+            make that folder private to your account, then reopen the wallet"
+        }
+        Some(TransportCauseView::Unproven(())) => {
+            ": the wallet could not confirm that the Tor it ran before has \
+            stopped, so it will not start another; close this program and \
+            start it again"
         }
     }
 }
@@ -428,6 +492,31 @@ mod tests {
         };
         let json = serde_json::to_value(&board).expect("the view serializes");
         assert_eq!(board_lines(&json), operator_alarm_lines(&board));
+    }
+
+    /// A Tor that ended and will not be started again is not said to be
+    /// retrying: its cause says what to do. Red edit: open the sentence
+    /// with "keeps failing and is retrying slowly", as before.
+    #[test]
+    fn an_ended_tor_is_not_said_to_be_retrying() {
+        for cause in [
+            TransportCauseView::HeldElsewhere(()),
+            TransportCauseView::Exposed(()),
+            TransportCauseView::Internal(()),
+            TransportCauseView::Unproven(()),
+        ] {
+            let text = alarm_sentence(
+                &AlarmView::TransportDegraded {
+                    cause: Nullable::value(cause),
+                },
+                false,
+            );
+            assert!(!text.contains("retrying"), "{text}");
+            assert!(
+                text.starts_with("the staking Tor connection is not working: "),
+                "{text}"
+            );
+        }
     }
 
     #[test]

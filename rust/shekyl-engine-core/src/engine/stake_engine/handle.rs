@@ -15,10 +15,10 @@ use crate::engine::holdings_fill::FilledHoldings;
 use kameo::error::SendError;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
+use shekyl_p_host::OnionIdentity;
 use shekyl_scanner::ScannableBlock;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::NoOpObserver;
-use shekyl_tor_control_wallet::service::OnionIdentity;
 use shekyl_tx_builder::TreeContext;
 use shekyl_types::PCanonicalId;
 

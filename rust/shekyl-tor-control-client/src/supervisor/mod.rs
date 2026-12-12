@@ -27,14 +27,14 @@ pub use core::{
     Action, Acts, Core, Counted, DirectoryAnswer, DirectoryFetch, DirectoryPlan, DirectoryReport,
     Exclusion, GuardFault, Input, Launch, LaunchDirectory, ManagedRunning, OnionPath, OpenUploads,
     PathReading, Policy, Produced, Report, RoundTally, RunState, SayAsk, Step, CHECK_LONGEST,
-    CHECK_SPACING, DESCRIPTOR_LIFETIME, READING_WAIT, REPLY_BOUND,
+    CHECK_SPACING, DESCRIPTOR_LIFETIME, READING_WAIT, REPLY_BOUND, VERDICT_FRESH,
 };
 pub use events::{
     clock_evidence_of, directory_content_input_of, directory_input_of, input_of, round_inputs,
     CERTIFICATE_OUT_OF_DATE,
 };
 pub use posture::{
-    BootstrapLine, BootstrapPace, Carriage, Cause, Inbound, InboundCause, ReportedSkew, Shown,
-    Space, Status,
+    BootstrapLine, BootstrapPace, Carriage, Cause, Directories, Inbound, InboundCause,
+    ReportedSkew, Shown, Space, Status,
 };
 pub use view::{age, managed, wire_cause};

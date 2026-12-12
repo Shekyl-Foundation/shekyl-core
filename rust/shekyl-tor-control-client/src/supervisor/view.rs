@@ -25,7 +25,7 @@ use shekyl_timing_engine::Asleep;
 use shekyl_tor_status as wire;
 
 use super::posture::{
-    BootstrapPace, Carriage, Cause, Inbound, InboundCause, ReportedSkew, Shown, Status,
+    BootstrapPace, Carriage, Cause, Directories, Inbound, ReportedSkew, Shown, Status,
 };
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
@@ -129,30 +129,26 @@ fn onion(inbound: Inbound, now: u64, asleep: Asleep) -> Option<wire::Onion> {
             state: wire::OnionState::Publishing,
             age: age(since, now),
             cause: None,
+            directory: None,
         },
         Inbound::Reachable {
             evidence_at,
             asleep: taken,
+            directories,
         } => wire::Onion {
             state: wire::OnionState::Reachable,
             age: evidence_seconds(evidence_at, taken, now, asleep),
             cause: None,
+            directory: Some(match directories {
+                Directories::Held => wire::OnionDirectory::Held,
+                Directories::Unmatched => wire::OnionDirectory::Unmatched,
+            }),
         },
         Inbound::Unreachable { cause, since } => wire::Onion {
             state: wire::OnionState::Unreachable,
             age: age(since, now),
-            cause: Some(match cause {
-                InboundCause::ProbeTimedOut => wire::OnionCause::ProbeMissed,
-                InboundCause::UploadsRefused => wire::OnionCause::UploadsRefused,
-                InboundCause::DescriptorNotFound => wire::OnionCause::DescriptorMissing,
-                InboundCause::PublishedElsewhere => wire::OnionCause::PublishedElsewhere,
-                InboundCause::GuardsRefused => wire::OnionCause::GuardsRefused,
-                InboundCause::GuardsUnfilled => wire::OnionCause::GuardsUnfilled,
-                InboundCause::NetworkDown => wire::OnionCause::NetworkDown,
-                InboundCause::ClockBehind { behind } => {
-                    wire::OnionCause::ClockBehind(behind.as_secs())
-                }
-            }),
+            directory: None,
+            cause: Some(wire::OnionCause::from(cause.fault())),
         },
     })
 }

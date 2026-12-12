@@ -22,8 +22,8 @@ use tokio::io::AsyncWrite;
 
 use super::invariant::Requester;
 use super::{
-    filler, good_get_shard_0, render_ok, resolve, write_response, Resolved, OWN_HEIGHT,
-    RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    filler, good_get_shard_0, render_ok, request_head, resolve, write_response, Resolved,
+    OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
 };
 use crate::countersign::{PassSigner, TestReceiptKeySigner};
 use crate::provider::{HeldShardSource, ProviderError, ShardProvider, StoreShardProvider};
@@ -105,7 +105,7 @@ async fn serve<W: AsyncWrite + Unpin>(
     let counters = ServeCounterReader::zeroed();
     let writer = counters.writer();
     let resolved = resolve(
-        good_get_shard_0().as_bytes(),
+        &request_head(good_get_shard_0().as_bytes()),
         provider,
         Arc::clone(&signer),
         &writer,
