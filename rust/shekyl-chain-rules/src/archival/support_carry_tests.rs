@@ -302,3 +302,58 @@ fn a_carry_stepped_outside_its_epoch_is_corrupt() {
         })
     );
 }
+
+/// **A section names at most `c` support draws per tree per epoch, and
+/// `2c` in all** (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md` §18.2). A
+/// section's references are the blocks of one `W₂` window, across at most
+/// two epochs. The production carry is driven over two epochs with no
+/// bundle filed (every seat goes unfiled and is carried), every other one
+/// filed, and all filed. In every window, the tree's seats in each epoch
+/// are at most `c`, so at most `2c` across the rollover. That is the
+/// `2 · SUPPORT_DRAWS_PER_EPOCH · M` the section byte bound charges. Every
+/// seat in one window is still in flight at its last block, and each holds
+/// one of the epoch's `c` units. The unfiled run seats more in some window
+/// than the schedule alone, so the carry is what is bounded.
+///
+/// Red edits: re-seat without taking one off the count (`reseated`), or
+/// let the carry cross the epoch; a window then passes `c`.
+#[test]
+fn a_section_window_holds_at_most_c_seats_per_tree_per_epoch() {
+    let tree = early_tree();
+    let c = usize::try_from(SUPPORT_DRAWS_PER_EPOCH).expect("small");
+    let w = window();
+    let every: BTreeSet<u64> = (0..2 * SEB).collect();
+    let alternate: BTreeSet<u64> = (0..2 * SEB).filter(|h| h % 2 == 0).collect();
+    let mut most_unfiled = 0;
+    let mut most_scheduled = 0;
+    for (unadmitted, all_unfiled) in [
+        (&every, true),
+        (&alternate, false),
+        (&BTreeSet::new(), false),
+    ] {
+        let driven = drive(tree, 2, unadmitted);
+        for first in 0..=(2 * SEB - w) {
+            let seated: Vec<u64> = (first..first + w)
+                .filter(|h| driven.rows[h].as_slice().contains(&tree))
+                .collect();
+            for epoch in [0, 1] {
+                let in_epoch = seated.iter().filter(|h| **h / SEB == epoch).count();
+                assert!(
+                    in_epoch <= c,
+                    "window {first}..{}: {in_epoch} seats in epoch {epoch}",
+                    first + w
+                );
+            }
+            assert!(seated.len() <= 2 * c);
+            if all_unfiled {
+                most_unfiled = most_unfiled.max(seated.len());
+            } else if unadmitted.is_empty() {
+                most_scheduled = most_scheduled.max(seated.len());
+            }
+        }
+    }
+    assert!(
+        most_unfiled > most_scheduled,
+        "the unfiled run carries more into one window ({most_unfiled}) than the schedule ({most_scheduled})"
+    );
+}
