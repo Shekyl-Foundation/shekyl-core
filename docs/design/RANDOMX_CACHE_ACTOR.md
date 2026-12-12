@@ -167,7 +167,7 @@ The actor's loop only takes lists, grants and releases leases, and queues builds
 - **Order:** a waiting job's seed before any refill; among jobs, the order they took their places in (§5.2); among refills, by rank. Hasher class orders permits and nothing else.
 - **The canonical seed is known 64 blocks before it is used,** because the window names a seed once its block is on the chain. It is built then, so a chain form waits for a build only at a cold start or after a reorg that replaces the seed block.
 - **A running build is not interrupted.** The derivation work ahead of a chain form is at most one build in progress plus its own: two derivations, about 4.2 s on the floor device.
-- **That is not the whole wait.** The cap counts jobs in flight (HA-R2), so a build also waits for a place when all three are in use and none can be freed. For a chain form that needs a new canonical seed, that is a reorg that replaces the seed block while the third place has a job in flight and the old canonical cache is still hashed under. The wait is then the rest of one job: a form, one header-proof command, or one miner hash, and a miner hash at nice 19 can take about a minute on the floor device (`shekyl-hash-budget`'s module docs). The permit wait is on top, as it is today. So the bound on a chain form's wait is two derivations, one job's remainder, and its permit.
+- **That is not the whole wait.** The cap counts jobs in flight (HA-R2), so a build also waits for a place when all three are in use and none can be freed. For a chain form that needs a new canonical seed, that is a reorg that replaces the seed block while the third place has a job in flight and the old canonical cache is still hashed under. The wait is then the rest of one job: a form, one header-proof command, or one miner hash, and a miner hash at nice 19 can take about a minute on the floor device (`shekyl-processor-budget`'s module docs). The permit wait is on top, as it is today. So the bound on a chain form's wait is two derivations, one job's remainder, and its permit.
 
 ### 5.6 Publication
 
@@ -294,6 +294,6 @@ The cache store, the slot methods on `Substrate`, the ingest's pin lock, window 
 
 ## 10. What Round 0 read, and what it did not
 
-Read at `cf561f79d6`, before the cutover: `cache_store.rs` (the store and its header), both `substrate.rs` files, `cache_window.rs`, `window.rs`, `span.rs`'s run, alternative and switch paths, `service.rs`'s shared state and stop, `executor.rs` whole, `peer.rs:631–:664`, the miner's work loop, `calc_pow`'s admission, the node's composition and stop order, `shekyl-hash-budget`'s header, and CS-Q2 step 3 and DX-Q2 items 1 and 6.
+Read at `cf561f79d6`, before the cutover: `cache_store.rs` (the store and its header), both `substrate.rs` files, `cache_window.rs`, `window.rs`, `span.rs`'s run, alternative and switch paths, `service.rs`'s shared state and stop, `executor.rs` whole, `peer.rs:631–:664`, the miner's work loop, `calc_pow`'s admission, the node's composition and stop order, `shekyl-processor-budget`'s header, and CS-Q2 step 3 and DX-Q2 items 1 and 6.
 
 Not read: `switch.rs` and `plan_form.rs` beyond their call sites, the sync owner past its seed wait, the scenario harness beyond its pin sites, and `shekyl-randomx-differential`. No fleet node was read for HA-F1; the finding is from the code.

@@ -39,9 +39,9 @@ use shekyl_chain_rules::{CappedEpoch, SettlementEpochBlocks};
 use shekyl_chain_store::apply_policy::ApplyPolicy;
 use shekyl_chain_store::codec::SCHEMA_VERSION;
 use shekyl_chain_store::store::{ChainStore, StoreError};
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::Hasher;
 use shekyl_network::Network;
+use shekyl_processor_budget::Budget;
 use shekyl_types::BlockCount;
 
 use crate::metrics::Metrics;

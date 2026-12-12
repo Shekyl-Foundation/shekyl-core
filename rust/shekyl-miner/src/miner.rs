@@ -28,7 +28,7 @@ use crate::rate::{HashRate, RateRing};
 #[derive(Debug)]
 pub enum MinerStartRefused {
     /// The budget holds one permit. The miner never takes the last free
-    /// permit (`shekyl-hash-budget` module docs), so on this budget it would
+    /// permit (`shekyl-processor-budget` module docs), so on this budget it would
     /// never hash: a miner reported active at zero. Refused instead.
     OnePermit,
     /// The OS refused a thread. The workers already started were stopped

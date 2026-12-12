@@ -1846,7 +1846,7 @@ impl Forge {
             .tempdir()?;
         let metrics = Arc::new(Metrics::new());
         let (hasher, owner) =
-            shekyl_hasher::Hasher::start(shekyl_hash_budget::Budget::new(hashers))
+            shekyl_hasher::Hasher::start(shekyl_processor_budget::Budget::new(hashers))
                 .map_err(|fault| ForgeFault::Hasher(format!("{fault:?}")))?;
         let pow = Arc::new(ProductionPow::new(hasher, Arc::clone(&metrics)));
         // The trace carries the store's tables digest right after each

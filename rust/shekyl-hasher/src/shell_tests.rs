@@ -18,8 +18,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use shekyl_hash_budget::Budget;
 use shekyl_pow_randomx::Seedhash;
+use shekyl_processor_budget::Budget;
 
 use crate::{Class, Declined, Hasher, Owner, Ranked, Residency, Resident, Unhashed};
 

@@ -288,7 +288,7 @@ managed Tor, a log file.
 
 **On the floor device.** Synced and not mining: 23 standing threads, 22
 without Tor. Mining adds 4, but only 3 hash at once: the miner needs two free
-permits, so one stays for the chain (`shekyl-hash-budget/src/lib.rs:92-99`).
+permits, so one stays for the chain (`shekyl-processor-budget/src/lib.rs:92-99`).
 Syncing adds blocking threads on demand, up to 69 on the node runtime and 4
 on the sync owner's, plus up to 4 prove lanes per prove job and 4 per switch.
 These are caps from the code, not counts from a run.

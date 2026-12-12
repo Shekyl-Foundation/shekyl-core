@@ -18,7 +18,7 @@ publish = false
 # scheduler has no business under, and the budget is a counter that knows
 # nothing of caches.
 [dependencies]
-shekyl-hash-budget = { path = "../shekyl-hash-budget" }
+shekyl-processor-budget = { path = "../shekyl-processor-budget" }
 shekyl-pow-randomx = { path = "../shekyl-pow-randomx" }
 shekyl-thread-ledger = { path = "../shekyl-thread-ledger" }
 # The published residency (`Hasher::resident`): a watch, which the follower

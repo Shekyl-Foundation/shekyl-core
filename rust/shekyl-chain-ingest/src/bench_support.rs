@@ -141,7 +141,7 @@ pub fn production_longhash(
     let seed = claimed.seed;
     let never = std::sync::atomic::AtomicBool::new(false);
     let hash = pow
-        .run(shekyl_hash_budget::Class::Chain, seed, &never, |job| {
+        .run(shekyl_processor_budget::Class::Chain, seed, &never, |job| {
             job.longhash(&pow_blob, &seed)
         })
         .expect("nothing stops the bench's hasher")

@@ -2859,11 +2859,11 @@ dependencies = [
  "shekyl-genesis-tool",
  "shekyl-harness-spender",
  "shekyl-harness-wallet",
- "shekyl-hash-budget",
  "shekyl-hasher",
  "shekyl-network",
  "shekyl-p-host",
  "shekyl-p-loopback",
+ "shekyl-processor-budget",
  "shekyl-store-codec",
  "shekyl-tx-builder",
  "shekyl-tx-weight",
@@ -2913,7 +2913,6 @@ dependencies = [
  "shekyl-genesis-tool",
  "shekyl-harness-spender",
  "shekyl-harness-wallet",
- "shekyl-hash-budget",
  "shekyl-hasher",
  "shekyl-levin",
  "shekyl-mempool",
@@ -2924,6 +2923,7 @@ dependencies = [
  "shekyl-p-loopback",
  "shekyl-p-serve",
  "shekyl-pow-randomx",
+ "shekyl-processor-budget",
  "shekyl-rpc-client",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
@@ -3007,10 +3007,10 @@ dependencies = [
  "shekyl-chain-rules",
  "shekyl-difficulty",
  "shekyl-draw-rng",
- "shekyl-hash-budget",
  "shekyl-hasher",
  "shekyl-levin",
  "shekyl-pow-randomx",
+ "shekyl-processor-budget",
  "shekyl-types",
  "shekyl-wire",
 ]
@@ -3026,12 +3026,12 @@ dependencies = [
  "shekyl-chain-sync",
  "shekyl-difficulty",
  "shekyl-draw-rng",
- "shekyl-hash-budget",
  "shekyl-hasher",
  "shekyl-levin",
  "shekyl-p2p-session",
  "shekyl-peer-policy",
  "shekyl-pow-randomx",
+ "shekyl-processor-budget",
  "shekyl-runtime",
  "shekyl-timing-engine",
  "shekyl-transport-layer",
@@ -3886,16 +3886,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "shekyl-hash-budget"
-version = "3.1.0"
-
-[[package]]
 name = "shekyl-hasher"
 version = "3.1.0"
 dependencies = [
  "proptest",
- "shekyl-hash-budget",
  "shekyl-pow-randomx",
+ "shekyl-processor-budget",
  "shekyl-thread-ledger",
  "tokio",
  "trybuild",
@@ -4091,7 +4087,6 @@ dependencies = [
  "shekyl-daemon-rpc",
  "shekyl-difficulty",
  "shekyl-genesis-tool",
- "shekyl-hash-budget",
  "shekyl-hasher",
  "shekyl-levin",
  "shekyl-mempool",
@@ -4101,6 +4096,7 @@ dependencies = [
  "shekyl-p2p",
  "shekyl-p2p-transport",
  "shekyl-pow-randomx",
+ "shekyl-processor-budget",
  "shekyl-relay",
  "shekyl-rpc-types",
  "shekyl-runtime",
@@ -4337,7 +4333,6 @@ dependencies = [
  "shekyl-draw-rng",
  "shekyl-economics",
  "shekyl-harness-wallet",
- "shekyl-hash-budget",
  "shekyl-hasher",
  "shekyl-levin",
  "shekyl-miner",
@@ -4346,6 +4341,7 @@ dependencies = [
  "shekyl-p2p-transport",
  "shekyl-peer-policy",
  "shekyl-pow-randomx",
+ "shekyl-processor-budget",
  "shekyl-runtime",
  "shekyl-timing-engine",
  "shekyl-tor",
@@ -4450,6 +4446,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-processor-budget"
+version = "3.1.0"
+
+[[package]]
 name = "shekyl-proofs"
 version = "3.1.0"
 dependencies = [
@@ -4479,10 +4479,10 @@ dependencies = [
  "sha2",
  "shekyl-crypto-hash",
  "shekyl-genesis-tool",
- "shekyl-hash-budget",
  "shekyl-hasher",
  "shekyl-network",
  "shekyl-pow-randomx",
+ "shekyl-processor-budget",
  "shekyl-types",
  "shekyl-wire",
 ]

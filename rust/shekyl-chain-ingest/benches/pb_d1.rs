@@ -64,8 +64,8 @@ use shekyl_chain_ingest::forged_snapshot::{self, CHAIN_M};
 use shekyl_chain_ingest::source::SequenceNo;
 use shekyl_chain_ingest::{Metrics, ProductionPow};
 use shekyl_chain_rules::Candidate;
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::Hasher;
+use shekyl_processor_budget::Budget;
 
 /// The two passes.
 #[derive(Clone, Copy, PartialEq, Eq)]
