@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shekyl_p_serve::ProbeTable;
-use shekyl_timing_engine::{Clock, ManualClock, Tick};
+use shekyl_timing_engine::{ManualClock, Tick};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{Directories, Inbound};
 use shekyl_tor_control_client::vanguard_rotation::VanguardsWarning;
@@ -20,7 +20,7 @@ use shekyl_tor_status::{Carriage, ManagedTor, TorCause, TorState};
 use shekyl_tor_supervisor::{InstanceEnd, InstanceHost, IsolationPair, RouteDown, Said};
 use shekyl_types::PSlot;
 
-use super::verdict::{Now, OnionReading};
+use super::verdict::{OnionReading, WakeClock};
 use super::{
     instance_inbox, InstanceFault, LineKind, OsDraws, PersonaHost, PersonaLine, PersonaLines,
     RunningTor, Shared, TorPosture, TransportFault,
@@ -45,9 +45,8 @@ struct Rig {
 }
 
 fn rig() -> Rig {
-    let clock = Arc::new(ManualClock::new(Tick::new(MINTED_AT)));
-    let now: Now = Arc::new(move || (clock.now().get(), clock.asleep()));
-    let shared = Shared::new(Arc::clone(&now));
+    let clock: Arc<dyn WakeClock> = Arc::new(ManualClock::new(Tick::new(MINTED_AT)));
+    let shared = Shared::new(Arc::clone(&clock));
     let lines = Arc::new(Lines::default());
     Rig {
         host: PersonaHost {
@@ -55,7 +54,7 @@ fn rig() -> Rig {
             socks: None,
             table: ProbeTable::new(),
             draws: OsDraws,
-            now,
+            clock,
             lines: Arc::clone(&lines) as Arc<dyn PersonaLines>,
         },
         shared,

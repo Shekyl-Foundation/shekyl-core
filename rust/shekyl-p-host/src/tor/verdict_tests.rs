@@ -12,7 +12,7 @@ use shekyl_timing_engine::{Clock, ManualClock, Tick};
 use shekyl_tor_control_client::supervisor::{Directories, Inbound, InboundCause, VERDICT_FRESH};
 use shekyl_types::PSlot;
 
-use super::{Confirmations, Now, OnionReading, OnionReadings, Verdicts, NANOS_PER_SECOND};
+use super::{Confirmations, OnionReading, OnionReadings, Verdicts, WakeClock, NANOS_PER_SECOND};
 
 const SLOT: PSlot = PSlot::from_raw(3);
 
@@ -25,9 +25,7 @@ struct Rig {
 
 fn rig() -> Rig {
     let clock = Arc::new(ManualClock::new(Tick::new(0)));
-    let read = Arc::clone(&clock);
-    let now: Now = Arc::new(move || (read.now().get(), read.asleep()));
-    let verdicts = Verdicts::new(now);
+    let verdicts = Verdicts::new(Arc::clone(&clock) as Arc<dyn WakeClock>);
     Rig {
         clock,
         confirmations: Confirmations::new(Arc::clone(&verdicts), SLOT),
@@ -284,6 +282,68 @@ fn a_publish_after_a_finding_starts_its_own_stretch() {
     rig.at_seconds(republished + bound() - 1);
     assert_eq!(rig.readings.read(), OnionReading::Pending);
     rig.at_seconds(republished + bound());
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unchecked { age: bound() }
+    );
+}
+
+/// **The core's publish stamp is not the stretch's clock.** `since` is a
+/// bare tick with no sleep total, and it is not when this host's stretch
+/// began. Fails if a publish stamped at the origin reads unchecked on a
+/// route that has just risen, or a republish stamped at the origin reads
+/// unchecked when the finding has just ended.
+#[test]
+fn a_publish_stamp_is_not_the_stretch_clock() {
+    let rig = rig();
+    rig.at_seconds(bound());
+    let mark = rig.verdicts.route_up();
+    rig.verdicts.inbound(mark, Inbound::Publishing { since: 0 });
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Pending,
+        "a route that just rose is pending, whatever `since` says"
+    );
+
+    rig.at_seconds(2 * bound());
+    rig.verdicts.inbound(mark, rig.reachable(Directories::Held));
+    rig.verdicts.inbound(mark, Inbound::Publishing { since: 0 });
+    assert_eq!(rig.readings.read(), OnionReading::Pending);
+    rig.at_seconds(3 * bound() - 1);
+    assert_eq!(rig.readings.read(), OnionReading::Pending);
+    rig.at_seconds(3 * bound());
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unchecked { age: bound() }
+    );
+}
+
+/// **A suspend between an anchor's two reads is in the stretch's age.**
+/// The sleep total is read first. Fails if the tick is read first: the
+/// suspend is then in the stored total and in neither half of the age, and
+/// a route that slept past the bound at its rise stays pending.
+#[test]
+fn a_suspend_inside_an_anchor_ages_the_stretch() {
+    let rig = rig();
+    rig.clock.suspend_between_reads(bound() * NANOS_PER_SECOND);
+    let _mark = rig.verdicts.route_up();
+    assert_eq!(
+        rig.readings.read(),
+        OnionReading::Unchecked { age: bound() }
+    );
+}
+
+/// **A suspend between a reading's two reads is in the age.** The tick is
+/// read first. Fails if the sleep total is read first: the suspend is in
+/// neither half, and evidence that slept past the bound while it was being
+/// read stays fresh.
+#[test]
+fn a_suspend_inside_a_reading_ages_the_evidence() {
+    let rig = rig();
+    let mark = rig.verdicts.route_up();
+    rig.verdicts.inbound(mark, rig.reachable(Directories::Held));
+    assert_eq!(rig.readings.read(), OnionReading::Confirmed);
+    rig.clock.suspend_between_reads(bound() * NANOS_PER_SECOND);
     assert_eq!(
         rig.readings.read(),
         OnionReading::Unchecked { age: bound() }

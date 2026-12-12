@@ -19,7 +19,9 @@
 //! The age is the evidence's on the wake's clock: awake time, with the
 //! machine's sleep since counted. A verdict that the instance has stopped
 //! checking is told from a fresh one by that age alone, because the
-//! instance calls its host only when the verdict changes.
+//! instance calls its host only when the verdict changes. An anchor reads
+//! the sleep total before the tick. A reading of the age reads the tick
+//! first. A suspend between the two reads is in the age either way.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -29,16 +31,10 @@ use shekyl_tor_supervisor::RouteMark;
 use shekyl_types::PSlot;
 use tokio::sync::watch;
 
-/// The engine clock's reading and the machine's sleep total, read together.
-pub(crate) type Now = Arc<dyn Fn() -> (u64, Asleep) + Send + Sync>;
-
-/// The process clock, as production reads it.
-pub(crate) fn process_clock() -> Now {
-    let clock = MonotonicClock::new();
-    Arc::new(move || {
-        let (tick, asleep) = clock.now_then_asleep();
-        (tick.get(), asleep)
-    })
+/// The process clock. Anchors and readings sample it in the order
+/// [`WakeClock`] names.
+pub(crate) fn process_clock() -> Arc<dyn WakeClock> {
+    Arc::new(MonotonicClock::new())
 }
 
 #[derive(Debug, Default)]
@@ -84,10 +80,57 @@ fn is_finding(verdict: Option<Inbound>) -> bool {
 }
 
 /// A moment on the engine's clock, with the machine's sleep total then.
+///
+/// Which half was read first is the [`WakeClock`] method that minted it.
 #[derive(Clone, Copy, Debug)]
-struct Moment {
+pub(crate) struct Moment {
     at: u64,
     asleep: Asleep,
+}
+
+/// The wake clock, sampled in the order the use demands.
+///
+/// An anchor is stored and aged later ([`Self::anchor`]): the sleep total
+/// is read first, so a suspend between the two reads is not in the stored
+/// total and the age counted later includes it. A reading of that age now
+/// ([`Self::reading`]) reads the tick first, so a suspend between those
+/// two reads is in the total and the age counts it. One sample that always
+/// reads the tick first drops a suspend that falls inside an anchor
+/// ([`Clock::asleep_then_now`], [`Clock::now_then_asleep`]).
+pub(crate) trait WakeClock: Send + Sync {
+    /// The awake tick. A stamp that carries no sleep total.
+    fn tick(&self) -> u64;
+
+    /// Sleep total, then tick.
+    fn anchor(&self) -> Moment;
+
+    /// Tick, then sleep total.
+    fn reading(&self) -> Moment;
+}
+
+impl<C> WakeClock for C
+where
+    C: Clock + Send + Sync,
+{
+    fn tick(&self) -> u64 {
+        self.now().get()
+    }
+
+    fn anchor(&self) -> Moment {
+        let (tick, asleep) = self.asleep_then_now();
+        Moment {
+            at: tick.get(),
+            asleep,
+        }
+    }
+
+    fn reading(&self) -> Moment {
+        let (tick, asleep) = self.now_then_asleep();
+        Moment {
+            at: tick.get(),
+            asleep,
+        }
+    }
 }
 
 /// What the reachability row shows, read at one moment
@@ -128,17 +171,17 @@ pub enum OnionReading {
 /// The last verdict, shared by the host and its readers.
 pub(crate) struct Verdicts {
     standing: Mutex<Standing>,
-    now: Now,
+    clock: Arc<dyn WakeClock>,
     /// Bumped at every change, and when the instance says the machine
     /// slept: each is a moment the alarm producer reads the age again.
     moved: watch::Sender<u64>,
 }
 
 impl Verdicts {
-    pub(crate) fn new(now: Now) -> Arc<Self> {
+    pub(crate) fn new(clock: Arc<dyn WakeClock>) -> Arc<Self> {
         Arc::new(Self {
             standing: Mutex::new(Standing::default()),
-            now,
+            clock,
             moved: watch::Sender::new(0),
         })
     }
@@ -153,16 +196,10 @@ impl Verdicts {
             .send_modify(|moves| *moves = moves.wrapping_add(1));
     }
 
-    /// The clock's reading now, with the sleep total.
-    fn moment(&self) -> Moment {
-        let (at, asleep) = (self.now)();
-        Moment { at, asleep }
-    }
-
     /// A route is up: a new mark, no verdict on it yet, and its stretch
     /// with no finding begins.
     pub(crate) fn route_up(&self) -> RouteMark {
-        let now = self.moment();
+        let anchor = self.clock.anchor();
         let mark = {
             let mut standing = self.lock();
             standing.marks = standing.marks.wrapping_add(1);
@@ -170,7 +207,7 @@ impl Verdicts {
             standing.route = Some(Route {
                 mark,
                 verdict: None,
-                pending_from: now,
+                pending_from: anchor,
             });
             mark
         };
@@ -198,12 +235,12 @@ impl Verdicts {
     /// The instance's verdict on the route `mark`. A verdict for a route
     /// that is not the current one is not kept.
     pub(crate) fn inbound(&self, mark: RouteMark, verdict: Inbound) {
-        let now = self.moment();
+        let anchor = self.clock.anchor();
         let kept = {
             let mut standing = self.lock();
             match standing.route.as_mut() {
                 Some(route) if route.mark == mark => {
-                    route.hear(verdict, now);
+                    route.hear(verdict, anchor);
                     true
                 }
                 Some(_) | None => false,
@@ -240,15 +277,19 @@ impl Verdicts {
             };
             (route.verdict, route.pending_from)
         };
-        let (now, asleep) = (self.now)();
+        let reading = self.clock.reading();
         let bound = VERDICT_FRESH.as_secs();
         match verdict {
+            // No finding yet on this route. The stretch's clock is this
+            // host's anchor, not `Publishing`'s `since`: that stamp is a
+            // bare tick, and it is not when the stretch began. A stretch
+            // that has stood past the bound, the sleep since counted, is
+            // an instance that is not checking.
             None | Some(Inbound::NotOffered | Inbound::Publishing { .. }) => {
-                // No finding yet on this route. A stretch that has stood
-                // past the bound, the sleep since counted, is an instance
-                // that is not checking.
-                let age =
-                    asleep.elapsed(pending_from.at, pending_from.asleep, now) / NANOS_PER_SECOND;
+                let age = reading
+                    .asleep
+                    .elapsed(pending_from.at, pending_from.asleep, reading.at)
+                    / NANOS_PER_SECOND;
                 if age < bound {
                     OnionReading::Pending
                 } else {
@@ -260,7 +301,7 @@ impl Verdicts {
                 asleep: taken,
                 directories,
             }) => {
-                let age = asleep.elapsed(evidence_at, taken, now) / NANOS_PER_SECOND;
+                let age = reading.asleep.elapsed(evidence_at, taken, reading.at) / NANOS_PER_SECOND;
                 if age >= bound {
                     OnionReading::Unchecked { age }
                 } else {
@@ -272,7 +313,7 @@ impl Verdicts {
             }
             Some(Inbound::Unreachable { cause, since }) => OnionReading::Unreachable {
                 cause,
-                age: now.saturating_sub(since) / NANOS_PER_SECOND,
+                age: reading.at.saturating_sub(since) / NANOS_PER_SECOND,
             },
         }
     }

@@ -342,7 +342,10 @@ round adds is how it is driven.
 
   Under `Alone` the persona never hears `Woke`, and does not need to.
 - **The age** is the verdict's evidence on the wake PR's clock: awake
-  time plus the sleep since. The persona reads the process clock's sleep
+  time plus the sleep since. An anchor (the route's rise, or a finding
+  giving way) reads the sleep total first and the tick second. A reading
+  of the age does the opposite. A suspend between the two reads is then
+  in the age either way. The persona reads the process clock's sleep
   total at each read, where the node's status uses the total its core has
   folded. Between a wake and the fold that counts it the persona's age is
   therefore the older of the two, which can only withhold a confirmation. A persona that slept past the bound raises
@@ -351,9 +354,11 @@ round adds is how it is driven.
   `Reachable` with `Held` younger than the bound; live for `Unreachable`
   at any age; disarmed as "the first check is pending" for a young
   stretch with no finding on the route (no verdict yet, `NotOffered`, or
-  `Publishing`), aged from the route's rise or from the publish that
-  followed a finding, sleep counted; and a live alarm with the `unchecked`
-  cause past the bound. `Reachable` with `Unmatched` (§1.1) is not clean: it is
+  `Publishing`), aged from the route's rise or from the moment a finding
+  gave way, sleep counted — the core's `Publishing.since` is not that
+  instant, it is a bare tick with no sleep total — and a live alarm with
+  the `unchecked` cause past the bound. `Reachable` with `Unmatched`
+  (§1.1) is not clean: it is
   `unchecked` once older than the bound and pending before it.
 - **`refused`** joins `ServeHealth` as its own cause, read from the serve
   counters the health probe already samples. The persona's words for
