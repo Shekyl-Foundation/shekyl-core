@@ -20,7 +20,7 @@
 //! response window, which draws nothing. A failure here is [`Corrupt`]:
 //! the writer halts, and the block is not refused.
 
-use shekyl_archival_retention::{draw_count, draw_horizon, DrawableEpoch};
+use shekyl_archival_retention::{draw_count, draw_horizon, DrawableEpoch, DrawableSizes};
 use shekyl_types::archival::{BlockDraws, SupportCarryAfter, SupportRow, COUNTED_DRAWS};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, SettlementEpoch};
 
@@ -387,6 +387,97 @@ pub fn remember_window_epochs<'id, V: ChainView<'id>>(
         transition.remember_epoch(view, epoch, memo, |_| ())?;
     }
     Ok(())
+}
+
+/// The drawable sizes every section an including block in `first..=last`
+/// can name: the largest `D` and support roster over the epochs of
+/// `[first − W₂, last)` (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
+/// A section byte bound taken at these sizes holds every legal section of
+/// those blocks.
+///
+/// Each epoch is filed into `memo` the way [`remember_window_epochs`] files
+/// it, so a caller that keeps one memo across calls pays a header read per
+/// epoch, and a cold memo rebuilds once and is checked against the recorded
+/// digest. Every epoch named must be opened on `view`: a caller asks only
+/// for blocks whose windows lie on the chain `view` holds (the chain-sync
+/// clip guarantees it for a body span).
+///
+/// `first` above `last` names no block, and a schedule with no response
+/// window admits no reference: both are the sizes of no section, zero.
+///
+/// # Errors
+///
+/// As [`remember_window_epochs`]: [`ViewRead::View`] for the view's own
+/// fault, [`ViewRead::Corrupt`] when a set cannot be rebuilt or drifted from
+/// its digest. A miss is an error and never zero sizes: a cap from zero
+/// sizes would close every peer that relays a legal section.
+pub fn span_section_sizes<'id, V: ChainView<'id>>(
+    view: &V,
+    first: BlockHeight,
+    last: BlockHeight,
+    rule_set: &crate::rule_set::RuleSet,
+    memo: &mut DrawableMemo,
+) -> Result<DrawableSizes, ViewRead<V::Fault>> {
+    let mut sizes = DrawableSizes {
+        pairs: 0,
+        support_members: 0,
+    };
+    let schedule = rule_set.settlement_schedule();
+    let Some(window) = schedule.challenge_response_blocks() else {
+        return Ok(sizes);
+    };
+    let Some(newest) = last.checked_sub_count(BlockCount::ONE) else {
+        return Ok(sizes);
+    };
+    if first > last {
+        return Ok(sizes);
+    }
+    let oldest = first.saturating_sub_count(BlockCount::from_raw(window.get()));
+    let transition = super::Transition::new(last, schedule, rule_set.reorg_cap());
+    for epoch in schedule.epoch_at(oldest).to_raw()..=schedule.epoch_at(newest).to_raw() {
+        let (pairs, members) = transition.remember_epoch(
+            view,
+            SettlementEpoch::from_raw(epoch),
+            memo,
+            |drawable| {
+                let members = drawable
+                    .support_roster()
+                    .map_or(0, |roster| roster.members().len());
+                // A roster's length is a `usize` of held keys: it fits
+                // `u64` on every target the workspace builds for, and an
+                // overstated size only raises the bound.
+                (drawable.len(), u64::try_from(members).unwrap_or(u64::MAX))
+            },
+        )?;
+        sizes.pairs = sizes.pairs.max(pairs);
+        sizes.support_members = sizes.support_members.max(members);
+    }
+    Ok(sizes)
+}
+
+/// The drawable sizes every section a block relayed to a node at `tip` can
+/// name (`SO-D12u`, §18.5): [`span_section_sizes`] over the including
+/// blocks `tip + 1 − L ..= tip + 1`, where `L` is the reorg cap.
+///
+/// The next block names only connected blocks. Peers still relay blocks
+/// this node already holds — the tip it connected from another peer, a
+/// competing block in a fork race — up to `L` below the tip, and a block
+/// lower than that cannot become this node's chain. A cap set from these
+/// sizes therefore holds every relay an honest peer sends across an epoch
+/// rollover, where `D` or the roster can fall.
+///
+/// # Errors
+///
+/// As [`span_section_sizes`].
+pub fn tip_section_sizes<'id, V: ChainView<'id>>(
+    view: &V,
+    tip: BlockHeight,
+    rule_set: &crate::rule_set::RuleSet,
+    memo: &mut DrawableMemo,
+) -> Result<DrawableSizes, ViewRead<V::Fault>> {
+    let next = tip.saturating_add(BlockCount::ONE);
+    let oldest = next.saturating_sub_count(rule_set.reorg_cap());
+    span_section_sizes(view, oldest, next, rule_set, memo)
 }
 
 fn require_row<'id, V: ChainView<'id>>(
