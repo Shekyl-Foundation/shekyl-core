@@ -750,6 +750,7 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.**
+  - Owner: `SL-D` — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md)
   - Target: pre-genesis
   - Carries: a persona is funded once (decision log 2026-09-20), so when assignment exists the `stake` bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7) is sized for the whole assigned set; today it sizes for the cheapest bond, one floor (ruled 2026-11-28).
 
