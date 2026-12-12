@@ -2060,6 +2060,7 @@ version = "3.1.0"
 name = "shekyl-timing-engine"
 version = "3.1.0"
 dependencies = [
+ "rustix",
  "shekyl-thread-ledger",
  "windows-sys",
 ]

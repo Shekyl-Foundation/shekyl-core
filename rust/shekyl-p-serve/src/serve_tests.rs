@@ -160,6 +160,15 @@ async fn request_raw(addr: SocketAddr, head: &str) -> Vec<u8> {
     out
 }
 
+/// A head as the lookup takes it: one that recognition handed on. There is
+/// no table here, so no head is a probe.
+fn request_head(bytes: &[u8]) -> Head {
+    match recognise(None, bytes.to_vec()) {
+        Recognised::Request(head) => head,
+        Recognised::Probe { .. } => unreachable!("no table holds a nonce"),
+    }
+}
+
 /// The good request head for `GET /shard/0`, as bytes a test can extend.
 fn good_get_shard_0() -> String {
     format!(
@@ -962,3 +971,6 @@ mod receipt_width;
 
 #[path = "serve_fault_report_tests.rs"]
 mod fault_report;
+
+#[path = "serve_probe_tests.rs"]
+mod probe;

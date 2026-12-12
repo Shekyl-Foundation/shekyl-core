@@ -64,8 +64,8 @@ use shekyl_types::{BlockHeight, SHARD_LENGTH};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::{
-    fetch, filler, good_get_shard_0, head_of, render_ok, resolve, write_response, PServeEndpoint,
-    Resolved, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    fetch, filler, good_get_shard_0, head_of, render_ok, request_head, resolve, write_response,
+    PServeEndpoint, Resolved, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
 };
 use crate::countersign::{PassKey, PassSigner, SignRefused, TestReceiptKeySigner};
 use crate::provider::{ProviderError, ShardBody, ShardProvider};
@@ -250,7 +250,7 @@ async fn serve_to_a_requester_that_accepts(
     let writer = counters.writer();
 
     let resolved = resolve(
-        good_get_shard_0().as_bytes(),
+        &request_head(good_get_shard_0().as_bytes()),
         Arc::clone(&provider) as Arc<dyn ShardProvider>,
         Arc::clone(&signer) as Arc<dyn PassSigner>,
         &writer,
@@ -290,7 +290,7 @@ async fn nothing_that_scales_with_the_shard_happens_before_the_head() {
         let signer = CountingSigner::new();
         let writer = ServeCounterReader::zeroed().writer();
         let resolved = resolve(
-            good_get_shard_0().as_bytes(),
+            &request_head(good_get_shard_0().as_bytes()),
             Arc::clone(&provider) as Arc<dyn ShardProvider>,
             Arc::clone(&signer) as Arc<dyn PassSigner>,
             &writer,

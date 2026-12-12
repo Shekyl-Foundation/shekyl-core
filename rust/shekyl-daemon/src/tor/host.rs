@@ -181,7 +181,7 @@ fn link_inbound(inbound: Inbound) -> shekyl_p2p::InboundFacet {
     match inbound {
         Inbound::NotOffered => InboundFacet::NotOffered,
         Inbound::Publishing { .. } => InboundFacet::Publishing,
-        Inbound::Reachable { evidence_at } => InboundFacet::Reachable {
+        Inbound::Reachable { evidence_at, .. } => InboundFacet::Reachable {
             evidence_at: Tick::new(evidence_at),
         },
         Inbound::Unreachable { cause, since } => InboundFacet::Unreachable {
@@ -193,6 +193,7 @@ fn link_inbound(inbound: Inbound) -> shekyl_p2p::InboundFacet {
                 InboundCause::PublishedElsewhere => LinkCause::PublishedElsewhere,
                 InboundCause::GuardsRefused => LinkCause::GuardsRefused,
                 InboundCause::GuardsUnfilled => LinkCause::GuardsUnfilled,
+                InboundCause::NetworkDown => LinkCause::NetworkDown,
             },
             since: Tick::new(since),
         },

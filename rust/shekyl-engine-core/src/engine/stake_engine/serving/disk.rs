@@ -88,7 +88,7 @@ pub(crate) fn spawn_disk_probe(
 /// bytes are unallocated" — that counts space this process cannot have, and
 /// reporting it as headroom would promise room the wallet does not hold.
 #[cfg(unix)]
-fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
+pub(crate) fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
     let stat = rustix::fs::statvfs(path)?;
     // `f_bavail` — blocks available to an unprivileged writer, deliberately
     // not `f_bfree`, which includes the root-reserved blocks. rustix
@@ -115,7 +115,7 @@ fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
 /// Linux because its graph reaches `ring`, and `shekyl-win-sec` has no such
 /// dependency.
 #[cfg(windows)]
-fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
+pub(crate) fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
     shekyl_win_sec::free_bytes_available(path)
 }
 

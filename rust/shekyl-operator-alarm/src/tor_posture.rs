@@ -3,59 +3,55 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The tor-posture producer for the [operator alarm channel](crate) — OA-1's
-//! first, and the reason the channel exists before anything serves.
+//! The transport producer for the [operator alarm channel](crate): it reads
+//! the posture of the persona's Tor and writes the transport rows.
 //!
-//! `ARCHIVAL_BOND_2D2_SP_T0_TOR.md` §3c assigns the split explicitly: "liveness
-//! policy lives in `shekyl-tor-control-wallet` because it is transport policy; the wallet layer
-//! consumes posture and owns only the UX mapping (`82`)". This module is that
-//! mapping and nothing else — it decides no retry, no backoff and no
-//! give-up, because §3c already decided all three and there is no give-up state
-//! to map.
+//! The persona's Tor is an instance of the shared supervisor, and the
+//! serving host publishes its posture (`shekyl_p_host::TorPosture`,
+//! `TOR_PERSONA_HOST_ROUND.md` §7). The instance decides what is a passing
+//! state and what is a fault. This module is the mapping to the board and
+//! nothing else: it decides no retry and no backoff.
 //!
 //! # The one rule that is easy to get wrong
 //!
-//! `Degraded` is an **episode**, not an edge. §3c: intermediate `Starting` /
-//! `Connecting` are not published while degraded, a brief recovery publishes
-//! `Ready { recovering: true }`, and the episode ends only at
-//! `Ready { recovering: false }`. So a translator that treats any `Ready` as
-//! "all better" reports a flapping tor as a series of resolved incidents, which
-//! is the shape an operator learns to ignore. Here `recovering: true` keeps the
-//! open incident open — same [`IncidentId`](super::IncidentId) throughout — and
-//! only `recovering: false` clears it.
+//! A degraded transport is an **episode**, not an edge. While the instance
+//! works on a fault it restarts Tor, and Tor bootstraps again: the posture
+//! passes through `Starting` on its way to `Ready` or back to `Degraded`.
+//! `Starting` therefore neither opens an incident nor ends one. An open
+//! incident stays open, with the same [`IncidentId`](super::IncidentId),
+//! until the route is up with nothing wrong named. A translator that
+//! cleared on `Starting` would report a flapping Tor as a series of
+//! resolved incidents, which is the shape an operator learns to ignore.
 //!
 //! # Why vanguard integrity is disarmed rather than quiet
 //!
-//! [`ServiceWarning`] rides the `warning` field, and that field exists on
-//! [`TorPosture::Ready`] and on no other variant. While tor is starting,
-//! bootstrapping, retrying or degraded, the wallet does not *know* whether the
-//! guard topology is intact — it has no live incarnation to ask. Reporting that
-//! as no-alarm would be indistinguishable from reporting it as checked-and-fine,
-//! so the row is marked [`Disarmed`](super::Arming::Disarmed) instead. Same
+//! The guard manager's warning rides [`TorPosture::Ready`] and no other
+//! variant. While Tor is starting or degraded the wallet does not *know*
+//! whether the guard topology is intact, and reporting that as no-alarm
+//! would be indistinguishable from reporting it as checked-and-fine. The
+//! row is marked [`Disarmed`](super::Arming::Disarmed) instead. Same
 //! reason the channel is a snapshot rather than a stream.
 
 use std::sync::Arc;
 
-use shekyl_tor_control_wallet::service::{
-    ServiceFailure, ServiceWarning, TorPosture, VanguardsWarning,
-};
+use shekyl_p_host::TorPosture;
+use shekyl_tor_control_client::vanguard_rotation::VanguardsWarning;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::{AlarmCondition, DegradedCause, DisarmedReason, OperatorAlarm, OperatorAlarms};
 
-/// Drive the alarm board from a tor supervisor's posture channel until the
-/// supervisor stops.
+/// Drive the alarm board from the serving host's posture channel until the
+/// host stops.
 ///
-/// Takes the **receiver**, not the
-/// [`WalletTorControl`](shekyl_tor_control_wallet::service::WalletTorControl): the mapping is a pure
-/// function of published posture, so binding it to a live supervisor would make
-/// it untestable without a verified tor binary on the machine running the test.
+/// Takes the **receiver**, not the host: the mapping is a pure function of
+/// the published posture, so binding it to a live host would make it
+/// untestable without a verified Tor binary on the machine running the
+/// test.
 ///
-/// The task ends when the posture sender drops, which §3c defines as the
-/// clean-shutdown signal ("a clean caller-initiated shutdown has no posture
-/// state, deliberately"). On the way out it disarms both conditions rather than
-/// clearing them: a supervisor that is gone is not a transport that is well.
+/// The task ends when the posture sender drops, which is the host gone. On
+/// the way out it disarms both conditions rather than clearing them: a
+/// transport that is gone is not a transport that is well.
 ///
 /// `stop` is the serving task saying the host is going away. It is preferred
 /// over the sender dropping: the rows then read not-serving, which is the
@@ -85,14 +81,15 @@ async fn translate(
     guard: super::CheckGuard,
 ) {
     loop {
-        // Scoped so the watch borrow is released before the await below.
         let current = posture.borrow_and_update().clone();
+        if current == TorPosture::Stopped {
+            // The instance was stopped: the same end as the sender gone.
+            break;
+        }
         apply(alarms, &current);
         tokio::select! {
             biased;
             () = &mut stop => {
-                // The host is stopping. Not-serving, not a failed transport,
-                // and not CheckStopped: this exit is the caller's.
                 alarms.disarm_owner(super::CheckOwner::Tor, DisarmedReason::NotServing);
                 guard.defuse();
                 return;
@@ -108,73 +105,47 @@ async fn translate(
     guard.defuse();
 }
 
-/// Map one published posture onto the board.
-///
-/// Total and side-effect-free apart from the board writes, so the whole state
-/// machine — including the episode rule — is testable by calling it.
+/// One posture, written to the board.
 fn apply(alarms: &OperatorAlarms, posture: &TorPosture) {
     alarms.arm(AlarmCondition::TransportLiveness);
     match posture {
-        // §3c: `Restarting` is "normal-operations transient — not the alarm
-        // state", and `Starting` / `Connecting` are not published at all while
-        // degraded, so reaching any of the three means no episode is open.
-        TorPosture::Starting | TorPosture::Connecting { .. } | TorPosture::Restarting { .. } => {
-            alarms.clear(AlarmCondition::TransportLiveness);
+        // A passing state: it opens no incident and ends none. A stop is
+        // handled by the caller and writes nothing here.
+        TorPosture::Starting | TorPosture::Stopped => {
             alarms.disarm(
                 AlarmCondition::VanguardIntegrity,
                 DisarmedReason::TransportNotReady,
             );
         }
-        TorPosture::Degraded { last } => {
+        TorPosture::Degraded { cause } => {
+            // A cause this build does not know raises the incident with no
+            // cause, and does not erase a known one already on the row.
+            let cause = cause.map(DegradedCause::Named);
+            if cause.is_some() || !alarms.is_live(AlarmCondition::TransportLiveness) {
+                alarms.raise(OperatorAlarm::TransportDegraded { cause });
+            }
+            alarms.disarm(
+                AlarmCondition::VanguardIntegrity,
+                DisarmedReason::TransportNotReady,
+            );
+        }
+        TorPosture::Ended { fault } => {
             alarms.raise(OperatorAlarm::TransportDegraded {
-                cause: Some(degraded_cause(last)),
+                cause: Some(DegradedCause::Ended(*fault)),
             });
             alarms.disarm(
                 AlarmCondition::VanguardIntegrity,
                 DisarmedReason::TransportNotReady,
             );
         }
-        TorPosture::Ready {
-            warning,
-            recovering,
-            ..
-        } => {
-            if *recovering {
-                // The episode is still open. Do not re-raise over the incident
-                // — this posture carries no failure, so raising here would
-                // replace a known cause with `None`; the only case that needs a
-                // write is a translator that attached mid-episode and has no
-                // incident to continue.
-                if !alarms.is_live(AlarmCondition::TransportLiveness) {
-                    alarms.raise(OperatorAlarm::TransportDegraded { cause: None });
-                }
-            } else {
-                alarms.clear(AlarmCondition::TransportLiveness);
-            }
-
+        TorPosture::Ready { warning } => {
+            alarms.clear(AlarmCondition::TransportLiveness);
             alarms.arm(AlarmCondition::VanguardIntegrity);
             match warning {
-                Some(ServiceWarning::Vanguards(w)) => alarms.raise(vanguard_alarm(w)),
+                Some(warning) => alarms.raise(vanguard_alarm(warning)),
                 None => alarms.clear(AlarmCondition::VanguardIntegrity),
             }
         }
-    }
-}
-
-/// Project a supervisor failure onto its operator-facing cause tag.
-///
-/// One arm per [`ServiceFailure`] variant and no catch-all, so a new failure
-/// mode in the supervisor cannot reach an operator as a stale label.
-fn degraded_cause(failure: &ServiceFailure) -> DegradedCause {
-    match failure {
-        ServiceFailure::Binary(_) => DegradedCause::BinaryRejected,
-        ServiceFailure::Control(_) => DegradedCause::ControlChannelFailed,
-        ServiceFailure::NoSocksListener => DegradedCause::NoSocksListener,
-        ServiceFailure::BootstrapTimeout => DegradedCause::BootstrapTimeout,
-        ServiceFailure::Exited(_) => DegradedCause::Exited,
-        ServiceFailure::Internal(_) => DegradedCause::Internal,
-        ServiceFailure::OnionPublish(_) => DegradedCause::OnionPublishFailed,
-        ServiceFailure::Vanguards(_) => DegradedCause::VanguardsFailed,
     }
 }
 
@@ -198,27 +169,18 @@ fn vanguard_alarm(warning: &VanguardsWarning) -> OperatorAlarm {
 
 #[cfg(test)]
 mod tests {
-    use std::net::SocketAddr;
-    use std::time::Duration;
+    use shekyl_p_host::TransportFault;
 
     use super::*;
     use crate::{AlarmLifetime, Arming, IncidentId, RaisedAlarm};
 
-    fn socks() -> SocketAddr {
-        "127.0.0.1:9050".parse().expect("loopback addr")
-    }
-
-    fn ready(recovering: bool, warning: Option<ServiceWarning>) -> TorPosture {
-        TorPosture::Ready {
-            socks_addr: socks(),
-            warning,
-            recovering,
-        }
+    fn ready(warning: Option<VanguardsWarning>) -> TorPosture {
+        TorPosture::Ready { warning }
     }
 
     fn degraded() -> TorPosture {
         TorPosture::Degraded {
-            last: ServiceFailure::BootstrapTimeout,
+            cause: Some(TransportFault::OutboundBlocked),
         }
     }
 
@@ -243,28 +205,21 @@ mod tests {
         live(alarms, AlarmCondition::TransportLiveness).map(RaisedAlarm::incident)
     }
 
-    /// The §3c oracle: a degraded tor that briefly recovers and degrades again
-    /// is **one** incident, not two, and it ends only at the sustained-recovery
-    /// edge.
-    ///
-    /// Negative control, run: disable the `recovering` branch in [`apply`] so
-    /// any `Ready` clears, and this fails at the **first recovery** —
-    /// `left: None, right: Some(IncidentId(1))` — on the incident-identity axis
-    /// the defect lives on, not on a count or a final-state assertion that
-    /// other bugs could also trip. The vanguard and shutdown tests stay green
-    /// under that mutation, which is what makes the failure specific.
+    /// **A Tor that restarts while degraded is one incident.** The posture
+    /// passes through `Starting` each time the instance restarts Tor.
+    /// Fails if a restart inside a degraded episode reads as a resolution,
+    /// or falling back into degraded opens a second incident.
     #[test]
     fn a_flapping_transport_is_one_continuous_incident() {
         let alarms = OperatorAlarms::new();
-
         apply(&alarms, &degraded());
         let opened = transport_incident(&alarms).expect("the episode opens");
 
-        apply(&alarms, &ready(true, None));
+        apply(&alarms, &TorPosture::Starting);
         assert_eq!(
             transport_incident(&alarms),
             Some(opened),
-            "a brief recovery inside a degraded episode is not a resolution",
+            "a restart inside a degraded episode is not a resolution",
         );
 
         apply(&alarms, &degraded());
@@ -274,57 +229,47 @@ mod tests {
             "falling back into degraded continues the incident, it does not start one",
         );
 
-        apply(&alarms, &ready(false, None));
+        apply(&alarms, &ready(None));
         assert!(
             transport_incident(&alarms).is_none(),
-            "sustained recovery is the alarm-clear edge",
+            "the route up with nothing wrong named is the alarm-clear edge",
         );
     }
 
+    /// **A known cause is not erased by one this build does not know.**
+    /// Fails if a newer cause kind overwrites the cause on the row with
+    /// none.
     #[test]
-    fn a_translator_attaching_mid_episode_does_not_read_healthy() {
+    fn a_known_cause_is_not_overwritten_by_an_unknown_one() {
         let alarms = OperatorAlarms::new();
-
-        // The supervisor was already degraded and already partly recovered
-        // before anyone subscribed; the failure that opened the episode was
-        // published to nobody.
-        apply(&alarms, &ready(true, None));
-        assert_eq!(
-            live(&alarms, AlarmCondition::TransportLiveness).map(RaisedAlarm::alarm),
-            Some(OperatorAlarm::TransportDegraded { cause: None }),
-            "an incident with an unknown cause still beats a board that reads clean",
-        );
-    }
-
-    #[test]
-    fn a_known_cause_is_not_overwritten_by_a_recovery_posture() {
-        let alarms = OperatorAlarms::new();
-        apply(
-            &alarms,
-            &TorPosture::Degraded {
-                last: ServiceFailure::NoSocksListener,
-            },
-        );
-        apply(&alarms, &ready(true, None));
+        apply(&alarms, &degraded());
+        apply(&alarms, &TorPosture::Degraded { cause: None });
         assert_eq!(
             live(&alarms, AlarmCondition::TransportLiveness).map(RaisedAlarm::alarm),
             Some(OperatorAlarm::TransportDegraded {
-                cause: Some(DegradedCause::NoSocksListener)
+                cause: Some(DegradedCause::Named(TransportFault::OutboundBlocked))
             }),
-            "the recovery posture carries no failure and must not erase the one that did",
         );
     }
 
+    /// **A degraded transport with a cause this build does not know is
+    /// still an incident.** Fails if an unknown cause reads as a clean row.
     #[test]
-    fn restarting_is_a_transient_and_not_an_alarm() {
+    fn an_unknown_cause_still_opens_the_incident() {
         let alarms = OperatorAlarms::new();
-        apply(
-            &alarms,
-            &TorPosture::Restarting {
-                attempt: 2,
-                retry_in: Duration::from_secs(4),
-            },
+        apply(&alarms, &TorPosture::Degraded { cause: None });
+        assert_eq!(
+            live(&alarms, AlarmCondition::TransportLiveness).map(RaisedAlarm::alarm),
+            Some(OperatorAlarm::TransportDegraded { cause: None }),
         );
+    }
+
+    /// **A Tor that is starting is not an alarm.** Fails if the first
+    /// bootstrap of every session raises one.
+    #[test]
+    fn starting_is_a_passing_state_and_not_an_alarm() {
+        let alarms = OperatorAlarms::new();
+        apply(&alarms, &TorPosture::Starting);
         assert!(transport_incident(&alarms).is_none());
         assert_eq!(
             arming(&alarms, AlarmCondition::TransportLiveness),
@@ -333,23 +278,43 @@ mod tests {
         );
     }
 
+    /// **An instance that ended by itself is an alarm that keeps why.**
+    /// Nothing in the process starts the instance again. Fails if the row
+    /// reads as a Tor that is merely starting, or if a directory another
+    /// program holds reaches the operator as a fault in the wallet.
     #[test]
-    fn vanguard_integrity_is_disarmed_whenever_there_is_no_live_incarnation() {
-        let alarms = OperatorAlarms::new();
-        for posture in [
-            TorPosture::Starting,
-            TorPosture::Connecting { progress: 40 },
-            TorPosture::Restarting {
-                attempt: 1,
-                retry_in: Duration::from_secs(1),
-            },
-            degraded(),
+    fn an_instance_that_ended_is_an_alarm() {
+        use shekyl_p_host::InstanceFault;
+        for fault in [
+            InstanceFault::RootHeld,
+            InstanceFault::RootExposed,
+            InstanceFault::RootUnusable,
+            InstanceFault::Internal,
         ] {
+            let alarms = OperatorAlarms::new();
+            apply(&alarms, &ready(None));
+            apply(&alarms, &TorPosture::Ended { fault });
+            assert_eq!(
+                live(&alarms, AlarmCondition::TransportLiveness).map(RaisedAlarm::alarm),
+                Some(OperatorAlarm::TransportDegraded {
+                    cause: Some(DegradedCause::Ended(fault))
+                }),
+            );
+        }
+    }
+
+    #[test]
+    fn vanguard_integrity_is_disarmed_whenever_the_transport_is_not_ready() {
+        let alarms = OperatorAlarms::new();
+        let ended = TorPosture::Ended {
+            fault: shekyl_p_host::InstanceFault::Internal,
+        };
+        for posture in [TorPosture::Starting, degraded(), ended] {
             apply(&alarms, &posture);
             assert_eq!(
                 arming(&alarms, AlarmCondition::VanguardIntegrity),
                 Arming::Disarmed(DisarmedReason::TransportNotReady),
-                "no incarnation means the guard topology is unknown, not known-good: {posture:?}",
+                "no route means the guard topology is unknown, not known-good: {posture:?}",
             );
         }
     }
@@ -357,7 +322,7 @@ mod tests {
     #[test]
     fn a_clean_ready_arms_vanguard_integrity_and_reports_nothing() {
         let alarms = OperatorAlarms::new();
-        apply(&alarms, &ready(false, None));
+        apply(&alarms, &ready(None));
         assert_eq!(
             arming(&alarms, AlarmCondition::VanguardIntegrity),
             Arming::Armed,
@@ -370,12 +335,9 @@ mod tests {
         let alarms = OperatorAlarms::new();
         apply(
             &alarms,
-            &ready(
-                false,
-                Some(ServiceWarning::Vanguards(VanguardsWarning::StateUnusable(
-                    "state file is not readable".to_owned(),
-                ))),
-            ),
+            &ready(Some(VanguardsWarning::StateUnusable(
+                "state file is not readable".to_owned(),
+            ))),
         );
         let latched = live(&alarms, AlarmCondition::VanguardIntegrity).expect("live");
         assert_eq!(latched.alarm(), OperatorAlarm::VanguardStateRedrawn);
@@ -383,7 +345,7 @@ mod tests {
 
         // The next pass persists cleanly, so the warning is gone — but the set
         // was already drawn fresh, and that is what the operator needs told.
-        apply(&alarms, &ready(false, None));
+        apply(&alarms, &ready(None));
         assert!(
             live(&alarms, AlarmCondition::VanguardIntegrity).is_none(),
             "the condition really did clear — the fault is history now, not status",
@@ -401,24 +363,18 @@ mod tests {
         let alarms = OperatorAlarms::new();
         apply(
             &alarms,
-            &ready(
-                false,
-                Some(ServiceWarning::Vanguards(VanguardsWarning::StateUnusable(
-                    "unreadable".to_owned(),
-                ))),
-            ),
+            &ready(Some(VanguardsWarning::StateUnusable(
+                "unreadable".to_owned(),
+            ))),
         );
         // The write succeeds next pass: the warning is gone, the re-draw is not.
-        apply(&alarms, &ready(false, None));
+        apply(&alarms, &ready(None));
         // A *different* vanguard fault appears on a later pass.
         apply(
             &alarms,
-            &ready(
-                false,
-                Some(ServiceWarning::Vanguards(
-                    VanguardsWarning::StateUnpersisted("disk full".to_owned()),
-                )),
-            ),
+            &ready(Some(VanguardsWarning::StateUnpersisted(
+                "disk full".to_owned(),
+            ))),
         );
         assert_eq!(
             queued(&alarms),
@@ -437,19 +393,16 @@ mod tests {
         let alarms = OperatorAlarms::new();
         apply(
             &alarms,
-            &ready(
-                false,
-                Some(ServiceWarning::Vanguards(
-                    VanguardsWarning::StateUnpersisted("disk full".to_owned()),
-                )),
-            ),
+            &ready(Some(VanguardsWarning::StateUnpersisted(
+                "disk full".to_owned(),
+            ))),
         );
         assert_eq!(
             live(&alarms, AlarmCondition::VanguardIntegrity).map(RaisedAlarm::alarm),
             Some(OperatorAlarm::VanguardStateUnpersisted),
         );
 
-        apply(&alarms, &ready(false, None));
+        apply(&alarms, &ready(None));
         assert!(
             live(&alarms, AlarmCondition::VanguardIntegrity).is_none(),
             "nothing rotated, so a successful write genuinely ends this one",
@@ -461,13 +414,10 @@ mod tests {
         let alarms = OperatorAlarms::new();
         apply(
             &alarms,
-            &ready(
-                false,
-                Some(ServiceWarning::Vanguards(VanguardsWarning::RepairSkipped {
-                    decoded: 7,
-                    announced: 9,
-                })),
-            ),
+            &ready(Some(VanguardsWarning::RepairSkipped {
+                decoded: 7,
+                announced: 9,
+            })),
         );
         assert_eq!(
             live(&alarms, AlarmCondition::VanguardIntegrity).map(RaisedAlarm::alarm),
@@ -478,39 +428,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn every_service_failure_maps_to_its_own_cause() {
-        use shekyl_tor_control_wallet::service::ControlError;
-        let failures = [
-            ServiceFailure::NoSocksListener,
-            ServiceFailure::BootstrapTimeout,
-            ServiceFailure::Exited(None),
-            ServiceFailure::Internal("join error".to_owned()),
-            ServiceFailure::Control(ControlError::ConnectionClosed),
-        ];
-        let mapped: Vec<DegradedCause> = failures.iter().map(degraded_cause).collect();
-        let mut deduped = mapped.clone();
-        deduped.dedup();
-        assert_eq!(
-            mapped.len(),
-            deduped.len(),
-            "distinct failures must not collapse onto one operator instruction",
-        );
-    }
-
     #[tokio::test]
     async fn a_stopped_supervisor_disarms_rather_than_clears() {
-        let (tx, rx) = watch::channel(ready(
-            false,
-            Some(ServiceWarning::Vanguards(VanguardsWarning::StateUnusable(
-                "unreadable".to_owned(),
-            ))),
-        ));
+        let (tx, rx) = watch::channel(ready(Some(VanguardsWarning::StateUnusable(
+            "unreadable".to_owned(),
+        ))));
         let alarms = Arc::new(OperatorAlarms::new());
         let mut board = alarms.subscribe();
         let task = spawn_tor_posture_translator(rx, Arc::clone(&alarms), std::future::pending());
 
-        // The supervisor shuts down cleanly: §3c's sender-drop signal.
+        // The host is gone: the sender drops.
         drop(tx);
         task.await.expect("translator task");
 
@@ -521,13 +448,13 @@ mod tests {
             assert_eq!(
                 arming(&alarms, condition),
                 Arming::Disarmed(DisarmedReason::TransportStopped),
-                "a supervisor that is gone is not a transport that is well",
+                "a transport that is gone is not a transport that is well",
             );
         }
         assert_eq!(
             live(&alarms, AlarmCondition::VanguardIntegrity).map(RaisedAlarm::alarm),
             Some(OperatorAlarm::VanguardStateRedrawn),
-            "shutting tor down does not un-re-draw the guard set",
+            "shutting Tor down does not un-re-draw the guard set",
         );
         assert!(
             alarms.board().unacknowledged().is_empty(),

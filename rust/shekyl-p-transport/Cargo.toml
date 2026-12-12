@@ -35,5 +35,19 @@ shekyl-types = { path = "../shekyl-types" }
 default = ["tor-socks"]
 tor-socks = ["ureq/socks-proxy"]
 
+[dev-dependencies]
+# `tests/circuit_isolation.rs` (DQ-T0.4), the measurement that two personas'
+# SOCKS identities get two circuits: its live half launches a real Tor on a
+# hermetic owned net and reads circuit ids off the control connection.
+kameo = { workspace = true }
+# The process's one spawn lock, taken around every child the test launches.
+shekyl-spawn = { path = "../shekyl-spawn" }
+# The control actor, and a Tor the test names without the pin's check: the
+# feature is enabled on this dev edge only
+# (`scripts/ci/check_test_only_features.py`).
+shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = ["unpinned-tor-for-tests"] }
+tempfile = "3"
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros"] }
+
 [lints]
 workspace = true

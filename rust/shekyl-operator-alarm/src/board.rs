@@ -22,9 +22,9 @@ use super::{
 /// Identifies one continuous incident.
 ///
 /// Needed because the board coalesces: a subscriber that samples
-/// `Degraded → Ready{recovering} → Degraded` cannot otherwise tell one
-/// continuing incident from a re-raise, and §3c requires exactly that
-/// distinction ("render as **one continuous incident** (no flapping)"). It is
+/// `Degraded → Starting → Degraded` cannot otherwise tell one
+/// continuing incident from a re-raise, and the transport rows require
+/// exactly that distinction (one continuous incident, no flapping). It is
 /// also what makes [`OperatorAlarms::acknowledge`] safe against a race: an
 /// acknowledgment names the incident the operator actually looked at, so it
 /// cannot silently dismiss a newer one that opened in between.
@@ -86,7 +86,7 @@ impl RaisedAlarm {
 /// wrong with it **right now**.
 ///
 /// At most one live alarm, because that is what the producers can report — the
-/// tor supervisor's `warning` is one `Option<ServiceWarning>` and its
+/// transport posture's `warning` is one `Option<VanguardsWarning>` and its
 /// `Degraded` is one state, so "two things wrong with this condition
 /// simultaneously" is not an observation any producer can make. Faults that
 /// happened and are awaiting acknowledgment are **not** here; see
@@ -321,6 +321,31 @@ impl OperatorAlarms {
                 self.disarm(condition, DisarmedReason::NotServing);
             }
         }
+    }
+
+    /// The persona's Tor could not be proven gone when its host stopped, so
+    /// no host can start in this process again: the transport row is armed
+    /// and live with [`super::DegradedCause::Unproven`], whose remedy is to
+    /// restart the program (`TOR_PERSONA_HOST_ROUND.md` §1.2).
+    ///
+    /// The serving task writes this after [`Self::report_host_down`], and
+    /// again at each start that the process does not admit.
+    pub fn report_tor_unproven(&self) {
+        self.arm(AlarmCondition::TransportLiveness);
+        self.raise(OperatorAlarm::TransportDegraded {
+            cause: Some(super::DegradedCause::Unproven),
+        });
+    }
+
+    /// The persona's Tor instance did not start, for `fault`: the transport
+    /// row is armed and live with [`super::DegradedCause::Ended`]. The
+    /// serving task writes this for a start that failed at the instance,
+    /// after its not-serving report, so the board says why nothing serves.
+    pub fn report_tor_not_started(&self, fault: shekyl_p_host::InstanceFault) {
+        self.arm(AlarmCondition::TransportLiveness);
+        self.raise(OperatorAlarm::TransportDegraded {
+            cause: Some(super::DegradedCause::Ended(fault)),
+        });
     }
 
     /// Disarm every row `owner` watches, including rows already disarmed.

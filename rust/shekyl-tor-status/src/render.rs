@@ -12,8 +12,9 @@
 //! and, once, that the node reported something this version does not know.
 
 use crate::{
-    Bootstrap, Carriage, Clearnet, Connector, Fix, ManagedTor, OnionCause, OnionState, Origination,
-    OwnTxFate, Pace, Skew, TorCause, TorQuiet, TorSetting, TorStatus, Unusable,
+    Bootstrap, Carriage, Clearnet, Connector, Fix, ManagedTor, OnionCause, OnionDirectory,
+    OnionState, Origination, OwnTxFate, Pace, Skew, TorCause, TorQuiet, TorSetting, TorStatus,
+    Unusable,
 };
 
 /// Said once when the reply carries a keyword this build does not know
@@ -361,6 +362,9 @@ fn lower_bound(behind: u64) -> String {
 /// The onion's clause, when it is down. The clock's is the clock clause.
 fn onion_sentence(tor: &ManagedTor, unknown: &mut bool) -> Option<String> {
     let onion = tor.onion.as_ref()?;
+    if matches!(onion.directory, Some(OnionDirectory::Unknown { .. })) {
+        *unknown = true;
+    }
     match (&onion.state, &onion.cause) {
         (OnionState::Unreachable, Some(OnionCause::ProbeMissed | OnionCause::DescriptorMissing)) => Some(
             "Peers cannot reach this node through Tor right now. Its address is being published again."
@@ -382,12 +386,67 @@ fn onion_sentence(tor: &ManagedTor, unknown: &mut bool) -> Option<String> {
             "Tor does not yet know enough of the network to choose this node's guards, so its address is not published yet and peers cannot reach it through Tor. It is published once Tor's view of the network is complete."
                 .to_owned(),
         ),
+        (OnionState::Unreachable, Some(OnionCause::NetworkDown)) => Some(
+            "Peers cannot reach this node through Tor until Tor reaches its network again."
+                .to_owned(),
+        ),
         (OnionState::Unknown { .. }, _) | (_, Some(OnionCause::Unknown { .. })) => {
             *unknown = true;
             None
         }
         _ => None,
     }
+}
+
+/// The words for a staking wallet's onion, on the wallet's operator alarm
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 items 3, 8 and 9): a clause that
+/// follows the row's name, then what to do. `age` is how long the state has
+/// stood, in seconds. `serving_full` is whether the wallet is turning
+/// connections away at its serving cap right now. `None` for a cause this
+/// build does not know.
+///
+/// They speak of the stake and of the checks made of it, never of a node or
+/// of peers, and they carry no address. For [`OnionCause::Unchecked`] they
+/// do not say the wallet cannot be reached, because nothing found that.
+#[must_use]
+pub fn persona_onion_sentence(cause: &OnionCause, age: u64, serving_full: bool) -> Option<String> {
+    const AT_RISK: &str =
+        "While this lasts your stake can miss its checks, and missed checks cost the bond.";
+    Some(match cause {
+        OnionCause::ProbeMissed if serving_full => format!(
+            "the checks of your stake may not be getting through: this wallet is answering as many connections as it allows and is turning the rest away. See \"Answering challenges\". {AT_RISK}"
+        ),
+        OnionCause::ProbeMissed => format!(
+            "the checks of your stake cannot reach this wallet through Tor right now. Its staking address is being published again. {AT_RISK}"
+        ),
+        OnionCause::DescriptorMissing => format!(
+            "the Tor network no longer lists this wallet's staking address, so the checks of your stake cannot find it. It is being published again. {AT_RISK}"
+        ),
+        OnionCause::UploadsRefused => format!(
+            "the Tor network is not accepting this wallet's staking address right now, so the checks of your stake may not reach it. {AT_RISK}"
+        ),
+        OnionCause::ClockBehind(behind) => format!(
+            "this computer's clock is at least {} behind the Tor network's, so the checks of your stake may not reach this wallet. {CHECK} {AT_RISK}",
+            spoken_span(*behind)
+        ),
+        OnionCause::PublishedElsewhere => format!(
+            "another copy of this wallet is running somewhere and is using its staking address, so the checks of your stake may reach that copy and not this one. Close the other copy. {AT_RISK}"
+        ),
+        OnionCause::GuardsRefused => format!(
+            "Tor refused this wallet's guard settings, so its staking address is not published and the checks of your stake cannot reach it. This is a fault in this release; please report it. The wallet keeps trying. {AT_RISK}"
+        ),
+        OnionCause::GuardsUnfilled => format!(
+            "Tor does not yet know enough of the network to choose this wallet's guards, so its staking address is not published yet. It is published once Tor's view of the network is complete. {AT_RISK}"
+        ),
+        OnionCause::NetworkDown => format!(
+            "Tor cannot reach its network from this computer right now, so the checks of your stake cannot reach this wallet. Check this computer's internet connection. {AT_RISK}"
+        ),
+        OnionCause::Unchecked => format!(
+            "for {} this wallet has not been able to confirm that the checks of your stake can reach it. It may still be reachable. If this does not clear, close this program and start it again.",
+            spoken_span(age)
+        ),
+        OnionCause::Unknown { .. } => return None,
+    })
 }
 
 /// The bootstrap line: the percent, and how it is going. `progress` is a

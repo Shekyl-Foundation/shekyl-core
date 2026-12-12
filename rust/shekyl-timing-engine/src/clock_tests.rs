@@ -64,7 +64,7 @@ fn an_awake_span_keeps_its_length_and_resolution() {
 #[test]
 fn on_windows_the_origin_is_an_unbiased_reading() {
     let clock = MonotonicClock::new();
-    let origin = clock.origin.units();
+    let origin = clock.origin.awake.units();
     let counted = super::source::unbiased_interrupt_time();
     assert!(
         origin <= counted,

@@ -172,9 +172,11 @@ async fn forward(
             nonce.copy_from_slice(&request[PROBE_HEAD.len()..]);
             let take = nonces.take(ConnectorId::Tor, &nonce);
             if let NonceTake::Probe { minted_at } = take {
+                let (arrived_at, asleep) = clock.asleep_then_now();
                 poster.probe_arrived(ProbeArrival {
                     minted_at,
-                    arrived_at: clock.now(),
+                    arrived_at,
+                    asleep,
                 });
             }
             let _heard = heard.send(Heard::Took(take));
