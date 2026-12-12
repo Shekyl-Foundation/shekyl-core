@@ -35,8 +35,9 @@ CAPACITY_MARGIN = 0.10
 SATURATION_PERMILLE = 800
 # Line 3: a churn cycle's reopen cost, as a share of one daemon core.
 CHURN_COST_SHARE = 0.01
-# The two-key arm's knee when no step reaches one: the half-knee step runs at
-# half of it, and the churn series too.
+# The rate a series reads as its knee when no step reaches one: the two-key
+# arm runs at it, the half-knee step and the churn series at half of it, and
+# lines 3 and 4 read the steps at or below it.
 NO_KNEE = 500
 # Steps after the knee before the series stops.
 PAST_KNEE = 2
@@ -364,13 +365,18 @@ def registered_rates(knee_rate):
     return set(stepped) | {half_knee(knee_rate)}
 
 
+def read_knee(knee_rate):
+    """The rate a series reads as its knee: its knee, or `NO_KNEE`."""
+    return NO_KNEE if knee_rate is None else knee_rate
+
+
 def half_knee(knee_rate):
-    return (NO_KNEE if knee_rate is None else knee_rate) // 2
+    return read_knee(knee_rate) // 2
 
 
 def two_key_rates(knee_rate):
     """The two-key arm's rates: the knee and the step below it."""
-    at = NO_KNEE if knee_rate is None else knee_rate
+    at = read_knee(knee_rate)
     return set(RATES[max(0, RATES.index(at) - 1):RATES.index(at) + 1])
 
 
@@ -682,7 +688,7 @@ def judge(run):
     round_trip = percentile(sorted(c for f in run.forwarders for _, c in f.opens), 50)
     open_ns = run.handshake_p99_ns + 2 * round_trip
     for arm in ARMS:
-        steps, at = run.arms[arm], knees[arm] or 500
+        steps, at = run.arms[arm], read_knee(knees[arm])
         one, two = steps.get(at), run.two_key[arm].get(at)
         if one is None or two is None:
             lines.append((1, arm, "FAIL", f"no one-key or two-key step at {at}/s"))
@@ -708,10 +714,9 @@ def judge(run):
                               f"session open, {ms(open_ns)} ms"))
             else:
                 lines.append((2, arm, "FAIL", f"at {half}/s no request ended ok"))
-        limit = knees[arm] or max(steps)
         # The steady steps: one key and two, at or below the knee.
         steady = [s for table in (steps, run.two_key[arm])
-                  for r, s in sorted(table.items()) if r <= limit]
+                  for r, s in sorted(table.items()) if r <= at]
         opened = {s.name: step_opens(run, s) for s in steady}
         lines.append((3, arm, "PASS" if not any(opened.values()) else "FAIL",
                       "sessions opened in the steady steps' read windows: "

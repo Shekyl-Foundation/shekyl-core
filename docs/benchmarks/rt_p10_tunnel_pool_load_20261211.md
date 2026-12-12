@@ -133,7 +133,9 @@ Four more measure:
   session's use. A write is stamped at its first read. TCP can split a
   record across reads, and a read that follows the tunnel's own byte by
   less than the stream's `READ_STALL` (4 s, past which the stream closes a
-  stalled record) continues the write. A silence inside a connection of at least `EXTRA_SESSION_IDLE`
+  stalled record) continues the write. A read of the node's bytes ends
+  it: the node writes only in answer to a whole record, or to close the
+  session, so none of its bytes fall inside a tunnel's record. A silence inside a connection of at least `EXTRA_SESSION_IDLE`
   that the tunnel's next write ends is an `idle` row, with its first and
   last times. Both are read on the monotonic clock and written on the
   epoch. A forwarder serves one tunnel, so the two-key arm's opens are

@@ -462,8 +462,11 @@ impl Carried {
     /// the client's own byte by less than [`READ_STALL`] continues the
     /// write in progress: TCP can split a record across reads, and the
     /// stream closes a record that stalls that long, so a write is stamped
-    /// at its first read. A client read that starts a write returns the
-    /// pending silence it shows was not the close, for an `idle` row.
+    /// at its first read. A node read ends the client's write: the node
+    /// writes only in answer to a whole record it has read, or to close the
+    /// session, so no node byte falls inside a client record. A client read
+    /// that starts a write returns the pending silence it shows was not the
+    /// close, for an `idle` row.
     fn note(&mut self, side: Side, at: Instant) -> Option<(Instant, Instant)> {
         let before = self.latest;
         let continues = self.latest_client && at.duration_since(before) < READ_STALL;
@@ -507,12 +510,15 @@ impl Link<'_> {
             if read == 0 {
                 return to.shutdown().await;
             }
-            let at = Instant::now();
-            let ended = self
-                .carried
-                .lock()
-                .map_err(|_| std::io::Error::other("a direction panicked"))?
-                .note(side, at);
+            // Stamped under the lock, so the two directions note their
+            // reads in the order of their stamps.
+            let ended = {
+                let mut carried = self
+                    .carried
+                    .lock()
+                    .map_err(|_| std::io::Error::other("a direction panicked"))?;
+                carried.note(side, Instant::now())
+            };
             if let Some((from_byte, to_byte)) = ended {
                 let clock = Clock::now();
                 drop(self.rows.line(&format!(

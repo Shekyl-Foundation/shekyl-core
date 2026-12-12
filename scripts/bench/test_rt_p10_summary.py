@@ -253,21 +253,26 @@ def complete(root, knee_served=None, two_key_served=None, churn_opens=None,
     half-knee rate, the bursts, and the strangers. `cycle` maps (gap, k) to
     a function called with the fixture before that cycle, given the cycle's
     start. The knee step serves `knee_served` a second, by default 3/4 of
-    its rate."""
+    its rate. With `knee=None` every step serves its rate, and the series
+    reads NO_KNEE as its knee."""
     fx = Fixture(root)
-    knee_served = knee * 3 // 4 if knee_served is None else knee_served
-    rates = s.RATES[:s.RATES.index(knee) + s.PAST_KNEE + 1]
-    below = s.RATES[s.RATES.index(knee) - 1]
+    at = s.read_knee(knee)
+    if knee is None:
+        rates = s.RATES
+    else:
+        knee_served = knee * 3 // 4 if knee_served is None else knee_served
+        rates = s.RATES[:s.RATES.index(knee) + s.PAST_KNEE + 1]
+    below = s.RATES[s.RATES.index(at) - 1]
     fx.starts = {}
     for arm in s.ARMS:
         for rate in rates:
-            served = knee_served if rate == knee else (rate * 0.8 if rate > knee else None)
-            fx.starts[(arm, rate)] = fx.load(arm, rate,
-                                             served=None if served is None else int(served))
-        fx.starts[(arm, knee // 2)] = fx.load(arm, knee // 2)
+            served = (None if knee is None or rate < knee
+                      else knee_served if rate == knee else int(rate * 0.8))
+            fx.starts[(arm, rate)] = fx.load(arm, rate, served=served)
+        fx.starts[(arm, at // 2)] = fx.load(arm, at // 2)
         fx.starts[(f"{arm}2", below)] = fx.load(f"{arm}2", below, tunnels=2)
-        fx.starts[(f"{arm}2", knee)] = fx.load(
-            f"{arm}2", knee, tunnels=2,
+        fx.starts[(f"{arm}2", at)] = fx.load(
+            f"{arm}2", at, tunnels=2,
             served=knee_served if two_key_served is None else two_key_served)
     for gap in s.CHURN_GAPS:
         for k in s.CYCLES:
@@ -275,7 +280,7 @@ def complete(root, knee_served=None, two_key_served=None, churn_opens=None,
             late = (churn_late_ms or {}).get(gap, 0)
             if (gap, k) in (cycle or {}):
                 cycle[(gap, k)](fx, fx.churn_end + gap * NS + late * MS)
-            fx.churn(gap, k, knee // 2, opened, late)
+            fx.churn(gap, k, at // 2, opened, late)
     for pool in s.BURST_POOLS:
         for n in s.BURST_SIZES:
             for k in s.CYCLES:
@@ -578,6 +583,19 @@ class Lines(Base):
         verdicts = self.verdicts()
         self.assertEqual(verdicts[(3, "S")], "FAIL")
         self.assertEqual(verdicts[(4, "S")], "FAIL")
+
+    def test_with_no_knee_lines_3_and_4_read_up_to_500(self):
+        """No step reaches a knee, so the series reads 500/s as its knee:
+        a session opened and a request timed out at 1000/s are above it.
+        Red edit: in `judge`, read the steady steps up to the top rate."""
+        fx = complete(self.root, knee=None)
+        opened = fx.starts[("S", 1000)] + (REG.warmup_s + 5) * NS
+        fx.opens[0].append(opened)
+        fx.idle_close(len(fx.opens[0]) - 1, opened)
+        time_out(os.path.join(self.root, "S", "1000.tsv"), "read", 1)
+        fx.finish()
+        verdicts = self.verdicts()
+        self.assertEqual(set(verdicts.values()), {"PASS"}, verdicts)
 
     def test_line_4_reads_the_churn_series(self):
         """The churn series runs arm S at half the knee rate, below the
