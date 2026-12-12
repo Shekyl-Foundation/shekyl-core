@@ -6,8 +6,9 @@
 //! The persona's onion on a real Tor.
 //!
 //! Two runs, both ignored: a daemon and a persona, each on its own Tor,
-//! and the floor-device falsifier that prints the persona's reachability
-//! for an outside dialer. The serving task's in-process lifecycle stays
+//! which `tor-pin-verify` runs by its full name on its Unix entries; and
+//! the floor-device falsifier that prints the persona's reachability for an
+//! outside dialer. The serving task's in-process lifecycle stays
 //! in the parent module, on an unpinnable binary.
 
 #![cfg(test)]
