@@ -226,7 +226,8 @@ async fn run_tip_watch(
     let mut readings_open = true;
     let mut posture_open = true;
     watch.feed.readings.borrow_and_update();
-    watch.wakes.borrow_and_update();
+    // The wakes are not marked seen here: one said while the host was
+    // coming up, before this watch first ran, is acted on below.
     loop {
         tokio::select! {
             biased;
