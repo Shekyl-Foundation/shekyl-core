@@ -856,7 +856,70 @@ fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
             support_members: two.support_members,
         }
     );
-    let own = span_section_sizes(&view, connecting, connecting, &RULES, &mut memo)
-        .expect("a warm memo answers");
+    let own = span_section_sizes(
+        &view,
+        shekyl_chain_rules::IncludingBlocks::one(connecting),
+        &RULES,
+        &mut memo,
+    )
+    .expect("a warm memo answers");
     assert_eq!(own, three);
+}
+
+/// **The block above an epoch opening is inside the tip's sizes**
+/// (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). The tip is the
+/// opening of the first epoch whose roster has members. That block's own
+/// section names only the epoch before, which has none. The next block is
+/// the first whose section names the new roster. The tip's sizes are that
+/// roster; the tip block's own are not.
+///
+/// Red edit: end `tip_section_sizes`'s span at the tip. The roster is then
+/// the epoch before the open.
+#[test]
+fn the_tip_section_sizes_include_the_block_above_an_opening() {
+    use shekyl_chain_rules::{
+        span_section_sizes, tip_section_sizes, DrawableMemo, IncludingBlocks,
+    };
+
+    let tip = h_open(shifted(1));
+    let chain = SlashedChain::build_with("section-sizes-opening", WITNESS_PERSONAS, tip, no_draws);
+    let above = BlockHeight::from_raw(tip + 1);
+    assert!(
+        horizon_holds(above, shifted(0)) && horizon_holds(above, shifted(1)),
+        "both epochs are inside the horizon at the block above the open"
+    );
+    let members_of = |epoch: u64| {
+        let drawable = walked(&chain.store, epoch, above).expect("the epoch is opened");
+        drawable
+            .support_roster()
+            .map_or(0, |roster| roster.members().len())
+    };
+    let before = members_of(shifted(0));
+    let opened = members_of(shifted(1));
+    assert!(
+        opened > before,
+        "the open's roster is the one the next block names: {before} then {opened}"
+    );
+
+    let snap = chain.store.begin_read().expect("read");
+    let view = SnapshotView::new(&snap);
+    let mut memo = DrawableMemo::new();
+    let at_tip = tip_section_sizes(&view, BlockHeight::from_raw(tip), &RULES, &mut memo)
+        .expect("the window's epochs rebuild from a cold memo");
+    assert_eq!(
+        at_tip.support_members,
+        u64::try_from(opened).expect("small")
+    );
+    let own = span_section_sizes(
+        &view,
+        IncludingBlocks::one(BlockHeight::from_raw(tip)),
+        &RULES,
+        &mut memo,
+    )
+    .expect("the tip block's own window");
+    assert_eq!(
+        own.support_members,
+        u64::try_from(before).expect("small"),
+        "the opening's own section does not name the epoch it opens"
+    );
 }

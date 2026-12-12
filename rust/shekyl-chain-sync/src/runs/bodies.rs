@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use shekyl_chain_rules::IncludingBlocks;
 use shekyl_chain_rules::RuleSet;
 use shekyl_levin::{BodiesFormFault, RequestBodies, ResponseBodies, MAX_OBJECT_REQUEST_COUNT};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
@@ -145,14 +146,15 @@ where
             .map_or(BlockHeight::ZERO, |tip| tip + BlockCount::ONE);
         let clip = (base == local_next).then(|| self.section_clip(local_next));
         let mut hashes = Vec::new();
-        let mut heights = Vec::new();
+        let mut first = None;
+        let mut last = None;
         let span_cap = usize::try_from(MAX_OBJECT_REQUEST_COUNT).unwrap_or(0);
         let room = usize::try_from(seats).unwrap_or(span_cap);
         while height.to_raw() <= star_height.to_raw() && hashes.len() < span_cap.min(room) {
             if self.past_dispute(height) {
                 break;
             }
-            if clip.is_some_and(|last| height > last) {
+            if clip.is_some_and(|opening| height > opening) {
                 break;
             }
             let Some(hash) = self.tree.ancestor_at(self.star.hash, height) else {
@@ -164,22 +166,34 @@ where
             let reserved = self.body_accounted(hash) || self.awaiting.contains_key(&hash);
             if !reserved {
                 hashes.push(hash);
-                heights.push(height);
+                if first.is_none() {
+                    first = Some(height);
+                }
+                last = Some(height);
             }
             height = height + BlockCount::ONE;
         }
-        let (Some(&first), Some(&last)) = (heights.first(), heights.last()) else {
+        let (Some(first), Some(last)) = (first, last) else {
             return;
         };
-        let on = match (clip, base.checked_sub_count(BlockCount::ONE)) {
-            (Some(_), _) => SpanOn::LocalChain { first, last },
-            (None, Some(fork)) => SpanOn::Branch { fork, first, last },
-            // A branch based at genesis that is not the local chain's
-            // extension shares no block with it. Genesis is pinned, so none
-            // reaches the walk; it is asked for nothing.
-            (None, None) => return,
+        // The walk emits heights upward, so the ends are ordered.
+        let blocks = IncludingBlocks::new(first, last).expect("a span walks heights upward");
+        let end = *hashes.last().expect("the span names a hash");
+        let on = if clip.is_some() {
+            SpanOn::LocalChain { blocks }
+        } else {
+            // The tree's placement is the one fork, including a branch
+            // whose base is genesis: that fork is height 0, and the bodies
+            // are still asked for.
+            let placed = self
+                .tree
+                .placement(end)
+                .expect("a hash the span walked is in the header tree");
+            SpanOn::Branch {
+                fork: placed.fork,
+                blocks,
+            }
         };
-        let end = *hashes.last().expect("non-empty");
         let Some(session) = self.body_source(end) else {
             return;
         };

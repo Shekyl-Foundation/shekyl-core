@@ -2146,9 +2146,13 @@ itself is always requestable; a block above `o` needs `E′`'s sizes.
 Built for the local chain: a span that extends the local tip stops at the
 first epoch opening above it (`plan_bodies`, `section_clip`). Once `o`
 connects, `E′` is held and the next span runs on. The request states where
-the span lies (`SpanOn`): on the local chain with its first and last
-heights, or on a branch below the tip with its fork. The first is all the
-cap needs; the second waits on the branch rule below.
+the span lies (`SpanOn`): on the local chain, or on a branch below the tip.
+Either way the blocks asked for are one `IncludingBlocks`, lowest through
+highest, which is what `span_section_sizes` takes. A branch's fork is the
+header tree's placement of the span, and that placement is height 0 when
+the branch's base is genesis; those bodies are still asked for. The local
+chain is all the cap needs today; the branch waits on the branch rule
+below.
 
 **Where `E′`'s sizes come from before `o` connects.** `D(E′)` is the pairs
 held after `o` connects, counting only bonds that joined before `E′` (pin 1,
@@ -2241,8 +2245,11 @@ sender's.
   holds: the tip it connected from another peer, and competing blocks in a
   fork race. Those can be up to the reorg cap `L` below the tip, and a block
   lower than that cannot become this node's chain. The cap is the bound at
-  the largest sizes over the epochs the including blocks `t + 1 − L ..
-  t + 1` can name (`tip_section_sizes`). Every one of those epochs is opened
+  the largest sizes over the epochs the including blocks from `t + 1 − L`
+  through `t + 1` can name, both ends included (`tip_section_sizes`, an
+  `IncludingBlocks`). The block above the tip is one of them: when `t` is
+  an epoch opening, that block is the first whose section names the new
+  epoch, and the tip's own window does not. Every one of those epochs is opened
   at `t`, so no estimate is needed. `D` and the roster can fall at a
   rollover. The reach-back keeps the old epoch's sizes for `L` blocks
   after, so the network does not close on its own relays at each boundary.
@@ -2301,8 +2308,9 @@ view, with a memo the caller keeps:
 
 - `tip_section_sizes(view, tip, rule_set, memo)`, read by the node's
   advertised-tip publisher from the same snapshot it reads the tip from;
-- `span_section_sizes(view, first, last, rule_set, memo)`, read for a
-  local-chain span.
+- `span_section_sizes(view, blocks, rule_set, memo)`, read for a
+  local-chain span. `blocks` is an `IncludingBlocks`; an inverted pair is
+  not one.
 
 A hit costs a header read. A cold memo after a restart rebuilds once. A
 miss is an error and never zero sizes, because a cap from zero sizes would

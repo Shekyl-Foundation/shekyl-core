@@ -166,8 +166,8 @@ pub use archival::{
     admission_plan, closed_and_final, drawable_epoch_walked_back, remember_window_epochs,
     shard_close, shard_close_height, span_section_sizes, tip_section_sizes, Accrual, AdmissionPlan,
     AdmissionPlanFault, ArchivalDelta, ClosedUniverse, DrawableDigestWrite, DrawableMemo,
-    EpochClose, EpochGather, EpochIssues, RecordWrite, RecordWriteKind, ReleasePreImage,
-    Settlement, Slash, SupportIssue, SupportSettlement, WALK_BACK_EPOCHS,
+    EpochClose, EpochGather, EpochIssues, IncludingBlocks, RecordWrite, RecordWriteKind,
+    ReleasePreImage, Settlement, Slash, SupportIssue, SupportSettlement, WALK_BACK_EPOCHS,
 };
 pub use genesis_pin::GenesisPin;
 // The support stream's schedule on the connect path (`SO-D12` S1): the

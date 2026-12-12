@@ -1656,11 +1656,13 @@ where
                     id,
                     request,
                     deadline,
-                    // The answer's byte cap is set from `on` where the
-                    // session's caps are wired (`SO-D12u` §18.5).
-                    on: _,
+                    on,
                 } => {
                     let hashes = request.hashes.len();
+                    // `on.blocks()` is what the session reader will pass to
+                    // `span_section_sizes` (`SO-D12u` §18.5). That reader
+                    // sets the answer's cap. This owner sends the request.
+                    tracing::trace!(%session, id, hashes, ?on, "a body request");
                     self.send(session, &Message::RequestBodies(request));
                     self.transit.note_bodies(session, Instant::now(), hashes);
                     self.arm(deadline, session, id);

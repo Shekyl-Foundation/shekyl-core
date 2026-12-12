@@ -12,7 +12,7 @@
 use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{
-    FormAttempt, FormedHeader, HeaderJudged, InvalidBlock, RuleSet, Target, Tip,
+    FormAttempt, FormedHeader, HeaderJudged, IncludingBlocks, InvalidBlock, RuleSet, Target, Tip,
 };
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_levin::{BodiesFormFault, RequestBodies, RequestHeaders};
@@ -163,32 +163,40 @@ pub enum Proved {
 }
 
 /// Where a body span lies (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md`
-/// §18.4–§18.5). Its answer's byte cap is the section bound at the sizes of
-/// the epochs its blocks' sections name, and which chain holds those epochs
-/// decides where the sizes come from.
+/// §18.4–§18.5). [`Self::blocks`] is the argument `span_section_sizes`
+/// takes: the answer's byte cap is the section bound at the sizes of the
+/// epochs those blocks' sections name. Which chain holds the epochs is
+/// this enum. The session reader applies the cap; the owner that sends
+/// the request does not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpanOn {
-    /// Above the local tip, extending it. The span stops at the first epoch
-    /// opening above the local tip, so every epoch its sections name is
-    /// opened on the local chain: `span_section_sizes(first, last)` over
-    /// the local store answers.
+    /// Extending the local tip. The span stops at the next epoch opening,
+    /// so every epoch its sections name is open on the local chain.
     LocalChain {
-        /// The lowest height asked for.
-        first: BlockHeight,
-        /// The highest height asked for.
-        last: BlockHeight,
+        /// The blocks asked for, lowest through highest.
+        blocks: IncludingBlocks,
     },
     /// On a branch that diverges below the local tip. The epochs the
-    /// branch opened above `fork` are not the local chain's, so the local
-    /// store does not hold their sizes (§18.4).
+    /// branch opened above `fork` are not the local chain's (§18.4).
+    /// `fork` is the header tree's placement of the span: height zero when
+    /// the branch's base is genesis.
     Branch {
         /// The highest height the branch shares with the local chain.
         fork: BlockHeight,
-        /// The lowest height asked for.
-        first: BlockHeight,
-        /// The highest height asked for.
-        last: BlockHeight,
+        /// The blocks asked for, lowest through highest.
+        blocks: IncludingBlocks,
     },
+}
+
+impl SpanOn {
+    /// The blocks asked for. The session reader passes them to
+    /// `span_section_sizes`.
+    #[must_use]
+    pub const fn blocks(self) -> IncludingBlocks {
+        match self {
+            Self::LocalChain { blocks } | Self::Branch { blocks, .. } => blocks,
+        }
+    }
 }
 
 /// What the model asks the executor to do.
