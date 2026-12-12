@@ -55,7 +55,8 @@
 //! that holds one, with a panic, before they wait for the cache
 //! (`shekyl_processor_budget::assert_none_held`; `OWNERSHIP_ROUND.md`
 //! `OW-R7`). Every consumer takes its permits through the hasher (`run`,
-//! [`Loan::hash`]) and holds none of its own (doc §5.3).
+//! [`Loan::hash`], and [`Hasher::hold_permit`] for work that hashes
+//! nothing) and holds none of its own (doc §5.3).
 //!
 //! # Builds
 //!
@@ -776,6 +777,34 @@ impl Hasher {
         };
         drop(lease);
         Ok(result)
+    }
+
+    /// Run `job` with one permit of `class` held for the whole job and no
+    /// cache: work that keeps a core busy and hashes nothing, such as a
+    /// block judged on a proof chain sync already checked (`OWNERSHIP_ROUND.md`
+    /// `OW-R7`). It waits for nothing but the permit. `None` when `stop`
+    /// was set first.
+    ///
+    /// # Panics
+    ///
+    /// When called from inside another job's closure on this thread, or
+    /// from a thread that holds a budget permit (crate docs, *Deadlock*).
+    /// The job itself may ask for no job and no permit.
+    pub fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        InJob::check();
+        shekyl_processor_budget::assert_none_held("a hasher job");
+        let permit = self.shared.budget.acquire_unless(class, stop)?;
+        let result = {
+            let _in_job = InJob::enter();
+            job()
+        };
+        drop(permit);
+        Some(result)
     }
 
     /// Wake every waiter to re-read its stop flag, and the budget's. The

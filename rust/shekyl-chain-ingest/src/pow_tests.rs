@@ -218,6 +218,15 @@ impl Pow for Misdirected {
         self.pow.lend(class, self.wrong, stop, job)
     }
 
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        self.pow.hold_permit(class, stop, job)
+    }
+
     fn wake(&self) {
         self.pow.wake();
     }

@@ -39,13 +39,15 @@
 //! the runtime has a thread for each one that can be outstanding at once:
 //!
 //! - **A granted form**: a hashing job that holds its cache and its
-//!   permit ([`Hasher::run`](shekyl_hasher::Hasher::run)). At most the
-//!   budget's permits.
-//! - **A span's one other task**: a form whose job is not yet granted (it
-//!   waits for its cache and its permit on its thread), a claim, a
+//!   permit ([`Hasher::run`](shekyl_hasher::Hasher::run)), or a judged
+//!   form that holds a `Chain` permit and no cache
+//!   ([`Hasher::hold_permit`](shekyl_hasher::Hasher::hold_permit);
+//!   `OWNERSHIP_ROUND.md` `OW-R7`). At most the budget's permits.
+//! - **A span's one other task**: a form not yet granted (it waits on its
+//!   thread for its permit, and a hashed one for its cache), a claim, a
 //!   switch's forming, or a pool step. A span sends its next form only
-//!   once the previous one's job was granted, so it has one of these at a
-//!   time, and every span holds a seat: at most the arrival window.
+//!   once the previous one was granted, so it has one of these at a time,
+//!   and every span holds a seat: at most the arrival window.
 //! - **The tip follower's one**: its pool step, or the template build,
 //!   which asks for no job.
 //!

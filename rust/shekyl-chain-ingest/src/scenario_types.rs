@@ -149,6 +149,15 @@ impl<P: Pow> Pow for Clocked<P> {
         })
     }
 
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        self.pow.hold_permit(class, stop, job)
+    }
+
     fn wake(&self) {
         self.pow.wake();
     }

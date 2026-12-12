@@ -143,6 +143,20 @@ impl Pow for Gated {
         Some(job(self))
     }
 
+    /// A judged form: one permit of the fixture's budget and no job, so it
+    /// is not in [`Gated::jobs`].
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        let permit = self.budget.acquire_unless(class, stop)?;
+        let result = job();
+        drop(permit);
+        Some(result)
+    }
+
     fn wake(&self) {
         self.budget.wake();
     }
@@ -2496,6 +2510,164 @@ async fn a_bound_arrival_connects_through_form_judged_without_a_hash() {
         "a bound arrival is formed without a longhash"
     );
     service.stop().await.expect("stops");
+    y.close().await;
+}
+
+/// A bound arrival for `mined`, judged against the store's tip.
+fn bound_arrival(store: &ChainStore, gate: &Gated, mined: &Mined, tag: u64) -> super::BoundArrival {
+    super::BoundArrival {
+        tag: ArrivalTag(tag),
+        session: SessionId(1),
+        judged: judged_header(store, gate, mined),
+        block: mined.template.block.serialize(),
+        bodies: mined
+            .template
+            .transactions
+            .iter()
+            .map(shekyl_wire::Transaction::serialize)
+            .collect(),
+        bundle_references: Vec::new(),
+        bundle_bodies: Vec::new(),
+    }
+}
+
+/// How long a judged form may take to reach its permit wait. The
+/// observation ends when the waiter is counted; this bounds a form that
+/// never is.
+const JUDGED_WAIT_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The pause between waiter-count reads, so the reads do not spin a core
+/// until the bound expires.
+const JUDGED_WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Wait until `budget` counts one more `Chain` waiter than `before`.
+async fn until_a_chain_waiter(budget: &Budget, before: usize) {
+    let appeared = tokio::time::timeout(JUDGED_WAIT_WITHIN, async {
+        while budget.waiting(Class::Chain) == before {
+            tokio::time::sleep(JUDGED_WAIT_POLL).await;
+        }
+    })
+    .await;
+    assert!(
+        appeared.is_ok(),
+        "the judged form never waited for a Chain permit"
+    );
+    assert_eq!(
+        budget.waiting(Class::Chain),
+        before.checked_add(1).expect("the waiter count fits"),
+        "one judged form waits"
+    );
+}
+
+/// A judged form keeps a core busy on its signatures and proofs, so it
+/// holds a `Chain` permit while it runs (`OWNERSHIP_ROUND.md` `OW-R7`,
+/// `OW-F15`): on a one-permit budget held elsewhere it waits, asks for no
+/// hashing job, and connects once the permit is free. Red edit:
+/// `spawn_form_judged` calls `form_judged` without
+/// `Pow::hold_permit`, and the form never waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_judged_form_waits_for_a_chain_permit() {
+    let mut y = Scenario::open("service-judged-permit-y");
+    let blocks = y.mine(3).await;
+    let budget = Budget::new(NonZeroUsize::MIN);
+    let gate = Arc::new(Gated::on(budget.clone()));
+    let service = service(
+        "service-judged-permit",
+        Arc::clone(&gate),
+        ServiceConfig::default(),
+    );
+    let door = service.door();
+    let (prefix, last) = blocks.split_at(blocks.len() - 1);
+    offer_all(&service, 1, prefix).await;
+    let mined = &last[0];
+    let bound = bound_arrival(&service.shared.store, gate.as_ref(), mined, 77);
+    let jobs_before = gate.jobs().len();
+    let hashes_before = gate.hashes();
+    let elsewhere = {
+        let budget = budget.clone();
+        tokio::task::spawn_blocking(move || HeldElsewhere::acquire(&budget, Class::HeaderPow))
+            .await
+            .expect("joins")
+    };
+    // Sampled before the offer, with the one permit held: a waiter counted
+    // after it cannot have been granted and left.
+    let waiting_at_offer = budget.waiting(Class::Chain);
+    let ticket = door
+        .offer_bound(vec![bound])
+        .expect("room")
+        .into_iter()
+        .next()
+        .expect("one ticket");
+    until_a_chain_waiter(&budget, waiting_at_offer).await;
+    drop(elsewhere);
+    let reply = ticket.reply().await;
+    assert_eq!(
+        reply.reply,
+        Reply::Connected {
+            height: mined.height,
+            hash: mined.hash
+        }
+    );
+    assert_eq!(
+        gate.jobs().len(),
+        jobs_before,
+        "a judged form asks for no job"
+    );
+    assert_eq!(gate.hashes(), hashes_before, "and hashes nothing");
+    assert_eq!(budget.held(Class::Chain), 0, "its permit is back");
+    service.stop().await.expect("stops");
+    y.close().await;
+}
+
+/// The service's stop ends a judged form's wait for its permit: the stop
+/// wakes the budget, the form reads the stop flag and gives up, and the
+/// stop returns while the permit is still held elsewhere. Red edit: the
+/// `Gated` fixture's `hold_permit` acquires with `Budget::acquire`, which
+/// reads no stop flag, and the stop hangs past the bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_a_judged_forms_wait_for_its_permit() {
+    /// How long the stop may take. It waits for nothing but the woken
+    /// form; this bounds a stop that never returns.
+    const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+    let mut y = Scenario::open("service-judged-stop-y");
+    let blocks = y.mine(3).await;
+    let budget = Budget::new(NonZeroUsize::MIN);
+    let gate = Arc::new(Gated::on(budget.clone()));
+    let service = service(
+        "service-judged-stop",
+        Arc::clone(&gate),
+        ServiceConfig::default(),
+    );
+    let door = service.door();
+    let (prefix, last) = blocks.split_at(blocks.len() - 1);
+    offer_all(&service, 1, prefix).await;
+    let bound = bound_arrival(&service.shared.store, gate.as_ref(), &last[0], 78);
+    let elsewhere = {
+        let budget = budget.clone();
+        tokio::task::spawn_blocking(move || HeldElsewhere::acquire(&budget, Class::HeaderPow))
+            .await
+            .expect("joins")
+    };
+    let waiting_at_offer = budget.waiting(Class::Chain);
+    let ticket = door
+        .offer_bound(vec![bound])
+        .expect("room")
+        .into_iter()
+        .next()
+        .expect("one ticket");
+    until_a_chain_waiter(&budget, waiting_at_offer).await;
+    let stopped = tokio::time::timeout(STOP_WITHIN, service.stop()).await;
+    assert!(
+        matches!(stopped, Ok(Ok(()))),
+        "the stop ends the wait: {stopped:?}"
+    );
+    let reply = ticket.reply().await;
+    assert!(
+        !matches!(reply.reply, Reply::Connected { .. }),
+        "a form stopped before its permit connects nothing: {reply:?}"
+    );
+    assert_eq!(budget.waiting(Class::Chain), 0, "no form still waits");
+    drop(elsewhere);
     y.close().await;
 }
 

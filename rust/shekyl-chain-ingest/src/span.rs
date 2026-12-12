@@ -7,19 +7,22 @@
 //!
 //! A hashed form is one job on the seed its claims name ([`Pow::run`]):
 //! the job borrows that seed's cache and one permit for the form, and the
-//! hasher builds the cache when it is not warm. An alternative is gated
-//! before any job is asked for. A switch forms its plan through
-//! [`form_plan`], one cache per run of blocks under the same seed.
+//! hasher builds the cache when it is not warm. A judged form, a block
+//! whose header chain sync already proved, hashes nothing and holds one
+//! `Chain` permit for the form and no cache ([`Pow::hold_permit`];
+//! `OWNERSHIP_ROUND.md` `OW-R7`). An alternative is gated before any job
+//! is asked for. A switch forms its plan through [`form_plan`], one cache
+//! per run of blocks under the same seed.
 //!
 //! # One form of a span waits at a time
 //!
-//! A job that is not yet granted occupies a blocking thread while it
-//! waits for its cache and its permit. The span sends no further form
-//! until the previous one's job was granted, so each span has at most one
-//! ungranted form on a thread. Granted forms hold a permit, so there are
-//! at most as many of them as the budget has permits. The node sizes the
-//! blocking pool from those two bounds (`shekyl-node`, *Blocking
-//! threads*).
+//! A form that is not yet granted occupies a blocking thread while it
+//! waits for its permit, and a hashed one for its cache. The span sends no
+//! further form until the previous one was granted, so each span has at
+//! most one ungranted form on a thread. Granted forms, hashed or judged,
+//! hold a permit, so there are at most as many of them as the budget has
+//! permits. The node sizes the blocking pool from those two bounds
+//! (`shekyl-node`, *Blocking threads*).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -340,13 +343,12 @@ where
 /// A block's `form`, or nothing when the run was abandoned before it began.
 type Formed<F> = Result<Result<StructurallyValid, InvalidBlock>, F>;
 
-/// A form that was started: its answer, and for a hashed form the signal
-/// that its job was granted. A judged form waits for nothing, so it has no
-/// signal. A signal dropped unfired is a job that was never granted: the
-/// service is stopping.
+/// A form that was started: its answer, and the signal that its job or
+/// its permit was granted. A signal dropped unfired is a form that was
+/// never granted: the service is stopping.
 struct Forming<F> {
     answer: tokio::task::JoinHandle<Option<Formed<F>>>,
-    granted: Option<oneshot::Receiver<()>>,
+    granted: oneshot::Receiver<()>,
 }
 
 /// `form` one block on a blocking thread, as one job on its claimed seed:
@@ -392,39 +394,53 @@ fn spawn_form<P: Pow>(
     });
     Forming {
         answer,
-        granted: Some(was_granted),
+        granted: was_granted,
     }
 }
 
-/// `form_judged` one bound block on a blocking thread. It does not hash, so
-/// it asks for no job: the proof inside `judged` is the one chain sync's
-/// executor paid for (CS2-Q1). Its time goes to `metrics`, when the
-/// service has a sink.
-fn spawn_form_judged<F>(
+/// `form_judged` one bound block on a blocking thread, under one `Chain`
+/// permit held for the life of the form (`OWNERSHIP_ROUND.md` `OW-R7`).
+/// It does not hash, so it asks for no cache: the proof inside `judged`
+/// is the one chain sync's executor paid for (CS2-Q1). Its signatures and
+/// proofs keep a core busy all the same, so it takes a permit and sends
+/// the same signal a hashed form does, and a span paces it (module docs).
+/// Its time goes to `metrics`, when the service has a sink. The answer is
+/// `None` when the form was abandoned, or the service stopped before the
+/// permit was granted.
+fn spawn_form_judged<P: Pow>(
+    shared: &Arc<Shared<P>>,
     candidate: Candidate,
     judged: Box<HeaderJudged>,
     claims: Claims,
     abandon: Arc<AtomicBool>,
-    metrics: Option<Arc<crate::metrics::Metrics>>,
-) -> tokio::task::JoinHandle<Option<Formed<F>>>
-where
-    F: Send + 'static,
-{
-    tokio::task::spawn_blocking(move || {
-        if abandon.load(Ordering::Acquire) {
-            return None;
-        }
-        let _forming = metrics.as_deref().map(crate::metrics::Metrics::judged_form);
-        let started = std::time::Instant::now();
-        let verdict = form_judged(candidate, &judged, &claims.references, &claims.network);
-        if let Some(metrics) = &metrics {
-            metrics.block_formed(started.elapsed());
-        }
-        if verdict.is_err() {
-            abandon.store(true, Ordering::Release);
-        }
-        Some(Ok(verdict))
-    })
+) -> Forming<P::Fault> {
+    let pow = Arc::clone(shared.pow());
+    let stop = Arc::clone(shared.stop_flag());
+    let metrics = shared.metrics.clone();
+    let (granted, was_granted) = oneshot::channel();
+    let answer = tokio::task::spawn_blocking(move || {
+        pow.hold_permit(Class::Chain, &stop, || {
+            let _span_may_send_its_next_form = granted.send(());
+            if abandon.load(Ordering::Acquire) {
+                return None;
+            }
+            let _forming = metrics.as_deref().map(crate::metrics::Metrics::judged_form);
+            let started = std::time::Instant::now();
+            let verdict = form_judged(candidate, &judged, &claims.references, &claims.network);
+            if let Some(metrics) = &metrics {
+                metrics.block_formed(started.elapsed());
+            }
+            if verdict.is_err() {
+                abandon.store(true, Ordering::Release);
+            }
+            Some(Ok(verdict))
+        })
+        .flatten()
+    });
+    Forming {
+        answer,
+        granted: was_granted,
+    }
 }
 
 /// What one form returned.
@@ -453,8 +469,9 @@ fn formed_one<F>(formed: Option<Formed<F>>, stopped: impl Fn(&F) -> bool) -> For
     }
 }
 
-/// Start the arrival's form. A judged proof asks for no job. A hashed one
-/// is one job of its class on its claimed seed.
+/// Start the arrival's form. A judged proof holds one `Chain` permit and
+/// asks for no cache. A hashed one is one job of its class on its claimed
+/// seed.
 fn begin_form<P: Pow>(
     shared: &Arc<Shared<P>>,
     proof: Proof,
@@ -463,10 +480,7 @@ fn begin_form<P: Pow>(
     abandon: Arc<AtomicBool>,
 ) -> Forming<P::Fault> {
     match proof {
-        Proof::Judged(judged) => Forming {
-            answer: spawn_form_judged(candidate, judged, claims, abandon, shared.metrics.clone()),
-            granted: None,
-        },
+        Proof::Judged(judged) => spawn_form_judged(shared, candidate, judged, claims, abandon),
         Proof::Hash { class } => spawn_form(shared, class, candidate, claims, abandon),
     }
 }
@@ -524,12 +538,11 @@ where
                         let _unread = sender.send(formed);
                     }
                 }));
-                // The next form is sent once this one's job was granted. A
-                // signal dropped unfired is a job that never was: a stop.
-                if let Some(granted) = granted {
-                    if granted.await.is_err() {
-                        break;
-                    }
+                // The next form is sent once this one's job or permit was
+                // granted. A signal dropped unfired is a form that never
+                // was: a stop.
+                if granted.await.is_err() {
+                    break;
                 }
             }
             for form in forming {

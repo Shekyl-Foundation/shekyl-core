@@ -74,6 +74,13 @@ pub trait Pow: Send + Sync + 'static {
         job: impl for<'job> FnOnce(&LendJob<'job, Self::Fault>) -> R,
     ) -> Option<R>;
 
+    /// Run `job` with one permit of `class` held for the whole job and no
+    /// cache: a form that judges without hashing (`OWNERSHIP_ROUND.md`
+    /// `OW-R7`). `None` when `stop` was set before the permit was granted.
+    /// Blocking.
+    fn hold_permit<R>(&self, class: Class, stop: &AtomicBool, job: impl FnOnce() -> R)
+        -> Option<R>;
+
     /// Wake every job waiting for a cache or a permit to read its stop
     /// flag again.
     fn wake(&self);
@@ -295,6 +302,15 @@ impl Pow for ProductionPow {
         })
     }
 
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        self.hasher.hold_permit(class, stop, job)
+    }
+
     fn wake(&self) {
         self.hasher.wake();
     }
@@ -389,6 +405,18 @@ where
             return None;
         }
         Some(job(self))
+    }
+
+    fn hold_permit<R>(
+        &self,
+        _class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        Some(job())
     }
 
     fn wake(&self) {}

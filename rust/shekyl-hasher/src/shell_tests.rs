@@ -675,6 +675,54 @@ fn a_thread_holding_a_permit_cannot_ask_for_a_job_on_a_cold_cache() {
     owner.stop();
 }
 
+/// `hold_permit` (`OWNERSHIP_ROUND.md` `OW-R7`): the job runs holding one
+/// permit of its class and no cache, gives it back when it returns, and
+/// may ask for nothing more: a job asked for from inside it is refused.
+/// A stop set before the permit is granted ends the wait.
+///
+/// Red edits: run the job before `acquire_unless` in `hold_permit`, and
+/// the held count inside it is 0; drop `InJob::enter` there, and the
+/// nested ask is refused for its permit instead, by the budget's check,
+/// with the wrong message.
+#[test]
+fn a_held_permit_job_holds_one_permit_and_asks_for_nothing_more() {
+    let _serial = serial();
+    let budget = budget(1);
+    let (hasher, owner) = started(Hasher::start(budget.clone()));
+    let stop = AtomicBool::new(false);
+    let held_inside = hasher
+        .hold_permit(Class::Chain, &stop, || budget.held(Class::Chain))
+        .expect("granted");
+    assert_eq!(held_inside, 1, "the job holds one Chain permit");
+    assert_eq!(budget.held(Class::Chain), 0, "and gives it back");
+    let nested = {
+        let hasher = hasher.clone();
+        std::thread::spawn(move || {
+            let stop = AtomicBool::new(false);
+            hasher.hold_permit(Class::Chain, &stop, || {
+                hasher.hold_permit(Class::Chain, &stop, || ())
+            })
+        })
+    };
+    let panic = nested.join().expect_err("the nested ask is refused");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(message.contains("asked for another job"), "{message}");
+    assert_eq!(budget.held(Class::Chain), 0, "the permit came back");
+    let permit = shekyl_processor_budget::testing::HeldElsewhere::acquire(&budget, Class::Chain);
+    let stopped = AtomicBool::new(true);
+    assert_eq!(
+        hasher.hold_permit(Class::Chain, &stopped, || ()),
+        None,
+        "a stop set first ends the wait"
+    );
+    drop(permit);
+    owner.stop();
+}
+
 /// §5.4 on a one-permit budget: a refill of the third waits for the permit
 /// at the third's class; a `Chain` job for that seed raises it, and the
 /// builder waits at `Chain` instead.
