@@ -1,0 +1,270 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The install against the real service manager, registry and file
+//! system. Each test needs an elevated session (CI's Windows runner is
+//! one) and names its own service, keys and directories, removed on drop,
+//! so it never touches a node's. The service's program is `cmd.exe`, an
+//! executable only the platform can write, which is not a service: the
+//! tests install without the start, and one shows a start that fails.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use shekyl_network::Network;
+use shekyl_win_sec::install::{delete_key, key_exists};
+use shekyl_win_sec::service::Manager;
+
+use super::*;
+
+/// A test's own plan, and its cleanup.
+struct Scratch {
+    plan: Plan,
+    base: PathBuf,
+}
+
+impl Scratch {
+    fn new(test: &str) -> Self {
+        assert!(
+            is_elevated().expect("this process's token"),
+            "this test registers a service and writes under HKEY_LOCAL_MACHINE; run it from \
+             an elevated session (CI's runner is one)"
+        );
+        let tag = format!("{test}-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("shekyl-install-{tag}"));
+        std::fs::create_dir_all(&base).expect("the test's directory");
+        let system = std::env::var_os("SystemRoot").expect("SystemRoot");
+        let exe = PathBuf::from(system).join("System32").join("cmd.exe");
+        let root = base.join("home");
+        let mut plan = Plan::daemon(Network::Testnet, exe, root.clone(), root.join("testnet"));
+        plan.name = format!("shekyl-test-{tag}");
+        plan.display_name.clone_from(&plan.name);
+        plan.shekyl_key = format!(r"SOFTWARE\Shekyl\Test-{tag}");
+        plan.rendezvous_key = format!(r"{}\Rendezvous", plan.shekyl_key);
+        // The parent of the test's own keys, which a real install finds or
+        // makes as `SOFTWARE\Shekyl`. The tests run together, so one of
+        // them creates it and the others find it.
+        ensure_parent_key();
+        Self { plan, base }
+    }
+}
+
+/// `SOFTWARE\Shekyl`, once per process. A second creator finds it already
+/// there; that is the same outcome as this process having made it.
+fn ensure_parent_key() {
+    use std::sync::Mutex;
+    static GATE: Mutex<()> = Mutex::new(());
+    let _hold = GATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if key_exists(r"SOFTWARE\Shekyl").unwrap() {
+        return;
+    }
+    match create_key(r"SOFTWARE\Shekyl", &parent_key_sddl()) {
+        Ok(()) | Err(CreateFault::Exists) => {}
+        Err(error) => panic!("SOFTWARE\\Shekyl: run the tests elevated ({error})"),
+    }
+}
+
+/// An install without the start: everything [`install`] makes, undone on
+/// a failure as it is.
+fn prepared(plan: &Plan) -> Result<Report, Box<Failed>> {
+    undoing(|made, report| prepare(plan, made, report))
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Ok(manager) = Manager::to_install() {
+            if let Ok(Some(service)) = manager.open(&self.plan.name) {
+                drop(service.delete());
+            }
+        }
+        drop(delete_key(&self.plan.network_key()));
+        drop(delete_key(&self.plan.rendezvous_key));
+        drop(delete_key(&self.plan.shekyl_key));
+        drop(std::fs::remove_dir_all(&self.base));
+    }
+}
+
+/// An install registers the service as D2 says and reads every setting
+/// back; its data home and subkey carry exactly their descriptors; every
+/// account may read its state; and a removal takes the service, the subkey
+/// and, asked to, the data away. Red edit: drop `set_delayed_start`, and
+/// the read-back refuses the install and undoes it.
+/// Two restarts, then no action: a service that keeps failing ends stopped
+/// (Rick, 2026-12-11). Red edit: drop the trailing `None`, and the service
+/// manager repeats the last restart for every later failure.
+#[test]
+fn a_service_that_keeps_failing_ends_stopped() {
+    assert_eq!(
+        failure_actions(),
+        [
+            FailureAction::Restart(Duration::from_secs(10)),
+            FailureAction::Restart(Duration::from_secs(60)),
+            FailureAction::None,
+        ]
+    );
+}
+
+#[test]
+fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
+    let scratch = Scratch::new("full");
+    let plan = &scratch.plan;
+    let report = prepared(plan).expect("the install");
+    assert_eq!(report, Report::default(), "nothing was found in place");
+
+    let manager = Manager::to_install().unwrap();
+    let service = manager.open(&plan.name).unwrap().expect("registered");
+    let settings = service.settings().unwrap();
+    assert_eq!(settings.command_line, plan.command_line().unwrap());
+    assert!(settings.command_line.starts_with('"'), "the path is quoted");
+    assert_eq!(settings.account, plan.account());
+    assert_eq!(settings.start, StartMode::Automatic { delayed: true });
+    assert_eq!(settings.process, ProcessKind::Own);
+    assert_eq!(settings.sid, SidKind::Restricted);
+    assert_eq!(settings.privileges, PRIVILEGES);
+    assert_eq!(settings.failure_reset, FAILURE_RESET);
+    assert_eq!(settings.failure_actions, failure_actions());
+    assert_eq!(
+        settings.failure_actions.last(),
+        Some(&FailureAction::None),
+        "a service that keeps failing ends stopped"
+    );
+    assert_eq!(with_status_for_all(&service.dacl_sddl().unwrap()), None);
+
+    let sid = account_sid(&plan.account())
+        .unwrap()
+        .expect("the account resolves");
+    assert_eq!(
+        path_sddl(&plan.data_dir).unwrap(),
+        canonical_sddl(&network_dir_sddl(sid.as_str())).unwrap()
+    );
+    assert_eq!(
+        path_sddl(&plan.root).unwrap(),
+        canonical_sddl(&root_sddl()).unwrap()
+    );
+    assert_eq!(
+        key_sddl(&plan.network_key()).unwrap(),
+        canonical_sddl(&network_key_sddl(sid.as_str())).unwrap()
+    );
+    drop(service);
+
+    remove(plan, true).expect("the removal");
+    assert!(manager.open(&plan.name).unwrap().is_none() || service_marked_deleted(plan));
+    assert!(!key_exists(&plan.network_key()).unwrap());
+    assert!(!plan.data_dir.exists());
+    assert!(plan.root.exists(), "the root stays");
+}
+
+/// `DeleteService` marks a service; the manager removes it once the last
+/// handle closes, which may lag the call.
+fn service_marked_deleted(plan: &Plan) -> bool {
+    std::thread::sleep(Duration::from_secs(2));
+    Manager::to_install()
+        .unwrap()
+        .open(&plan.name)
+        .unwrap()
+        .is_none()
+}
+
+/// A second install after a removal that kept the data keeps the network's
+/// directory, which is exactly the installer's; a data home made by anyone
+/// else is moved aside and reported, never adopted. Red edit: keep any
+/// directory found in place, and the second assertion fails.
+#[test]
+fn a_kept_home_is_kept_and_a_foreign_one_moves_aside() {
+    let scratch = Scratch::new("kept");
+    let plan = &scratch.plan;
+    prepared(plan).expect("the first install");
+    std::fs::write(plan.data_dir.join("chain"), b"kept").unwrap_or(());
+    remove(plan, false).expect("the removal");
+    std::thread::sleep(Duration::from_secs(2));
+    let report = prepared(plan).expect("the second install");
+    assert_eq!(
+        report,
+        Report::default(),
+        "the kept home is the installer's"
+    );
+    remove(plan, true).expect("the removal");
+
+    // A root made with the default, inherited descriptor: not the
+    // installer's.
+    std::thread::sleep(Duration::from_secs(2));
+    std::fs::remove_dir_all(&plan.root).unwrap();
+    std::fs::create_dir(&plan.root).unwrap();
+    let report = prepared(plan).expect("the install");
+    assert_eq!(report.moved_aside.len(), 1);
+    assert_eq!(report.moved_aside[0].0, plan.root);
+    assert!(report.moved_aside[0].1.exists());
+    remove(plan, true).expect("the removal");
+}
+
+/// An executable a non-administrator can write is refused before anything
+/// is registered: this test's own binary sits in a build directory the
+/// account owns. Red edit: skip the file's check, and the install goes on.
+#[test]
+fn an_executable_others_can_write_is_refused() {
+    let mut scratch = Scratch::new("path");
+    scratch.plan.exe = std::env::current_exe().unwrap();
+    let refused = prepared(&scratch.plan).unwrap_err();
+    assert_eq!(refused.refusal.code(), "service.path", "{refused}");
+    assert!(!refused.undone, "{refused}");
+    assert!(Manager::to_install()
+        .unwrap()
+        .open(&scratch.plan.name)
+        .unwrap()
+        .is_none());
+}
+
+/// A network subkey that already exists is someone else's: refused before
+/// the service is registered, and left as it was. Red edit: drop
+/// `check_keys`, and the service is registered first.
+#[test]
+fn an_existing_subkey_is_refused_before_anything_is_made() {
+    let scratch = Scratch::new("key");
+    let plan = &scratch.plan;
+    for key in [&plan.shekyl_key, &plan.rendezvous_key] {
+        shekyl_win_sec::install::create_key(key, &parent_key_sddl()).unwrap();
+    }
+    shekyl_win_sec::install::create_key(&plan.network_key(), &parent_key_sddl()).unwrap();
+    let refused = prepared(plan).unwrap_err();
+    assert_eq!(refused.refusal, Refusal::KeyExists(plan.network_key()));
+    assert!(!refused.undone, "{refused}");
+    assert!(Manager::to_install()
+        .unwrap()
+        .open(&plan.name)
+        .unwrap()
+        .is_none());
+    assert!(key_exists(&plan.network_key()).unwrap());
+}
+
+/// A start that does not reach `SERVICE_RUNNING` undoes the install: no
+/// service is left to restart at every boot, and the subkey and the empty
+/// directories go. `cmd.exe` never answers the service manager, so its
+/// start fails once the manager stops waiting for it. Red edit: return
+/// `start`'s refusal from `install` without the undo, and the service is
+/// still registered.
+#[test]
+fn a_failed_start_undoes_the_install() {
+    let scratch = Scratch::new("start");
+    let plan = &scratch.plan;
+    let failed = install(plan).unwrap_err();
+    assert!(failed.undone, "{failed}");
+    assert_eq!(failed.left, Vec::<String>::new(), "{failed}");
+    assert!(
+        matches!(failed.refusal.code(), "service.os" | "service.start"),
+        "{failed}"
+    );
+    assert!(
+        Manager::to_install()
+            .unwrap()
+            .open(&plan.name)
+            .unwrap()
+            .is_none()
+            || service_marked_deleted(plan)
+    );
+    assert!(!key_exists(&plan.network_key()).unwrap());
+    assert!(!plan.data_dir.exists());
+}

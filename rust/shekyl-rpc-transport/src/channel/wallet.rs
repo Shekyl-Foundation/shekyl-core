@@ -14,8 +14,8 @@ use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_grants::GrantSet;
 
 use super::{
-    load_or_create_client_key, read_bundle_file, BundleFileFault, ChannelFault, ChannelTarget,
-    KeyOrigin, Leg, Pool,
+    load_or_create_client_key, read_bundle_file, read_client_key, BundleFileFault, ChannelFault,
+    ChannelTarget, KeyOrigin, Leg, Pool,
 };
 
 /// The stem of the account key's file name. The network's name follows it,
@@ -69,16 +69,17 @@ impl RemoteNode {
 
 /// Load the account identity or create it on first use. A newly created
 /// identity stops here, before any network traffic.
+///
+/// Only a wallet's first remote use creates the key (D2). A read that
+/// must leave nothing behind, a status check or an enrollment word, takes
+/// [`held_target`].
 pub fn account_target(
     network: Network,
     leg: Leg,
     bundle: StaticPublic,
     key_file: Option<&Path>,
 ) -> Result<ChannelTarget, ChannelFault> {
-    let path = match key_file {
-        Some(path) => path.to_owned(),
-        None => default_key_file(network).map_err(ChannelFault::Local)?,
-    };
+    let path = key_path(network, key_file)?;
     let key = match load_or_create_client_key(&path).map_err(ChannelFault::Local)? {
         (key, KeyOrigin::Read) => key,
         (key, KeyOrigin::Created) => {
@@ -88,6 +89,55 @@ pub fn account_target(
         }
     };
     Ok(ChannelTarget::new(network.network_id(), bundle, key, leg))
+}
+
+/// What a read that creates no key finds: the thing it was asked for, or
+/// the path where this account holds no key.
+#[derive(Debug)]
+pub enum Held<T> {
+    /// The key is there.
+    Ready(T),
+    /// No key is at this path, and the read made none.
+    NoKey(PathBuf),
+}
+
+impl<T> Held<T> {
+    /// The ready value through `f`; the missing key's path as it was.
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Held<U> {
+        match self {
+            Self::Ready(value) => Held::Ready(f(value)),
+            Self::NoKey(path) => Held::NoKey(path),
+        }
+    }
+}
+
+/// The account identity as it is, never created: [`account_target`] for a
+/// read that must leave nothing behind.
+///
+/// # Errors
+///
+/// A key that cannot be read or is damaged, and an account with no home
+/// when `key_file` is unset. No key at the path is [`Held::NoKey`], not an
+/// error.
+pub fn held_target(
+    network: Network,
+    leg: Leg,
+    bundle: StaticPublic,
+    key_file: Option<&Path>,
+) -> Result<Held<ChannelTarget>, ChannelFault> {
+    let path = key_path(network, key_file)?;
+    Ok(match read_client_key(&path).map_err(ChannelFault::Local)? {
+        Some(key) => Held::Ready(ChannelTarget::new(network.network_id(), bundle, key, leg)),
+        None => Held::NoKey(path),
+    })
+}
+
+/// The account key's file: `key_file` as given, or the per-account default.
+fn key_path(network: Network, key_file: Option<&Path>) -> Result<PathBuf, ChannelFault> {
+    match key_file {
+        Some(path) => Ok(path.to_owned()),
+        None => default_key_file(network).map_err(ChannelFault::Local),
+    }
 }
 
 /// An engine connection. A cancelled exchange drops its lent session:

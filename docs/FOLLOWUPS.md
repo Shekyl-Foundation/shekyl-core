@@ -522,6 +522,10 @@ Default. Lands before genesis if it should exist at launch.
 
 
 
+- **On Linux, FreeBSD and macOS one `shekyl` account runs every network's node (RT-W14 D3).** So a compromised testnet daemon can write mainnet's rendezvous record and data. Windows has one service, account, directory and registry subkey per network (ruled 2026-12-10); the Unix half is not in RT-W14. Falsify by a testnet daemon whose account cannot write mainnet's record or data directory.
+  - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D3
+  - Target: pre-genesis
+
 - **The Windows installer does not create the daemon's machine-wide root (`INPUT_GRAMMAR.md` IG-F13).** IG-13 says only the installer creates `%ProgramData%\shekyl\`, and it creates it when the daemon runs as a Windows service. That waits on RT-W14 (`INPUT_GRAMMAR.md` §22, IG-Q64). The Linux half is built: the packages declare `/etc/shekyl/`. Falsify by a Windows install with `service` that leaves `%ProgramData%\shekyl\`.
   - Owner: [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) IG-Q64
   - Target: pre-genesis

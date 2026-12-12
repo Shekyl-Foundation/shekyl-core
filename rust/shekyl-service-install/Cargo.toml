@@ -1,0 +1,28 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-service-install"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Installs and removes the node as a Windows service (RT-W14): the order, the refusals and the descriptors; shekyl-cli's service words and the installer call it"
+publish = false
+
+# The order of an install and the policy it applies. Every Windows call is
+# shekyl-win-sec's, so this crate denies unsafe like every other (rule 145).
+[dependencies]
+# The network a service runs, and its name in the service's.
+shekyl-network = { path = "../shekyl-network" }
+
+[target.'cfg(windows)'.dependencies]
+# The service manager, the elevation check, the descriptors and the
+# registry.
+shekyl-win-sec = { path = "../shekyl-win-sec" }
+
+[lints]
+workspace = true

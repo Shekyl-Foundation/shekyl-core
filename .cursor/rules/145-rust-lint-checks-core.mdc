@@ -46,8 +46,8 @@ block. A new site is one of these kinds, or it is a design question before it
 is code:
 
 - **Calls into the operating system:** process hardening, memory locking,
-  resource limits, the platform's account, file, pipe and registry APIs, and
-  the clock.
+  resource limits, the platform's account, file, pipe, registry and service
+  manager APIs, and the clock.
 - **Calls into C:** the vendored RandomX reference, which `randomx-v2-sys`
   binds and `shekyl-randomx-differential` drives, outside every shipped binary
   (`scripts/ci/check_randomx_symbol_isolation.sh`).

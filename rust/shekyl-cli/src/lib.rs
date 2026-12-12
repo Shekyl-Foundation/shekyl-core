@@ -21,6 +21,7 @@ pub mod out;
 pub mod outcome;
 pub mod resolve;
 pub mod rpc_client;
+pub mod service;
 pub mod session;
 pub mod status;
 pub mod table;

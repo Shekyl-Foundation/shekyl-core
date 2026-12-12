@@ -37,7 +37,8 @@ use shekyl_rpc_client::wire;
 use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_transport::channel::default_key_file;
 use shekyl_rpc_transport::channel::{
-    account_target, bundle_text, create_client_key, fingerprint_hex, read_client_key, ChannelDaemon,
+    bundle_text, create_client_key, fingerprint_hex, held_target, read_client_key, ChannelDaemon,
+    Held,
 };
 use shekyl_rpc_types::hash::HashHex;
 use shekyl_rpc_types::kinds::NoParams;
@@ -151,13 +152,19 @@ fn resolve_leg(options: &EnrollOptions) -> Result<NodeLeg, String> {
     let Some(remote) = &options.remote else {
         return NodeLeg::this_computer(options.network, request);
     };
-    let target = account_target(
+    // The key is read, never made: a node enrolls through a key it already
+    // granted `enroll`, which a key made here cannot be.
+    let target = match held_target(
         options.network,
         remote.leg.clone(),
         remote.bundle().map_err(|e| e.to_string())?,
         options.key_file.as_deref(),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?
+    {
+        Held::Ready(target) => target,
+        Held::NoKey(path) => return Err(no_key_line(&path)),
+    };
     ChannelDaemon::connect(&target, request, shekyl_rpc_transport::local::CALL_WITHIN)
         .map(NodeLeg::Channel)
         .map_err(|fault| fault.to_string())
@@ -173,10 +180,16 @@ fn key_create(path: &Path) -> Result<String, String> {
 fn key_show(path: &Path) -> Result<String, String> {
     read_client_key(path)?
         .map(|key| fingerprint_hex(key.public()))
-        .ok_or_else(|| {
-            format!(
-                "this client has no key at {}; make one with `rpc key create`",
-                path.display()
-            )
-        })
+        .ok_or_else(|| no_key_line(path))
+}
+
+/// A word that reads this client's key found none at `path`. No word that
+/// reads the key makes one; only a wallet opening its channel does (D2),
+/// or `rpc key create`.
+pub(crate) fn no_key_line(path: &Path) -> String {
+    format!(
+        "this client has no key at {}; `rpc key create` makes one and prints its fingerprint \
+         for the node's operator to enroll",
+        path.display()
+    )
 }
