@@ -488,10 +488,10 @@ ARMED_EMBARGO=(
 #     Its daemon has a peer, because a persona's host starts only under a
 #     daemon that follows the chain (SINGLE_STAKE_ENTRY.md §4.4). After the
 #     bond lands the walk goes on into the tip gate: the peer leaves, the
-#     cadence starts again, and for the launch standoff's bound and a
-#     minute more (11 min) no host starts and the start row reads held;
+#     cadence starts again, and for the launch standoff's bound and
+#     five minutes more (15 min) no host starts and the start row reads held;
 #     the peer returns and the onion comes up only then. That adds the
-#     11 min watch, one standoff draw (0-10 min) and one publication.
+#     15 min watch, one standoff draw (0-10 min) and one publication.
 ARMED_TOR=(
   engine::regtest_e2e::e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six
 )

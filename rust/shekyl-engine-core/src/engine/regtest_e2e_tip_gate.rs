@@ -138,13 +138,14 @@ fn start_alarm(alarms: &shekyl_operator_alarm::OperatorAlarms) -> Option<Operato
 /// whose host is down. The daemon's peer leaves, so the daemon is up and
 /// answering and reads as having no peers. The cadence is started again,
 /// as at an open after a crash. For the whole launch standoff's bound and
-/// a minute more, no host starts and the start row reads held, with the
+/// five minutes more, no host starts and the start row reads held, with the
 /// daemon's own reason. Then the peer comes back: the row clears, the host
 /// starts, and the persona's onion is confirmed.
 ///
-/// Red edit: move the `hold_until_tip` loop in `run_serving_task` after
-/// `start_host`. The host is then up inside the watch, with its daemon
-/// still peerless, and the watch's posture assertion fails.
+/// Red edit: make `hold_until_tip` return `Hold::Released` straight after
+/// it reports the hold, and drop the tip's re-check after the standoff.
+/// The row still reads held and the host starts anyway, inside the watch,
+/// with its daemon still peerless: the watch's posture assertion fails.
 pub(super) async fn a_restart_is_held_until_the_daemon_follows_the_chain(
     daemon: &RegtestDaemon,
     partner: &mut Partner,
@@ -152,10 +153,11 @@ pub(super) async fn a_restart_is_held_until_the_daemon_follows_the_chain(
     tor_file: &crate::TorFile,
     p_slot: shekyl_types::PSlot,
 ) {
-    /// Longer than any launch standoff draw: a start that was not held is
-    /// up inside it.
+    /// Longer than any launch standoff draw and the persona's Tor reaching
+    /// ready after it: a start that was not held has pinned its serve set
+    /// inside it.
     const HELD_WATCH: Duration =
-        DEFAULT_SERVING_LAUNCH_WINDOW.saturating_add(Duration::from_secs(60));
+        DEFAULT_SERVING_LAUNCH_WINDOW.saturating_add(Duration::from_secs(5 * 60));
     /// The standoff's bound again, and the start itself.
     const STARTS_WITHIN: Duration =
         DEFAULT_SERVING_LAUNCH_WINDOW.saturating_add(Duration::from_secs(120));

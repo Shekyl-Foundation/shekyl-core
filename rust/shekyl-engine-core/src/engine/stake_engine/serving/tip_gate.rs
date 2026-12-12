@@ -85,8 +85,17 @@ impl TipSource {
 }
 
 impl TipFeed {
+    /// Wait for the producer's next reading. `None` once it is gone.
+    #[cfg(test)]
+    pub(super) async fn next_reading(&mut self) -> Option<TipReading> {
+        self.readings.changed().await.ok()?;
+        *self.readings.borrow_and_update()
+    }
+}
+
+impl TipFeed {
     /// Ask the producer to read the daemon now.
-    fn reread(&self) {
+    pub(super) fn reread(&self) {
         self.reread.notify_one();
     }
 }

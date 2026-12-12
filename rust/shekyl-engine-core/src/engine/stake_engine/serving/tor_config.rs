@@ -323,6 +323,34 @@ fn establish_data_dir(path: &std::path::Path) -> Result<(), TorConfigError> {
 mod tests {
     use super::*;
 
+    /// **The instance saying the machine slept is the wake the tip watch
+    /// acts on, and no other line is.** Red edit: drop the `Resumed` test
+    /// from `LoggedLines::line` and the counter never moves, so a wake
+    /// clears no tip and tells no operator.
+    #[test]
+    fn the_resumed_line_counts_a_wake_and_no_other_line_does() {
+        let (wakes, counted) = tokio::sync::watch::channel(0);
+        let lines = LoggedLines { wakes };
+        lines.line(PersonaLine {
+            kind: LineKind::TorStatement,
+            level: LineLevel::Info,
+        });
+        lines.line(PersonaLine {
+            kind: LineKind::ClockEvidence,
+            level: LineLevel::Warn,
+        });
+        assert_eq!(*counted.borrow(), 0, "a line that is not a wake counted");
+        lines.line(PersonaLine {
+            kind: LineKind::Resumed,
+            level: LineLevel::Info,
+        });
+        lines.line(PersonaLine {
+            kind: LineKind::Resumed,
+            level: LineLevel::Info,
+        });
+        assert_eq!(*counted.borrow(), 2, "each wake said is one wake counted");
+    }
+
     #[test]
     fn the_data_dir_is_derived_from_the_wallet_path_and_created() {
         let tmp = tempfile::tempdir().expect("tmp");

@@ -705,6 +705,61 @@ mod tests {
         );
     }
 
+    /// **The producer reads the daemon at once on a start and at once when
+    /// asked, not one polling interval later** (Rick, 2026-12-11). Time is
+    /// paused and the interval is an hour: a reading that waited for the
+    /// interval shows as an hour on the clock.
+    ///
+    /// Red edit: drop the `source.asked()` arm of the refresher's `select!`
+    /// and the second reading comes an hour late; skip the interval's
+    /// first tick and the first one does.
+    #[tokio::test(start_paused = true)]
+    async fn the_refresher_reads_at_once_on_a_start_and_when_asked() {
+        use super::super::tip_gate::tip_channel;
+        use std::sync::Arc;
+
+        const INTERVAL: Duration = Duration::from_secs(3_600);
+        let tip = Arc::new(DaemonTipCache::new(Duration::from_secs(36_000)));
+        let rpc = CannedRpc::replying(&reply(&json!({ "height": 9_000 })));
+        let (source, mut feed) = tip_channel();
+        let began = tokio::time::Instant::now();
+        let refresher = tokio::spawn(run_daemon_tip_refresher(
+            rpc,
+            Arc::downgrade(&tip),
+            INTERVAL,
+            source,
+        ));
+        let synced = Some(TipReading::Synced(BlockHeight::from_raw(9_000)));
+
+        assert_eq!(feed.next_reading().await, synced);
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "the first reading waited {:?}",
+            began.elapsed()
+        );
+        assert_eq!(tip.height(), Some(BlockHeight::from_raw(9_000)));
+
+        // A wake: the cache is cleared and a read asked for.
+        tip.clear();
+        feed.reread();
+        assert_eq!(feed.next_reading().await, synced);
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "the reading asked for waited {:?}",
+            began.elapsed()
+        );
+        assert_eq!(
+            tip.height(),
+            Some(BlockHeight::from_raw(9_000)),
+            "the read that was asked for stamped the cache"
+        );
+
+        // Nothing asked: the next reading is the interval's.
+        assert_eq!(feed.next_reading().await, synced);
+        assert!(began.elapsed() >= INTERVAL);
+        refresher.abort();
+    }
+
     #[tokio::test]
     async fn a_reply_that_stopped_following_clears_a_held_tip() {
         let tip = DaemonTipCache::new(tip_max_age(BLOCK_TARGET));
