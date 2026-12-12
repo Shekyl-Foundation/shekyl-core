@@ -214,7 +214,11 @@ fn a_failed_start_undoes_the_install() {
         "{failed}"
     );
     assert!(
-        Manager::to_install().unwrap().open(&plan.name).unwrap().is_none()
+        Manager::to_install()
+            .unwrap()
+            .open(&plan.name)
+            .unwrap()
+            .is_none()
             || service_marked_deleted(plan)
     );
     assert!(!key_exists(&plan.network_key()).unwrap());

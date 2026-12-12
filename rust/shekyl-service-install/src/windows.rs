@@ -20,8 +20,8 @@ use shekyl_win_sec::service::{
 
 use crate::{
     aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait_running,
-    with_status_for_all, Failed, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET,
-    POLL, PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
+    with_status_for_all, Failed, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET, POLL,
+    PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
 };
 
 /// `SERVICE_AUTO_START`.

@@ -502,7 +502,10 @@ impl fmt::Display for Refusal {
                 match end {
                     StartEnd::Stopped { win32, specific } => {
                         if *win32 == ERROR_SERVICE_SPECIFIC_ERROR {
-                            write!(f, "The node stopped at its start, with its code {specific}.")?;
+                            write!(
+                                f,
+                                "The node stopped at its start, with its code {specific}."
+                            )?;
                         } else {
                             write!(f, "The node stopped at its start (Windows error {win32}).")?;
                         }
@@ -539,7 +542,12 @@ impl fmt::Display for Failed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.refusal)?;
         for (from, to) in &self.report.moved_aside {
-            write!(f, " {} was moved aside to {}.", from.display(), to.display())?;
+            write!(
+                f,
+                " {} was moved aside to {}.",
+                from.display(),
+                to.display()
+            )?;
         }
         if !self.left.is_empty() {
             write!(
