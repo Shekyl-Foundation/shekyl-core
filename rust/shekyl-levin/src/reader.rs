@@ -122,11 +122,26 @@ const _: () = assert!(RECEIVE_BUFFER_BEFORE_SESSION < receive_buffer_bytes(CAP_N
 /// Two kinds. This node's tip caps ([`TipCaps`]) follow its tip, and the
 /// session sets them from the same value it advertises its height from.
 /// An answer's cap is registered by the request it answers, **before**
-/// that request is sent, so the answer can never arrive ahead of its cap;
-/// answers of one command arrive in request order, and each delivered
-/// answer spends the oldest cap. With none registered, an answer command
-/// takes [`CAP_BEFORE_SESSION`], so an answer nobody asked for is refused
-/// at its header.
+/// that request is sent, so the answer can never arrive ahead of its cap,
+/// and a delivered answer spends it. With none registered, an answer
+/// command takes [`CAP_BEFORE_SESSION`], so an answer nobody asked for is
+/// refused at its header.
+///
+/// The two answer commands hold their caps differently, as their askers
+/// hold their requests:
+///
+/// - **A body response (2014)** has one slot. The asker holds one body
+///   request per session, and a request past its deadline is not withdrawn
+///   from the peer: a later request replaces it here as it does in the
+///   asker. So a request that is never answered leaves no cap behind for
+///   the next answer to be read against; its late answer, if one comes, is
+///   read against the request that replaced it, and the asker judges it
+///   against that request too.
+/// - **A bundle body response (2017)** has a queue: several requests are
+///   in flight, every one is answered, if only with nothing (`SCS-P27`),
+///   and answers come in request order, so each delivered answer spends
+///   the oldest cap. The asker closes a session that leaves its asks
+///   unanswered past its bound, and the queue goes with the session.
 ///
 /// Clones name the same caps: the reader holds one, the session's send
 /// path another.
@@ -138,17 +153,10 @@ pub struct ReceiveCaps {
 #[derive(Debug)]
 struct CapsState {
     tip: TipCaps,
-    bodies: VecDeque<u64>,
+    /// The awaited body response's cap: one slot (type docs).
+    bodies: Option<u64>,
+    /// The awaited bundle body responses' caps, oldest first.
     bundle_bodies: VecDeque<u64>,
-}
-
-impl CapsState {
-    fn awaited(&mut self, answer: AnswerCommand) -> &mut VecDeque<u64> {
-        match answer {
-            AnswerCommand::Bodies => &mut self.bodies,
-            AnswerCommand::BundleBodies => &mut self.bundle_bodies,
-        }
-    }
 }
 
 impl ReceiveCaps {
@@ -158,7 +166,7 @@ impl ReceiveCaps {
         Self {
             inner: Arc::new(Mutex::new(CapsState {
                 tip,
-                bodies: VecDeque::new(),
+                bodies: None,
                 bundle_bodies: VecDeque::new(),
             })),
         }
@@ -177,9 +185,14 @@ impl ReceiveCaps {
     }
 
     /// A request whose answer is `answer` is about to be sent: that answer
-    /// takes `cap`. Call before the request is queued.
+    /// takes `cap`. Call before the request is queued. A body request
+    /// replaces the one awaited before it (type docs).
     pub fn await_answer(&self, answer: AnswerCommand, cap: u64) {
-        self.state().awaited(answer).push_back(cap);
+        let mut state = self.state();
+        match answer {
+            AnswerCommand::Bodies => state.bodies = Some(cap),
+            AnswerCommand::BundleBodies => state.bundle_bodies.push_back(cap),
+        }
     }
 
     /// The caps in force now.
@@ -188,14 +201,20 @@ impl ReceiveCaps {
         let state = self.state();
         CapsInForce {
             tip: state.tip,
-            bodies: state.bodies.front().copied(),
+            bodies: state.bodies,
             bundle_bodies: state.bundle_bodies.front().copied(),
         }
     }
 
     /// An answer of `answer` was delivered: its cap is spent.
     fn answered(&self, answer: AnswerCommand) {
-        self.state().awaited(answer).pop_front();
+        let mut state = self.state();
+        match answer {
+            AnswerCommand::Bodies => state.bodies = None,
+            AnswerCommand::BundleBodies => {
+                state.bundle_bodies.pop_front();
+            }
+        }
     }
 }
 

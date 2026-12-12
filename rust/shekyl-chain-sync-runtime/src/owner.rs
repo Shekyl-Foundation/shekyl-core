@@ -462,12 +462,48 @@ fn encode(message: &Message) -> Result<Encoded, String> {
     message.encode().map_err(|err| err.to_string())
 }
 
+/// The answer to the body request `request`, served as `served`. One this
+/// node cannot serve is still answered, every hash missed: the asker holds
+/// the answer's cap until an answer comes (`shekyl_levin::ReceiveCaps`).
+fn answer_bodies(
+    request: &RequestBodies,
+    served: Result<shekyl_levin::ResponseBodies, String>,
+) -> Result<Encoded, String> {
+    served
+        .and_then(|response| encode(&Message::ResponseBodies(response)))
+        .or_else(|err| {
+            tracing::error!(%err, "a body request is answered with every hash missed");
+            encode(&Message::ResponseBodies(shekyl_levin::ResponseBodies {
+                bodies: Vec::new(),
+                deferred: Vec::new(),
+                missed_ids: request.hashes.clone(),
+            }))
+        })
+}
+
+/// The answer to a bundle body request, served as `served`. One this node
+/// cannot serve is still answered, with nothing (`SCS-P27`), as
+/// [`answer_bodies`].
+fn answer_bundle_bodies(
+    served: Result<shekyl_levin::ResponseBundleBodies, String>,
+) -> Result<Encoded, String> {
+    served
+        .and_then(|response| encode(&Message::ResponseBundleBodies(response)))
+        .or_else(|err| {
+            tracing::error!(%err, "a bundle body request is answered with nothing");
+            encode(&Message::ResponseBundleBodies(
+                shekyl_levin::ResponseBundleBodies { bodies: Vec::new() },
+            ))
+        })
+}
+
 /// What serving one request came to.
 enum Served {
     /// The answer, framed.
     Send(Encoded),
-    /// Nothing is sent: the store could not answer, or the block left the
-    /// main chain after it was announced.
+    /// Nothing is sent: a header or missing-transaction request the store
+    /// could not answer, or a block that left the main chain after it was
+    /// announced. A body or bundle body request is always answered.
     Nothing,
     /// The request was the peer's fault: the session closes.
     Close(MissingTxsRefused),
@@ -1278,14 +1314,15 @@ where
                     .map_err(|err| err.to_string())
                     .and_then(|response| encode(&Message::ResponseHeaders(response)))
                     .map(Served::Send),
-                ServeRequest::Bodies(request) => serve_bodies(&store, &request)
-                    .map_err(|err| err.to_string())
-                    .and_then(|response| encode(&Message::ResponseBodies(response)))
-                    .map(Served::Send),
-                ServeRequest::BundleBodies(request) => serve_bundle_bodies(&store, &request)
-                    .map_err(|err| err.to_string())
-                    .and_then(|response| encode(&Message::ResponseBundleBodies(response)))
-                    .map(Served::Send),
+                ServeRequest::Bodies(request) => answer_bodies(
+                    &request,
+                    serve_bodies(&store, &request).map_err(|err| err.to_string()),
+                )
+                .map(Served::Send),
+                ServeRequest::BundleBodies(request) => answer_bundle_bodies(
+                    serve_bundle_bodies(&store, &request).map_err(|err| err.to_string()),
+                )
+                .map(Served::Send),
                 ServeRequest::MissingTxs(request) => serve_missing_txs(&store, &request)
                     .map_err(|err| err.to_string())
                     .and_then(|served| match served {

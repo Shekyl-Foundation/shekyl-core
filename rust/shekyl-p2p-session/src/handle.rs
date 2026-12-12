@@ -86,11 +86,7 @@ impl Message {
     /// and a bundle body request's. `None` for every other message.
     #[must_use]
     pub const fn answer(&self) -> Option<AnswerCommand> {
-        match self {
-            Self::RequestBodies(_) => Some(AnswerCommand::Bodies),
-            Self::RequestBundleBodies(_) => Some(AnswerCommand::BundleBodies),
-            _ => None,
-        }
+        AnswerCommand::to(self.command())
     }
 
     /// The bucket, framed as a notification. Encode once and send the
@@ -301,15 +297,25 @@ impl SessionHandle {
         };
         let encoded = message.encode().map_err(SendRefused::Encoding)?;
         self.caps.await_answer(answer, answer_cap);
-        self.send_encoded(&encoded)
+        self.queue(&encoded)
     }
 
     /// Queue an already-encoded message. The bytes are copied: one
     /// [`Encoded`] goes to many sessions.
     ///
     /// # Errors
-    /// [`SendRefused::QueueFull`] or [`SendRefused::Closed`].
+    /// [`SendRefused::QueueFull`] or [`SendRefused::Closed`]; and
+    /// [`SendRefused::NoAnswerCap`] for a request whose answer needs a cap,
+    /// which goes through [`Self::request`].
     pub fn send_encoded(&self, encoded: &Encoded) -> Result<(), SendRefused> {
+        if AnswerCommand::to(encoded.command()).is_some() {
+            return Err(SendRefused::NoAnswerCap);
+        }
+        self.queue(encoded)
+    }
+
+    /// Queue `encoded` on the connector's send queue, unchecked.
+    fn queue(&self, encoded: &Encoded) -> Result<(), SendRefused> {
         self.control.send(self.id, encoded.bytes().to_vec())
     }
 

@@ -11,7 +11,8 @@
 use crate::common::{inbound_clearnet, kind, outbound_clearnet, Event, Rig, Settings};
 use crate::session_test;
 use shekyl_levin::{
-    notify, PortableMap, Received, RequestBodies, ResponseBodies, TipCaps, CAP_BEFORE_SESSION,
+    notify, PortableMap, Received, RequestBodies, RequestBundleBodies, ResponseBodies, TipCaps,
+    CAP_BEFORE_SESSION,
 };
 use shekyl_p2p_session::{CloseKind, Command, Message, SendRefused};
 
@@ -39,15 +40,32 @@ fn request_bodies() -> Message {
     })
 }
 
-// Red edit: let `SessionHandle::send` take a request (drop its
-// `answer()` check). The request then goes out with no cap registered.
+// Neither send path takes a request whose answer it caps, encoded or
+// not. Red edit: drop the `answer()` check from `SessionHandle::send`, or
+// the `AnswerCommand::to` check from `SessionHandle::send_encoded`. The
+// request then goes out with no cap registered.
 session_test!(a_request_whose_answer_it_caps_is_refused_by_send, async {
     let mut rig = Rig::new(Settings::default());
     let (session, _wire) = rig.dial_kept(outbound_clearnet(40)).await;
-    assert!(matches!(
-        session.send(&request_bodies()),
-        Err(SendRefused::NoAnswerCap)
-    ));
+    let bundle_bodies = Message::RequestBundleBodies(RequestBundleBodies {
+        hashes: vec![[6; 32]],
+    });
+    for request in [request_bodies(), bundle_bodies] {
+        assert!(
+            matches!(session.send(&request), Err(SendRefused::NoAnswerCap)),
+            "{:?} by send",
+            request.command()
+        );
+        let encoded = request.encode().expect("encodes");
+        assert!(
+            matches!(
+                session.send_encoded(&encoded),
+                Err(SendRefused::NoAnswerCap)
+            ),
+            "{:?} by send_encoded",
+            request.command()
+        );
+    }
 });
 
 // Red edit: drop the `await_answer` call from `SessionHandle::request`.

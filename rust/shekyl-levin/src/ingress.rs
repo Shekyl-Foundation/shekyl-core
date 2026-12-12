@@ -55,7 +55,7 @@
 //!   awaited, the command takes [`CAP_BEFORE_SESSION`], so an answer
 //!   nothing asked for is refused at its header.
 //!
-////! # No packet limit
+//! # No packet limit
 //!
 //! There is no packet limit beside these caps (`PWD-T6`). Before the
 //! session is established the only legal message is the Levin handshake,
@@ -314,6 +314,17 @@ impl AnswerCommand {
         }
     }
 
+    /// The answer a request of `command` fixes the cap of, if it is such a
+    /// request: a body request (2013) or a bundle body request (2016).
+    #[must_use]
+    pub const fn to(command: Command) -> Option<Self> {
+        match command {
+            Command::RequestBodies => Some(Self::Bodies),
+            Command::RequestBundleBodies => Some(Self::BundleBodies),
+            _ => None,
+        }
+    }
+
     /// The answer command `command` is, if it is one.
     #[must_use]
     pub const fn of(command: u32) -> Option<Self> {
@@ -326,13 +337,12 @@ impl AnswerCommand {
 }
 
 /// The caps in force on one established session: this node's tip caps,
-/// and the cap of the oldest answer it awaits of each answer command.
+/// and the cap of the answer it awaits next of each answer command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapsInForce {
     /// This node's tip caps.
     pub tip: TipCaps,
-    /// The oldest awaited body response's cap, or `None` when none is
-    /// awaited.
+    /// The awaited body response's cap, or `None` when none is awaited.
     pub bodies: Option<u64>,
     /// The oldest awaited bundle body response's cap, or `None`.
     pub bundle_bodies: Option<u64>,

@@ -1141,6 +1141,76 @@ fn awaited_answers_take_their_caps_in_order_and_spend_them() {
     );
 }
 
+/// Bundle body answers take their caps oldest first: with a small cap
+/// registered before a large one, an answer at the large size is refused
+/// against the small.
+///
+/// Red edit: read the newest cap in `in_force` (`back()` for `front()`).
+/// The large answer is then admitted.
+#[test]
+fn a_bundle_body_answer_is_read_against_the_oldest_cap() {
+    let small = shekyl_levin::ResponseBundleBodiesSize::EMPTY
+        .with(caps::bundle().bodies)
+        .encoded_len()
+        .unwrap();
+    let large = shekyl_levin::response_bodies_cap(caps::section()).unwrap();
+    assert!(small < large, "the caps differ");
+    let caps = caps::session();
+    let mut reader = BucketReader::new();
+    reader.complete_handshake(caps.clone());
+    caps.await_answer(shekyl_levin::AnswerCommand::BundleBodies, small);
+    caps.await_answer(shekyl_levin::AnswerCommand::BundleBodies, large);
+
+    let head = shekyl_levin::BucketHead::make(2017, large, Flags::REQUEST, false).write();
+    reader.feed(&head).unwrap();
+    assert_eq!(
+        reader.next_message(),
+        Err(Error::OversizePacket {
+            claimed: large,
+            limit: small,
+        }),
+        "the large answer against the oldest cap"
+    );
+}
+
+/// A body request that is never answered leaves no cap behind: the next
+/// body request replaces it, and that request's answer is read at its own
+/// cap. Once delivered, the slot is spent.
+///
+/// Red edit: keep the body caps in a queue (`await_answer` pushes, `answered`
+/// pops the oldest). The second request's answer is then read against the
+/// first request's smaller cap and refused.
+#[test]
+fn a_body_request_never_answered_leaves_no_cap_behind() {
+    let unanswered = 2 * CAP_BEFORE_SESSION;
+    let answered = shekyl_levin::response_bodies_cap(caps::section()).unwrap();
+    assert!(unanswered < answered, "the caps differ");
+    let caps = caps::session();
+    let mut reader = BucketReader::new();
+    reader.complete_handshake(caps.clone());
+    caps.await_answer(shekyl_levin::AnswerCommand::Bodies, unanswered);
+    caps.await_answer(shekyl_levin::AnswerCommand::Bodies, answered);
+
+    let mut rest = notify(2014, &vec![0u8; usize::try_from(answered).unwrap()]);
+    let mut delivered = None;
+    while delivered.is_none() {
+        reader.feed_pending(&mut rest).unwrap();
+        delivered = reader.next_message().unwrap();
+    }
+    assert!(rest.is_empty(), "the answer at its own request's cap");
+
+    let after = shekyl_levin::BucketHead::make(2014, unanswered, Flags::REQUEST, false).write();
+    reader.feed(&after).unwrap();
+    assert_eq!(
+        reader.next_message(),
+        Err(Error::OversizePacket {
+            claimed: unanswered,
+            limit: CAP_BEFORE_SESSION,
+        }),
+        "no cap is left once the answer is delivered"
+    );
+}
+
 /// A message admitted under a tip cap completes after the cap falls: the
 /// cap is read once, at the header, and the buffer ceiling is the bucket
 /// of the message being read while it is read. The next header takes the

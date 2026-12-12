@@ -157,8 +157,13 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
 
     /// Hand the reader as much of [`Self::unread`] as the ceiling allows,
     /// under this node's tip caps as now advertised. The bytes arrived
-    /// after any claim a peer sent them against, and the advertised tip
-    /// only moves forward, so the caps read here cover them.
+    /// after any claim a peer sent them against. The caps at a tip cover
+    /// every block within the reorg cap below its successor, so a tip that
+    /// moved forward still covers a block sent against the one before it.
+    /// A reorg onto a shorter chain is the exception: a block sent against
+    /// the higher tip it left can name an epoch only that branch opened,
+    /// which the caps at the new tip do not read (the branch sizes of
+    /// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.4, the `SO-D12u` blocker).
     fn feed_unread(&mut self) -> Result<(), shekyl_levin::Error> {
         if let Some(caps) = &self.caps {
             caps.set_tip(self.shared.tip.borrow().caps);
