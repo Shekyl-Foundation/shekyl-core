@@ -560,21 +560,26 @@ def storage_refusal(fstype):
 
 
 def header(args, stamp):
-    """What every record names: the host, the build, the chain and the cache."""
+    """What every record names: the host, the build, the chain and the cache.
+    The record is committed to a public tree, so it names no local path: the
+    bench binary by its file name and SHA-256, and the snapshot cache by where
+    its root came from (the snapshots themselves by their seals' keys)."""
     return {
         "row": "PB-D1",
         "captured_utc": stamp,
         "device": _read("/proc/device-tree/model"),
         "machine": platform.machine(),
         "git_rev": args.rev or _sh(["git", "-C", ROOT, "rev-parse", "HEAD"]),
-        "bench_bin": ({"path": args.bench_bin, "sha256": file_sha256(args.bench_bin)}
+        "bench_bin": ({"name": os.path.basename(args.bench_bin),
+                       "sha256": file_sha256(args.bench_bin)}
                       if args.bench_bin else None),
         "rustc": (binary_rustc(args.bench_bin) if args.bench_bin
                   else _sh(["rustc", "-V"], cwd=RUST)),
         "rustflags": os.environ.get("RUSTFLAGS"),
         "chain": CHAIN,
         "pin": pin(),
-        "snapshots": os.environ.get("SHEKYL_CHAIN_SNAPSHOTS"),
+        "snapshots_root": ("SHEKYL_CHAIN_SNAPSHOTS" if os.environ.get("SHEKYL_CHAIN_SNAPSHOTS")
+                           else "the forge's cache"),
     }
 
 
@@ -813,6 +818,11 @@ def _selftest():
     check("an uncapped scope is refused", cap_refusal(lambda cmd: "max\n") is not None, True)
     check("a scope that did not run is refused", cap_refusal(lambda cmd: None) is not None,
           True)
+    named = header(argparse.Namespace(rev="0" * 40, bench_bin=os.path.abspath(__file__)), "t")
+    check("a record names no local path",
+          [v for v in json.dumps(named).split('"') if v.startswith("/")
+           and not v.startswith(("/dev/", "/proc/"))], [])
+    check("the bench binary by name and hash", sorted(named["bench_bin"]), ["name", "sha256"])
     code, out, peak = measured([sys.executable, "-c", "print('{\"a\":1}')"], None, None,
                                subprocess.DEVNULL)
     check("measured keeps the exit code and stdout", (code, rows_of(out)), (0, [{"a": 1}]))
