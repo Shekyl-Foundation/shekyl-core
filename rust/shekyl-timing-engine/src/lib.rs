@@ -13,8 +13,18 @@
 //! A [`Tick`] is nanoseconds since the clock's origin. [`MonotonicClock`] is
 //! the production clock, one origin for the whole process. [`ManualClock`]
 //! is the one tests move by hand.
+//!
+//! A tick counts awake time. [`Asleep`] is the other half: how long the
+//! machine has slept since the origin. [`Asleep::elapsed`] is a span that
+//! counts that sleep, and [`Asleep::due`] is the awake-clock instant when
+//! the span has passed.
 
 #![deny(unsafe_code)]
+
+mod asleep;
+mod through;
+
+pub use asleep::Asleep;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -81,6 +91,9 @@ pub trait Clock: sealed::Sealed {
         Stamp(self.now())
     }
 
+    /// How long the machine has slept since this clock's origin.
+    fn asleep(&self) -> Asleep;
+
     /// How long to sleep before `deadline`.
     ///
     /// `Some(Duration::ZERO)` means the deadline is already due.
@@ -99,23 +112,37 @@ pub trait Clock: sealed::Sealed {
 #[derive(Clone, Debug)]
 pub struct ManualClock {
     now: Arc<AtomicU64>,
+    asleep: Arc<AtomicU64>,
 }
 
 impl ManualClock {
     pub fn new(now: Tick) -> Self {
         Self {
             now: Arc::new(AtomicU64::new(now.get())),
+            asleep: Arc::new(AtomicU64::new(0)),
         }
     }
 
     pub fn set(&self, now: Tick) {
         self.set_now(now);
     }
+
+    /// The machine slept for `nanos`: the tick stays where it is, as it
+    /// does across a real sleep.
+    pub fn sleep(&self, nanos: u64) {
+        let total = self.asleep.load(Ordering::Acquire);
+        self.asleep
+            .store(total.saturating_add(nanos), Ordering::Release);
+    }
 }
 
 impl Clock for ManualClock {
     fn now(&self) -> Tick {
         Tick::new(self.now.load(Ordering::Acquire))
+    }
+
+    fn asleep(&self) -> Asleep {
+        Asleep::from_total(self.asleep.load(Ordering::Acquire))
     }
 
     fn wait_for(&self, deadline: Tick) -> Option<Duration> {
@@ -133,7 +160,30 @@ impl Clock for ManualClock {
 
 /// The process origin every [`MonotonicClock`] measures from: the first
 /// reading any of them took.
-static PROCESS_ORIGIN: OnceLock<source::Reading> = OnceLock::new();
+static PROCESS_ORIGIN: OnceLock<Origin> = OnceLock::new();
+
+/// The largest sleep total any [`MonotonicClock`] has read, so a reading
+/// never goes back ([`MonotonicClock::asleep`]).
+static ASLEEP: AtomicU64 = AtomicU64::new(0);
+
+/// The process origin, read once on both sources.
+#[derive(Debug)]
+struct Origin {
+    /// The source that counts a sleep. Read first: see
+    /// [`MonotonicClock::asleep`].
+    through: through::Reading,
+    awake: source::Reading,
+}
+
+impl Origin {
+    fn now() -> Self {
+        let through = through::Reading::now();
+        Self {
+            through,
+            awake: source::Reading::now(),
+        }
+    }
+}
 
 /// Production clock. Every instance reads the one process origin, so two
 /// clocks built at different times give comparable ticks; the instance
@@ -153,13 +203,13 @@ static PROCESS_ORIGIN: OnceLock<source::Reading> = OnceLock::new();
 /// supervisor's resume check reads that as a wake once it passes 10 s.
 #[derive(Clone, Debug)]
 pub struct MonotonicClock {
-    origin: &'static source::Reading,
+    origin: &'static Origin,
 }
 
 impl MonotonicClock {
     pub fn new() -> Self {
         Self {
-            origin: PROCESS_ORIGIN.get_or_init(source::Reading::now),
+            origin: PROCESS_ORIGIN.get_or_init(Origin::now),
         }
     }
 }
@@ -242,7 +292,21 @@ impl Default for MonotonicClock {
 
 impl Clock for MonotonicClock {
     fn now(&self) -> Tick {
-        Tick(self.origin.elapsed_nanos())
+        Tick(self.origin.awake.elapsed_nanos())
+    }
+
+    /// The sleep-counting source's time since the origin, less the awake
+    /// source's. The sleep-counting source is read first, here and at the
+    /// origin, so the gap between the two reads only ever makes the
+    /// difference smaller; and the largest total read so far is kept, so a
+    /// reading never goes back. What is left is the gap between the
+    /// origin's two reads, a constant, and it leaves with the subtraction
+    /// in [`Asleep::since`].
+    fn asleep(&self) -> Asleep {
+        let through = self.origin.through.elapsed_nanos();
+        let awake = self.origin.awake.elapsed_nanos();
+        let total = through.saturating_sub(awake);
+        Asleep::from_total(ASLEEP.fetch_max(total, Ordering::AcqRel).max(total))
     }
 
     fn wait_for(&self, deadline: Tick) -> Option<Duration> {

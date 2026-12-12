@@ -166,6 +166,7 @@ impl ProbeSink for ProbesToInstance {
         self.0.probe_arrived(ProbeArrival {
             minted_at: arrival.minted_at,
             arrived_at: arrival.arrived_at,
+            asleep: arrival.asleep,
         });
     }
 }

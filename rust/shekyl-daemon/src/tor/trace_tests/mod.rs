@@ -21,9 +21,12 @@
 //! node and Tor do things at random times. Under `off` and an operator's Tor
 //! the node alone does things: no Tor of the node's own exists to report a
 //! process ending, a statement or a sleep. The run's whole trace is hashed,
-//! and the digests are pinned in `testdata/node_layer_trace.txt`, recorded
-//! from the core as it stood before the split. A split that changes any
-//! effect, its order, or any status field changes a digest.
+//! and the digests are pinned in `testdata/node_layer_trace.txt`. They were
+//! first recorded from the core as it stood before the split, so a split
+//! that changes any effect, its order, or any status field changes a
+//! digest. A change that means to alter what the core does changes one
+//! too, and records the digests again: it writes the traces at its base
+//! and at its head, and shows where each world first differs.
 //!
 //! The trace has to reach the states where one input reads both halves
 //! (rule 47): Tor saying it cannot reach its network while a reading is
@@ -52,7 +55,7 @@ use super::node::{
 
 mod driver;
 
-/// The pinned digests and reach counts, recorded from the unsplit core.
+/// The pinned digests and reach counts.
 const PINNED: &str = include_str!("../testdata/node_layer_trace.txt");
 
 /// The data directory the posture line names.
@@ -721,7 +724,7 @@ fn summarise(
 ) -> (String, Vec<(&'static str, String)>) {
     let mut summary = String::from(
         "# The node layer's action trace (TOR_SUPERVISOR_LIFT_ROUND.md §9.1, L1).\n\
-         # Recorded from the unsplit core; see tor/trace_tests.rs. One line per\n\
+         # See tor/trace_tests/mod.rs for how it is recorded. One line per\n\
          # world: its folds and the SHA-256 of its whole trace. Then how often the\n\
          # worlds reached each state where one input reads both halves.\n",
     );
@@ -764,7 +767,7 @@ fn summarise(
 }
 
 #[test]
-fn the_host_sees_what_the_unsplit_core_showed_it() {
+fn the_host_sees_the_pinned_trace() {
     let (summary, traces) = summarise(|policy, connectors| Coupled::start(policy, connectors, 0));
     let mut failures: Vec<String> = summary
         .lines()

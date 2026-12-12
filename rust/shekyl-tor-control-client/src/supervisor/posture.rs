@@ -7,6 +7,8 @@
 //! supervisor's snapshot puts this read in the wire's shape, and that
 //! crate's renderer is the one place it becomes words (`TSR-Q13`).
 
+use shekyl_timing_engine::Asleep;
+
 /// The phase the posture line shows (§4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
@@ -64,6 +66,16 @@ pub enum InboundCause {
     /// until they are pinned; the pin is asked again when Tor's consensus
     /// changes.
     GuardsUnfilled,
+    /// Tor says it cannot reach its network, or that no directory answers,
+    /// while it runs ([`Cause::ExternalBlocked`],
+    /// [`Cause::DirectoryUnreachable`]). Nobody reaches this onion through
+    /// a Tor that is cut off, whatever the last probe proved. Nothing is
+    /// wrong with the descriptor, so none is published again. Tor's own
+    /// statement sets this and Tor's own statement ends it: the facet is
+    /// `Publishing` from the moment Tor says it reaches its network, until
+    /// the check scheduled then comes back (Rick, 2026-12-11). An outage
+    /// Tor has not reported is not seen here.
+    NetworkDown,
 }
 
 /// Can peers reach this node's onion (`TOR_SUPERVISOR.md` §4.1), in the
@@ -81,8 +93,13 @@ pub enum Inbound {
     },
     /// The last probe arrived, at `evidence_at`.
     Reachable {
-        /// When the probe's nonce came back.
+        /// When the probe's nonce came back, in the core's clock.
         evidence_at: u64,
+        /// The machine's sleep total at that moment. The core's clock
+        /// leaves a sleep out, and the evidence is as old as the world has
+        /// made it: its age adds the sleep since
+        /// ([`shekyl_timing_engine::Asleep::elapsed`]).
+        asleep: Asleep,
     },
     /// Not reachable since `since`, for `cause`. The onion is being
     /// published again.
