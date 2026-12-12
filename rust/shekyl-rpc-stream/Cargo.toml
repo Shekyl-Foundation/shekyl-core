@@ -29,6 +29,9 @@ hyper = { version = "1", default-features = false, features = ["http1", "client"
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 serde_json = "1"
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
+# The read stall a caller gives the stream, the handshake's message-1
+# deadline (RPC_CHANNEL.md section 6.3); a test, not a production edge.
+shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
 # The consensus bound the submission's fixed record count is pinned to
 # (TX_WEIGHT_LIMIT, RT-O6 part 2); a test, not a production edge.
 shekyl-wire = { path = "../shekyl-wire" }
