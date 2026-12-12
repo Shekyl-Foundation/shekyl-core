@@ -1074,7 +1074,7 @@ refusal path. `regenerate_block_path_fixtures` rewrites them.
 
 | Function | What is inside the count |
 | --- | --- |
-| `crypto_bench_block_connect` | `validate_with_memo` over the write batch's view (the view-bound rows: key images, references, the weight medians, the emission), `WriteBatch::connect`, and the commit at production durability: the connector's `Apply` for one block. The store's term, `PB-D1s` |
+| `crypto_bench_block_connect` | `validate_with_memo` over the write batch's view (the view-bound rows: key images, references, the weight medians, the emission), `WriteBatch::connect`, and the commit at production durability: the connector's `Apply` for one block. `PB-D1s`, the connect and the commit with verification excluded (`DAEMON_REDB_STORE.md` §1.3a), is inside the count, beside the view-bound verification: `connect` takes only a block validated on the same batch's view (`ChainValid<'id, BatchView>`), so no count holds the two without it |
 | `crypto_bench_block_pop` | one pop of that block and its commit: the connector's rewind for one block |
 | `crypto_bench_store_read_block` | a read snapshot, and the tip block by height: the blob read, parsed, and hashed against its recorded identity |
 | `crypto_bench_store_read_header_range` | a read snapshot, and the 64 header records below the tip |
@@ -1106,7 +1106,7 @@ connected in one write, since a commit per block was slower still.
 
 **What it does not measure.** The time a commit takes. An instruction
 count does not see the `fsync`, which is most of a commit's wall time on a
-real disk; `PB-D1s`' milliseconds are the release cut's. The reads are
+real disk. `PB-D1s`' seconds are the floor record's, `WriteBatch::connect` and the commit timed apart from `validate_with_memo` (`benches/pb_d1.rs`, `DAEMON_REDB_STORE.md` §1.3a.9). The reads are
 against a chain of about seventy blocks: they count the read's code, not
 a tree of production depth.
 

@@ -15,7 +15,10 @@
 //!   proofs as one batch. This is the verifier's share of `PB-D1`.
 //! - **`crypto_bench_block_connect`**: `validate_with_memo` over the
 //!   batch's view, `WriteBatch::connect` and the commit, at production
-//!   durability. The store's share, `PB-D1s`.
+//!   durability: the connector's `Apply`. `PB-D1s` (the connect and the
+//!   commit, verification excluded) is inside it, beside the view-bound
+//!   verification, since `connect` takes only a block validated on the
+//!   same batch's view; its seconds are `benches/pb_d1.rs`'s phases.
 //! - **`crypto_bench_block_pop`**: one pop and its commit.
 //!
 //! then **`crypto_bench_ingest_route`**, the router's step for one arrival
