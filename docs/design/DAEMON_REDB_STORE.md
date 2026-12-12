@@ -515,6 +515,43 @@ The oracle tests the daemon's promise, not the store's: once `get_info` has repo
 
 On 2026-11-03, captures at the same heights judged by pinning each tip to the latest flush or FUA the live log showed failed 1 of 157 and 3 of 167. Each failure was that pin one step early: `dm-log-writes` rewrites its entry count only on a FUA or a mark (Linux `drivers/md/dm-log-writes.c`, the log thread's `super` flag), and redb's commit of a file that did not grow ends in a plain write and a bare flush, which the live count does not show. The 2026-11-01 captures are chain layout v33 and cannot be replayed by a v35 binary, which opens a fresh store over an older layout (§11.1).
 
+**§1.3a.9 PB-D1 on Chain M: the record**
+
+PB-D1 is read on Chain M's four `max-bundle` blocks (`CHAIN_FORGE.md` `CF-7`), by `scripts/bench/pb_d1_floor.py` over `rust/shekyl-chain-ingest/benches/pb_d1.rs`. Each block is connected onto a copy of its parent's snapshot, beside its control (the same block without the section), for an even number of rounds with the two alternating first, so each block is timed equally often in each position. The positions are read per block. A constant cost of going first then sits in both medians, and the section's share is the difference of those medians. The snapshots are built on a build host and copied to the floor device with their seals; the device runs only the timed passes, under a 4 GiB memory cap (Rick, 2026-12-11). Each row splits its time by phase: `form`, and the proofs inside it (judged again after the timed region, since `form` carries no timer; a listed transaction whose proof was not judged refuses the row); the write's opening, `validate_with_memo`, `WriteBatch::connect` and the commit. The record names the storage the commit lands on (the mount's source, type and options, and the disk's kind, model and write cache), and reads each block against two budgets: PB-D1's 10 s and ICD-F22's 40 s, the bound `S` was derived from (`CEN_I4_INPUT_CAP_DERIVATION.md`). Which of the two stands is ruled in the `S`-replacement round, not here (Rick, 2026-12-11).
+
+*The floor record* (shekyl-core `7c0bc98c86` on the floor device, a Raspberry Pi 4 Model B at 1.8 GHz; `docs/benchmarks/pb_d1_floor_20261211T223236Z.json`, its `verify` and `snapshots` records beside it, the logs in shekyl-dev `claude/chain-forge-logs-20261210/pb-d1-floor-record/`). The commit lands on an SD card: `/dev/mmcblk0p2`, ext4, `rw,relatime`, write cache `write through`. Two runs, n 6 a series; each block holds 14 transactions and 182 inputs. This capture ran three rounds a block, the schedule before the round count was required to be even, so each block has four samples in one position and two in the other. The block medians below are those rows. The file's position buckets are per block, recomputed from the raw rows. Seconds, medians, for each measured block and its control (the same block without the section):
+
+| Event | Block | Time (spread) | Section | `form` | proofs, in `form` | `validate_with_memo` | `WriteBatch::connect` | commit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `max-bundle-1` | measured | 17.652 (17.609–18.702) | 0.425 | 15.824 | 15.399 | 1.369 | 0.050 | 0.390 |
+| `max-bundle-1` | control | 17.058 (17.025–17.096) | — | 15.804 | 15.379 | 0.945 | 0.029 | 0.277 |
+| `max-bundle-2` | measured | 17.748 (17.692–21.721) | 0.433 | 15.798 | 15.380 | 1.376 | 0.058 | 0.494 |
+| `max-bundle-2` | control | 17.063 (17.046–17.124) | — | 15.805 | 15.375 | 0.948 | 0.030 | 0.291 |
+| `max-bundle-3` | measured | 17.745 (17.661–18.151) | 0.439 | 15.795 | 15.370 | 1.417 | 0.071 | 0.455 |
+| `max-bundle-3` | control | 17.105 (17.079–17.121) | — | 15.801 | 15.366 | 0.975 | 0.039 | 0.291 |
+| `max-bundle-4` | measured | 17.962 (17.859–18.378) | 0.479 | 15.792 | 15.380 | 1.584 | 0.099 | 0.503 |
+| `max-bundle-4` | control | 17.165 (17.104–17.229) | — | 15.796 | 15.388 | 1.027 | 0.040 | 0.303 |
+
+All four blocks are over PB-D1's 10 s and within ICD-F22's 40 s. Membership verification is the block: the proofs take 15.37 to 15.40 s, the same seconds in the measured block and its control, 86 to 87% of the one and 90% of the other. The measured block's 0.59 to 0.80 s over its control is the section in `validate_with_memo` (0.42 to 0.56 s), the commit (0.11 to 0.20 s) and the connect (0.02 to 0.06 s); the write's opening is 20 µs. The timed regions peak at 1.149 to 1.358 GB, the whole process at 1.860 GB, both under the 4 GiB cap.
+
+**PB-D1s holds on the floor.** PB-D1s is §1.3a's definition, `WriteBatch::connect` plus the commit with verification excluded (Rick, 2026-12-12). Its medians on the measured blocks are 0.440, 0.552, 0.530 and 0.599 s against the floor's 1 s, and 0.307 to 0.337 s on the controls.
+
+*The worst case beside the median.* The worst row is `max-bundle-2`'s, run 1, round 3: PB-D1 21.721 s and PB-D1s 4.557 s, of which the commit is 4.499 s. Its window holds a 4.1 s flush stall that the fsync probe saw on the storage the run used: the SD card above (`/dev/mmcblk0p2`, ext4, write cache `write through`). It is the only stall in the record's 72 timed rows. Leaving that row out, the worst PB-D1 is 18.702 s (`max-bundle-1`) and the worst PB-D1s is 0.962 s (`max-bundle-4`).
+
+*The floor memory budget of the sync path* (heaptrack on an x86 build VM, shekyl-core `b98b26f63e`, a production replay of Chain M from genesis; shekyl-dev `claude/chain-forge-logs-20261210/pb-d1-memory/`). Live heap, by allocation site, at records 311, 713 and 1,114:
+
+| Part | Live heap | Bound |
+| --- | --- | --- |
+| The process's base (everything not below) | about 15 MB, flat | — |
+| RandomX caches (`shekyl-pow-randomx` `cache.rs`) | 537 MB: two 256 MiB caches, flat across the replay | PB-R1's three places, 768 MiB |
+| Hasher VM scratchpads (`shekyl-chain-ingest` `pow.rs`) | 31 MB, flat | the hasher count |
+| In-flight block bytes (the pipeline window) | 3 to 18 MB | the window |
+| redb's page cache (read cache and write buffer) | 5, 368, 698 MB: about 0.86 GB per 1,000 full blocks | `CACHE_SIZE`, 1 GiB |
+
+At most about 1.6 GB, inside the floor's 4 GiB. No allocation site other than the page cache grows with blocks connected, and a process that builds two snapshots holds 5.68 MB at exit against one's 5.64 MB: no leak, and the RandomX caches are released. The page cache's ceiling is redb's (`max_cache_size` over its read cache and write buffer), read from its source, not reached on Chain M (it would be near record 1,570). `CACHE_SIZE` is redb's default made explicit (`store/mod.rs`), never sized for the floor: the DRS line's, with these figures.
+
+*The trace check, apart.* The tables digest the trace check takes at each indexed event (`tables_digest.rs`) streams each table's rows into the hash as it reads them, so it holds no whole preimage: a replay of Chain M through all 69 of its indexed events peaks at 1.42 GB (#1805). A daemon's sync does not take it. PB-D1's memory is the timed regions' (each row's resident high-water mark, reset as its region begins), recorded apart from the whole process's peak, which includes the untimed digest after each connect. The floor record's 1.860 GB was taken at `7c0bc98c86`, before the digest streamed.
+
 ### 1.4 Non-unification (DRS-D3) — load-bearing rationale
 
 **Do not** defend DRS-D3 with “overhead” or “less code.” Efficiency loses to

@@ -146,15 +146,30 @@ fn service_console(network: Network, request: GrantSet) -> Result<Option<NodeLeg
         return Ok(None);
     };
     // A service runs here: from now on, no other leg (§4.5).
+    console_leg(&dir, network, request).map(Some)
+}
+
+/// The console leg of the service whose data directory is `dir`, as the
+/// console key beside it. No other leg is tried: an install enrolls on the
+/// service it has just started, or not at all.
+///
+/// # Errors
+///
+/// §4.5's console-key failure, or the channel to the console leg.
+pub(crate) fn console_leg(
+    dir: &Path,
+    network: Network,
+    request: GrantSet,
+) -> Result<NodeLeg, String> {
     let console = read_console_key(&dir.join(shekyl_rpc_rendezvous::CONSOLE_KEY_FILE))?;
     let daemon = read_console_bytes(&dir.join(shekyl_rpc_rendezvous::CHANNEL_BUNDLE_FILE))
         .ok()
         .and_then(|bytes| bundle_from_bytes(&bytes))
         .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned())?;
-    let leg = console_leg_of(&shekyl_rpc_rendezvous::console_leg_place(&dir))?;
+    let leg = console_leg_of(&shekyl_rpc_rendezvous::console_leg_place(dir))?;
     let target = ChannelTarget::new(network.network_id(), daemon, console, leg);
     ChannelDaemon::connect(&target, request, CALL_WITHIN)
-        .map(|channel| Some(NodeLeg::Channel(channel)))
+        .map(NodeLeg::Channel)
         .map_err(|fault| fault.to_string())
 }
 

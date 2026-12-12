@@ -12,6 +12,10 @@
 //! enrolled grants for the channel, including which fields `daemon_status`
 //! can show. The down-hint and the timeout are this client's; the bytes are
 //! the shared transports'.
+//!
+//! The client reads the account key and never makes one: a status check
+//! leaves nothing behind. Only a wallet opening its channel makes the key
+//! (D2), or `rpc key create`.
 
 use serde_json::Value;
 use std::fmt;
@@ -19,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use shekyl_rpc_client::{wire, RpcMethod};
-use shekyl_rpc_transport::channel::{ChannelDaemon, ChannelFault};
+use shekyl_rpc_transport::channel::{ChannelDaemon, ChannelFault, Held};
 use shekyl_rpc_transport::local::{LocalFault, LocalTarget};
 use shekyl_rpc_transport::{DaemonTarget, JsonRpcError, ResolveFault, ResolvedDaemon};
 use shekyl_rpc_types::kinds::{Count, NoParams};
@@ -56,6 +60,9 @@ pub enum DaemonError {
     /// own, including the view listener to set. Not a refused connection,
     /// and not a hint to start another daemon.
     Service(String),
+    /// The node is reached over a channel, and this account holds no key
+    /// at this path. The client does not make one.
+    NoKey(std::path::PathBuf),
     /// The enrolled channel refused. The sentence is the fault's own.
     /// `hint` is the start-the-daemon line when this machine's node did
     /// not answer.
@@ -96,6 +103,11 @@ impl fmt::Display for DaemonError {
                 f,
                 "The daemon has no method {method}: it is on another RPC version than this \
                  build; align the two."
+            ),
+            Self::NoKey(path) => write!(
+                f,
+                "The node was not reached: {}",
+                crate::enroll::no_key_line(path)
             ),
             Self::Channel { fault, hint } => {
                 write!(f, "{fault}")?;
@@ -198,12 +210,16 @@ impl DaemonClient {
     /// A channel opens with the grants enrolled on the daemon. Later calls
     /// reuse the pool, including the status reads that disclose data by grant.
     fn open(&self) -> Result<Connection, DaemonError> {
-        let resolved = self.target.resolve().map_err(|fault| match fault {
+        let held = self.target.resolve_held().map_err(|fault| match fault {
             ResolveFault::Channel(fault) => self.channel_error(fault),
             ResolveFault::Service(view) => {
                 DaemonError::Service(shekyl_rpc_client::service_refusal(view))
             }
         })?;
+        let resolved = match held {
+            Held::Ready(resolved) => resolved,
+            Held::NoKey(path) => return Err(DaemonError::NoKey(path)),
+        };
         match resolved {
             ResolvedDaemon::Channel(target) => Ok(Connection::Channel(
                 ChannelDaemon::connect_enrolled(&target, DAEMON_TIMEOUT)

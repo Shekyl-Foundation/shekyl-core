@@ -7,7 +7,9 @@
 //!
 //! [`DaemonTarget`] is the configuration. [`DaemonTarget::resolve`] reads the
 //! bundle, the account key, and a local service record, and produces a
-//! [`ResolvedDaemon`] that no longer carries a clock.
+//! [`ResolvedDaemon`] that no longer carries a clock. A wallet's resolve
+//! creates the account key on first use; [`DaemonTarget::resolve_held`], a
+//! status check's, never does.
 //! [`ResolvedDaemon::open`] is a wallet session's transport, the one
 //! connection every read the wallet makes goes through (RT-W12), and dials
 //! nothing, so a wallet is created and opened while its node is down, on
@@ -21,9 +23,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_client::RpcError;
 
-use crate::channel::{self, WalletChannel};
+use crate::channel::{self, Held, WalletChannel};
 use crate::local::{self, LocalRpc};
 use crate::DaemonTransport;
 
@@ -134,6 +137,19 @@ pub fn service_channel(
     network: shekyl_network::Network,
     key_file: Option<&std::path::Path>,
 ) -> Result<Option<channel::ChannelTarget>, ResolveFault> {
+    let Some((leg, bundle)) = service_leg(local)? else {
+        return Ok(None);
+    };
+    Ok(Some(channel::account_target(
+        network, leg, bundle, key_file,
+    )?))
+}
+
+/// A local service's channel leg and bundle, read from its record, or
+/// `None` when the owner rendezvous is the door ([`service_channel`]).
+fn service_leg(
+    local: &local::LocalTarget,
+) -> Result<Option<(channel::Leg, StaticPublic)>, ResolveFault> {
     if let Some(owner) = local.path() {
         match std::fs::symlink_metadata(owner) {
             Ok(_) => return Ok(None),
@@ -165,9 +181,21 @@ pub fn service_channel(
     let bundle = channel::bundle_from_bytes(&service.bundle).ok_or_else(|| {
         channel::ChannelFault::Local("the local service published an invalid channel bundle".into())
     })?;
-    Ok(Some(channel::account_target(
-        network, leg, bundle, key_file,
-    )?))
+    Ok(Some((leg, bundle)))
+}
+
+/// A target read up to the account key: the owner's door, or a channel's
+/// leg and bundle and the key file it is to use. [`DaemonTarget::resolve`]
+/// and [`DaemonTarget::resolve_held`] differ only in how they take the key.
+/// The bundle is boxed because it holds the daemon's ML-KEM key.
+enum Door<'a> {
+    Owner(local::LocalTarget),
+    Channel {
+        network: shekyl_network::Network,
+        leg: channel::Leg,
+        bundle: Box<StaticPublic>,
+        key_file: Option<&'a std::path::Path>,
+    },
 }
 
 impl DaemonTarget {
@@ -183,32 +211,73 @@ impl DaemonTarget {
     }
 
     /// Read this target once. A channel or a local service resolves here,
-    /// before any dial. An owner socket does not.
+    /// before any dial. An owner socket does not. A channel's account key is
+    /// created on first use: this is a wallet's resolve (D2).
     ///
     /// # Errors
     ///
     /// [`ResolveFault`]: the account key, the bundle, or the local service
     /// record; or a service that publishes no channel.
     pub fn resolve(&self) -> Result<ResolvedDaemon, ResolveFault> {
+        Ok(match self.door()? {
+            Door::Owner(target) => ResolvedDaemon::Owner(target),
+            Door::Channel {
+                network,
+                leg,
+                bundle,
+                key_file,
+            } => ResolvedDaemon::Channel(Box::new(channel::account_target(
+                network, leg, *bundle, key_file,
+            )?)),
+        })
+    }
+
+    /// [`Self::resolve`] for a read that must leave nothing behind, a status
+    /// check: a channel's account key is read, never created. No key is
+    /// [`Held::NoKey`], with the path a key would be at.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`], except that a missing key is not one.
+    pub fn resolve_held(&self) -> Result<Held<ResolvedDaemon>, ResolveFault> {
+        Ok(match self.door()? {
+            Door::Owner(target) => Held::Ready(ResolvedDaemon::Owner(target)),
+            Door::Channel {
+                network,
+                leg,
+                bundle,
+                key_file,
+            } => channel::held_target(network, leg, *bundle, key_file)?
+                .map(|target| ResolvedDaemon::Channel(Box::new(target))),
+        })
+    }
+
+    /// This target read up to the account key.
+    fn door(&self) -> Result<Door<'_>, ResolveFault> {
         match self {
             Self::Channel {
                 network,
                 node,
                 key_file,
-            } => Ok(ResolvedDaemon::Channel(Box::new(channel::account_target(
-                *network,
-                node.leg.clone(),
-                node.bundle()?,
-                key_file.as_deref(),
-            )?))),
+            } => Ok(Door::Channel {
+                network: *network,
+                leg: node.leg.clone(),
+                bundle: Box::new(node.bundle()?),
+                key_file: key_file.as_deref(),
+            }),
             Self::ThisComputer { network, key_file } => {
                 let local = local::LocalTarget::this_computer(*network);
-                match service_channel(&local, *network, key_file.as_deref())? {
-                    Some(target) => Ok(ResolvedDaemon::Channel(Box::new(target))),
-                    None => Ok(ResolvedDaemon::Owner(local)),
-                }
+                Ok(match service_leg(&local)? {
+                    Some((leg, bundle)) => Door::Channel {
+                        network: *network,
+                        leg,
+                        bundle: Box::new(bundle),
+                        key_file: key_file.as_deref(),
+                    },
+                    None => Door::Owner(local),
+                })
             }
-            Self::Owner(target) => Ok(ResolvedDaemon::Owner(target.clone())),
+            Self::Owner(target) => Ok(Door::Owner(target.clone())),
         }
     }
 

@@ -1,0 +1,51 @@
+{
+  "bench_bin": null,
+  "builds": [
+    {
+      "built": true,
+      "lock_wait_s": 0.0,
+      "peak_rss_kB": 2146928,
+      "seconds": 187.634,
+      "snapshot": "max-bundle-1-eve",
+      "wall_s": 188.858
+    },
+    {
+      "built": true,
+      "lock_wait_s": 0.0,
+      "peak_rss_kB": 2270696,
+      "seconds": 203.912,
+      "snapshot": "max-bundle-2-eve",
+      "wall_s": 204.928
+    },
+    {
+      "built": true,
+      "lock_wait_s": 0.0,
+      "peak_rss_kB": 2387804,
+      "seconds": 218.436,
+      "snapshot": "max-bundle-3-eve",
+      "wall_s": 219.463
+    },
+    {
+      "built": true,
+      "lock_wait_s": 0.0,
+      "peak_rss_kB": 2489212,
+      "seconds": 218.915,
+      "snapshot": "max-bundle-4-eve",
+      "wall_s": 220.135
+    }
+  ],
+  "captured_utc": "20261211T220042Z",
+  "chain": "chain-m",
+  "device": null,
+  "git_rev": "7c0bc98c864dd07db10af3460490dca1105dbe51",
+  "machine": "x86_64",
+  "pin": {
+    "commit": "bb8967f8ff6f780586ce22c296b384a3d52d5700",
+    "created": "2026-12-09T21:15:25Z",
+    "digest": "sha256:39b1a27510c7e38f40d525ecfce2cb6d40f7676735e74c00bd68c87bd29ec846"
+  },
+  "row": "PB-D1",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+  "rustflags": null,
+  "snapshots_root": "SHEKYL_CHAIN_SNAPSHOTS"
+}

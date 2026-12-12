@@ -492,7 +492,7 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/bench/test_rt_p6_summary.py
 
-      - name: Run RT-P9 summary tests
+      - name: Run RT-P9 and RT-P10 summary tests
         # `scripts/bench/rt_p9_summary.py` checks the gates registered in
         # `docs/benchmarks/rt_p9_handshake_round_trips_20261020.md` (each
         # leg's completion, and the two sides' stamps describing one
@@ -500,8 +500,14 @@ jobs:
         # leg. The control is a complete fixture whose 99th percentiles and
         # deadlines the test computes itself; each gate is shown voiding a
         # run that breaks it.
+        # `scripts/bench/rt_p10_summary.py` does the same for
+        # `docs/benchmarks/rt_p10_tunnel_pool_load_20261211.md`: its gates
+        # void a step, and each of the five pass lines is shown failing on a
+        # run that breaks it. One step for both: about 2 s more, no new step.
         if: '!cancelled()'
-        run: python3 scripts/bench/test_rt_p9_summary.py
+        run: |
+          python3 scripts/bench/test_rt_p9_summary.py
+          python3 scripts/bench/test_rt_p10_summary.py
 
       - name: Run index prefix-uniqueness check
         # Rule 194 §2 family prefixes must not collide.

@@ -39,10 +39,11 @@ pub(super) enum Cadence {
 /// line: two caps would each limit their own source, not the daemon's speech.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SayAsk {
-    /// Say the posture once under the cap ([`Cadence::Once`]): a loss.
+    /// Say the posture once, when the cap has elapsed, and keep it armed
+    /// while it waits, so a quiet phase does not swallow it: a loss.
     Once,
     /// Retire an armed once and say nothing; with none armed, say the
-    /// posture now ([`Cadence::Now`]): a recovery. A recovery that retires a
+    /// posture now: a recovery. A recovery that retires a
     /// loss not yet said keeps churn inside the cap silent. One request, not
     /// two: whether a once is armed is this instance's to know, and the host
     /// never reads it.

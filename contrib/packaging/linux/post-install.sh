@@ -10,7 +10,9 @@
 # shekyl.slice and the tunnel's) are known. It neither enables, starts nor
 # restarts the daemon: the operator runs `systemctl enable --now
 # shekyld@<network>` and, after an upgrade, `systemctl restart
-# shekyld@<network>`.
+# shekyld@<network>`. It enrolls no one: a package script has no
+# installing user to read a key from (RT-W14 D4), so it prints the one
+# command an administrator runs once the node answers.
 set -e
 
 systemd-sysusers shekyl.conf
@@ -33,3 +35,8 @@ done
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
 fi
+
+echo "shekyl: start a network's node with: sudo systemctl enable --now shekyld@<network>"
+echo "shekyl: a wallet prints its fingerprint with: shekyl-cli rpc key show"
+echo "shekyl: once the node runs, enroll it with:" \
+    "sudo shekyl-cli --network <network> rpc client add <fingerprint> wallet"
