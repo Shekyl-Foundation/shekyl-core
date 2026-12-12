@@ -16,7 +16,7 @@ use shekyl_chain_rules::AtHeight;
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock};
 use shekyl_p2p_session::{Encoded, Established};
-use shekyl_types::BlockHash;
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 
 use crate::session::Session;
 
@@ -24,12 +24,12 @@ use crate::session::Session;
 /// a weight; the receiver forms the block.
 const OMITTED_BLOCK_WEIGHT: u64 = 0;
 
-/// The main chain's block `hash` as one 2008, or `None` when `hash` is
-/// not on main.
+/// The main chain's block `hash` as one 2008 with its height, or `None`
+/// when `hash` is not on main.
 pub(crate) fn announcement(
     store: &ChainStore,
     hash: &BlockHash,
-) -> Result<Option<NewCompactBlock>, StoreError> {
+) -> Result<Option<(BlockHeight, NewCompactBlock)>, StoreError> {
     let snap = store.begin_read()?;
     let Some(height) = snap.height_of(hash)? else {
         return Ok(None);
@@ -45,29 +45,73 @@ pub(crate) fn announcement(
         .tip()?
         .recorded
         .map_or(0, |tip| tip.height.to_raw().saturating_add(1));
-    Ok(Some(NewCompactBlock {
-        b: BlockCompleteEntry {
-            pruned: false,
-            block: body.block.serialize(),
-            block_weight: OMITTED_BLOCK_WEIGHT,
-            txs: Vec::new(),
-            bundle_references,
+    Ok(Some((
+        height,
+        NewCompactBlock {
+            b: BlockCompleteEntry {
+                pruned: false,
+                block: body.block.serialize(),
+                block_weight: OMITTED_BLOCK_WEIGHT,
+                txs: Vec::new(),
+                bundle_references,
+            },
+            current_blockchain_height,
         },
-        current_blockchain_height,
-    }))
+    )))
 }
 
-/// Send `encoded` to every established session but `from`. With no `from`
-/// it goes to every established session. A refused send is the session
-/// layer's close, not sync's.
+/// What a relay carries, by the block it is for (`SO-D12u`,
+/// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). Each session's cap for it is the
+/// section bound at the sizes its own tip holds; the gate sends it only to
+/// a peer whose claimed tip covers every epoch its section can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Relayed {
+    /// A block's 2008. Its section names the blocks below it, so a peer
+    /// at most one block behind holds them.
+    Block(BlockHeight),
+    /// A bundle's 2015, for the block whose producer drew. Its sizes are
+    /// that block's epoch, so a peer holding the block holds them; one that
+    /// does not could not judge the bundle anyway.
+    Bundle(BlockHeight),
+}
+
+impl Relayed {
+    /// Whether a peer that claimed `claimed` blocks is sent this relay. A
+    /// peer with no claim yet is not: its tip is unknown, and a relay its
+    /// tip cannot cover is over its cap and closes the session. A peer
+    /// that overstates its count loses only its own relays, closing on
+    /// them without penalty.
+    pub(crate) fn reaches(self, claimed: Option<ChainCount>) -> bool {
+        let Some(count) = claimed else {
+            return false;
+        };
+        match self {
+            Self::Block(height) => height
+                .checked_sub_count(BlockCount::ONE)
+                .is_none_or(|parent| count.has_block(parent)),
+            Self::Bundle(height) => count.has_block(height),
+        }
+    }
+}
+
+/// Send `encoded`, which carries `relayed`, to every established session
+/// but `from` that the gate lets it reach ([`Relayed::reaches`] over the
+/// session's `claimed` count). With no `from` it goes to every such
+/// session. A refused send is the session layer's close, not sync's.
 pub(crate) fn fan_out<'a>(
     sessions: impl IntoIterator<Item = (&'a Session, &'a Established)>,
     from: Option<Session>,
     encoded: &Encoded,
+    relayed: Relayed,
+    claimed: impl Fn(Session) -> Option<ChainCount>,
 ) {
     for (session, handle) in sessions {
-        if Some(*session) != from {
+        if Some(*session) != from && relayed.reaches(claimed(*session)) {
             let _sent = handle.send_encoded(encoded);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "relay_tests.rs"]
+mod tests;

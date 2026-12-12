@@ -162,6 +162,35 @@ pub enum Proved {
     Refused(InvalidBlock),
 }
 
+/// Where a body span lies (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md`
+/// §18.4–§18.5). Its answer's byte cap is the section bound at the sizes of
+/// the epochs its blocks' sections name, and which chain holds those epochs
+/// decides where the sizes come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpanOn {
+    /// Above the local tip, extending it. The span stops at the first epoch
+    /// opening above the local tip, so every epoch its sections name is
+    /// opened on the local chain: `span_section_sizes(first, last)` over
+    /// the local store answers.
+    LocalChain {
+        /// The lowest height asked for.
+        first: BlockHeight,
+        /// The highest height asked for.
+        last: BlockHeight,
+    },
+    /// On a branch that diverges below the local tip. The epochs the
+    /// branch opened above `fork` are not the local chain's, so the local
+    /// store does not hold their sizes (§18.4).
+    Branch {
+        /// The highest height the branch shares with the local chain.
+        fork: BlockHeight,
+        /// The lowest height asked for.
+        first: BlockHeight,
+        /// The highest height asked for.
+        last: BlockHeight,
+    },
+}
+
 /// What the model asks the executor to do.
 #[derive(Clone, Debug)]
 pub enum Command<K> {
@@ -218,6 +247,9 @@ pub enum Command<K> {
         request: RequestBodies,
         /// When the response is late.
         deadline: Instant,
+        /// The heights the span covers and the chain they lie on: what the
+        /// answer's byte cap is set from (`SO-D12u`).
+        on: SpanOn,
     },
     /// Run `form_header` on each item, in order, and answer with `Proven`.
     Prove {

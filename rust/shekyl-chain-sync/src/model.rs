@@ -36,7 +36,7 @@ pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
 
 pub use crate::protocol::{
     BoundArrival, CloseCause, Command, Event, HashClass, HeadersFormFault, Job, OfferedBody,
-    Outcome, ProveItem, Proved, Spent,
+    Outcome, ProveItem, Proved, SpanOn, Spent,
 };
 
 /// How long a refused latch write waits before it is asked again.
@@ -500,6 +500,18 @@ where
     #[must_use]
     pub fn transit(&self, session: K) -> Option<Duration> {
         self.peers.get(&session).map(|peer| peer.transit)
+    }
+
+    /// The block count the session last claimed, or `None` before its
+    /// first claim. The relay gate reads it (`SO-D12u` §18.5): a relay is
+    /// sent only to a peer whose claim says its tip covers what the
+    /// relay's section can name.
+    #[must_use]
+    pub fn claimed_count(&self, session: K) -> Option<ChainCount> {
+        self.peers
+            .get(&session)
+            .and_then(|peer| peer.claim)
+            .map(|claim| claim.count)
     }
 
     /// Apply one event. `main` is the chain as of `now`.
