@@ -729,8 +729,7 @@ fn a_held_permit_job_holds_one_permit_and_asks_for_nothing_more() {
 ///
 /// Red edits: wait with `acquire_unless` (not the closing flag) in
 /// `hold_permit`, and the waiting job is not stopped; drop `holds` from the
-/// stop's wait, and the stop returns while the job runs; drop the
-/// `core.closed()` check in `Hold::enter`, and the job after the stop runs.
+/// stop's wait, and the stop returns while the job runs.
 #[test]
 fn a_stop_ends_a_waiting_held_permit_job_and_waits_for_a_running_one() {
     let _serial = serial();
