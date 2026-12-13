@@ -22,7 +22,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -111,11 +111,14 @@ fn said(out: &Output) -> String {
 }
 
 /// Runs `command` to its end and asserts it ended with `code` and left no
-/// socket; returns what it said.
-fn ends_with(mut command: Command, code: i32, scratch: &Scratch) -> String {
-    let out = command.output().expect("run shekyl-wallet-rpc");
-    let text = said(&out);
-    assert_eq!(out.status.code(), Some(code), "{text}");
+/// socket; returns what it said. A server that is still running after
+/// [`WITHIN`] fails the test and is killed: a start that should have been
+/// refused, and serves instead, never hangs the run.
+fn ends_with(command: Command, code: i32, scratch: &Scratch) -> String {
+    let mut running = Running::start(command, scratch, "ends");
+    let status = running.ended("it did not end");
+    let text = running.said();
+    assert_eq!(status.code(), Some(code), "{text}");
     assert!(!scratch.socket().exists(), "a socket was left: {text}");
     text
 }
@@ -123,22 +126,37 @@ fn ends_with(mut command: Command, code: i32, scratch: &Scratch) -> String {
 /// A running server, killed if a test fails while it runs.
 struct Running {
     child: Child,
-    stderr: PathBuf,
+    /// Where its standard output and error go.
+    output: PathBuf,
 }
 
 impl Running {
     fn start(mut command: Command, scratch: &Scratch, name: &str) -> Self {
-        let stderr = scratch.dir.path().join(format!("stderr-{name}"));
+        let output = scratch.dir.path().join(format!("output-{name}"));
+        let file = std::fs::File::create(&output).expect("the output file");
         let child = command
-            .stdout(Stdio::null())
-            .stderr(std::fs::File::create(&stderr).expect("the stderr file"))
+            .stdout(file.try_clone().expect("the output file"))
+            .stderr(file)
             .spawn()
             .expect("spawn shekyl-wallet-rpc");
-        Self { child, stderr }
+        Self { child, output }
     }
 
     fn said(&self) -> String {
-        std::fs::read_to_string(&self.stderr).unwrap_or_default()
+        std::fs::read_to_string(&self.output).unwrap_or_default()
+    }
+
+    /// The server's end within [`WITHIN`], or a panic naming what was
+    /// awaited, with what it said.
+    fn ended(&mut self, awaited: &str) -> ExitStatus {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().expect("poll the server") {
+                return status;
+            }
+            assert!(start.elapsed() < WITHIN, "{awaited}:\n{}", self.said());
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// One JSON-RPC call on `socket` once it answers, or a panic with what
@@ -187,18 +205,7 @@ impl Running {
             .status()
             .expect("run kill");
         assert!(sent.success(), "kill -TERM");
-        let start = Instant::now();
-        let status = loop {
-            if let Some(status) = self.child.try_wait().expect("poll the server") {
-                break status;
-            }
-            assert!(
-                start.elapsed() < WITHIN,
-                "it did not stop:\n{}",
-                self.said()
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        };
+        let status = self.ended("it did not stop");
         assert!(status.success(), "the stop: {status}\n{}", self.said());
     }
 }
@@ -292,7 +299,8 @@ fn a_missing_wallet_or_an_exposed_password_file_ends_with_status_4() {
 /// **A wallet named with no password file is a configuration refusal,
 /// status 2, not the wallet's**: the shape is wrong before any file is
 /// read. Red edit: drop the `requires` check (the start serves with no
-/// wallet, or fails later with another status).
+/// wallet open, and the test fails when it has not ended within
+/// [`WITHIN`]).
 #[test]
 fn a_wallet_file_with_no_password_file_is_a_configuration_refusal() {
     let scratch = Scratch::new();
