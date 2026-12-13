@@ -508,8 +508,9 @@ ingest deciding forks.**
        (CS-Q4, the `D_max` trap). Only the first seed it names is built
        without being earned. That seed is a block on our own chain, below
        the fork.
-       1. **Its own hasher class, `Class::Evidence`, between `CalcPow`
-          and `Miner`.**
+       1. **Its own hasher class, `Class::Evidence`, below `CalcPow`
+          and above the pool's two classes and `Miner`** (the pool's:
+          `OWNERSHIP_ROUND.md` `OW-R7`).
           - A class is granted only while no higher class waits
             (`shekyl-processor-budget`, `grantable`), and miner workers wait
             whenever fewer than two permits are free (`free_needed`).
@@ -1419,9 +1420,9 @@ does it meet ingest's backpressure?
   classes:
   - `HeaderPow`: header proof of work on runs sync requested;
   - `Unsolicited`: blocks a peer announced unasked;
-  - `Evidence`: the past-cap evidence check, between `CalcPow` and
-    `Miner`, so the miner yields one permit to it and it never starves on
-    a mining node (CS-Q2 step 3).
+  - `Evidence`: the past-cap evidence check, below `CalcPow` and above
+    the pool's two classes and `Miner`, so the miner yields one permit to
+    it and it never starves on a mining node (CS-Q2 step 3).
 - **Backpressure.** Sync requests bodies only when the entry reports
   room. A requested body is never dropped for lack of room.
 - **Built (CS-3).**

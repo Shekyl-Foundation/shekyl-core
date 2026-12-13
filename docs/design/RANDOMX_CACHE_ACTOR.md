@@ -211,7 +211,7 @@ The crate has no end of its own, so it has no `NodeEnd` variant: `PreparedCache:
 ### 5.9 The evidence check's worst case
 
 - **The admission rate:** one check at a time, and at most one per session (HA-F11). There is no rate in time.
-- **What one check costs this node:** its own build, and the refill of the warm third cache it pushed out: two derivations, about 4.2 s of one core on the floor device. Both are `Class::Evidence` builds (§5.4: a refill is paid at the class of what caused it), which every class but the miner outranks.
+- **What one check costs this node:** its own build, and the refill of the warm third cache it pushed out: two derivations, about 4.2 s of one core on the floor device. Both are `Class::Evidence` builds (§5.4: a refill is paid at the class of what caused it), which every class but the pool's two and the miner outranks (`OWNERSHIP_ROUND.md` `OW-R7`).
 - **The worst case an attacker can force** is therefore one permit kept building for as long as the attacker can open sessions that pass the cheap checks. Checks are serial, so it is never more than one build at a time, and the window's pair is never touched.
 - **Accepted as the bound for now (Rick, 2026-11-11).**
 - **What closes it:** the clearnet reconnect throttle, `P2P_TRANSPORT_LAYER.md` § "Clearnet reconnect throttle — REGISTERED 2026-10-09, not built" (ruling D-S1; owner: the transport layer, that document). Its `N` handshakes per `T` gives the rate, and this section then states `N / T × 4.2 s`. It is on the mainnet launch checklist (`docs/RELEASE_CHECKLIST.md`) and has a `docs/FOLLOWUPS.md` row.

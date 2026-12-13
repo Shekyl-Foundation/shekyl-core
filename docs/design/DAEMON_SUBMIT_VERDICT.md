@@ -876,11 +876,11 @@ embargo and the periodic relay loop are the guarantee (§5.2).
 
 ### 4.4 What bounds the work (F39)
 
-Verification is bounded by the owner's proof workers
-(`shekyl-mempool/src/owner/lanes.rs:48`, `PROOF_WORKERS = 3`; Rick,
-2026-12-01, from the floor session `BA-T48`: a constant, never scaled by
-the cores, because the embargo is derived from the relayed lane's wait on
-the floor device). The owner's thread never runs a proof (RV-3). It does
+Verification is bounded by the owner's proof workers and the processor
+budget they take their permits from (`shekyl-mempool/src/owner/lanes.rs`,
+`proof_workers`: one fewer than the budget's permits, at least two, three on
+the floor device; Rick, 2026-12-01, from the floor session `BA-T48`, and
+`OWNERSHIP_ROUND.md` `OW-R7`). The owner's thread never runs a proof (RV-3). It does
 run each relayed offer's form check (§3, step 4), and an offer answered
 before the proofs holds no worker, so the workers alone would not end a
 pass: the owner takes at most `OFFERS_PER_SERVE` relayed offers before it
