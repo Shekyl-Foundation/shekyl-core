@@ -52,6 +52,37 @@ fn silence_asks_one_check_per_spacing() {
     }
 }
 
+/// **An arrival the wait has not yet heard when its deadline fires still
+/// restarts it** (the review of #1825). A request one second before the
+/// deadline is sent on the endpoint's channel, and the deadline's arm runs
+/// before the arrival's: nothing is asked then, and the next ask is a
+/// spacing after that request and names it. The edit that makes this red:
+/// [`Silence::on_fire`] judging the deadline without reading the channel
+/// (it asks one second after the request).
+#[test]
+fn an_arrival_not_yet_heard_when_the_deadline_fires_still_restarts_the_wait() {
+    let start = secs(10);
+    let mut silence = Silence::new(start);
+    let (heard, mut hearing) = Heard::new();
+    let request = start + spacing() - secs(1);
+    heard.at(request);
+    assert!(
+        hearing.has_changed().expect("the sender lives"),
+        "the arrival is sent and its arm has not run"
+    );
+    assert_eq!(
+        silence.on_fire(&mut hearing, start + spacing(), true),
+        None,
+        "no ask one second after a request"
+    );
+    assert_eq!(silence.due(), request + spacing());
+    assert_eq!(
+        silence.on_fire(&mut hearing, request + spacing(), true),
+        Some(request),
+        "the ask comes a spacing after the request and names it"
+    );
+}
+
 /// **A real request restarts the wait**, and an earlier arrival told late
 /// does not move it back. The ask that follows names the request as the
 /// last arrival. The edits that make this red: an arrival that is not

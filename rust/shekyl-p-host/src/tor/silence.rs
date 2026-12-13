@@ -103,6 +103,23 @@ impl Silence {
         self.due_at = Some(now);
         confirmed.then_some(self.heard_at)
     }
+
+    /// The timer fired at `now`: the latest arrival on `heard` is heard
+    /// first, then the deadline is judged as [`Self::on_due`] judges it.
+    /// When an arrival and the deadline are both ready, the wait's `select!`
+    /// may take the deadline's arm before the arrival's; an arrival sent
+    /// before the deadline fired must still restart the wait, so the
+    /// deadline is never judged without it. An arrival sent after this read
+    /// came after a whole spacing of silence, and the check is owed.
+    pub(crate) fn on_fire(
+        &mut self,
+        heard: &mut watch::Receiver<u64>,
+        now: u64,
+        confirmed: bool,
+    ) -> Option<u64> {
+        self.heard(*heard.borrow_and_update());
+        self.on_due(now, confirmed)
+    }
 }
 
 /// Where the endpoint's arrivals are told: the latest arrival's tick.
@@ -201,7 +218,7 @@ async fn run(
                 }
                 timer.spent();
                 let confirmed = to.verdicts.read() == OnionReading::Confirmed;
-                if let Some(after) = silence.on_due(clock.now().get(), confirmed) {
+                if let Some(after) = silence.on_fire(&mut heard, clock.now().get(), confirmed) {
                     to.lines.line(PersonaLine {
                         kind: LineKind::SilenceCheckAsked,
                         level: LineLevel::Info,
