@@ -8,11 +8,12 @@
 //! (`DAEMON_CONFIG_CUTOVER.md` §2.2 step 9; Rick, 2026-11-20).
 //!
 //! - **Unix:** `SIGTERM`, `SIGINT` and `SIGHUP`. **Windows:** every console
-//!   event (Ctrl-C, Ctrl-Break, the window's close, logoff and shutdown),
-//!   or, for a program the service manager started, its stop and
-//!   pre-shutdown controls alone (`Inherited::under_service_manager` and
-//!   `service_control`, both built on Windows only). The first is a clean stop: the program closes
-//!   what it holds and exits.
+//!   event (Ctrl-C, Ctrl-Break, the window's close, logoff and shutdown).
+//!   A program the service manager started takes no console event: its
+//!   stops are the manager's stop and pre-shutdown controls, delivered by
+//!   [`service_control`] on the manager's thread
+//!   ([`Inherited::under_service_manager`], built on Windows only). The
+//!   first stop is a clean one: the program closes what it holds and exits.
 //! - **A second stop exits at once** with [`EXIT_SECOND_STOP`] and no
 //!   cleanup (Rick, 2026-10-14, restated 2026-11-20): `SIGINT`, `SIGTERM`
 //!   or any Windows console event after the first stop. **A `SIGHUP` never
@@ -27,12 +28,14 @@
 //!   attribute, so a Windows start names the stops that always work.
 //!
 //! [`Stops::arm`] opens the streams on a thread of their own, with a
-//! runtime of their own, for the process's life. A program's runtimes can
-//! end, and a second stop must still exit at once: the program's runtime
-//! shuts down before its last steps (the lock's release, the log's flush),
-//! and a stream nobody polls neither exits nor lets Windows end the
-//! process with the status ruled. The first stop waits in [`Stops`] until
-//! the program asks for it, so one that arrives before the program's
+//! runtime of their own, for the process's life. A Windows service opens
+//! none: nothing there arrives on a stream, and a console handler would
+//! stop the service when some other account logs off. A program's runtimes
+//! can end, and a second stop must still exit at once: the program's
+//! runtime shuts down before its last steps (the lock's release, the log's
+//! flush), and a stream nobody polls neither exits nor lets Windows end
+//! the process with the status ruled. The first stop waits in [`Stops`]
+//! until the program asks for it, so one that arrives before the program's
 //! first wait is kept.
 
 use std::fmt;
@@ -335,12 +338,14 @@ static OWNER: OnceLock<Result<(), (io::ErrorKind, String)>> = OnceLock::new();
 impl Stops {
     /// Take the stop triggers `inherited` allows, for the process's life.
     ///
-    /// The first call opens the streams on the owner's thread; a platform
-    /// that refuses one refuses this call and every later one. A later call
-    /// (a test that starts a program twice in one process) starts a fresh
-    /// arm on the same streams. The previous arm's [`Stops::first`] ends
-    /// [`FirstStop::Replaced`] and does not yield a stop it had stored.
-    /// `inherited` is the first call's.
+    /// The first call opens the streams on the owner's thread. A Windows
+    /// service ([`Inherited::under_service_manager`]) opens none: its stops
+    /// arrive through [`service_control`] on the service manager's thread.
+    /// A platform that refuses a stream refuses this call and every later
+    /// one. A later call (a test that starts a program twice in one process)
+    /// starts a fresh arm on the same streams. The previous arm's
+    /// [`Stops::first`] ends [`FirstStop::Replaced`] and does not yield a
+    /// stop it had stored. `inherited` is the first call's.
     ///
     /// # Errors
     /// The operating system refused a stream, or the owner's thread or
@@ -407,17 +412,29 @@ fn deliver(trigger: Trigger) {
     arm.send_replace(Some(trigger));
 }
 
-/// A control the service manager sent this process: its stop
-/// ([`Trigger::ServiceStop`]) or its pre-shutdown ([`Trigger::Preshutdown`]),
-/// delivered as every other trigger is. Called on the dispatcher's thread
-/// by the program's control handler, which must return at once: this only
-/// stores the stop. A console event passed here is dropped: it is never a
-/// service control.
+/// A stop the Windows service manager sent. These are the only stops a
+/// service takes: a console event is not one of them, so it cannot be
+/// delivered here.
 #[cfg(windows)]
-pub fn service_control(trigger: Trigger) {
-    if matches!(trigger, Trigger::ServiceStop | Trigger::Preshutdown) {
-        deliver(trigger);
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceControl {
+    /// `SERVICE_CONTROL_STOP`.
+    Stop,
+    /// `SERVICE_CONTROL_PRESHUTDOWN`: the system is about to shut down, and
+    /// waits for the service's stop.
+    Preshutdown,
+}
+
+/// A control the service manager sent this process, delivered as every
+/// other trigger is. Called on the dispatcher's thread by the program's
+/// control handler, which must return at once: this only stores the stop.
+#[cfg(windows)]
+pub fn service_control(control: ServiceControl) {
+    let trigger = match control {
+        ServiceControl::Stop => Trigger::ServiceStop,
+        ServiceControl::Preshutdown => Trigger::Preshutdown,
+    };
+    deliver(trigger);
 }
 
 /// Ends this process now, with [`EXIT_SECOND_STOP`], running nothing: no
@@ -438,8 +455,15 @@ fn exit_at_once() -> ! {
     }
 }
 
-/// Starts the owner's thread and waits until its streams are open.
+/// Starts the owner's thread and waits until its streams are open. A
+/// Windows service has no stream to open: its controls arrive on the
+/// service manager's thread through [`service_control`], and opening a
+/// console stream would install the process's console handler.
 fn start_owner(inherited: Inherited) -> io::Result<()> {
+    #[cfg(windows)]
+    if inherited.service_manager {
+        return Ok(());
+    }
     let (opened, opening) = std::sync::mpsc::sync_channel::<io::Result<()>>(1);
     std::thread::Builder::new()
         .name("shekyl-stops".to_owned())
@@ -517,34 +541,35 @@ async fn fired(stream: Option<&mut tokio::signal::unix::Signal>) -> Option<()> {
     stream?.recv().await
 }
 
-/// Every console event, or none under the service manager, whose controls
-/// arrive through [`service_control`] instead: opening a stream installs
-/// the process's console handler, and a service must not have one. Opening
-/// `ctrl_c` does not clear the inherited ignore-Ctrl-C attribute, and
-/// Windows withholds Ctrl-C while it is set. The window's close, logoff and
-/// shutdown end the process when the handler returns; tokio parks the
+/// Every console event. A service never builds one: opening these streams
+/// installs the process's console handler, and the system sends every
+/// service the console's logoff event whenever any account logs off.
+/// Opening `ctrl_c` does not clear the inherited ignore-Ctrl-C attribute,
+/// and Windows withholds Ctrl-C while it is set. The window's close, logoff
+/// and shutdown end the process when the handler returns; tokio parks the
 /// handler's thread instead, so the program's clean stop runs inside the
 /// system's grace period.
 #[cfg(windows)]
-enum Streams {
-    Console {
-        ctrl_c: tokio::signal::windows::CtrlC,
-        ctrl_break: tokio::signal::windows::CtrlBreak,
-        close: tokio::signal::windows::CtrlClose,
-        logoff: tokio::signal::windows::CtrlLogoff,
-        shutdown: tokio::signal::windows::CtrlShutdown,
-    },
-    ServiceManager,
+struct Streams {
+    ctrl_c: tokio::signal::windows::CtrlC,
+    ctrl_break: tokio::signal::windows::CtrlBreak,
+    close: tokio::signal::windows::CtrlClose,
+    logoff: tokio::signal::windows::CtrlLogoff,
+    shutdown: tokio::signal::windows::CtrlShutdown,
 }
 
 #[cfg(windows)]
 impl Streams {
     fn open(inherited: Inherited) -> io::Result<Self> {
         use tokio::signal::windows;
+        // `start_owner` does not call this for a service. A call that did
+        // would install the console handler the early return exists to avoid.
         if inherited.service_manager {
-            return Ok(Self::ServiceManager);
+            return Err(io::Error::other(
+                "a service opens no console stream; its stops are service controls",
+            ));
         }
-        Ok(Self::Console {
+        Ok(Self {
             ctrl_c: windows::ctrl_c()?,
             ctrl_break: windows::ctrl_break()?,
             close: windows::ctrl_close()?,
@@ -554,21 +579,12 @@ impl Streams {
     }
 
     async fn next(&mut self) -> Trigger {
-        match self {
-            Self::Console {
-                ctrl_c,
-                ctrl_break,
-                close,
-                logoff,
-                shutdown,
-            } => tokio::select! {
-                _ = ctrl_c.recv() => Trigger::CtrlC,
-                _ = ctrl_break.recv() => Trigger::CtrlBreak,
-                _ = close.recv() => Trigger::WindowClose,
-                _ = logoff.recv() => Trigger::Logoff,
-                _ = shutdown.recv() => Trigger::Shutdown,
-            },
-            Self::ServiceManager => std::future::pending().await,
+        tokio::select! {
+            _ = self.ctrl_c.recv() => Trigger::CtrlC,
+            _ = self.ctrl_break.recv() => Trigger::CtrlBreak,
+            _ = self.close.recv() => Trigger::WindowClose,
+            _ = self.logoff.recv() => Trigger::Logoff,
+            _ = self.shutdown.recv() => Trigger::Shutdown,
         }
     }
 }
