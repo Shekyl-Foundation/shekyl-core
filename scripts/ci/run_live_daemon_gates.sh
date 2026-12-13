@@ -707,17 +707,20 @@ chain_l_snapshot_before() {
 }
 
 # A walk with a Chain L row found its snapshot in the cache, as the step
-# before it left it: one readiness line, and it says so.
+# before it left it: one readiness line, and it says so. Run on one test
+# thread (RUST_TEST_THREADS=1, or a host with one CPU), libtest prints
+# `test <name> ... ` before the test's first output, on the same line.
+chain_l_readiness='^(test [^ ]+ \.\.\. )?snapshot `[^`]+`: ready in '
 chain_l_walk_found_its_snapshot() {
   local walk=$1 log=$2 chain_l_walk ready
   for chain_l_walk in "${CHAIN_L_WALKS[@]}"; do
     if [ "$walk" = "$chain_l_walk" ]; then
-      ready=$(grep -cE '^snapshot `[^`]+`: ready in ' "$log" || true)
+      ready=$(grep -cE "$chain_l_readiness" "$log" || true)
       [ "$ready" = 1 ] || {
         echo "FATAL: $walk printed ${ready:-0} snapshot readiness lines, not one: it did not open its Chain L snapshot through start_at" >&2
         exit 1
       }
-      grep -qE '^snapshot `[^`]+`: ready in [0-9.]+ s \(already in the cache\)' "$log" || {
+      grep -qE "$chain_l_readiness"'[0-9.]+ s \(already in the cache\)' "$log" || {
         echo "FATAL: $walk replayed its Chain L snapshot in the debug test binary: the step before it did not leave it in the cache" >&2
         exit 1
       }
