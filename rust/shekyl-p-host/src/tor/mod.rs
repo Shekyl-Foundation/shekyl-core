@@ -17,6 +17,10 @@
 //! the serving endpoint recognises it (`shekyl_p_serve::probe`). The
 //! verdict comes back to the host, which keeps it for the bond gate's
 //! confirmation and for the alarm board ([`OnionReadings`]).
+//!
+//! While the row reads confirmed, the host asks for a check of its own when
+//! nothing has come in through the onion for the check's spacing
+//! ([`silence`]; Rick, 2026-12-12).
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -26,7 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use shekyl_draw_rng::RelayRng;
 use shekyl_p_serve::{probe_request, ProbeHold, ProbeNonce, ProbeSink, ProbeTable};
 use shekyl_socks::Proxy;
-use shekyl_timing_engine::{Clock, Handle, MonotonicClock, Tick};
+use shekyl_timing_engine::{Clock, Handle, MonotonicClock, OwnerClass, Tick};
 use shekyl_tor_control_client::control::{ServiceId, SocksTimeout};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{Inbound, Policy};
@@ -42,14 +46,17 @@ use tokio::task::JoinHandle;
 mod dropped;
 mod posture;
 mod said;
+mod silence;
 mod verdict;
 
 pub use dropped::{FirstInProcess, OnionDropped, Predecessor, StillUp};
 pub use posture::{InstanceFault, TorPosture, TransportFault};
 pub use said::{persona_line, LineKind, LineLevel, NoLines, PersonaLine, PersonaLines};
+pub use silence::LEAVES_CONFIRMED_WITHIN;
 pub use verdict::{Confirmations, OnionConfirmed, OnionReading, OnionReadings};
 
 use posture::Transport;
+use silence::{Heard, SilenceTo, SilenceWatch};
 use verdict::{process_clock, Verdicts, WakeClock};
 
 /// What the wallet gives a persona's Tor: where it lives, which binary it
@@ -235,10 +242,13 @@ impl InstanceHost for PersonaHost {
     }
 }
 
-/// The endpoint's probe arrivals, posted to the instance with the tick and
-/// the sleep total read here, on the connection task, at the take.
+/// The endpoint's arrivals. A probe's is posted to the instance with the
+/// tick and the sleep total read here, on the connection task, at the take.
+/// Every arrival, the probe's and any request's, restarts the wait for
+/// silence, and does nothing else ([`silence`]).
 struct ArrivalsToInstance {
     instance: InstancePoster,
+    heard: Heard,
 }
 
 impl ProbeSink for ArrivalsToInstance {
@@ -247,11 +257,16 @@ impl ProbeSink for ArrivalsToInstance {
         // first, so a sleep between the two reads is counted later. The
         // process clock is the engine's: one origin for the process.
         let (arrived_at, asleep) = MonotonicClock::new().asleep_then_now();
+        self.heard.at(arrived_at.get());
         self.instance.probe_arrived(ProbeArrival {
             minted_at: Tick::new(minted_at),
             arrived_at,
             asleep,
         });
+    }
+
+    fn request(&self) {
+        self.heard.at(MonotonicClock::new().now().get());
     }
 }
 
@@ -262,16 +277,23 @@ pub(crate) struct PreparedTor {
     inbox: InstanceInbox,
     table: Arc<ProbeTable>,
     clock: Arc<dyn WakeClock>,
+    /// Where the endpoint tells its arrivals.
+    heard: Heard,
+    /// Where the wait for silence hears them.
+    hearing: watch::Receiver<u64>,
 }
 
 impl PreparedTor {
     pub(crate) fn new() -> Self {
         let (owner, inbox) = instance_inbox();
+        let (heard, hearing) = Heard::new();
         Self {
             owner,
             inbox,
             table: ProbeTable::new(),
             clock: process_clock(),
+            heard,
+            hearing,
         }
     }
 
@@ -281,6 +303,7 @@ impl PreparedTor {
             Arc::clone(&self.table),
             Arc::new(ArrivalsToInstance {
                 instance: self.inbox.poster(),
+                heard: self.heard.clone(),
             }),
         )
     }
@@ -290,8 +313,8 @@ impl PreparedTor {
     /// # Errors
     ///
     /// The instance's own end at its start: the engine refused its
-    /// registration, or the operating system's random source refused the
-    /// isolation pair its probe dials on.
+    /// registration or the wait for silence's, or the operating system's
+    /// random source refused the isolation pair its probe dials on.
     pub(crate) fn start(
         self,
         tor: PersonaTor,
@@ -305,8 +328,19 @@ impl PreparedTor {
             inbox,
             table,
             clock,
+            heard: _,
+            hearing,
         } = self;
+        let silence_owner = tor
+            .engine
+            .register(OwnerClass::Housekeeping)
+            .map_err(InstanceEnd::NoScheduler)?;
         let shared = Shared::new(Arc::clone(&clock));
+        let silence_to = SilenceTo {
+            verdicts: Arc::clone(&shared.verdicts),
+            instance: inbox.poster(),
+            lines: Arc::clone(&tor.lines),
+        };
         owner.forward(forward);
         let start = Start {
             host: PersonaHost {
@@ -337,9 +371,10 @@ impl PreparedTor {
             policy: Policy::provisional(),
         };
         let instance = Instance::start(start, inbox)?;
-        Ok(RunningTor::spawn(owner, shared, slot, async move {
-            instance.run().await
-        }))
+        let mut running =
+            RunningTor::spawn(owner, shared, slot, async move { instance.run().await });
+        running.silence = Some(SilenceWatch::start(silence_owner, hearing, silence_to));
+        Ok(running)
     }
 }
 
@@ -398,6 +433,9 @@ pub(crate) struct RunningTor {
     run: JoinHandle<Result<(), InstanceEnd>>,
     shared: Arc<Shared>,
     slot: PSlot,
+    /// The wait for silence, ended when this drops. A test that runs no
+    /// instance starts none.
+    silence: Option<SilenceWatch>,
 }
 
 impl RunningTor {
@@ -422,6 +460,7 @@ impl RunningTor {
             run,
             shared,
             slot,
+            silence: None,
         }
     }
 
@@ -448,7 +487,14 @@ impl RunningTor {
     /// run did not return, and nothing proves the Tor is gone. Its
     /// [`RunEnd`] has already said the fault.
     pub(crate) async fn stop(self) -> Result<OnionDropped, StillUp> {
-        let Self { mut owner, run, .. } = self;
+        let Self {
+            mut owner,
+            run,
+            silence,
+            ..
+        } = self;
+        // No check is asked of an instance being stopped.
+        drop(silence);
         owner.stop();
         match run.await {
             // `Ok` or an `InstanceEnd`: either way the run returned.

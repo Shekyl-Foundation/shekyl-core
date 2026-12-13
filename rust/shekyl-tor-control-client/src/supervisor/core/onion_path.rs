@@ -33,7 +33,7 @@
 use std::time::Duration;
 
 use super::super::posture::Cause;
-use super::{duration_ns, Action, Core, Phase, HELD_PROBE_LONGEST, PROBE_LONGEST};
+use super::{duration_ns, Action, Core, Phase, HELD_PROBE_LONGEST, PROBE_LONGEST, REPLY_BOUND};
 
 /// The least time between the start of one check and the start of a check
 /// run on demand, 15 minutes (Rick, 2026-11-15). **Assumption** (§97,
@@ -75,6 +75,29 @@ pub const CHECK_LONGEST: Duration = HELD_PROBE_LONGEST.saturating_add(PROBE_LONG
 /// measures it. A failure that arrives just after a check began waits out
 /// the spacing, then one check.
 pub const READING_WAIT: Duration = CHECK_SPACING.saturating_add(CHECK_LONGEST);
+
+/// How long a check whose probe never arrives runs, from its schedule to
+/// its `Impaired` verdict, while Tor says nothing about its network: 450 s
+/// (Rick, 2026-12-12: the persona's own check on silence).
+///
+/// Each of the two probes can be held by a young round: a
+/// `HELD_PROBE_LONGEST` each, the second one included. `CHECK_LONGEST`
+/// leaves that out. Each probe's directory fetches are sent by the time
+/// its delay ends. Each fetch's answer window runs from Tor's acceptance,
+/// which comes within a `REPLY_BOUND`, so each probe's directory half can
+/// end one `REPLY_BOUND` after its bound. The refetch between the two
+/// probes is answered within a third `REPLY_BOUND`. A miss judges no
+/// sooner than both halves are in, and two misses are the verdict.
+///
+/// This is not a hard bound, for the same reason `CHECK_LONGEST` is not: a
+/// fetch waits its turn behind the request queue's replies before it is
+/// sent. Here the error is on the side that shows the onion confirmed
+/// longer, so a run on the floor device measures it.
+pub const MISSED_CHECK_LONGEST: Duration = HELD_PROBE_LONGEST
+    .saturating_add(HELD_PROBE_LONGEST)
+    .saturating_add(REPLY_BOUND)
+    .saturating_add(REPLY_BOUND)
+    .saturating_add(REPLY_BOUND);
 
 /// What the reading says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

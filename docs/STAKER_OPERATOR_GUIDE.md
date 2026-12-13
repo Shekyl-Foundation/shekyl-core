@@ -247,25 +247,27 @@ The row is clear only when all of this is true:
   address over Tor;
 - the Tor directories the wallet asked listed that address;
 - that check is recent. The wallet repeats it whenever Tor publishes the
-  address again, and a check older than a little over three hours no longer
-  counts.
+  address again, and when nothing has reached the address for 15 minutes. A
+  check older than a little over three hours no longer counts.
 
 What it does not tell you:
 
 - **It is this wallet's own evidence.** A challenger on a poor connection can
   still fail to reach you for some minutes after a good check.
-- **An outage shorter than Tor's own detection is not seen.** If this computer
-  loses its internet connection, the row changes when Tor reports that it
-  cannot reach its network, and not before. Tor decides when to say so, and it
-  can take many minutes. Until then the row shows the last check's result.
-  The wallet does not add a faster test of its own.
-- **After the connection returns, the row waits for a new check.** When Tor
-  reports that it reaches its network again, the wallet runs its check again,
-  and the row clears only when that check comes back.
+- **A lost connection takes up to about 23 minutes to show.** If this
+  computer loses its internet connection, the row changes when Tor reports
+  that it cannot reach its network, or when the wallet's own check fails,
+  whichever comes first. Tor decides when to report, and sometimes it never
+  does. So the wallet runs its check whenever nothing has reached your
+  staking address for 15 minutes: a challenger's request or the wallet's own
+  test connection each count. A check on a lost connection fails within about
+  eight minutes. Until then the row shows the last check's result.
+- **After the connection returns, the row waits for a new check.** The wallet
+  runs its check again, and the row clears only when that check comes back.
 
 So the row is not a monitor of your internet connection. A machine whose
-connection drops for a few minutes at a time can miss checks of its stake with
-this row clear throughout. Run your `P` on a connection you trust, and watch
+connection drops for a few minutes at a time, shorter than the wallet's own
+check, can miss checks of its stake with this row clear throughout. Run your `P` on a connection you trust, and watch
 that connection by your own means.
 
 ---

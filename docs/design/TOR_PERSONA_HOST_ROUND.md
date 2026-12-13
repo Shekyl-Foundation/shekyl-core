@@ -378,20 +378,59 @@ words, with the limit beside it
 ([`STAKER_OPERATOR_GUIDE.md`](../STAKER_OPERATOR_GUIDE.md), "What
 'Reachable by challengers' tells you").
 
-**The limit: an outage shorter than Tor's own detection is not seen by the
-node (Rick, 2026-12-11).** Tor handles Tor. While the instance's Tor says
-it cannot reach its network, or that no directory answers, the core's
-verdict is `Unreachable` with the cause `network-down`
-(`TOR_SUPERVISOR.md` §4.5), so no `OnionConfirmed` mints and the row is a
-live alarm with that cause. When Tor says it reaches its network again the
-verdict is `Publishing`, a check is scheduled at `probe_after_min`, and
-the row is clean again only when that check returns `Reachable` with
-`Held`. Before Tor's report the verdict stays as the last check left it.
-The persona adds no timer and no probe of its own to see an outage sooner:
-Tor's timing is its own tuning for an uncertain network. On the floor
-device, with the link taken down under a running Tor, the manager's cause
-changed 61 s after the link went down in one run and Tor's log first spoke
-991 s after it in another (2026-12-11).
+**The limit: an outage is seen at Tor's report or at the persona's own
+check on silence, whichever comes first (Rick, 2026-12-12; it replaces
+2026-12-11's "no timer, no probe of its own" for the persona).** Tor
+handles Tor. While the instance's Tor says it cannot reach its network, or
+that no directory answers, the core's verdict is `Unreachable` with the
+cause `network-down` (`TOR_SUPERVISOR.md` §4.5), so no `OnionConfirmed`
+mints and the row is a live alarm with that cause. When Tor says it reaches
+its network again the verdict is `Publishing`, a check is scheduled at
+`probe_after_min`, and the row is clean again only when that check returns
+`Reachable` with `Held`.
+
+Tor does not always say it. On the floor device, with the link taken down
+under a running Tor, the manager's cause changed 61 s after the link went
+in one run and Tor's log first spoke 991 s after it in another
+(2026-12-11). In two more runs of the same outage it never spoke, in
+1,801 s and in 7,200 s, and the row read `confirmed` throughout: the
+instance checks after Tor's own upload rounds, and with no network Tor
+completes none (legs 5 and 6, shekyl-dev
+`data/tsr-acceptance/2026-12-11-w3-falsifier/` and
+`data/tsr-acceptance/2026-12-12-w3-leg6/`).
+
+So the persona's host asks for a check of its own on silence
+(`shekyl-p-host`, `tor::silence`). While the row reads `confirmed`, when
+nothing has come in through the onion for `CHECK_SPACING` (15 minutes), it
+sends the instance `CheckWanted`. What comes in is anything the serving
+endpoint reads a head of: the instance's own probe, or any request, served
+or refused. An arrival restarts the wait and does nothing else: it mints no
+confirmation and moves no verdict. The want is the one the daemon's node
+layer sends, and the check it starts is the one a round schedules, under
+the same gates and spacing. The manager is unchanged, and it still never
+reads a single circuit's failure (`TSR-Q14`).
+
+**The bound.** With the link dead and Tor silent, the row leaves
+`confirmed` within `LEAVES_CONFIRMED_WITHIN`, 1,350 s after the link
+went. That is the spacing after the last arrival, which is no later than
+the link's loss, and then one check whose probes never arrive:
+`MISSED_CHECK_LONGEST`, 450 s, two probes each held by a young round
+(`HELD_PROBE_LONGEST`, 180 s each) and three `REPLY_BOUND`s (30 s each):
+the refetch, and each probe's directory fetches accepted late. The spacing
+never holds the ask back. A check begun inside it either brought its
+probe back, which is an arrival and moved the ask later, or is missing on
+the dead link and reaches its own verdict sooner. It is not a hard bound,
+for the reason `CHECK_LONGEST` is not one: a directory fetch waits its
+turn behind the control queue. Its error shows `confirmed` longer, so the
+floor device measures it. An outage shorter than the bound is seen only if
+Tor reports it. Once the link returns, the `Impaired` verdict's republish
+and its round's check bring the row back, and it is clean only when that
+check returns `Reachable` with `Held`.
+
+**The cost.** At most one check per spacing of silence: the probe's
+introduction and rendezvous circuits and one circuit per directory, as
+`CHECK_SPACING` states, and no directory asked more often than Tor's own
+client asks it. A persona that challengers dial asks for none.
 
 ---
 
@@ -617,6 +656,21 @@ are the daemon's, already tested there.
   cannot be minted while the instance's task has not returned.
 - **The alarm:** `unchecked` raises after a sleep longer than the bound
   and clears on the next arrival; its words never say unreachable.
+- **The check on silence (§5; Rick, 2026-12-12)**, each with a red edit:
+  silence asks one check per spacing
+  (`silence_asks_one_check_per_spacing`); a real request restarts the
+  wait (`a_real_request_restarts_the_wait`); no check is wanted while the
+  row is not confirmed
+  (`no_check_is_wanted_while_the_row_is_not_confirmed`); an arrival moves
+  no verdict (`an_arrival_restarts_the_wait_and_moves_no_verdict`); every
+  head the endpoint reads is heard once (`every_head_read_is_heard_once`);
+  and the manager's own path, a want on a dead link with Tor silent ending
+  `Impaired` within `MISSED_CHECK_LONGEST`
+  (`a_want_on_a_dead_link_with_tor_silent_is_impaired_within_the_missed_check`).
+  The falsifier for it is re-registered: the link goes down under a
+  running Tor and the row leaves `confirmed` within
+  `LEAVES_CONFIRMED_WITHIN` whether or not Tor speaks, then returns after
+  the check that follows the link's return.
 - **Windows and Linux** full passes before the PR leaves draft.
 
 ---

@@ -258,10 +258,12 @@ impl Poster {
 /// inputs are what the instance itself observes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostInput {
-    /// The host saw the onion path fail and wants the directories checked
+    /// The host wants the onion path checked after an instant it has no
+    /// fact for: a failed dial, or a persona's silence
     /// ([`Input::CheckWanted`]).
     CheckWanted {
-        /// The failure's instant, on the engine clock.
+        /// The failure's instant, or the last arrival before the silence, on
+        /// the engine clock.
         after: u64,
         /// The draw for the check's delay.
         draw: u64,
