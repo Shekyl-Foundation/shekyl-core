@@ -36,7 +36,6 @@ Wallet thin-market entry disclosure — the §13.2 re-disposition's build item.
 Solo address registry: decide (a registration tx type is genesis-only)
 Release verify: record-floor belt (the `ReinstateRecordFloorBroken` twin)
 Daemon Axum: onion-as-remote-RPC docs + operator story
-Rust wallet stack: no Windows support (blocks Windows wallet [`WINDOWS_WALLET_SUPPORT.md`](design/WINDOWS_WALLET_SUPPORT.md)
 Phase 4c: no way to abandon an unconfirmed submitted transaction, so a never-mined tx can wedge `rescan`
 Phase 4b: build concurrency permit stays 1 — raising it is a rule-21 reopen gated on anonymized segment fetch.
 Block-height representation unification at the WI-2 anchoring seam
@@ -102,7 +101,6 @@ CL-7 forward-compat audit of trait-owned value/error types [`engine/error/send.r
 Migrate residual consensus-parity Keccak (`keccak256`) call sites to cSHAKE256 / [`shekyl_crypto_hash::keccak256`](../rust/shekyl-crypto-hash/src/lib.rs)
 Multisig FROST spend path needs the single-sig spend-path consensus fixes.
 Market-bond wallet entry — `stake`'s genesis posture cannot earn an emission.
-Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.
 F5 pruning inherits two constraints from the CompleteTree round
 The wallet-RPC server parses every request into a `serde_json::Value`
 Q11 balance-exclusion KAT — blob-boundary invariant arm

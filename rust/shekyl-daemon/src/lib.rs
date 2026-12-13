@@ -20,6 +20,7 @@ pub mod network;
 pub mod notify;
 pub mod options;
 pub mod run;
+mod service;
 pub mod stop;
 pub mod tor;
 pub mod verify;

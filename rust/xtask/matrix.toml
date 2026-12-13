@@ -118,9 +118,10 @@ warning = "--measurement-spans: this daemon is a measurement build, not a releas
 # shekyl-crypto-pq and shekyl-tx-builder ("Retired 32-bit build targets",
 # docs/CHANGELOG.md).
 #
-# `binaries`: what is built and staged. Windows ships the daemon and the RPC
-# tunnel only: the wallet stack's skip stays until WP-W5 removes it with the
-# job that smoke-tests it (WINDOWS_WALLET_SUPPORT.md §8).
+# `binaries`: what is built and staged. Every release host ships the same
+# four, Windows included (WP-W5). `x86_64-pc-windows-msvc` is CI's native
+# build, never shipped: it links the daemon and the tunnel, and the Windows
+# job runs the wallet's binaries from its tests' own build.
 #
 # `dist.binary_mode` and the third column of `dist.files`: the staged
 # permission bits, or `inherit` to keep what the copy carries. The Windows
@@ -187,7 +188,7 @@ env = [
 [[host]]
 name = "x86_64-w64-mingw32"
 triple = "x86_64-pc-windows-gnu"
-binaries = ["shekyld", "shekyl-rpc-tunnel"]
+binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]
 
 [host.dist]
 target = true

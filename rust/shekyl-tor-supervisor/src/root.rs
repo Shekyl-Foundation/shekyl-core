@@ -10,8 +10,10 @@
 //! ([`ClaimedRoot`]), before its first spawn, beside the space check, and
 //! nothing is written in it until then (§0.3 item 8). A claim that cannot
 //! make or open the directory holds Tor and is tried again at the cap;
-//! one that finds the root held, or writable by another account, ends the
-//! instance.
+//! one that finds the root held, or on Unix writable by another account,
+//! ends the instance. On Windows the root takes the access list its parent
+//! passes down, so a service home stays writable by Administrators and
+//! SYSTEM.
 //!
 //! Tor's per-boot directories, their kept logs and tombstones, the public
 //! directory cache and a persistent onion's guard state all resolve inside
@@ -34,7 +36,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use fd_lock::RwLock;
-use shekyl_tor_control_client::directory_cache::GuardState;
+use shekyl_tor_control_client::directory_cache::{DirectoryCache, GuardState, KeptAccess};
 
 /// The lock file inside every root. Not a sweep target.
 pub const LOCK_FILE_NAME: &str = "instance.lock";
@@ -45,12 +47,15 @@ pub const LOCK_FILE_NAME: &str = "instance.lock";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceRoot {
     dir: PathBuf,
+    /// Who may reach the directories it keeps across boots.
+    access: KeptAccess,
 }
 
 /// One instance's root, claimed: the directory exists, only its account can
 /// write it, and this process holds its lock until the root drops.
 pub struct ClaimedRoot {
     dir: PathBuf,
+    access: KeptAccess,
     // Held, not read: dropping it closes the handle, which releases the
     // lock (module doc).
     _lock: RwLock<File>,
@@ -163,10 +168,26 @@ impl RootRefused {
 }
 
 impl InstanceRoot {
-    /// The root at `dir`. Nothing is made or opened.
+    /// The root at `dir`, for a node its operator runs: what it keeps across
+    /// boots is this account's alone ([`KeptAccess::OwnerOnly`]). Nothing is
+    /// made or opened.
     #[must_use]
     pub fn at(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            access: KeptAccess::OwnerOnly,
+        }
+    }
+
+    /// The root at `dir` in a service's home, for the node the service
+    /// manager runs: what it keeps across boots takes the home's access list
+    /// ([`KeptAccess::Home`]). Nothing is made or opened.
+    #[must_use]
+    pub fn in_service_home(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            access: KeptAccess::Home,
+        }
     }
 
     /// The root's directory.
@@ -179,7 +200,7 @@ impl InstanceRoot {
     /// nothing is read or written here.
     #[must_use]
     pub fn guard_state(&self, service_id: &str) -> GuardState {
-        GuardState::for_onion(&self.dir, service_id)
+        GuardState::for_onion(&self.dir, service_id, self.access)
     }
 
     /// Claim this root from a host's tests, as the driver's first launch
@@ -195,10 +216,15 @@ impl InstanceRoot {
         self.claim()
     }
 
-    /// Claim this root: create it private (0700), or refuse one that exists
-    /// and another account can write; then take its lock without waiting.
-    /// This is the only way to have a [`ClaimedRoot`], and only the driver
-    /// claims, at its first launch.
+    /// Claim this root, then take its lock without waiting. On Unix, create
+    /// it private (0700), or refuse one that exists and another account can
+    /// write. On Windows there are no mode bits: the directory takes the
+    /// access list its parent passes down, which for [`Self::in_service_home`]
+    /// is the service home's (Administrators, SYSTEM and the service). An
+    /// owner-only list on that root would keep an administrator's
+    /// `service daemon remove --data` from deleting it. This is the only way
+    /// to have a [`ClaimedRoot`], and only the driver claims, at its first
+    /// launch.
     ///
     /// # Errors
     /// [`RootRefused`], one variant per remedy.
@@ -233,7 +259,11 @@ impl InstanceRoot {
             }
             Err(error) => return Err(unusable(error)),
         }
-        Ok(ClaimedRoot { dir, _lock: lock })
+        Ok(ClaimedRoot {
+            dir,
+            access: self.access,
+            _lock: lock,
+        })
     }
 }
 
@@ -244,15 +274,16 @@ impl ClaimedRoot {
         &self.dir
     }
 
-    /// The public directory cache, kept in this root.
-    pub(crate) fn cache_dir(&self) -> PathBuf {
-        self.dir.join(crate::data_dir::CACHE_DIR_NAME)
+    /// The public directory cache, kept in this root with the root's
+    /// [`KeptAccess`].
+    pub(crate) fn cache(&self) -> DirectoryCache {
+        DirectoryCache::at(self.dir.join(crate::data_dir::CACHE_DIR_NAME), self.access)
     }
 
     /// A persistent onion's guard state, kept in this root.
     #[cfg(test)]
     pub(crate) fn guard_state(&self, service_id: &str) -> GuardState {
-        GuardState::for_onion(&self.dir, service_id)
+        GuardState::for_onion(&self.dir, service_id, self.access)
     }
 }
 

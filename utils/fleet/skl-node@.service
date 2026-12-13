@@ -24,6 +24,10 @@ Description=Shekyl stagenet fleet node %i (anonymity-capable)
 Requires=skl-tor@%i.service
 After=skl-tor@%i.service
 PartOf=skl-fleet.target
+# The shipped unit's start limit (SWR-Q4): 3 starts in the 600 seconds that
+# begin at the first; the next start in that window is refused.
+StartLimitIntervalSec=600
+StartLimitBurst=3
 
 [Service]
 Type=simple

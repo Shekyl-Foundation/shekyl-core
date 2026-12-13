@@ -195,7 +195,7 @@ fn supervise_fed(
         policy,
         true,
         18_021,
-        data_dir,
+        super::root(&data_dir, shekyl_daemon_config::RunMode::User),
         Inboxes {
             node: node_inbox,
             instance: inbox,

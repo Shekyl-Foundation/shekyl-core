@@ -1344,7 +1344,7 @@ entry. DISCHARGED.**
 *Dispositions the re-key fixed, so the FOLLOWUPS rows can stay
 one-liners:* (i) **Scope of the one-home claim.** It binds the
 **production** `SHARD_BYTES` — the crates the daemon and wallet ship
-(`BuildRust.cmake`'s roots: `shekyl-chain-store`, `shekyl-chain-rules`,
+(the release matrix's roots, `rust/xtask/matrix.toml`: `shekyl-chain-store`, `shekyl-chain-rules`,
 `shekyl-archival-retention`, `shekyl-curve-tree`, `shekyl-p-serve` /
 `-fetch`) — and not measurement code: `shekyl-sp-t3-spike`'s fixture
 constant (`fixture.rs:74`, derived from the leaf count) and

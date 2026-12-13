@@ -187,8 +187,7 @@ impl LocalTarget {
     /// leave the service's out.
     #[must_use]
     pub fn this_computer(network: Network) -> Self {
-        let service_record =
-            shekyl_rpc_rendezvous::service_record_at(&network.network_id(), &Instance::Default);
+        let service_record = shekyl_rpc_rendezvous::service_record_at(network, &Instance::Default);
         Self::at(network, &Instance::Default, None, service_record)
     }
 
@@ -962,10 +961,8 @@ mod tests {
     #[test]
     fn this_computer_names_the_service_s_directory_itself() {
         let target = LocalTarget::this_computer(Network::Regtest);
-        let expected = shekyl_rpc_rendezvous::service_record_at(
-            &Network::Regtest.network_id(),
-            &Instance::Default,
-        );
+        let expected =
+            shekyl_rpc_rendezvous::service_record_at(Network::Regtest, &Instance::Default);
         assert_eq!(target.service_record, expected);
         // Every platform with a row, and Windows' registry value, is a
         // place, so this is not a comparison of two absences there.

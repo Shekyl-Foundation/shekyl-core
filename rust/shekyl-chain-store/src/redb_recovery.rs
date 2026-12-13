@@ -8,9 +8,14 @@
 //! redb 4.6.0 documents the super-header (`header.rs`): the 9-byte
 //! [`MAGIC`], then one god byte. Bit 1 of that byte is `RECOVERY_REQUIRED`.
 //! Set, a read-only open answers [`redb::DatabaseError::RepairAborted`]
-//! and a writable open repairs, keeping the committed rows. Both stores'
-//! reopen paths treat that error as "repair, then judge", and nothing
-//! else in this crate constructs the condition.
+//! and a writable open recovers the file, keeping the committed rows. The
+//! writable open's recovery is cheap when the file's last close recorded
+//! the engine's allocator state: it loads that state. Only a file a
+//! process left open (a crash, a kill) is repaired by reading the whole
+//! file (`redb-4.6.0` `db.rs`, `get_allocator_state_table`), so setting
+//! the bit on a closed file is not that repair. Both stores' reopen paths
+//! treat the error as "repair, then judge", and nothing else in this
+//! crate constructs the condition.
 //!
 //! [`bytes_and_mtime`] is the snapshot a refusal test compares. Both
 //! stores hold "wrote nothing" through this one function.

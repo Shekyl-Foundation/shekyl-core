@@ -7,7 +7,7 @@
 //! gives (D2), each through `shekyl-win-sec`.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use shekyl_win_sec::install::{
     account_sid, canonical_sddl, create_directory, create_key, delete_key, foreign_writers,
@@ -15,14 +15,15 @@ use shekyl_win_sec::install::{
     PathKind,
 };
 use shekyl_win_sec::service::{
-    self as scm, delay_words, FailureAction, Manager, ProcessKind, Service, ServiceSpec, SidKind,
-    StartMode, State, SERVICE_SID_TYPE_RESTRICTED,
+    self as scm, delay_words, FailureAction, Manager, ProcessKind, Progress, Service, ServiceSpec,
+    SidKind, StartMode, State, SERVICE_SID_TYPE_RESTRICTED,
 };
 
 use crate::{
-    aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait,
-    with_status_for_all, Failed, Goal, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET,
-    POLL, PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
+    aside, network_dir_sddl, network_key_sddl, os, parent_key_sddl, release, root_sddl, wait,
+    with_status_for_all, Controls, Failed, Goal, Judged, Pending, Plan, Refusal, Released, Report,
+    ServiceState, StopAnswer, FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT,
+    PRIVILEGES, RESTART_DELAYS,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -133,9 +134,10 @@ fn configure(service: &Service) -> Result<(), Refusal> {
     service
         .set_required_privileges(PRIVILEGES)
         .map_err(os("setting the service's privileges"))?;
+    set_failure_policy(service, &RESTART_DELAYS)?;
     service
-        .set_failure_actions(&failure_actions(), FAILURE_RESET)
-        .map_err(os("setting the service's failure actions"))?;
+        .set_preshutdown_timeout(PRESHUTDOWN_TIMEOUT)
+        .map_err(os("setting the service's shutdown wait"))?;
     service
         .set_delayed_start(true)
         .map_err(os("delaying the service's start"))
@@ -176,12 +178,24 @@ fn check_settings(service: &Service, command_line: &str, account: &str) -> Resul
             &delay_words(settings.failure_reset),
         ));
     }
-    let actions = failure_actions();
+    let actions = failure_actions(&RESTART_DELAYS);
     if settings.failure_actions != actions {
         return Err(read_back(
             "failure actions",
             &action_words(&actions),
             &action_words(&settings.failure_actions),
+        ));
+    }
+    same(
+        "failure on an error stop",
+        &FAILURE_ON_ERROR_STOP,
+        &settings.failure_on_error_stop,
+    )?;
+    if settings.preshutdown_timeout != PRESHUTDOWN_TIMEOUT {
+        return Err(read_back(
+            "shutdown wait",
+            &delay_words(PRESHUTDOWN_TIMEOUT),
+            &delay_words(settings.preshutdown_timeout),
         ));
     }
     Ok(())
@@ -208,11 +222,31 @@ fn read_back(what: &str, asked: &str, found: &str) -> Refusal {
     }
 }
 
-/// The failure actions an install writes and reads back: a restart after
-/// each of [`RESTART_DELAYS`], then no action, which the service manager
-/// repeats for every later failure.
-pub(crate) fn failure_actions() -> Vec<FailureAction> {
-    RESTART_DELAYS
+/// What the service manager does when the service fails: a restart after
+/// each of `restart_delays`, then no action, kept for [`FAILURE_RESET`]; a
+/// stop the service reports with a nonzero exit code counts as a failure
+/// ([`FAILURE_ON_ERROR_STOP`]). So a node that keeps refusing its start
+/// ends stopped, its exit code readable, and is not started again until the
+/// operator starts it. An install passes [`RESTART_DELAYS`]; shekyld's
+/// test of that cycle passes shorter ones, and everything else is this.
+///
+/// # Errors
+///
+/// [`Refusal::Os`] naming the setting the service manager refused.
+pub fn set_failure_policy(service: &Service, restart_delays: &[Duration]) -> Result<(), Refusal> {
+    service
+        .set_failure_actions(&failure_actions(restart_delays), FAILURE_RESET)
+        .map_err(os("setting the service's failure actions"))?;
+    service
+        .set_failure_on_error_stop(FAILURE_ON_ERROR_STOP)
+        .map_err(os("counting an error stop as a failure"))
+}
+
+/// The failure actions [`set_failure_policy`] writes and an install reads
+/// back: a restart after each of `restart_delays`, then no action, which
+/// the service manager repeats for every later failure.
+pub(crate) fn failure_actions(restart_delays: &[Duration]) -> Vec<FailureAction> {
+    restart_delays
         .iter()
         .copied()
         .map(FailureAction::Restart)
@@ -272,7 +306,11 @@ fn home(path: &Path, sddl: &str, made: &mut Vec<Made>, report: &mut Report) -> R
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs());
             let to = aside(path, seconds);
-            move_aside(path, &to).map_err(os("moving an untrusted data home aside"))?;
+            move_aside(path, &to).map_err(|error| Refusal::Aside {
+                path: path.to_path_buf(),
+                to: to.clone(),
+                error: error.to_string(),
+            })?;
             report.moved_aside.push((path.to_path_buf(), to));
         }
     }
@@ -363,10 +401,9 @@ fn undo(made: Vec<Made>) -> Vec<String> {
     left
 }
 
-/// Stop `name`, wait until it has stopped, and mark it for deletion so it
-/// cannot start again. A service that does not stop, or that cannot be
-/// deleted, is named in `left`. Deletion is still requested when the stop
-/// does not finish: a service left registered would start at the next boot.
+/// Take `name` down for good ([`release`]). A service that is not taken
+/// down is named in `left`; it is marked for deletion all the same, so it
+/// does not start at the next boot.
 fn release_service(name: &str, left: &mut Vec<String>) {
     let Ok(manager) = Manager::to_install() else {
         left.push(format!("the service {name}"));
@@ -380,18 +417,29 @@ fn release_service(name: &str, left: &mut Vec<String>) {
             return;
         }
     };
-    let stopped = service.stop().is_ok()
-        && wait(
-            || service.state().map(neutral),
-            std::thread::sleep,
-            POLL,
-            STOP_WITHIN,
-            Goal::Stopped,
-        )
-        .is_ok();
-    let deleted = service.delete().is_ok();
-    if !stopped || !deleted {
+    if release(&service, std::thread::sleep, POLL).is_err() {
         left.push(format!("the service {name}"));
+    }
+}
+
+impl Controls for Service {
+    fn state(&self) -> std::io::Result<ServiceState> {
+        Service::state(self).map(neutral)
+    }
+
+    fn stop(&self) -> std::io::Result<StopAnswer> {
+        Service::stop(self).map(|answer| match answer {
+            scm::StopAnswer::Sent => StopAnswer::Sent,
+            scm::StopAnswer::NotNow => StopAnswer::NotNow,
+        })
+    }
+
+    fn delete(&self) -> std::io::Result<()> {
+        Service::delete(self)
+    }
+
+    fn end_process(&self, within: Duration) -> std::io::Result<()> {
+        Service::end_process(self, within).map(drop)
     }
 }
 
@@ -408,21 +456,22 @@ fn start(plan: &Plan) -> Result<(), Refusal> {
         || service.state().map(neutral),
         std::thread::sleep,
         POLL,
-        START_WITHIN,
         Goal::Running {
             log_dir: &plan.data_dir,
         },
     )
 }
 
-/// Stop and delete the service and its rendezvous subkey; with `data`, its
-/// network's data directory too. The data home's root stays.
+/// Take the service down for good ([`release`]) and delete its rendezvous
+/// subkey; with `data`, its network's data directory too. The data home's
+/// root stays. Returns how the service was taken down, or `None` when no
+/// service was registered.
 ///
 /// # Errors
 ///
 /// [`Refusal::NotInstalled`] when nothing of it is left, or the step that
 /// failed.
-pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
+pub fn remove(plan: &Plan, data: bool) -> Result<Option<Released>, Refusal> {
     require_elevated()?;
     let manager = Manager::to_install().map_err(os("opening the service manager"))?;
     let service = manager
@@ -432,17 +481,10 @@ pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
     if service.is_none() && !key && !(data && plan.data_dir.exists()) {
         return Err(Refusal::NotInstalled(plan.name.clone()));
     }
-    if let Some(service) = service {
-        service.stop().map_err(os("stopping the service"))?;
-        wait(
-            || service.state().map(neutral),
-            std::thread::sleep,
-            POLL,
-            STOP_WITHIN,
-            Goal::Stopped,
-        )?;
-        service.delete().map_err(os("deleting the service"))?;
-    }
+    let released = match service {
+        Some(service) => Some(release(&service, std::thread::sleep, POLL)?),
+        None => None,
+    };
     delete_key(&plan.network_key()).map_err(os("deleting the service's registry key"))?;
     if data {
         match std::fs::remove_dir_all(&plan.data_dir) {
@@ -451,15 +493,23 @@ pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
             Err(error) => return Err(os("deleting the service's data")(error)),
         }
     }
-    Ok(())
+    Ok(released)
 }
 
 fn neutral(state: State) -> ServiceState {
     match state {
         State::Stopped { win32, specific } => ServiceState::Stopped { win32, specific },
-        State::StartPending => ServiceState::StartPending,
+        State::StartPending(at) => ServiceState::StartPending(pending(at)),
         State::Running => ServiceState::Running,
+        State::StopPending(at) => ServiceState::StopPending(pending(at)),
         _ => ServiceState::Other,
+    }
+}
+
+const fn pending(at: Progress) -> Pending {
+    Pending {
+        checkpoint: at.checkpoint,
+        hint: at.hint,
     }
 }
 
@@ -501,14 +551,6 @@ fn check_install_path(plan: &Plan) -> Result<(), Refusal> {
         }
     }
     Ok(())
-}
-
-/// A step's OS failure as its refusal.
-fn os<E: std::fmt::Display>(step: &'static str) -> impl Fn(E) -> Refusal {
-    move |error| Refusal::Os {
-        step,
-        error: error.to_string(),
-    }
 }
 
 #[cfg(test)]
