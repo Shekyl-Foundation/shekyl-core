@@ -65,6 +65,24 @@ pub struct DrawableSizes {
     pub support_members: u64,
 }
 
+impl DrawableSizes {
+    /// No pairs and no support members: a section that names no epoch.
+    pub const ZERO: Self = Self {
+        pairs: 0,
+        support_members: 0,
+    };
+
+    /// The sizes that cover both. Each count is the larger of the two.
+    /// The pair is not ordered: a roster can fall while `D` rises.
+    #[must_use]
+    pub fn covering(self, other: Self) -> Self {
+        Self {
+            pairs: self.pairs.max(other.pairs),
+            support_members: self.support_members.max(other.support_members),
+        }
+    }
+}
+
 /// A byte bound on a section's bundles, or on one bundle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SectionBytes {

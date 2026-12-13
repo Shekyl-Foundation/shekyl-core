@@ -7,6 +7,10 @@
 //!
 //! Two lanes. **The chain's** is served first and holds the one worker
 //! nothing else may take, so a flood can never make a tip wait a whole proof.
+//! Each proof also holds a permit of the processor budget: the chain lane's
+//! at the budget's highest class, the relayed lane's below every class of
+//! the chain's own, and the relayed lane never takes the budget's last
+//! permit ([`WorkClass::permit_class`]; `OWNERSHIP_ROUND.md` `OW-R7`).
 //! **The relayed lane** is everything that will be relayed: a peer session,
 //! an RPC connection and the operator are each one [`Source`], and none has
 //! priority. The operator's own transaction waits its turn like anyone's: a
@@ -33,8 +37,11 @@
 //! clock, and judges no transaction.
 
 use std::collections::{HashMap, VecDeque};
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+
+use shekyl_processor_budget::{Budget, Class};
 
 /// The proof workers the owner feeds, one of them the chain's alone (Rick,
 /// 2026-12-01, from the floor session `BA-T48`,
@@ -45,10 +52,32 @@ use std::sync::Arc;
 /// A constant, never scaled by the cores: the embargo is derived from the
 /// relayed lane's wait on the floor device (`RV-Q1`), and a count that grew
 /// with the machine would leave that derivation true on the floor device
-/// alone. The contention with block validation is small: while the node is
-/// behind the relayed lane waits and is not judged, so these workers are
-/// idle through a sync and compete only at the tip, one block at a time.
+/// alone. Each proof takes a permit of the processor budget all the same,
+/// so the permits still limit what runs ([`proof_workers`];
+/// `OWNERSHIP_ROUND.md` `OW-R7`).
 pub const PROOF_WORKERS: usize = 3;
+
+/// The fewest workers [`Capacity`] keeps its guarantee with: the chain's
+/// one, and one for the relayed lane.
+pub const FEWEST_PROOF_WORKERS: usize = 2;
+
+/// The proof workers the owner starts on a budget of `permits` (Rick,
+/// 2026-12-13): [`PROOF_WORKERS`], or [`FEWEST_PROOF_WORKERS`] on a budget
+/// of fewer than four permits. Below four the relayed lane, which never
+/// takes a budget's last permit, cannot run two proofs beside the chain
+/// lane's, so a third worker would only wait.
+///
+/// The threads bound what can run, and the permits limit it: each proof
+/// takes a permit, the chain lane's at [`WorkClass::Chain`]'s class and the
+/// relayed lane's at [`WorkClass::Relayed`]'s.
+#[must_use]
+pub const fn proof_workers(permits: NonZeroUsize) -> usize {
+    if permits.get() > PROOF_WORKERS {
+        PROOF_WORKERS
+    } else {
+        FEWEST_PROOF_WORKERS
+    }
+}
 
 /// Who asked, for the relayed lane. A local fact, never a claim of the
 /// asker's.
@@ -264,6 +293,18 @@ pub enum WorkClass {
     Relayed,
 }
 
+impl WorkClass {
+    /// The processor budget's class a proof of this kind takes its permit
+    /// at (`shekyl-processor-budget`, *The pool's two classes*).
+    #[must_use]
+    pub const fn permit_class(self) -> Class {
+        match self {
+            Self::Chain => Class::PoolChain,
+            Self::Relayed => Class::PoolRelayed,
+        }
+    }
+}
+
 /// How many workers are busy, and on what. The relayed lane may never hold
 /// the last worker: that is the guarantee a flood cannot break.
 #[derive(Clone, Copy, Debug)]
@@ -274,11 +315,12 @@ pub struct Capacity {
 }
 
 impl Capacity {
-    /// `total` workers, or `None` for fewer than two: with one, the worker
-    /// reserved for the chain would leave the relayed lane nothing.
+    /// `total` workers, or `None` for fewer than [`FEWEST_PROOF_WORKERS`]:
+    /// with one, the worker reserved for the chain would leave the relayed
+    /// lane nothing.
     #[must_use]
     pub const fn new(total: usize) -> Option<Self> {
-        if total < 2 {
+        if total < FEWEST_PROOF_WORKERS {
             return None;
         }
         Some(Self {
@@ -286,6 +328,17 @@ impl Capacity {
             chain: 0,
             relayed: 0,
         })
+    }
+
+    /// The workers for `budget` ([`proof_workers`]).
+    #[must_use]
+    pub fn for_budget(budget: &Budget) -> Self {
+        let permits = NonZeroUsize::new(budget.permits()).unwrap_or(NonZeroUsize::MIN);
+        Self {
+            total: proof_workers(permits),
+            chain: 0,
+            relayed: 0,
+        }
     }
 
     /// How many workers this capacity schedules. The owner starts this many
@@ -473,6 +526,26 @@ mod tests {
     fn fewer_than_two_workers_is_refused() {
         assert!(Capacity::new(0).is_none());
         assert!(Capacity::new(1).is_none());
+        assert!(Capacity::new(FEWEST_PROOF_WORKERS).is_some());
         assert!(Capacity::new(PROOF_WORKERS).is_some());
+    }
+
+    /// Three workers, as the pool round ruled, or two on a budget of fewer
+    /// than four permits.
+    #[test]
+    fn the_workers_follow_the_budget() {
+        let workers = |permits: usize| {
+            Capacity::for_budget(&Budget::new(NonZeroUsize::new(permits).expect("non-zero")))
+                .workers()
+        };
+        assert_eq!(
+            [1, 2, 3, 4, 8].map(workers),
+            [2, 2, 2, 3, 3],
+            "permits 1, 2, 3, 4, 8"
+        );
+        assert_eq!(
+            Capacity::for_budget(&shekyl_processor_budget::testing::floor_budget()).workers(),
+            3
+        );
     }
 }

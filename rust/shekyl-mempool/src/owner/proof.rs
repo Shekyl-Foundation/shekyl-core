@@ -5,11 +5,20 @@
 
 //! Step 1, as a worker runs it and hands it back.
 //!
-//! A worker reads the chain, runs the door's stateless check, and sends the
-//! result to the owner. It never admits, and a chain it cannot read is
-//! [`ViewFault`]: tried again, never a verdict about the transaction.
+//! A worker takes a permit from the processor budget at its job's class,
+//! reads the chain, runs the door's stateless check, gives the permit back,
+//! and sends the result to the owner. It never admits, and a chain it
+//! cannot read is [`ViewFault`]: tried again, never a verdict about the
+//! transaction.
+//!
+//! The permit covers the check alone. It is taken on the worker, never on
+//! the owner's thread, and given back before the result is sent
+//! (`shekyl-processor-budget`, *What a permit covers*).
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
+
+use shekyl_processor_budget::Budget;
 
 use shekyl_chain_rules::{InvalidBlock, RuleSet, StatelessPass};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
@@ -43,10 +52,24 @@ pub(super) type Proved = Result<Result<StatelessPass, InvalidBlock>, ViewFault>;
 /// A body with its step 1, once a worker has run it.
 pub(super) type Awaiting = (Arc<Transaction>, Option<Proved>);
 
-/// One body a worker proves.
+/// One body a worker proves, and the lane it was dispatched for.
 pub(super) struct Job {
     pub(super) id: u64,
     pub(super) tx: Arc<Transaction>,
+    pub(super) lane: super::lanes::WorkClass,
+}
+
+/// What a worker needs besides its queue.
+pub(super) struct Worker {
+    pub(super) done: super::doors::NodeInbox,
+    pub(super) store: Arc<ChainStore>,
+    pub(super) rules: RulesAt,
+    pub(super) network: NetworkId,
+    pub(super) judge: Judge,
+    pub(super) budget: Budget,
+    /// Set once the owner has ended: a worker waiting for a permit stops
+    /// waiting. The owner's thread sets it and wakes the budget.
+    pub(super) stopping: Arc<AtomicBool>,
 }
 
 /// A step 1 a worker finished.
@@ -57,21 +80,27 @@ pub(super) struct ProofDone {
 }
 
 /// One proof worker. A worker that cannot read the chain says so, and never
-/// reports a refusal.
-pub(super) fn work(
-    queue: &Mutex<std::sync::mpsc::Receiver<Job>>,
-    done: &super::doors::NodeInbox,
-    store: &ChainStore,
-    rules: &RulesAt,
-    network: &NetworkId,
-    judge: &Judge,
-) {
+/// reports a refusal. It ends when the owner drops the job queue's sender,
+/// or when the owner has ended while it waits for a permit.
+pub(super) fn work(queue: &Mutex<std::sync::mpsc::Receiver<Job>>, worker: &Worker) {
+    let Worker {
+        done,
+        store,
+        rules,
+        network,
+        judge,
+        budget,
+        stopping,
+    } = worker;
     loop {
         let job = {
             let queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
             queue.recv()
         };
-        let Ok(Job { id, tx }) = job else {
+        let Ok(Job { id, tx, lane }) = job else {
+            return;
+        };
+        let Some(permit) = budget.acquire_unless(lane.permit_class(), stopping) else {
             return;
         };
         let step1 = match with_chain(store, rules, |_, view, _, rule_set| {
@@ -80,6 +109,7 @@ pub(super) fn work(
             Err(ChainUnreadable) => Err(ViewFault),
             Ok(judged) => judged.map_err(|()| ViewFault),
         };
+        drop(permit);
         drop(tx);
         if done
             .send(super::doors::NodeMsg::ProofDone(ProofDone {

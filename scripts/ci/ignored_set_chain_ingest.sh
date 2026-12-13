@@ -30,7 +30,16 @@
 #
 # Budget: the whole set took 44 minutes in release on a 16-core workstation
 # under heavy load (the two RandomX switch measurements dominate); the job
-# allows 240 minutes for a 4-vCPU runner.
+# allows 240 minutes for a 4-vCPU runner. On 2026-12-13 it took 55 minutes
+# on a 16-core build VM, the slowest test 54 of them.
+#
+# Each subject prints its own time as it ends (`chain-ingest-ignored time:
+# <test> <seconds> s`, test_support.rs's `lane_time!`): the set runs in one
+# libtest process, which reports none. After the run the timed names must
+# be exactly the subjects, both ways, or the lane fails by name; the times
+# are printed slowest first, and into the job summary. A migration that
+# moves one of these tests states its minutes from them (CHAIN_FORGE.md,
+# CF-5).
 #
 # Helpers, never run here: the block-path bench fixtures' writer
 # (`bench_fixture_tests::regenerate_block_path_fixtures`). It WRITES
@@ -158,4 +167,37 @@ if [ "$ran" != "${#subjects[@]}" ]; then
   exit 1
 fi
 END=$(date +%s)
+
+# Each test's own time, slowest first: what the lane spends, test by test
+# (CHAIN_FORGE.md CF-5 reports a migration's minutes from it). Every
+# subject takes test_support::lane_time! as its first statement and prints
+# one line when it ends. The names are held to the set both ways, after
+# the pass: a subject with no line (its timer missing) or a line no
+# subject owns stops the lane by name (rule 47). The match is not anchored
+# to the line's start: a line can follow libtest's `test <name> ... ` on
+# the same line when the tests run one at a time.
+times=$(sed -n 's/.*chain-ingest-ignored time: \([^ ]*\) \([0-9][0-9.]*\) s$/\2 \1/p' chain-ingest-ignored.log)
+timed=$(cut -d' ' -f2 <<< "$times" | sort)
+expected=$(printf '%s\n' "${subjects[@]}" | sort)
+if [ "$timed" != "$expected" ]; then
+  echo "::error::the per-test times name other tests than the lane ran (expected left, printed right):"
+  diff <(echo "$expected") <(echo "$timed") || true
+  exit 1
+fi
+by_time=$(sort -rn <<< "$times")
+echo "Chain-ingest ignored set on ${branch}, each test's own time in seconds, slowest first:"
+echo "$by_time"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### chain-ingest-ignored (${branch}): each test's time, slowest first"
+    echo
+    echo "| seconds | test |"
+    echo "|---:|---|"
+    while read -r seconds test; do
+      echo "| ${seconds} | \`${test}\` |"
+    done <<< "$by_time"
+    echo
+    echo "The set: $((END - START)) s, its tests run at once."
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
 echo "::notice::Chain-ingest ignored set completed on ${branch} in $((END - START))s (budget 240m)"

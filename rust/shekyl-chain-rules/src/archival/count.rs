@@ -20,7 +20,9 @@
 //! response window, which draws nothing. A failure here is [`Corrupt`]:
 //! the writer halts, and the block is not refused.
 
-use shekyl_archival_retention::{draw_count, draw_horizon, DrawableEpoch, DrawableSizes};
+use shekyl_archival_retention::{
+    draw_count, draw_horizon, DrawableEpoch, DrawableSizes, SettlementSchedule,
+};
 use shekyl_types::archival::{BlockDraws, SupportCarryAfter, SupportRow, COUNTED_DRAWS};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, SettlementEpoch};
 
@@ -433,18 +435,95 @@ impl IncludingBlocks {
     }
 }
 
+/// The epochs of `[first − W₂, last)`: every epoch a section of `blocks`
+/// can name (`SO-D12u`).
+///
+/// `None` when the schedule admits no reference, and when the highest
+/// block is genesis, which names no block below it. Both are the sizes of
+/// no section. One range, so a span and a branch cannot drift apart on
+/// where the window starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SectionEpochs {
+    first: SettlementEpoch,
+    last: SettlementEpoch,
+}
+
+impl SectionEpochs {
+    /// `first` through `last`, inclusive.
+    pub(super) fn each(self) -> impl Iterator<Item = SettlementEpoch> {
+        (self.first.to_raw()..=self.last.to_raw()).map(SettlementEpoch::from_raw)
+    }
+
+    /// Whether every epoch of `needed` is an epoch of `self`.
+    fn covers(self, needed: Self) -> bool {
+        self.first <= needed.first && needed.last <= self.last
+    }
+}
+
+/// [`SectionEpochs`] of `blocks` under `schedule`.
+pub(super) fn section_epochs(
+    blocks: IncludingBlocks,
+    schedule: SettlementSchedule,
+) -> Option<SectionEpochs> {
+    let window = schedule.challenge_response_blocks()?;
+    let newest = blocks.last().checked_sub_count(BlockCount::ONE)?;
+    let oldest = blocks
+        .first()
+        .saturating_sub_count(BlockCount::from_raw(window.get()));
+    Some(SectionEpochs {
+        first: schedule.epoch_at(oldest),
+        last: schedule.epoch_at(newest),
+    })
+}
+
+/// The including blocks whose sections [`tip_section_sizes`] reads: from
+/// `tip + 1 − L` through `tip + 1`, where `L` is the reorg cap.
+fn tip_blocks(tip: BlockHeight, reorg_cap: BlockCount) -> IncludingBlocks {
+    let above = tip.saturating_add(BlockCount::ONE);
+    let oldest = above.saturating_sub_count(reorg_cap);
+    IncludingBlocks::new(oldest, above)
+        .expect("winding the block above the tip back by the reorg cap stays at or below it")
+}
+
+/// The transition a size read rebuilds through: the block that would
+/// connect next on `view`, which is the horizon the snapshot retains.
+///
+/// A span's last block can be a later opening. Building the transition
+/// there sets the Release-journal floor at that opening, and a cold
+/// rebuild then refuses an epoch the tip still holds (`SO-D12u`). The
+/// floors are the snapshot's, the same ones [`remember_window_epochs`]
+/// uses for a block at the tip. An empty chain has no next block; height
+/// zero names no retired row.
+pub(super) fn snapshot_transition<'id, V: ChainView<'id>>(
+    view: &V,
+    rule_set: &crate::rule_set::RuleSet,
+) -> Result<super::Transition, ViewRead<V::Fault>> {
+    let next = view
+        .tip()
+        .map_err(ViewRead::View)?
+        .map_or(BlockHeight::ZERO, |tip| {
+            tip.height.saturating_add(BlockCount::ONE)
+        });
+    Ok(super::Transition::new(
+        next,
+        rule_set.settlement_schedule(),
+        rule_set.reorg_cap(),
+    ))
+}
+
 /// The drawable sizes every section an including block of `blocks` can
-/// name: the largest `D` and support roster over the epochs of
-/// `[first − W₂, last)` (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
-/// A section byte bound taken at these sizes holds every legal section of
-/// those blocks.
+/// name: the largest `D` and support roster over [`section_epochs`]
+/// (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). A section byte
+/// bound taken at these sizes holds every legal section of those blocks.
 ///
 /// Each epoch is filed into `memo` the way [`remember_window_epochs`] files
 /// it, so a caller that keeps one memo across calls pays a header read per
 /// epoch, and a cold memo rebuilds once and is checked against the recorded
-/// digest. Every epoch named must be opened on `view`: a caller asks only
-/// for blocks whose windows lie on the chain `view` holds (the chain-sync
-/// clip guarantees it for a body span).
+/// digest. The rebuild reads at the snapshot's next block
+/// ([`snapshot_transition`]), not at the span's end. Every epoch named must
+/// be opened on `view` and inside that horizon: a caller asks only for
+/// blocks whose windows the chain `view` holds (the chain-sync clip
+/// guarantees it for a body span).
 ///
 /// A schedule with no response window admits no reference, and a span whose
 /// highest block is genesis names no block below it. Both are the sizes of
@@ -455,54 +534,42 @@ impl IncludingBlocks {
 /// As [`remember_window_epochs`]: [`ViewRead::View`] for the view's own
 /// fault, [`ViewRead::Corrupt`] when a set cannot be rebuilt or drifted from
 /// its digest. A miss is an error and never zero sizes: a cap from zero
-/// sizes would close every peer that relays a legal section.
+/// sizes would close every peer that relays a legal section. An epoch the
+/// span names and the snapshot's horizon has dropped is that miss.
 pub fn span_section_sizes<'id, V: ChainView<'id>>(
     view: &V,
     blocks: IncludingBlocks,
     rule_set: &crate::rule_set::RuleSet,
     memo: &mut DrawableMemo,
 ) -> Result<DrawableSizes, ViewRead<V::Fault>> {
-    let mut sizes = DrawableSizes {
-        pairs: 0,
-        support_members: 0,
+    let Some(epochs) = section_epochs(blocks, rule_set.settlement_schedule()) else {
+        return Ok(DrawableSizes::ZERO);
     };
-    let schedule = rule_set.settlement_schedule();
-    let Some(window) = schedule.challenge_response_blocks() else {
-        return Ok(sizes);
-    };
-    let Some(newest) = blocks.last.checked_sub_count(BlockCount::ONE) else {
-        return Ok(sizes);
-    };
-    let oldest = blocks
-        .first
-        .saturating_sub_count(BlockCount::from_raw(window.get()));
-    let transition = super::Transition::new(blocks.last, schedule, rule_set.reorg_cap());
-    for epoch in schedule.epoch_at(oldest).to_raw()..=schedule.epoch_at(newest).to_raw() {
-        let (pairs, members) =
-            transition.remember_epoch(view, SettlementEpoch::from_raw(epoch), memo, epoch_sizes)?;
-        sizes.pairs = sizes.pairs.max(pairs);
-        sizes.support_members = sizes.support_members.max(members);
+    let transition = snapshot_transition(view, rule_set)?;
+    let mut sizes = DrawableSizes::ZERO;
+    for epoch in epochs.each() {
+        let read = transition.remember_epoch(view, epoch, memo, epoch_sizes)?;
+        sizes = sizes.covering(read);
     }
     Ok(sizes)
 }
 
 /// `D` and the support roster's length of one epoch's drawable set.
-pub(super) fn epoch_sizes(drawable: &DrawableEpoch) -> (u64, u64) {
+pub(super) fn epoch_sizes(drawable: &DrawableEpoch) -> DrawableSizes {
     let members = drawable
         .support_roster()
         .map_or(0, |roster| roster.members().len());
     // The roster is keys this process holds. Its length fits `u64` on every
     // target the workspace builds; it is not a size we invent.
-    (
-        drawable.len(),
-        u64::try_from(members).expect("a support roster held in memory has a length that fits u64"),
-    )
+    DrawableSizes {
+        pairs: drawable.len(),
+        support_members: u64::try_from(members)
+            .expect("a support roster held in memory has a length that fits u64"),
+    }
 }
 
 /// The drawable sizes every section a block relayed to a node at `tip` can
-/// name (`SO-D12u`, §18.5): [`span_section_sizes`] over the including
-/// blocks from `tip + 1 − L` through `tip + 1`, inclusive, where `L` is
-/// the reorg cap.
+/// name (`SO-D12u`, §18.5): [`span_section_sizes`] over [`tip_blocks`].
 ///
 /// The block above the tip is included. When `tip` is an epoch opening,
 /// that block is the first whose section names the new epoch, and the
@@ -522,11 +589,59 @@ pub fn tip_section_sizes<'id, V: ChainView<'id>>(
     rule_set: &crate::rule_set::RuleSet,
     memo: &mut DrawableMemo,
 ) -> Result<DrawableSizes, ViewRead<V::Fault>> {
-    let above = tip.saturating_add(BlockCount::ONE);
-    let oldest = above.saturating_sub_count(rule_set.reorg_cap());
-    let blocks = IncludingBlocks::new(oldest, above)
-        .expect("winding the block above the tip back by the reorg cap stays at or below it");
-    span_section_sizes(view, blocks, rule_set, memo)
+    span_section_sizes(view, tip_blocks(tip, rule_set.reorg_cap()), rule_set, memo)
+}
+
+/// Whose section a relay carries (`SO-D12u` §18.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SectionOf {
+    /// The block at this height. Its section names the blocks below it.
+    Block(BlockHeight),
+    /// The bundle the block at this height drew. Its sizes are that
+    /// block's epoch.
+    Bundle(BlockHeight),
+}
+
+impl SectionOf {
+    /// The epochs this section names, or `None` when it names none: a
+    /// windowless schedule, or the genesis block, whose section has no
+    /// block below it.
+    fn epochs(self, schedule: SettlementSchedule) -> Option<SectionEpochs> {
+        match self {
+            Self::Block(height) => section_epochs(IncludingBlocks::one(height), schedule),
+            Self::Bundle(height) => {
+                schedule.challenge_response_blocks()?;
+                let epoch = schedule.epoch_at(height);
+                Some(SectionEpochs {
+                    first: epoch,
+                    last: epoch,
+                })
+            }
+        }
+    }
+}
+
+/// Whether a node at `tip` holds, in the window [`tip_section_sizes`]
+/// reads, every epoch `section` names (`SO-D12u` §18.5).
+///
+/// A peer behind inside that window still holds the epochs, so a run of
+/// blocks mined faster than a timed sync reaches it. A peer whose tip has
+/// moved past the window has dropped an epoch the section names. Sizes can
+/// fall at the rollover the window was keeping, and the section can then
+/// exceed the cap that peer would set. A section that names no epoch is
+/// covered at every tip.
+#[must_use]
+pub fn tip_covers_section(
+    tip: BlockHeight,
+    section: SectionOf,
+    rule_set: &crate::rule_set::RuleSet,
+) -> bool {
+    let schedule = rule_set.settlement_schedule();
+    let Some(needed) = section.epochs(schedule) else {
+        return true;
+    };
+    section_epochs(tip_blocks(tip, rule_set.reorg_cap()), schedule)
+        .is_some_and(|held| held.covers(needed))
 }
 
 fn require_row<'id, V: ChainView<'id>>(

@@ -122,6 +122,7 @@ fn first_fill_block(chain: &[Mined]) -> &Mined {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "closes a real shard: a few hundred proofs; live lane"]
 async fn the_wallet_and_the_rpc_read_a_spend_whose_shard_the_store_discarded() {
+    let _lane = crate::test_support::lane_time!();
     // Shard 0 closed by the forged shard-fill chain (`forged_fill`).
     let (mut scenario, mut mined, rules, filled) =
         forged_fill::connect("sb-below-horizon", levered_epoch(), 1).await;

@@ -1790,6 +1790,7 @@ dependencies = [
  "shekyl-chain-store",
  "shekyl-difficulty",
  "shekyl-network",
+ "shekyl-processor-budget",
  "shekyl-types",
  "shekyl-units",
  "shekyl-wire",

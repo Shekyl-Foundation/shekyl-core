@@ -253,3 +253,152 @@ fn a_fact_between_two_wants_leaves_the_later_one_waiting() {
         "a fact after the latest failure ends the want"
     );
 }
+
+/// The longest delay a draw can name: the policy's 15 s floor plus 45 s.
+const SLOWEST_DRAW: u64 = 45_000_000_000;
+
+/// Serve `actions` at `at` as the driver does when the link is dead and Tor
+/// says nothing: each liveness sample reads a full bootstrap, each check's
+/// list names eight directories that never answer, each probe is dialled
+/// and never arrives, and the refetch is answered with the slowest draw.
+/// `Replied` follows each request until nothing is in flight.
+fn serve_silently(core: &mut Core, at: u64, mut actions: Vec<Action>, taken: &mut Vec<Action>) {
+    use super::directories::{ours, sent};
+    loop {
+        for action in &actions {
+            match action {
+                Action::Sample => {
+                    core.on(
+                        Input::DirectorySample {
+                            progress: Some(100),
+                            socks: None,
+                            read: None,
+                        },
+                        at,
+                    );
+                }
+                Action::CheckDirectories => {
+                    core.on(
+                        Input::DirectoriesDrawn {
+                            fetches: sent(1..=8, "cur", SLOWEST_DRAW),
+                            ours: Some(ours()),
+                            open_uploads: core.open_uploads(at),
+                        },
+                        at,
+                    );
+                }
+                Action::Probe => {
+                    core.on(Input::ProbeDialed { minted_at: at }, at);
+                }
+                Action::RefetchDescriptor => {
+                    core.on(Input::DescriptorRefetched { draw: SLOWEST_DRAW }, at);
+                }
+                _ => {}
+            }
+        }
+        taken.extend(actions);
+        if core.in_flight().is_none() {
+            return;
+        }
+        actions = super::replied(core, at).into_actions();
+    }
+}
+
+/// **A want on a dead link, with Tor saying nothing, ends in the two-miss
+/// verdict within [`MISSED_CHECK_LONGEST`]** (Rick, 2026-12-12: the
+/// persona's own check on silence). The onion is reachable; then nothing
+/// arrives for the spacing, and the host wants a check. Its two probes never
+/// arrive and its directories never answer: the check is one check, it
+/// refetches once, and its verdict is `Impaired`, with the inbound facet
+/// down for a timed-out probe. Tor is never heard from, so no cause moves.
+/// The edits that make this red: a wanted check that a miss ends without a
+/// verdict, a want that starts no check once the spacing has passed, or a
+/// bound that leaves out a probe's hold or a reply.
+#[test]
+fn a_want_on_a_dead_link_with_tor_silent_is_impaired_within_the_missed_check() {
+    use super::super::super::posture::{Cause, Inbound, InboundCause};
+    use super::super::MISSED_CHECK_LONGEST;
+    use super::probe::{arrival, uploaded};
+
+    let mut core = published();
+    assert!(began(&mut core, uploaded(0), 0).1, "the round's check");
+    run_to(&mut core, secs(15));
+    core.on(
+        Input::ProbeDialed {
+            minted_at: secs(15),
+        },
+        secs(15),
+    );
+    core.on(arrival(secs(15), secs(18)), secs(18));
+    assert!(
+        matches!(core.status().inbound, Inbound::Reachable { .. }),
+        "{:?}",
+        core.status().inbound
+    );
+
+    // Nothing arrives for the spacing; the host wants a check.
+    let wanted_at = secs(18) + duration_ns(CHECK_SPACING);
+    run_to(&mut core, wanted_at);
+    let (step, started) = began(
+        &mut core,
+        Input::CheckWanted {
+            after: secs(18),
+            draw: SLOWEST_DRAW,
+        },
+        wanted_at,
+    );
+    assert!(started, "the spacing has passed: the check begins at once");
+
+    let limit = wanted_at + duration_ns(MISSED_CHECK_LONGEST);
+    let mut taken = Vec::new();
+    serve_silently(&mut core, wanted_at, step.into_actions(), &mut taken);
+    let mut impaired_at = None;
+    while let Some(due) = core.deadline().filter(|due| *due <= limit) {
+        let step = core.on_deadline(due);
+        let reported = readings(&step);
+        serve_silently(&mut core, due, step.into_actions(), &mut taken);
+        if let Inbound::Unreachable { cause, since } = core.status().inbound {
+            assert_eq!(cause, InboundCause::ProbeTimedOut);
+            assert_eq!(
+                reported
+                    .iter()
+                    .map(|reading| reading.path)
+                    .collect::<Vec<_>>(),
+                [super::super::OnionPath::Impaired],
+                "the two-miss verdict is the check's fact"
+            );
+            impaired_at = Some(since);
+            break;
+        }
+    }
+    let impaired_at = impaired_at.expect("the check reached its verdict inside the bound");
+    assert!(impaired_at <= limit);
+    assert_eq!(
+        core.last_check_began(),
+        Some(wanted_at),
+        "one check, both probes"
+    );
+    let count = |wanted: fn(&Action) -> bool| taken.iter().filter(|a| wanted(a)).count();
+    assert_eq!(count(|a| matches!(a, Action::Probe)), 2, "two probes");
+    assert_eq!(
+        count(|a| matches!(a, Action::RefetchDescriptor)),
+        1,
+        "one refetch between them"
+    );
+    assert_eq!(core.status().cause, Cause::None, "Tor said nothing");
+}
+
+/// **The missed check is two held probes and three replies**: 450 s. The
+/// edits that make this red: a bound that holds only the first probe, as
+/// [`CHECK_LONGEST`] does, or one that leaves out the directory tails.
+#[test]
+fn the_missed_check_is_two_held_probes_and_three_replies() {
+    use std::time::Duration;
+
+    use super::super::{MISSED_CHECK_LONGEST, REPLY_BOUND};
+    assert_eq!(
+        MISSED_CHECK_LONGEST,
+        HELD_PROBE_LONGEST + HELD_PROBE_LONGEST + REPLY_BOUND * 3
+    );
+    assert_eq!(MISSED_CHECK_LONGEST, Duration::from_secs(450));
+}

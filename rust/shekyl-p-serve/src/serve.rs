@@ -542,7 +542,8 @@ async fn handle_connection(
     // The persona's own probe is recognised here, before the head is
     // parsed, the gate, the store, the counters and the signer
     // (`TOR_SUPERVISOR_LIFT_ROUND.md` §4.2). Only the other arm holds a
-    // `Head`, which is all the lookup and the signer take.
+    // `Head`, which is all the lookup and the signer take. Either arm is
+    // something that came in through the onion, and the sink hears it.
     let table = probes.as_ref().map(|probes| &*probes.table);
     let head = match recognise(table, head) {
         Recognised::Probe { minted_at } => {
@@ -553,7 +554,12 @@ async fn handle_connection(
             close_gracefully(&mut stream).await;
             return Ok(());
         }
-        Recognised::Request(head) => head,
+        Recognised::Request(head) => {
+            if let Some(probes) = &probes {
+                probes.sink.request();
+            }
+            head
+        }
     };
 
     let resolved = resolve(&head, provider, Arc::clone(&signer), counters).await;

@@ -153,13 +153,10 @@ where
         // the first opening above the first block not taken.
         let extends = base == local_next;
         let (clip, held) = if extends {
-            (self.section_clip(local_next), None)
+            (self.clip_extending(local_next), None)
         } else {
             let (next, held) = self.branch_taken(base, star_height);
-            (
-                self.section_clip(next.saturating_add(BlockCount::ONE)),
-                held,
-            )
+            (self.clip_branch(next), held)
         };
         // A branch whose span's cap did not read is not asked again until
         // the state that cap is read from moves (§18.5): the same read
@@ -283,19 +280,42 @@ where
         (next, held)
     }
 
-    /// The highest block a span asks for when every epoch that opens
-    /// below `next` is held (`SO-D12u` §18.4): the first epoch opening at
-    /// or above `next`. A block's section names the blocks of the `W₂`
-    /// below it, so every block up to that opening names only epochs that
-    /// opened below `next`, and the answer's cap is set from sizes this
-    /// node holds or estimates. The opening itself is asked for; once its
-    /// epoch is held, the next span runs on to the opening after.
-    fn section_clip(&self, next: BlockHeight) -> BlockHeight {
-        let schedule = (self.rules)(next).settlement_schedule();
-        let opens = next.checked_sub_count(BlockCount::ONE).map_or(0, |tip| {
-            schedule.open_height(schedule.epoch_at(tip).to_raw().saturating_add(1))
-        });
+    /// The first epoch opening at or above `height`.
+    fn opening_at_or_above(&self, height: BlockHeight) -> BlockHeight {
+        let schedule = (self.rules)(height).settlement_schedule();
+        let opens = height
+            .checked_sub_count(BlockCount::ONE)
+            .map_or(0, |below| {
+                schedule.open_height(schedule.epoch_at(below).to_raw().saturating_add(1))
+            });
         BlockHeight::from_raw(opens)
+    }
+
+    /// The highest block a span extending the local chain asks for
+    /// (`SO-D12u` §18.4): the first opening at or above `local_next`, the
+    /// first block not yet connected. An epoch is held once its opening
+    /// block has connected, so the span stops on that opening. The opening
+    /// itself is asked for; its section names only blocks below it.
+    fn clip_extending(&self, local_next: BlockHeight) -> BlockHeight {
+        self.opening_at_or_above(local_next)
+    }
+
+    /// The highest block a branch span asks for (`SO-D12u` §18.4): the
+    /// first opening strictly above `first_untaken`.
+    ///
+    /// An epoch the branch opens at `o` is estimated from the branch blocks
+    /// below `o`, so it is held once those blocks are taken, whether or not
+    /// `o` itself is. When `first_untaken` is that opening, the blocks below
+    /// it are taken and the span runs on to the opening after. Otherwise
+    /// the next opening is still ahead of `first_untaken`, and stopping on
+    /// it asks only for epochs opened below the untaken block.
+    fn clip_branch(&self, first_untaken: BlockHeight) -> BlockHeight {
+        let opening = self.opening_at_or_above(first_untaken);
+        if opening == first_untaken {
+            self.opening_at_or_above(first_untaken.saturating_add(BlockCount::ONE))
+        } else {
+            opening
+        }
     }
 
     pub(in crate::runs) fn flush_offers(&mut self, out: &mut Vec<Command<K>>) {

@@ -12,11 +12,11 @@
 //! has already decided that the block is relayed. A bundle goes by the same
 //! fan-out once the queue has admitted it.
 
-use shekyl_chain_rules::{AtHeight, RuleSet};
+use shekyl_chain_rules::{AtHeight, RuleSet, SectionOf};
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock};
 use shekyl_p2p_session::{Encoded, Established};
-use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
+use shekyl_types::{BlockHash, BlockHeight, ChainCount};
 
 use crate::session::Session;
 
@@ -61,10 +61,9 @@ pub(crate) fn announcement(
 }
 
 /// What a relay carries, by the block it is for (`SO-D12u`,
-/// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). Each session's cap for it is the
-/// section bound at the sizes of every epoch opened at or below the peer's
-/// own tip; the gate withholds it only from a peer whose claimed tip is in
-/// an earlier epoch than one the relay's section can name.
+/// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). The gate sends it to a peer
+/// whose tip window ([`shekyl_chain_rules::tip_covers_section`]) still
+/// holds every epoch the section names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Relayed {
     /// A block's 2008. Its section names the blocks below it, the newest
@@ -80,29 +79,25 @@ impl Relayed {
     /// under `rules`, the rule set in force at the relayed block.
     ///
     /// The peer's claim is the count it last advertised, at the handshake
-    /// or a timed sync, so it lags the peer's tip. The gate therefore asks
-    /// only what the cap needs: that the newest epoch the relay names is
-    /// one the claimed tip has opened. A peer behind inside that epoch is
-    /// sent the relay, as every peer was before the gate, so blocks mined
-    /// in a row reach it. A peer whose claim is in an earlier epoch is not:
-    /// its cap has no sizes for the new epoch, and the relay would close
-    /// the session. Its own header sync, or the next timed sync, catches it
-    /// up. A peer with no claim, or a claim of no blocks, is sent nothing.
-    /// A peer that overstates its count loses only its own relays, closing
-    /// on them without penalty.
+    /// or a timed sync, so it lags the peer's tip. The gate asks what the
+    /// cap needs: that the peer's tip window still holds every epoch the
+    /// section names. A peer behind inside that window is sent the relay,
+    /// so blocks mined in a row reach it. A peer whose window has not
+    /// opened the section's newest epoch, or has dropped an older epoch
+    /// the section still names, is not: its cap has no sizes for that
+    /// epoch, and the relay would close the session. Its own header sync,
+    /// or the next timed sync, catches it up. A peer with no claim, or a
+    /// claim of no blocks, is sent nothing. A peer that overstates its
+    /// count loses only its own relays, closing on them without penalty.
     pub(crate) fn reaches(self, claimed: Option<ChainCount>, rules: &RuleSet) -> bool {
         let Some(tip) = claimed.and_then(ChainCount::tip) else {
             return false;
         };
-        let newest = match self {
-            Self::Block(height) => match height.checked_sub_count(BlockCount::ONE) {
-                Some(parent) => parent,
-                None => return true,
-            },
-            Self::Bundle(height) => height,
+        let section = match self {
+            Self::Block(height) => SectionOf::Block(height),
+            Self::Bundle(height) => SectionOf::Bundle(height),
         };
-        let schedule = rules.settlement_schedule();
-        schedule.epoch_at(newest) <= schedule.epoch_at(tip)
+        shekyl_chain_rules::tip_covers_section(tip, section, rules)
     }
 }
 

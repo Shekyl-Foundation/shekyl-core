@@ -205,6 +205,83 @@ fn branch_span(taken: u64, seats: u32) -> (SpanOn, Vec<BlockHash>) {
     })
 }
 
+/// **A span extending the local chain stops at the next epoch opening**
+/// (`SO-D12u` §18.4). The local tip is 20 and the epoch is 7 blocks, so 21
+/// opens an epoch. Two headers, 21 and 22, are on `H*`, and four seats are
+/// free. 21's section names only blocks below it, and 21 is asked for.
+/// 22's names 21, whose epoch the local chain has not opened, so it is not
+/// asked for until 21 connects.
+///
+/// Red edit: drop the clip from `clip_extending`; both bodies are asked for.
+#[test]
+fn a_span_extending_the_local_chain_stops_at_the_next_epoch_opening() {
+    let rules = seven_block_epochs();
+    let main = chain_of(21);
+    let mut block = candidate_on(&main, Vec::new()).block;
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    main.with_view(|view| {
+        let tip = view.tip().expect("main answers").expect("a tip");
+        assert_eq!(tip.height, BlockHeight::from_raw(20));
+        assert_eq!(
+            rules.settlement_schedule().open_height(3),
+            21,
+            "21 opens an epoch"
+        );
+        let mut out = Vec::new();
+        sync.handle(
+            Event::Tip { tip },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        let mut parent = tip.hash;
+        let mut timestamp = match view.header_at(tip.height).expect("main answers") {
+            AtHeight::Recorded(record) => record.header.timestamp,
+            AtHeight::AboveTip => panic!("the tip"),
+        };
+        let mut opening = None;
+        for step in 0..2u64 {
+            timestamp += 120;
+            let branch = sync.branch_of(&view, parent).expect("the parent is known");
+            let formed = formed_on(&branch, &rules, &mut block, parent, timestamp);
+            if opening.is_none() {
+                opening = Some(formed.hash());
+            }
+            parent = formed.hash();
+            adopt_formed(&mut sync, &view, block.pow_blob(), u128::MAX, step + 1 < 2);
+        }
+        let opening = opening.expect("the opening was formed");
+        assert_eq!(sync.selected().hash, parent, "22 is H*");
+        let mut out = Vec::new();
+        sync.handle(
+            Event::Room { seats: 4 },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        let on = out
+            .iter()
+            .find_map(|command| match command {
+                Command::RequestBodies { request, on, .. } => {
+                    assert_eq!(request.hashes, vec![*opening.as_bytes()]);
+                    Some(*on)
+                }
+                _ => None,
+            })
+            .expect("the opening's body is wanted");
+        assert_eq!(
+            on,
+            SpanOn::LocalChain {
+                blocks: IncludingBlocks::one(BlockHeight::from_raw(21)),
+            }
+        );
+    });
+}
+
 /// **A branch span stops at the opening it cannot yet size** (`SO-D12u`
 /// §18.4). The branch leaves the local chain at 17 and opens an epoch at
 /// 21. Nothing of it is taken, so a section of a block above 21 names an

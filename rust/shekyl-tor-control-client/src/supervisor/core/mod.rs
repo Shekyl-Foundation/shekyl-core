@@ -45,7 +45,9 @@ pub use directories::{
     Counted, DirectoryAnswer, DirectoryFetch, DirectoryReport, Exclusion, OpenUploads,
 };
 pub use guards::GuardFault;
-pub use onion_path::{OnionPath, PathReading, CHECK_LONGEST, CHECK_SPACING, READING_WAIT};
+pub use onion_path::{
+    OnionPath, PathReading, CHECK_LONGEST, CHECK_SPACING, MISSED_CHECK_LONGEST, READING_WAIT,
+};
 use probe::Probe;
 pub use report::{Report, RunState};
 
@@ -718,8 +720,10 @@ pub enum Input {
     ExternalCleared,
     /// A host wants a reading of the onion path after `after` (§4.5a): a
     /// failed dial waits on it. `draw` is a CSPRNG draw for a check's delay.
-    /// Any host may send it; the daemon's node layer does
-    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.4).
+    /// Any host may send it. The daemon's node layer does
+    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.4), and a persona's host does when
+    /// nothing has come in through its onion for [`CHECK_SPACING`] while its
+    /// row reads confirmed (`TOR_PERSONA_HOST_ROUND.md` §5).
     CheckWanted {
         /// The failure's instant, on this core's clock.
         after: u64,

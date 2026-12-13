@@ -316,6 +316,7 @@ async fn step(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills a shard with real proofs and mines three long epochs; minutes. Live lane: cargo test -p shekyl-chain-ingest -- --ignored a_produced_bundle_is_admitted"]
 async fn a_produced_bundle_is_admitted_and_connects() {
+    let _lane = crate::test_support::lane_time!();
     let (mut scenario, mut chain, rules, filled) =
         forged_fill::connect("bundle-producer-gate", epoch(), 1).await;
     let schedule = rules.in_force(BlockHeight::ZERO).settlement_schedule();
@@ -526,6 +527,7 @@ async fn a_produced_bundle_is_admitted_and_connects() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills a shard with real proofs and mines two long epochs; minutes. Live lane: cargo test -p shekyl-chain-ingest -- --ignored a_produced_support_bundle_is_admitted"]
 async fn a_produced_support_bundle_is_admitted_and_connects() {
+    let _lane = crate::test_support::lane_time!();
     let (mut scenario, mut chain, rules, filled) =
         forged_fill::connect("bundle-producer-support", epoch(), 1).await;
     let schedule = rules.in_force(BlockHeight::ZERO).settlement_schedule();

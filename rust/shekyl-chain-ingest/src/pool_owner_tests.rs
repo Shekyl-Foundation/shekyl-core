@@ -18,15 +18,17 @@ use std::sync::{Arc, Mutex};
 use shekyl_chain_rules::CenRow;
 use shekyl_harness_spender::Spender;
 use shekyl_mempool::owner::{
-    Answer, Carriage, Facts, NodeDoor, OfferReply, OperatorDoor, Outside, PoolRead, PROOF_WORKERS,
+    Answer, Carriage, Facts, NodeDoor, OfferReply, OperatorDoor, Outside, PoolRead,
 };
 use shekyl_mempool::{Admission, Duplicate, Judged};
 use shekyl_wire::{Ct, Transaction};
 
 use crate::pool_door_tests::{matured, paying_the_floor, paying_the_floor_at, AT};
-use crate::pool_owner_support::{held, offer, offer_from, offer_through, OnCopy, WAIT};
+use crate::pool_owner_support::{held, offer, offer_from, offer_through, OnCopy, Under, WAIT};
 use crate::scenario::{FreeHash, Mined, Scenario};
 use crate::test_support::{h, FIRST_SPEND_HEIGHT};
+use shekyl_processor_budget::testing::{floor_budget, HeldElsewhere};
+use shekyl_processor_budget::{Budget, Class};
 
 fn admitted(answer: &Answer) -> bool {
     matches!(answer, Answer::Settled(Admission::Admitted { .. }))
@@ -80,7 +82,7 @@ async fn floor_spends(
 
 /// The relayed lane's workers: every proof worker but the chain's.
 fn relayed_workers() -> u64 {
-    u64::try_from(PROOF_WORKERS - 1).expect("a handful of workers")
+    u64::try_from(Under::harness().workers - 1).expect("a handful of workers")
 }
 
 /// A2 (amends RV-7): a peer's duplicate of a transaction this node holds
@@ -660,9 +662,174 @@ async fn a_worker_held_mid_proof_leaves_the_owner_serving() {
     assert!(answers.iter().all(admitted), "{answers:?}");
     assert_eq!(
         after,
-        PROOF_WORKERS + 1,
+        Under::harness().workers + 1,
         "every offer and the carried body are held"
     );
+}
+
+/// Rick's test for the pool's two classes (`OW-R7`), through the owner, on
+/// the floor device's four permits, with one worker more than production
+/// so a relayed offer reaches a worker past the relayed lane's permits.
+/// One `Chain` permit is held elsewhere, and the relayed lane holds the two
+/// permits it is granted, each proof held by the test. A third relayed
+/// offer is on a worker and waits for its permit: one is free, and it is
+/// never granted. A body a block carried is proved on the chain lane, which
+/// is granted that last permit, and answered. Once the `Chain` permit is
+/// given back, the third relayed proof runs.
+/// Nothing is asserted while the test holds proofs: a panic then would hang
+/// the owner's stop on them, so what is seen is kept and asserted after
+/// the release.
+/// Red edits: let the relayed lane take a permit with one free (the third
+/// relayed proof takes the last: no relayed proof waits, and the carried
+/// body is not answered while the `Chain` permit is held); put the pool's
+/// relayed class above its chain class (the waiting relayed proof holds the
+/// carried body off the free permit: it is not answered).
+#[tokio::test]
+async fn the_chain_lane_is_granted_the_last_permit_and_the_relayed_lane_never_is() {
+    let budget = floor_budget();
+    let under = Under {
+        workers: Under::harness().workers + 1,
+        budget: budget.clone(),
+        ..Under::harness()
+    };
+    let relayed = u64::try_from(under.workers - 1).expect("a handful of workers");
+    let (mut scenario, _mined, _at, mut spends) =
+        floor_spends("owner-last-permit", relayed + 1).await;
+    let carried_body = spends.pop().expect("one spend for the carried body");
+    let pool = OnCopy::under(&mut scenario, "owner-last-permit-copy", under).await;
+    let node = pool.owner.node();
+    let chain = HeldElsewhere::acquire(&budget, Class::Chain);
+    let peers: Vec<_> = (0..relayed)
+        .map(|peer| pool.owner.outside(Outside::Peer(peer + 1)))
+        .collect();
+    pool.probe
+        .hold_only(spends.iter().map(|tx| tx.txid_parts().hash));
+    let waiting: Vec<_> = peers
+        .iter()
+        .zip(spends)
+        .map(|(door, tx)| offer_through(door, tx, Carriage::Stem))
+        .collect();
+    let granted_ran = runs_reached(&pool, relayed - 1);
+    let third_waited = permit_waiters_reached(&budget, Class::PoolRelayed, 1);
+    let carried = node
+        .carried(vec![carried_body])
+        .expect("the owner runs")
+        .recv_timeout(WAIT);
+    let runs_while_held = pool.probe.runs();
+    let relayed_held = budget.held(Class::PoolRelayed);
+    let relayed_waiting = budget.waiting(Class::PoolRelayed);
+    drop(chain);
+    let third_ran = runs_reached(&pool, relayed + 1);
+    pool.probe.release();
+    let answers: Vec<_> = waiting
+        .iter()
+        .map(|answer| answer.recv_timeout(WAIT).expect("answered"))
+        .collect();
+    drop(peers);
+    drop(pool);
+    scenario.close().await;
+    assert!(
+        granted_ran,
+        "the relayed lane's two granted proofs never ran"
+    );
+    assert!(
+        third_waited,
+        "no relayed proof waited for its permit: the relayed lane took the last"
+    );
+    let carried = carried.expect("the chain lane is granted the last permit");
+    assert!(
+        matches!(
+            carried.offers.admissions.as_slice(),
+            [(_, Admission::Admitted { .. })]
+        ),
+        "{:?}",
+        carried.offers.admissions
+    );
+    assert_eq!(
+        (relayed_held, relayed_waiting),
+        (2, 1),
+        "the relayed lane holds two permits and its third proof waits"
+    );
+    assert_eq!(
+        runs_while_held, relayed,
+        "the relayed lane's two granted runs and the chain's carried body, no other"
+    );
+    assert!(
+        third_ran,
+        "the third relayed proof runs once a second permit is free"
+    );
+    assert!(answers.iter().all(admitted), "{answers:?}");
+}
+
+/// A proof worker waiting for its permit stops waiting when the owner
+/// stops: every permit is held elsewhere, a relayed offer is on a worker
+/// waiting for one, and the owner's stop still returns.
+/// Red edit: drop the owner thread's stop flag and wake (its join waits on
+/// the worker, which waits on a permit nothing frees).
+#[tokio::test]
+async fn a_worker_waiting_for_its_permit_ends_when_the_owner_stops() {
+    let budget = floor_budget();
+    let (mut scenario, _mined, _at, mut spends) = floor_spends("owner-stop-permit", 1).await;
+    let tx = spends.pop().expect("one spend");
+    let pool = OnCopy::under(
+        &mut scenario,
+        "owner-stop-permit-copy",
+        Under {
+            budget: budget.clone(),
+            ..Under::harness()
+        },
+    )
+    .await;
+    let every: Vec<_> = (0..budget.permits())
+        .map(|_| HeldElsewhere::acquire(&budget, Class::Chain))
+        .collect();
+    let peer = pool.owner.outside(Outside::Peer(1));
+    let _unanswered = offer_through(&peer, tx, Carriage::Stem);
+    assert!(
+        permit_waiters_reached(&budget, Class::PoolRelayed, 1),
+        "the relayed proof never waited for a permit"
+    );
+    drop(peer);
+    let (stopped_tx, stopped) = mpsc::channel();
+    let stopping = std::thread::spawn(move || {
+        drop(pool);
+        let _sent = stopped_tx.send(());
+    });
+    let ended = stopped.recv_timeout(WAIT);
+    drop(every);
+    stopping.join().expect("the stop joins");
+    scenario.close().await;
+    assert!(
+        ended.is_ok(),
+        "the owner's stop waited on a worker waiting for a permit"
+    );
+    assert_eq!(budget.waiting(Class::PoolRelayed), 0);
+}
+
+/// Whether `count` threads of `class` came to wait for a permit within
+/// [`WAIT`]. A bool, not a panic, for a test that holds proofs.
+fn permit_waiters_reached(budget: &Budget, class: Class, count: usize) -> bool {
+    let deadline = std::time::Instant::now() + WAIT;
+    while budget.waiting(class) < count {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
+}
+
+/// Whether the owner's workers started `runs` proofs within [`WAIT`]. A
+/// bool, not a panic, for a test that holds proofs.
+fn runs_reached(pool: &OnCopy, runs: u64) -> bool {
+    let deadline = std::time::Instant::now() + WAIT;
+    while pool.probe.runs() < runs {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
 }
 
 /// Wait until the owner's workers have started `runs` proofs.
