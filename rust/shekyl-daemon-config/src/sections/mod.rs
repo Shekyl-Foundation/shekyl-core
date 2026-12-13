@@ -27,6 +27,7 @@ use shekyl_options::{Code, Diagnostic, PeerEndpoint, Secret, Source};
 use crate::network::Network;
 use crate::platform::{Platform, RunMode};
 use crate::resolve::Resolved;
+use crate::table::ConsoleSession;
 use crate::LEVELS;
 
 mod ban;
@@ -808,10 +809,10 @@ fn dev_section(r: &mut Reader<'_>) -> Dev {
 /// the service manager holds a service's life, so a service is handed no
 /// owning connection (IG-Q106).
 fn session_section(r: &mut Reader<'_>, run_mode: RunMode) -> Session {
-    let console_key_reset = r.switch("rpc-console-key-reset");
+    let console_key_reset = r.switch(ConsoleSession::ConsoleKeyReset.name());
     if console_key_reset && run_mode != RunMode::Service {
         r.requires(
-            "rpc-console-key-reset",
+            ConsoleSession::ConsoleKeyReset.name(),
             "`service`: only the machine's service instance has a console key",
         );
     }
@@ -823,7 +824,7 @@ fn session_section(r: &mut Reader<'_>, run_mode: RunMode) -> Session {
         );
     }
     Session {
-        verify: r.switch("config-verify"),
+        verify: r.switch(ConsoleSession::ConfigVerify.name()),
         console_key_reset,
         owning_connection,
     }

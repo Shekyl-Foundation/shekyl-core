@@ -46,6 +46,50 @@ pub fn runtime_owner(name: &str) -> Option<RuntimeOwner> {
     }
 }
 
+/// A switch that ends the process before it is the running node. On
+/// Windows these run at the administrator's console even when `service`
+/// is also given: the service manager's dispatcher is for a start that
+/// stays up (RT-W14 D1). The grammar does not know which switches exit,
+/// so the set lives beside the table, as [`RuntimeOwner`] does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleSession {
+    /// `help`.
+    Help,
+    /// `version`.
+    Version,
+    /// `config-verify`.
+    ConfigVerify,
+    /// `rpc-console-key-reset`.
+    ConsoleKeyReset,
+}
+
+impl ConsoleSession {
+    /// Every session, in table order.
+    pub const ALL: [Self; 4] = [
+        Self::Help,
+        Self::Version,
+        Self::ConfigVerify,
+        Self::ConsoleKeyReset,
+    ];
+
+    /// The row's name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Help => "help",
+            Self::Version => "version",
+            Self::ConfigVerify => "config-verify",
+            Self::ConsoleKeyReset => "rpc-console-key-reset",
+        }
+    }
+
+    /// The session `name` is, if it is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|session| session.name() == name)
+    }
+}
+
 /// The kind of `log-level`, which every binary's logging rows share.
 pub const LEVEL: Kind = Kind::OneOf(LEVELS);
 const ENDPOINT: Kind = Kind::Endpoint(EndpointRule::Any);
@@ -504,6 +548,36 @@ mod tests {
             .iter()
             .filter(|r| r.runtime)
             .all(|r| !matches!(r.kind, Kind::Secret)));
+    }
+
+    /// A live row whose help says it exits is a [`ConsoleSession`], and
+    /// every session names that row back. A fifth exiting switch fails
+    /// here until it joins the set; a session whose row does not say it
+    /// exits fails here too.
+    #[test]
+    fn a_row_that_exits_is_a_console_session() {
+        for session in ConsoleSession::ALL {
+            assert_eq!(ConsoleSession::from_name(session.name()), Some(session));
+            let row = TABLE
+                .row(session.name())
+                .unwrap_or_else(|| panic!("{} has no row", session.name()));
+            assert!(row.is_live(), "{}", session.name());
+            assert!(matches!(row.kind, Kind::Switch), "{}", session.name());
+            assert_eq!(row.surface, Surface::Cli, "{}", session.name());
+            assert!(
+                row.help.contains("exit"),
+                "{} does not say it exits",
+                session.name()
+            );
+        }
+        for row in TABLE.rows.iter().filter(|row| row.is_live()) {
+            assert_eq!(
+                ConsoleSession::from_name(row.name).is_some(),
+                row.help.contains("exit"),
+                "{}",
+                row.name
+            );
+        }
     }
 
     /// A runtime row has one owner, and a name this function owns is a
