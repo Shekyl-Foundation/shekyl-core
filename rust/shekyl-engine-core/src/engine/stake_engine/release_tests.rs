@@ -601,8 +601,8 @@ fn a_record_served_at_epoch_zero_is_refused_by_its_own_anchor() {
     let rendered = err.to_string();
     assert!(rendered.contains("last served epoch 0"), "{rendered}");
     assert!(
-        !rendered.contains("never"),
-        "a record served at epoch 0 must not read as never served: {rendered}"
+        !rendered.contains("outside"),
+        "a record served at epoch 0 must not read as outside the window: {rendered}"
     );
 }
 
@@ -676,7 +676,7 @@ fn an_unsettled_scheduler_refuses_a_served_record() {
 #[test]
 fn a_never_served_record_is_ready_regardless_of_the_watermark() {
     let mut r = ready();
-    r.last_served = ServeAnchor::NeverServed;
+    r.last_served = ServeAnchor::OutsideWindow;
     r.last_settled_slash = SlashWatermark::NothingSettled;
     r.current_settlement_epoch = 0;
     r.ensure_exit_ready()

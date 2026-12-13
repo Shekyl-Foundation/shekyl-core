@@ -131,7 +131,7 @@ pub(crate) fn source_with(
             claimed_settlement_epochs: claimed,
             bonded_total_atomic: 0,
             bad_interval_count: 0,
-            last_served: ServeAnchor::NeverServed,
+            last_served: ServeAnchor::OutsideWindow,
             last_settled_slash: SlashWatermark::NothingSettled,
         }),
         epochs,
