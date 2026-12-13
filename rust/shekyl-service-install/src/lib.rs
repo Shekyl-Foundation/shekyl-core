@@ -73,6 +73,18 @@ pub const FAILURE_ON_ERROR_STOP: bool = true;
 /// A day without a failure counts the failures afresh.
 pub const FAILURE_RESET: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How long Windows waits, as it shuts down, for the node's clean stop
+/// before it ends the process (`SERVICE_CONFIG_PRESHUTDOWN_INFO`): the stop
+/// every platform gives the node, systemd's default `TimeoutStopSec`, which
+/// the Linux unit takes, and the macOS plist's `ExitTimeOut`. Windows' own
+/// default, 10 seconds on Windows Server 2025, is shorter than the
+/// teardown's own bounds before the store closes: 5 seconds each for the
+/// sync owner, the node's runtime and Tor's control. The clean stop
+/// measured on a Windows host, idle on regtest with 8 cores, took 2.5 to
+/// 8.2 seconds over five stops. A stop under load is measured in RT-W14's
+/// step 5 (`RPC_CHANNEL_RT_W14_PREFLIGHT.md` D9).
+pub const PRESHUTDOWN_TIMEOUT: Duration = Duration::from_secs(90);
+
 /// How long an install waits for the service to report `SERVICE_RUNNING`,
 /// which it does only once its rendezvous record is published (D1).
 pub const START_WITHIN: Duration = Duration::from_secs(120);

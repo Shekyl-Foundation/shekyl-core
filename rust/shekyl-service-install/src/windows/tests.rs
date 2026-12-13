@@ -132,6 +132,10 @@ fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
         "a refused start is a failure"
     );
     assert_eq!(
+        settings.preshutdown_timeout, PRESHUTDOWN_TIMEOUT,
+        "a shutdown waits for the clean stop"
+    );
+    assert_eq!(
         settings.failure_actions.last(),
         Some(&FailureAction::None),
         "a service that keeps failing ends stopped"

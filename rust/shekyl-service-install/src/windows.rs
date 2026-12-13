@@ -22,8 +22,8 @@ use shekyl_win_sec::service::{
 use crate::{
     aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait,
     with_status_for_all, Failed, Goal, Judged, Plan, Refusal, Report, ServiceState,
-    FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRIVILEGES, RESTART_DELAYS, START_WITHIN,
-    STOP_WITHIN,
+    FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
+    START_WITHIN, STOP_WITHIN,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -136,6 +136,9 @@ fn configure(service: &Service) -> Result<(), Refusal> {
         .map_err(os("setting the service's privileges"))?;
     set_failure_policy(service, &RESTART_DELAYS)?;
     service
+        .set_preshutdown_timeout(PRESHUTDOWN_TIMEOUT)
+        .map_err(os("setting the service's shutdown wait"))?;
+    service
         .set_delayed_start(true)
         .map_err(os("delaying the service's start"))
 }
@@ -188,6 +191,13 @@ fn check_settings(service: &Service, command_line: &str, account: &str) -> Resul
         &FAILURE_ON_ERROR_STOP,
         &settings.failure_on_error_stop,
     )?;
+    if settings.preshutdown_timeout != PRESHUTDOWN_TIMEOUT {
+        return Err(read_back(
+            "shutdown wait",
+            &delay_words(PRESHUTDOWN_TIMEOUT),
+            &delay_words(settings.preshutdown_timeout),
+        ));
+    }
     Ok(())
 }
 
