@@ -165,6 +165,17 @@ where
             // A staker with no serving persona has nothing to serve yet.
             return Ok(None);
         };
+        // A saved stop is final (SV-Q5): a persona the ledger holds stopped
+        // is not served, whatever the serving slot still says.
+        if self_arc
+            .read()
+            .await
+            .ledger
+            .stopped_slots()
+            .contains(&active.p_slot.index())
+        {
+            return Ok(None);
+        }
 
         // The serving host reads bodies by message to the body store's
         // owning actor, chunk by chunk, through a weak reference: it holds

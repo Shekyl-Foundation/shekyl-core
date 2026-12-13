@@ -681,6 +681,13 @@ pub(crate) enum StakeEngineError {
     )]
     AnotherPersonaServing { serving: PSlot },
 
+    /// The persona at `p_slot` was ended for good this session (stopped,
+    /// withdrawn, or its plan ended without a bond), so it does not begin
+    /// serving. Not a fault: the attempt that asked read its plan before the
+    /// ending, and is dropped.
+    #[error("the persona at slot {p_slot:?} has ended and does not serve again")]
+    PersonaEnded { p_slot: PSlot },
+
     /// The OS entropy source failed to supply bytes for the entry-gap timing draw
     /// (`PlanBondPost`, S5 / Round 3). A bond-timing draw requires a functional CSPRNG;
     /// a source failure is fail-loud and terminal for this request — no silent

@@ -820,7 +820,11 @@ switches the active bundle and wipes retired ephemeral personas, is deleted
 with `ActivatePersona`. The actor's `active` slot is the serving slot: set at
 open from the chain (`serving_slot_at_open`, the one bonded persona with no
 matched Release and no persisted stop), set by `BeginServing` when a stake
-comes due, and cleared by `EndServing`. Changing which persona serves wipes
+comes due, and cleared by `EndServing`. `EndServing` also ends the slot for
+the session (a stop, a withdrawal, a plan ended without a bond), and
+`BeginServing` refuses an ended slot in the same turn that reads `active`, so
+an attempt that read its plan before the ending cannot bring the persona
+back. Changing which persona serves wipes
 nothing and does not advance the generation. The only mid-session wipe is the
 retire wipe, which takes a bonded persona whose bond is terminal, and the
 generation advances on it alone, so typed contract #2's stale-handle check

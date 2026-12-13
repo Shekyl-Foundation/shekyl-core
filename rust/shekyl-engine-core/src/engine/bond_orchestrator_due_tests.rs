@@ -195,3 +195,75 @@ async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
         "nothing begins serving at the stop"
     );
 }
+
+/// **An attempt that read its plan before the persona ended does not bring
+/// it back** (SV-Q4, SV-Q5). The plan is still on the row, as it is for an
+/// attempt that read it just before a withdrawal or a stop saved its ending,
+/// but the persona has ended: the actor refuses to begin it, the attempt is
+/// dropped as raced, and nothing serves. The same holds for a plan awaiting
+/// another's stop, whose gap is not drawn.
+///
+/// Red edit: send `PersonaEnded` through `from_serving_turn` like any other
+/// refusal, and the attempt reads as a limited assembly wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attempt_for_an_ended_persona_is_raced_and_begins_nothing() {
+    use crate::engine::bond_plan::PlanAttempt;
+    use crate::engine::pscan::start::pending_post_store_for_engine;
+    use crate::engine::test_support::staker_engine;
+    use crate::SoloSigner;
+    use shekyl_engine_state::pending_post_block::{EntryGap, SealAdmission};
+    use shekyl_engine_state::{PendingBondPlan, PlannedPosture};
+    use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PSlot};
+
+    for entry_gap in [None, Some(EntryGap::AwaitingDrop)] {
+        let (_tmp, engine) = staker_engine(0, 7).await;
+        let stake = engine.stake_handle().expect("a staker holds a StakeEngine");
+        let slot = PSlot::from_raw(1);
+        let persona = stake
+            .persona_canonical_id(slot)
+            .await
+            .expect("the slot is held");
+        let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
+        let gate = arc.read().await.pending_gate.clone();
+        let admitted = pending_post_store_for_engine(arc.clone(), gate)
+            .mutate(|block| {
+                let g = block.generation();
+                let admitted = block.seal_plan(
+                    PendingBondPlan {
+                        p_slot: slot,
+                        persona,
+                        posture: PlannedPosture::SupportCompleteTree,
+                        draw: BlockCount::from_raw(20),
+                        requested_at: ChainCount::from_raw(1_000),
+                        funding_tx: shekyl_types::TxHash::from_bytes([0x5A; 32]),
+                        funding_gindexes: vec![GlobalOutputIndex::from_raw(9)],
+                        funded_through: BlockHeight::from_raw(1_000),
+                        wait: None,
+                        entry_gap,
+                    },
+                    g,
+                );
+                (admitted == SealAdmission::Admit, admitted)
+            })
+            .await
+            .expect("seal the plan");
+        assert_eq!(admitted, SealAdmission::Admit);
+
+        stake.end_serving(slot).await.expect("the persona ends");
+        let attempt = Engine::<SoloSigner>::sign_bond_at_due(
+            arc.clone(),
+            persona,
+            ChainCount::from_raw(2_000),
+        )
+        .await;
+        assert_eq!(attempt, PlanAttempt::Raced, "entry gap {entry_gap:?}");
+        assert!(
+            stake
+                .active_persona()
+                .await
+                .expect("active query")
+                .is_none(),
+            "an ended persona began serving (entry gap {entry_gap:?})"
+        );
+    }
+}

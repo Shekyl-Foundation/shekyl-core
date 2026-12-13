@@ -469,6 +469,57 @@ async fn one_persona_serves_at_a_time() {
     );
 }
 
+// SV-Q4, SV-Q5 — an ended persona does not serve again: once ended, the
+// slot neither begins serving nor draws a gap, refused by name in the same
+// turn that reads the serving slot, so an attempt that read its plan before
+// the ending cannot bring it back. Another slot still begins.
+//
+// Red edit: drop the `ended` check from `BeginServing`, and slot 0 begins
+// serving again after its end.
+#[tokio::test]
+async fn an_ended_persona_does_not_serve_again() {
+    let handle = spawn_over(&[0, 1], &[0, 1], None);
+    serve(&handle, 0).await.expect("serve 0");
+    handle
+        .end_serving(PSlot::from_raw(0))
+        .await
+        .expect("end serving 0");
+
+    let err = serve(&handle, 0).await.expect_err("slot 0 has ended");
+    assert!(
+        matches!(err, StakeEngineError::PersonaEnded { p_slot } if p_slot == PSlot::from_raw(0)),
+        "expected PersonaEnded{{0}}, got {err:?}"
+    );
+    let err = handle
+        .draw_stop_gap(PSlot::from_raw(0))
+        .await
+        .expect_err("slot 0 has ended");
+    assert!(
+        matches!(err, StakeEngineError::PersonaEnded { p_slot } if p_slot == PSlot::from_raw(0)),
+        "expected PersonaEnded{{0}}, got {err:?}"
+    );
+    assert!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none(),
+        "nothing serves"
+    );
+
+    // Ending a slot that never served ends it too: a withdrawn plan's
+    // persona ends before its due.
+    handle
+        .end_serving(PSlot::from_raw(1))
+        .await
+        .expect("end slot 1 before it serves");
+    let err = serve(&handle, 1).await.expect_err("slot 1 has ended");
+    assert!(
+        matches!(err, StakeEngineError::PersonaEnded { p_slot } if p_slot == PSlot::from_raw(1)),
+        "expected PersonaEnded{{1}}, got {err:?}"
+    );
+}
+
 // SV-Q7 — the gap after another persona's stop is drawn only once that one
 // has stopped: while it serves the draw is refused and names it; afterwards
 // the draw lies in the window and begins nothing. An unheld slot is the

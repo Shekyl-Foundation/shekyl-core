@@ -255,16 +255,26 @@ async fn reconcile<S, D, L, E, R, P>(
         // brings up the one that serves now, if any. A stake engine
         // that cannot answer keeps the host: stopping it on a failed
         // read would drop a persona that still owes its service.
-        let stake = { engine.read().await.stake_handle() };
-        let Some(stake) = stake else {
-            return;
+        //
+        // A saved stop is read first, and alone: a stopped persona's host
+        // goes down whether or not the stake engine answers, because the
+        // stop is durable and `unstake` has promised the shutdown (SV-Q5).
+        let (stake, stopped) = {
+            let guard = engine.read().await;
+            let stopped = guard.ledger.stopped_slots().contains(&live_slot.index());
+            (guard.stake_handle(), stopped)
         };
-        let serving = match stake.active_persona().await {
-            Ok(serving) => serving.map(|identity| identity.p_slot),
-            Err(_) => return,
-        };
-        if serving == Some(live_slot) {
-            return;
+        if !stopped {
+            let Some(stake) = stake else {
+                return;
+            };
+            let serving = match stake.active_persona().await {
+                Ok(serving) => serving.map(|identity| identity.p_slot),
+                Err(_) => return,
+            };
+            if serving == Some(live_slot) {
+                return;
+            }
         }
         let stopped = {
             let mut held = slot.lock().expect("serving slot lock");

@@ -51,6 +51,16 @@ pub(crate) struct StakeEngine {
     /// [`BeginServing`]: super::persona::BeginServing
     /// [`EndServing`]: super::persona::EndServing
     pub(crate) active: Option<PSlot>,
+    /// The slots this session ended for good ([`EndServing`]): a stopped
+    /// persona, a withdrawn plan, a plan that ended without a bond. None of
+    /// them serves again, so [`BeginServing`] refuses each in the same turn
+    /// that reads `active`, and an attempt that read its plan before the
+    /// ending cannot bring the persona back. A later session reads the same
+    /// facts from the ledger and the pending store at open.
+    ///
+    /// [`BeginServing`]: super::persona::BeginServing
+    /// [`EndServing`]: super::persona::EndServing
+    pub(crate) ended: BTreeSet<PSlot>,
     /// `active`, published to the serving host's owner so a persona's onion
     /// comes up when it begins serving, at its due, and not at the next
     /// chain advance (SV-Q4). Written only by [`Self::set_active`].
@@ -611,6 +621,7 @@ impl Actor for StakeEngine {
         Ok(Self {
             held,
             active,
+            ended: BTreeSet::new(),
             serving: tokio::sync::watch::Sender::new(active),
             generation: 0,
             watch_cache: KeyImageWatchSet::new(),

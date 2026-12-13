@@ -275,16 +275,20 @@ where
             if !lane_down {
                 return Err(DueBlock::Wait(PlanWait::PredecessorServing));
             }
-            let gap = stake
-                .draw_stop_gap(p_slot)
-                .await
-                .map_err(|e| DueBlock::from_serving_turn("draw stop gap", e))?;
-            return Ok(PlanAttempt::StopGap(gap));
+            return match stake.draw_stop_gap(p_slot).await {
+                Ok(gap) => Ok(PlanAttempt::StopGap(gap)),
+                // The plan ended (withdrawn) after this attempt read it.
+                Err(StakeEngineError::PersonaEnded { .. }) => Ok(PlanAttempt::Raced),
+                Err(e) => Err(DueBlock::from_serving_turn("draw stop gap", e)),
+            };
         }
-        stake
-            .begin_serving(p_slot)
-            .await
-            .map_err(|e| DueBlock::from_serving_turn("begin serving", e))?;
+        match stake.begin_serving(p_slot).await {
+            Ok(_) => {}
+            // The plan ended (withdrawn) after this attempt read it: the actor
+            // refused in the turn that would have begun it, so nothing serves.
+            Err(StakeEngineError::PersonaEnded { .. }) => return Ok(PlanAttempt::Raced),
+            Err(e) => return Err(DueBlock::from_serving_turn("begin serving", e)),
+        }
         let canonical = canonical_reference(tip).ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
 
         // The live fee snapshot, refused by name when unusable; the sweep
@@ -671,8 +675,13 @@ where
                 return;
             }
             if let Some(stake) = stake {
-                if let Err(error) = stake.begin_serving(p_slot).await {
-                    tracing::warn!(%error, "staking: a posted stake could not begin serving");
+                match stake.begin_serving(p_slot).await {
+                    // Stopped after the ledger read above: the actor's
+                    // refusal is the stop holding, not a fault.
+                    Ok(_) | Err(StakeEngineError::PersonaEnded { .. }) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "staking: a posted stake could not begin serving");
+                    }
                 }
             }
         }

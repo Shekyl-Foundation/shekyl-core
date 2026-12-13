@@ -84,8 +84,11 @@ impl Message<NotePersistedBond> for StakeEngine {
 ///
 /// At most one persona serves, so this refuses with
 /// [`StakeEngineError::AnotherPersonaServing`] while a different slot is
-/// serving; that one stops first ([`EndServing`]). Idempotent for the slot
-/// already serving. An unheld slot is [`StakeEngineError::LookaheadExhausted`].
+/// serving; that one stops first ([`EndServing`]). A slot this session ended
+/// is [`StakeEngineError::PersonaEnded`]: the check and the change are one
+/// turn of the actor, so an attempt that read its plan before the ending
+/// cannot begin it. Idempotent for the slot already serving. An unheld slot
+/// is [`StakeEngineError::LookaheadExhausted`].
 ///
 /// Nothing is wiped and the generation does not advance: changing which
 /// persona serves removes no key, so every handle stays valid.
@@ -107,6 +110,9 @@ impl Message<BeginServing> for StakeEngine {
                 requested: msg.p_slot,
             });
         }
+        if self.ended.contains(&msg.p_slot) {
+            return Err(StakeEngineError::PersonaEnded { p_slot: msg.p_slot });
+        }
         match self.active {
             Some(serving) if serving != msg.p_slot => {
                 Err(StakeEngineError::AnotherPersonaServing { serving })
@@ -125,7 +131,8 @@ impl Message<BeginServing> for StakeEngine {
 /// stopped. The check and the draw are one turn of the actor: while another
 /// slot still serves this refuses with
 /// [`StakeEngineError::AnotherPersonaServing`] and draws nothing. An unheld
-/// slot is [`StakeEngineError::LookaheadExhausted`]. Nothing begins serving:
+/// slot is [`StakeEngineError::LookaheadExhausted`], and a slot this session
+/// ended is [`StakeEngineError::PersonaEnded`]. Nothing begins serving:
 /// [`BeginServing`] runs at the gap's end.
 pub(crate) struct DrawStopGap {
     /// The slot whose plan awaited the stop.
@@ -145,6 +152,9 @@ impl Message<DrawStopGap> for StakeEngine {
                 requested: msg.p_slot,
             });
         }
+        if self.ended.contains(&msg.p_slot) {
+            return Err(StakeEngineError::PersonaEnded { p_slot: msg.p_slot });
+        }
         match self.active {
             Some(serving) if serving != msg.p_slot => {
                 Err(StakeEngineError::AnotherPersonaServing { serving })
@@ -154,13 +164,14 @@ impl Message<DrawStopGap> for StakeEngine {
     }
 }
 
-/// Stop the persona at `p_slot` being the one this wallet serves, if it is:
-/// its planned stake ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md`
-/// BD-Q3 as ruled 2026-11-26), so it must never receive a second funding,
-/// and staking again is a new persona. The persona stays held (its drain is
-/// signed with its keys); the serving host for it is shut down by the
-/// cadence driver's serving-liveness leg, which sees the serving slot gone.
-/// Idempotent: a slot that is not serving changes nothing.
+/// End the persona at `p_slot` for good: it stops being the one this wallet
+/// serves, if it is, and never begins again this session. Its planned stake
+/// ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
+/// 2026-11-26), was withdrawn, or the persona was stopped (SV-Q5); in each
+/// case staking again is a new persona. The persona stays held (its drain
+/// and exit are signed with its keys); the serving host for it is shut down
+/// by the cadence driver's serving-liveness leg, which sees the serving slot
+/// gone. Idempotent.
 pub(crate) struct EndServing {
     /// The slot whose plan ended.
     pub p_slot: PSlot,
@@ -174,6 +185,7 @@ impl Message<EndServing> for StakeEngine {
         msg: EndServing,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        self.ended.insert(msg.p_slot);
         if self.active == Some(msg.p_slot) {
             self.set_active(None);
         }

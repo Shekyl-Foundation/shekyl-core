@@ -118,7 +118,8 @@ Layered on the orchestrator `Engine<…>` over the built `StakeEngineHandle`
 (`spawn` / `mint_handle` / `begin_serving` / `end_serving` / `active_persona` / `plan_bond_post`
 → `JoinMarketVin` / `scan_step` / `retire_bonded_persona`). `activate_persona` is
 deleted (SINGLE_STAKE_ENTRY SV-Q4, 2026-12-10): the serving slot is set at spawn
-from the chain, by `begin_serving` at a stake's due, and cleared by `end_serving`.
+from the chain, by `begin_serving` at a stake's due, and cleared by `end_serving`,
+which also ends the slot for the session: `begin_serving` refuses it after.
 **A1 function-body
 replacement contract:** the signatures below froze on 2026-07-01; each body was filled
 in place by the PR that owns it (§4a PR map) — no signature churn between "surface"
