@@ -168,9 +168,11 @@ impl SettlementSchedule {
     }
 
     /// The slash deadline for settlement epoch `epoch` —
-    /// `H_close(E) + grace`, i.e. `last_block(E + SLASH_GRACE_EPOCHS)`. A
-    /// block connecting strictly above it folds `E`'s unanswered challenges
-    /// into slashes.
+    /// `H_close(E) + grace`, i.e. `last_block(E + SLASH_GRACE_EPOCHS)`. The
+    /// block at this height folds `E`'s unanswered challenges into slashes:
+    /// the scan folds while the chain's block count with the connecting block
+    /// (its height plus one) exceeds the deadline, and the deadline block is
+    /// the first whose count does.
     #[must_use]
     pub const fn slash_deadline_height(self, epoch: u64) -> u64 {
         self.last_block(epoch)

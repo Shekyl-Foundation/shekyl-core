@@ -194,11 +194,12 @@ include!(concat!(
 // pass (`params.rs`).
 
 /// Settlement epochs between a baseline epoch and the tip at which its slash
-/// pass runs. Epoch `E` is settled by the first block above
-/// `H_slash_deadline(E) = last_block(E + SLASH_GRACE_EPOCHS)`, which is the
-/// first block of epoch `E + 1 + k`, and the scheduler settles each epoch at
-/// that block (it advances its watermark on every connect, so it does not
-/// drift behind the tip). `2` at `k = 1` — **on every schedule**, since the
+/// pass runs. Epoch `E` is settled in the block at
+/// `H_slash_deadline(E) = last_block(E + SLASH_GRACE_EPOCHS)`, the first
+/// block whose count (its height plus one) exceeds the deadline; that count
+/// is the first height of epoch `E + 1 + k`, the epoch the next block
+/// connects in. The scheduler settles each epoch at that block (it advances
+/// its watermark on every connect, so it does not drift behind the tip). `2` at `k = 1` — **on every schedule**, since the
 /// grace is denominated in epochs.
 pub const SLASH_SETTLEMENT_TIP_LAG_EPOCHS: u64 = 1 + SLASH_GRACE_EPOCHS;
 
@@ -297,9 +298,9 @@ pub const fn settlement_retention_floor(
 /// At every connect the hooks run slash **then** close
 /// (`blockchain_db.cpp`: `process_archival_slash_at_height` before
 /// `process_archival_epoch_close_at_height`), so the height at which the
-/// slash pass settles epoch `E` (the first block above
-/// `H_slash_deadline(E) = (E+1)·SEB − 1 + k·SEB`, i.e. operand
-/// `(E+1+k)·SEB`) must be **strictly** greater than the height at which
+/// slash pass settles epoch `E` (the block at
+/// `H_slash_deadline(E) = (E+1)·SEB − 1 + k·SEB`, whose count is the
+/// operand `(E+1+k)·SEB`) must be **strictly** greater than the height at which
 /// `E`'s close fires (operand `(E+1)·SEB`) — same-height is not enough,
 /// because within one connect the slash arm runs first. The difference is
 /// exactly `k·SEB`, so the coupling holds iff `k ≥ 1` (the epoch is nonzero

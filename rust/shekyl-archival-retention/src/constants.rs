@@ -8,8 +8,11 @@
 //! and [`ARCHIVAL_TIMING_CONSTANTS.md`](../../docs/design/ARCHIVAL_TIMING_CONSTANTS.md).
 
 /// `k` — the slash grace after `H_close`, **in settlement epochs**: the
-/// slash fold for epoch `E` runs at the first block strictly above
-/// `H_slash_deadline(E) = last_block(E) + k·SEB = last_block(E + k)`
+/// slash fold for epoch `E` runs in the block at
+/// `H_slash_deadline(E) = last_block(E) + k·SEB = last_block(E + k)`, the
+/// last block of epoch `E + k`. The scan compares the chain's block count
+/// with that block connected (its height plus one) against the deadline, so
+/// the first block whose count exceeds it is the deadline block itself
 /// ([`crate::SettlementSchedule::slash_deadline_height`]; `failure_window.rs`
 /// carries the connect-order coupling and the `k ≥ 1` floor const-assert).
 ///

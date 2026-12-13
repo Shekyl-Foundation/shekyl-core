@@ -1408,8 +1408,8 @@ mod tests {
         );
     }
 
-    /// The slash-settle operand for epoch `E` (the first block above its
-    /// slash deadline) is STRICTLY greater than `E`'s close-write height.
+    /// The slash-settle operand for epoch `E` (the count after the block at
+    /// its slash deadline, the first count above it) is STRICTLY greater than `E`'s close-write height.
     /// Equal is not enough: chain-rules' archival transition scans slashes
     /// before it closes (`archival::transition`), so at an equal height the
     /// slash scan would read settlement state the close has not written
