@@ -574,15 +574,9 @@ DECIDED_DARK=(
 #     launch standoff: hours.
 #     Red with a second persona let begin while another serves
 #     (stake_engine/persona.rs, BeginServing): B never names its wait.
-#   sv_walk::a_stopped_stake_exits_and_its_funds_come_back — the same
-#     walk, then its tail: the wallet sends the stopped persona's exit
-#     once consensus admits it, sweeps its pool back, collect_unstaked
-#     reads the pool empty, and B still serves. A long run under a quiet
-#     claim; it reports before alpha.14 and does not hold alpha.13.
 ACCEPTANCE=(
   engine::regtest_e2e::e2e_emission_claim_accepted_and_applied
   engine::regtest_e2e::sv_walk::a_stake_serves_and_a_second_waits_its_turn
-  engine::regtest_e2e::sv_walk::a_stopped_stake_exits_and_its_funds_come_back
 )
 
 for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do

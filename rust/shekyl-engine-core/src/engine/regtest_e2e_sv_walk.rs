@@ -66,10 +66,6 @@ const PREDECESSOR_SERVING: &str = "Your stake is due, but another of your stakes
 /// gap (`pscan/plan_tick.rs`), and the field that carries the draw.
 const GAP_LINE: &str = "the persona that served has stopped; a due stake begins after";
 const GAP_FIELD: &str = "gap=";
-/// The server's lines for a stopped persona's exit and its funds' return
-/// (`cadence/release.rs`).
-const EXIT_SENT_LINE: &str = "staking: the stopped persona's exit was sent";
-const FUNDS_BACK_LINE: &str = "staking: the stopped persona's funds were sent back";
 /// The prefix of every line the persona's own Tor says through the server's
 /// log (`serving/tor_config.rs`): the host has launched it.
 const PERSONA_TOR_LINE: &str = "the staking service's Tor:";
@@ -109,8 +105,6 @@ const FETCH_RETRY_PAUSE: Duration = Duration::from_secs(15);
 /// How long the persona scan may take to reach a horizon the chain already
 /// holds, with the chain standing still.
 const SCAN_BUDGET: Duration = Duration::from_secs(10 * 60);
-/// Passes of `collect_unstaked` before the pool must read empty.
-const COLLECT_PASSES: usize = 8;
 
 /// The blocks the persona scan trails the tip by: an unarmed process runs
 /// the genesis reorg depth, and so does the wallet server.
@@ -790,15 +784,10 @@ async fn the_claim_leg_finds_nothing(rig: &Rig) {
     );
 }
 
-/// What the serving walk leaves: both personas as their bonds name them,
-/// and what shard [`SHARD`] holds.
+/// What the serving walk leaves: both personas as their bonds name them.
 struct Served {
     a: Persona,
     b: Persona,
-    expected: ExpectedShard,
-    /// The length of the server's log when A was stopped: what the wallet
-    /// says of A's exit is after it.
-    stopped_log_from: usize,
 }
 
 /// The serving walk, steps 1 to 11 of the ruling: stake, fund, due, onion,
@@ -910,12 +899,7 @@ async fn serving_walk(rig: &Rig) -> Served {
     rig.serves("B", &b.target, &expected).await;
     rig.does_not_answer("A, after B came up,", &a.target, &expected)
         .await;
-    Served {
-        a,
-        b,
-        expected,
-        stopped_log_from: log_from,
-    }
+    Served { a, b }
 }
 
 /// The alpha.13 gate: the wallet serves (`SINGLE_STAKE_ENTRY.md` §5; Rick,
@@ -956,109 +940,4 @@ async fn a_stake_serves_and_a_second_waits_its_turn() {
         served.b.slot,
         rig.outside.socks
     );
-}
-
-/// The walk's tail: after the serving walk, the stopped persona's exit and
-/// its funds' return, each the wallet's own, with B serving throughout.
-///
-/// 1. the wallet sends A's exit once consensus admits it, and the wallet's
-///    scan no longer holds A's bond;
-/// 2. the wallet sweeps A's pool back to the principal;
-/// 3. `collect_unstaked` reads the pool empty and no exit or sweep is in
-///    flight;
-/// 4. B is still bonded and still serves a read from outside, and A's
-///    onion does not answer.
-///
-/// Consensus admits an exit once the cooldown has run from the persona's
-/// last served epoch and the slashes through that epoch are settled
-/// (CEN-J16). The chain is mined until the exit goes out, at most the
-/// cooldown's epochs and the slash grace past the stop. A persona no block
-/// producer read has no served epoch, and its cooldown is then already
-/// run: on this rig no producer reads over Tor, so the exit follows the
-/// stop within blocks, and the bound is the most a served persona waits.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "acceptance lane (run_live_daemon_gates.sh GATE_LANE=acceptance), long: the serving walk, then the stopped persona's exit and funds' return on the production schedule; needs SHEKYLD_BIN, SHEKYL_WALLET_RPC_BIN and SHEKYL_TEST_TOR_BINARY"]
-async fn a_stopped_stake_exits_and_its_funds_come_back() {
-    let rig = Rig::start(0x5b).await;
-    let served = serving_walk(&rig).await;
-    let log_from = served.stopped_log_from;
-
-    let params = shekyl_archival_retention::archival_params();
-    let limit = params
-        .settlement_epoch_blocks
-        .checked_mul(
-            params.release_cooldown_epochs
-                + shekyl_archival_retention::constants::SLASH_GRACE_EPOCHS
-                + 1,
-        )
-        .expect("the cooldown's blocks fit");
-    let said = |line: &str| {
-        rig.server
-            .log_text()
-            .get(log_from..)
-            .is_some_and(|said| said.contains(line))
-    };
-    let mut mined = 0u64;
-    while !(said(EXIT_SENT_LINE) && rig.bonds_confirmed() == 1) {
-        if mined >= limit {
-            rig.fail(&format!(
-                "A's exit did not go out and confirm in {mined} blocks of the tail"
-            ));
-        }
-        rig.round(MINE_BATCH).await;
-        mined += MINE_BATCH;
-    }
-    eprintln!("A's exit is on the chain, {mined} blocks into the tail");
-    let mut mined = 0u64;
-    while !said(FUNDS_BACK_LINE) {
-        if mined >= scan_lag() + BLOCK_MARGIN {
-            rig.fail("A's funds were not sent back after its exit");
-        }
-        rig.round(MINE_BATCH).await;
-        mined += MINE_BATCH;
-    }
-    let mut passes = 0usize;
-    loop {
-        mine_until_pool_drains(&rig.daemon, "A's funds on their way back", 1).await;
-        rig.round(MINE_BATCH).await;
-        let collected = rig.server.ok("collect_unstaked", json!({}));
-        if collected["status"] == "NOTHING_LEFT" {
-            break;
-        }
-        assert_eq!(collected["status"], "SWEPT", "{collected}");
-        passes += 1;
-        if passes >= COLLECT_PASSES {
-            rig.fail("A's pool is not empty after its sweeps");
-        }
-    }
-    let mut mined = 0u64;
-    loop {
-        let info = rig.staking_info();
-        let settled = info["in_flight"]
-            .as_array()
-            .expect("in_flight is a list")
-            .iter()
-            .all(|entry| entry["kind"] != "exit" && entry["kind"] != "drain");
-        if settled {
-            break;
-        }
-        if mined >= scan_lag() + BLOCK_MARGIN {
-            rig.fail("A's exit or its sweep is still in flight");
-        }
-        rig.round(MINE_BATCH).await;
-        mined += MINE_BATCH;
-    }
-    assert!(
-        rig.bonds_confirmed() == 1,
-        "B is still bonded: {}",
-        rig.staking_info()
-    );
-    rig.serves(
-        "B, after A's funds came back,",
-        &served.b.target,
-        &served.expected,
-    )
-    .await;
-    rig.does_not_answer("A, exited,", &served.a.target, &served.expected)
-        .await;
 }

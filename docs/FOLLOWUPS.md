@@ -416,6 +416,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md)
   - Target: pre-genesis
 
+- **The single-stake walk's tail has no test: unstake, the cooldown, the Release, the drain, on the five-daemon mesh — blocker: two production epochs of run time.** Ruled 2026-12-12 ([`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md) §5): on the mesh block producers read the persona and it serves, so the CEN-J16 cooldown runs from a served epoch; the run asserts that the wallet posts the Release itself, never before the cooldown's end and within one dispatch tick after it, then that the pool is swept back and `collect_unstaked` reads it empty. The serving walk's rig cannot show the wait, because no producer reads its persona. The wallet server runs the production schedule, so the run is two 10,000-block epochs and does not fit the round that holds the alpha.13 cut. Falsify by `rg 'sv_walk::' scripts/ci/run_live_daemon_gates.sh` listing a second test in `ACCEPTANCE` whose body reads the Release's height against the cooldown's end.
+  - Owner: [`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md)
+  - Target: pre-genesis (due: before alpha.14)
+
 
 - **`LmdbHashKey::from_bytes` / `Key::compare` still `expect` on redb's fixed-width promise.** The `Tagged<V>` retrofit that folds that expect is the named landing; RTN-7's `From<BlockHash>` / `From<TxHash>` on `Hash32` is the signature it lands against ([`completed/RTN_7_WIRE_HASH_TYPES.md`](completed/RTN_7_WIRE_HASH_TYPES.md) §2). Falsify by `rg 'Tagged<' docs/ rust/` returning a row that names this expect. Owner: [`DAEMON_REDB_STORE.md`](design/DAEMON_REDB_STORE.md) (`shekyl-chain-store`, the DRS lane).
   - Target: pre-genesis

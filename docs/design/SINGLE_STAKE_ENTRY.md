@@ -385,8 +385,8 @@ crash or a sleep is the wrong one.
   on the production schedule, with no persona state made by hand: the
   wallet server on the pinned Tor, its daemon with one peer, and a second
   Tor the wallet does not own. The personas are complete trees, the one
-  posture `stake` posts today. It is two tests in
-  `regtest_e2e_sv_walk.rs`, both in the acceptance lane of
+  posture `stake` posts today. It is
+  `regtest_e2e_sv_walk.rs`, in the acceptance lane of
   `scripts/ci/run_live_daemon_gates.sh`.
   - **The serving walk is the alpha.13 gate**
     (`a_stake_serves_and_a_second_waits_its_turn`). Shard 0 is closed with
@@ -411,13 +411,19 @@ crash or a sleep is the wrong one.
     (§4.2) and has its unit tests. The walk does not count onions inside
     the wallet: it reads each persona's onion from outside at each step,
     which is what the release is meant to show.
-  - **The tail is a long acceptance run**
-    (`a_stopped_stake_exits_and_its_funds_come_back`): the serving walk,
-    then A's exit once consensus admits it, the sweep of its pool back to
-    the principal, and `collect_unstaked` reading the pool empty, with B
-    serving throughout. It runs on a Foundation host under a quiet claim
-    (rule 38) once this round's code is final. It reports before alpha.14
-    and does not hold the alpha.13 cut.
+  - **The tail is a long acceptance run on the five-daemon mesh** (Rick,
+    2026-12-12): unstake, the cooldown, the Release, the drain. On the
+    mesh block producers read the persona and it serves, so the CEN-J16
+    cooldown runs from a served epoch. The run asserts that the wallet
+    waits and posts the Release itself once J16 admits it: never before
+    the cooldown's end, and within one dispatch tick after it. Then the
+    pool is swept back to the principal and `collect_unstaked` reads it
+    empty. The serving walk's rig cannot show the wait: no producer reads
+    its persona, so the persona has no served epoch and its cooldown is
+    already run at the stop. The tail runs on a Foundation host under a
+    quiet claim (rule 38), after this round merges. It reports before
+    alpha.14 and does not hold the alpha.13 cut; its row is in
+    [`FOLLOWUPS.md`](../FOLLOWUPS.md).
 
 ## 6. Documents swept with the build
 
