@@ -182,14 +182,16 @@ impl InstanceRoot {
         GuardState::for_onion(&self.dir, service_id)
     }
 
-    /// Hold this root as another process would, so a host's tests can show
-    /// what its instance does with a root it cannot claim. Under the crate's
-    /// test-only feature, which only a dev-dependency edge enables.
+    /// Claim this root from a host's tests, as the driver's first launch
+    /// does: to hold it as another process would, and show what the
+    /// instance does with a root it cannot claim, or to launch a Tor into it
+    /// with no driver. Under the crate's test-only feature, which only a
+    /// dev-dependency edge enables.
     ///
     /// # Errors
     /// [`RootRefused`], as the instance's own claim.
     #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
-    pub fn held_elsewhere(&self) -> Result<ClaimedRoot, RootRefused> {
+    pub fn claim_for_tests(&self) -> Result<ClaimedRoot, RootRefused> {
         self.claim()
     }
 

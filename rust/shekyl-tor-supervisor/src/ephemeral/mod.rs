@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
 use shekyl_onion_key::OnionKeypair;
 use shekyl_tor_control_client::awake;
@@ -258,12 +258,6 @@ pub struct DaemonTorControl {
     /// Bootstrap as the actor's poll reports it. The supervisor reads it;
     /// launch does not wait on it.
     ready: watch::Receiver<BootstrapState>,
-    /// Ends the actor's wait for Tor's first reply ([`HandshakeWait::Until`])
-    /// when sent on or dropped: the actor cannot be stopped while it waits,
-    /// so every stop drops this first. `None` once dropped.
-    ///
-    /// [`HandshakeWait::Until`]: shekyl_tor_control_client::control::HandshakeWait::Until
-    handshake: Option<oneshot::Sender<()>>,
     /// Where a persistent onion's guards are written back at a clean stop.
     guard_state: Option<directory_cache::GuardState>,
     /// Declared last so a plain drop retires a per-boot directory after the actor
@@ -315,10 +309,6 @@ impl DaemonTorControl {
 
     async fn stop_actor(&mut self) -> Option<TorExit> {
         self.stopping.store(true, Ordering::Release);
-        // A Tor that has not answered its first reply is killed and reaped
-        // by the actor's start, which then ends; the stop below finds it
-        // ended. One that answered is past this.
-        drop(self.handshake.take());
         let actor = self.actor.clone();
         let mut exit_watch = self.exit_watch.clone();
         let stop = async {
@@ -756,8 +746,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// A missing binary fails the spawn loudly — the `Control` error class,
-    /// not a hang or a silent no-overlay posture — and leaves no DataDirectory.
+    /// A missing binary fails the spawn loudly, with the launch's own cause
+    /// (`Spawn`), not a hang, a silent no-overlay posture or a death with no
+    /// cause, and leaves no DataDirectory. Red edit: start the actor before
+    /// the launch's first reply again, and the cause is lost (`Died(None)`).
     #[tokio::test]
     async fn missing_binary_fails_start_loudly() {
         let dir = tempfile::tempdir().unwrap();
@@ -767,8 +759,8 @@ pub(crate) mod tests {
             Arc::clone(&root),
         );
         match DaemonTorControl::launch(config).await {
-            Err(DaemonTorStartError::Control(_) | DaemonTorStartError::Died(_)) => {}
-            other => panic!("expected Control/Died, got {other:?}"),
+            Err(DaemonTorStartError::Control(ControlError::Spawn)) => {}
+            other => panic!("expected Control(Spawn), got {other:?}"),
         }
         // A failed start retires its directory. A tombstone may remain when
         // its delete outlived the bound; a live directory may not. The
