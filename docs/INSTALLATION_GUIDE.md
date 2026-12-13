@@ -291,6 +291,23 @@ hand runs in your session and has no slice, and it stops when your
 session ends; the shipped unit passes `--service`, which marks the
 machine's service instance.
 
+The unit restarts the daemon 30 seconds after a failed exit or a refused
+check. It allows three starts in the 600 seconds that begin at the first
+of them. The next start in that window is refused, and the instance shows
+as failed (`systemctl status shekyld@testnet`, with the daemon's refusal
+in `journalctl -u shekyld@testnet`). The count does not clear because a
+run was long. It clears once those 600 seconds have passed, or when you
+reset it after fixing the cause:
+
+```bash
+sudo systemctl reset-failed shekyld@testnet
+sudo systemctl start shekyld@testnet
+```
+
+A start you run by hand counts too, so another start inside the same 600
+seconds is refused the same way. A refused check is not fixed by trying
+again. The RPC tunnel's unit has the same limit.
+
 On FreeBSD the release archive carries the daemon binary and an rc.d
 script, `rc.d/shekyld` (in the tree at
 `contrib/packaging/freebsd/shekyld`). The script runs
