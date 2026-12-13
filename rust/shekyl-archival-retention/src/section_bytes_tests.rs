@@ -253,7 +253,7 @@ fn a_count_at_the_bondable_maximum_constructs_and_one_above_is_refused() {
     assert_eq!(DrawableSizes::<Shipped>::new(0, max + 1), Err(past));
 }
 
-/// The bound at the bondable maximum fits `u64`, at the shipped schedule
+/// The bound at the bondable maximum fits [`SECTION_BYTES_MAX`], at the shipped schedule
 /// and at one block an epoch, the shortest a schedule can be: the const
 /// assertion beside the bound, read at run time, with both parts and their
 /// sum.
@@ -262,7 +262,7 @@ fn a_count_at_the_bondable_maximum_constructs_and_one_above_is_refused() {
 /// (`u64::MAX`); the const assertion then stops the build, and this test
 /// panics in `narrow`.
 #[test]
-fn the_bound_at_the_bondable_maximum_fits_64_bits() {
+fn the_bound_at_the_bondable_maximum_fits_its_maximum() {
     let max = params().bondable_max();
     let widest = sizes(max, max);
     let one = SettlementEpochBlocks::new(1).expect("non-zero");
@@ -276,6 +276,7 @@ fn the_bound_at_the_bondable_maximum_fits_64_bits() {
     // epoch: four orders of magnitude inside `u64`.
     let at_one = section_byte_bound(widest, one).references_and_bodies();
     assert!(at_one < u64::MAX / 10_000, "{at_one}");
+    assert!(at_one <= SECTION_BYTES_MAX);
     assert!(fits_at_bondable_max(params().params()));
 }
 
@@ -292,7 +293,7 @@ fn validate_refuses_a_floor_that_overflows_the_bound() {
     };
     assert_eq!(
         ValidArchivalParams::new(low),
-        Err(crate::params::ArchivalParamsError::SectionBoundPastU64(2))
+        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge(2))
     );
     assert!(ValidArchivalParams::new(ArchivalParams::SHIPPED).is_ok());
 }
@@ -306,13 +307,13 @@ struct Lower;
 
 impl ParamSet for Lower {
     const SET: ValidArchivalParams = match ValidArchivalParams::new(ArchivalParams {
-        bond_floor_atomic: 40_000,
+        bond_floor_atomic: 120_000,
         count_cap_multiple: 1,
         bundle_section_budget_multiple: 1,
         ..ArchivalParams::SHIPPED
     }) {
         Ok(set) => set,
-        Err(_) => panic!("a floor of 40,000 at the smallest multiples passes validate"),
+        Err(_) => panic!("a floor of 120,000 at the smallest multiples passes validate"),
     };
 }
 
@@ -333,5 +334,33 @@ fn the_bound_is_taken_under_the_set_the_sizes_carry() {
     let section = section_byte_bound(widest, one);
     assert!(
         section.references_and_bodies() >= bundle_byte_bound(widest, one).references_and_bodies()
+    );
+}
+
+/// `validate` holds the bound to [`SECTION_BYTES_MAX`], a third of `u64`,
+/// not to `u64` itself: the framing crate's caps add the section's parts
+/// to fixed parts of their own, and need the rest. A floor of 100,000 at
+/// the shipped multiples gives a bound inside `u64` and past that third.
+///
+/// Red edit: compare with `u64::MAX` in `fits_at_bondable_max`; this floor
+/// is then accepted.
+#[test]
+fn validate_holds_the_bound_to_a_third_of_u64() {
+    let floor = 100_000;
+    let max = u64::MAX / floor;
+    let one = SettlementEpochBlocks::new(1).expect("non-zero");
+    let shipped = ArchivalParams::SHIPPED;
+    let (references, budget, support) = section_terms(&shipped, count_cap(&shipped, max, one), max);
+    let (reference_bytes, body_bytes) = bound_wide(references, budget, support);
+    let bound = reference_bytes + body_bytes;
+    assert!(bound > u128::from(SECTION_BYTES_MAX) && bound <= u128::from(u64::MAX));
+    assert_eq!(
+        ValidArchivalParams::new(ArchivalParams {
+            bond_floor_atomic: floor,
+            ..ArchivalParams::SHIPPED
+        }),
+        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge(
+            floor
+        ))
     );
 }

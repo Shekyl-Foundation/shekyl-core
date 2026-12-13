@@ -189,8 +189,7 @@ pub use payload::{
     NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 pub use payload::{
-    new_bundle_cap, new_compact_block_cap, response_bodies_cap, CapTooLarge,
-    ResponseBundleBodiesSize, SectionBound, TipCaps,
+    new_bundle_cap, new_compact_block_cap, response_bodies_cap, ResponseBundleBodiesSize, TipCaps,
 };
 pub use payload::{
     response_bodies_max_fields, response_bodies_max_objects, response_bodies_max_strings,

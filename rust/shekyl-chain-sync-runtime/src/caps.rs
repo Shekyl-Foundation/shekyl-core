@@ -12,8 +12,9 @@
 //! bounds a section's bytes at those sizes ([`section_byte_bound`],
 //! [`bundle_byte_bound`]); the framing crate adds each command's encoding
 //! ([`shekyl_levin::TipCaps::at`], [`response_bodies_cap`]). This module is
-//! where the three meet, so the framing crate takes the bound as numbers and
-//! never the retention stack.
+//! where the three meet. The bound's type lives in `shekyl-types`, so the
+//! framing crate never takes the retention stack, and every cap built on
+//! it is infallible (§18.3).
 //!
 //! A read that fails is an error, never a cap: a cap from a guessed size
 //! either closes every honest peer or admits what the bound refuses. A
@@ -31,10 +32,9 @@ use shekyl_chain_rules::{
 };
 use shekyl_chain_store::store::{AltChain, ChainStore, ReadSnapshot, SnapshotView, StoreError};
 use shekyl_levin::CoreSyncData;
-use shekyl_levin::{
-    response_bodies_cap, CapTooLarge, ResponseBundleBodiesSize, SectionBound, TipCaps,
-};
+use shekyl_levin::{response_bodies_cap, ResponseBundleBodiesSize, TipCaps};
 use shekyl_p2p_session::AdvertisedTip;
+use shekyl_types::archival::MAX_SECTION_REFERENCES;
 use shekyl_types::BlockHash;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount};
 use shekyl_wire::Transaction;
@@ -44,10 +44,6 @@ use shekyl_wire::Transaction;
 pub enum CapsFault<F> {
     /// The sizes could not be read from the chain.
     Read(ViewRead<F>),
-    /// A cap past `u64`: the framing added to the section bound overflows
-    /// ([`CapTooLarge`]). No receiver can take such a message, and none is
-    /// admitted.
-    TooLarge,
     /// A branch span's sizes could not be estimated from its fork
     /// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.4).
     Branch(BranchSizesFault<F>),
@@ -65,27 +61,12 @@ impl<F> From<ViewRead<F>> for CapsFault<F> {
     }
 }
 
-impl<F> From<CapTooLarge> for CapsFault<F> {
-    fn from(_: CapTooLarge) -> Self {
-        Self::TooLarge
-    }
-}
-
-/// The retention crate's bound as the framing crate takes it.
-const fn bound(bytes: SectionBytes) -> SectionBound {
-    SectionBound {
-        references: bytes.references(),
-        bodies: bytes.bodies(),
-        elements: bytes.elements(),
-    }
-}
-
 /// A section's bound and one bundle's, at `sizes`.
-fn bounds(sizes: DrawableSizes, rule_set: &RuleSet) -> (SectionBound, SectionBound) {
+fn bounds(sizes: DrawableSizes, rule_set: &RuleSet) -> (SectionBytes, SectionBytes) {
     let seb = rule_set.settlement_schedule().blocks();
     (
-        bound(section_byte_bound(sizes, seb)),
-        bound(bundle_byte_bound(sizes, seb)),
+        section_byte_bound(sizes, seb),
+        bundle_byte_bound(sizes, seb),
     )
 }
 
@@ -110,7 +91,7 @@ pub fn tip_caps<'id, V: ChainView<'id>>(
         None => DrawableSizes::ZERO,
     };
     let (section, bundle) = bounds(sizes, rule_set);
-    Ok(TipCaps::at(section, bundle)?)
+    Ok(TipCaps::at(section, bundle))
 }
 
 /// The cap of the answer to a body request for the blocks `first..=last`
@@ -127,7 +108,7 @@ pub fn bodies_answer_cap<'id, V: ChainView<'id>>(
 ) -> Result<u64, CapsFault<V::Fault>> {
     let sizes = span_section_sizes(view, blocks, rule_set, memo)?;
     let (section, _) = bounds(sizes, rule_set);
-    Ok(response_bodies_cap(section)?)
+    Ok(response_bodies_cap(section))
 }
 
 /// The cap of the answer to a body request for the blocks of a branch that
@@ -148,7 +129,7 @@ pub fn branch_bodies_answer_cap<'id, V: ChainView<'id>>(
 ) -> Result<u64, CapsFault<V::Fault>> {
     let sizes = branch_span_section_sizes(view, fork, claims, blocks, rule_set, memo)?;
     let (section, _) = bounds(sizes, rule_set);
-    Ok(response_bodies_cap(section)?)
+    Ok(response_bodies_cap(section))
 }
 
 /// Why a branch's claims could not be read back from the store.
@@ -227,21 +208,89 @@ fn block_claim(
     ClaimedJoins::of_block(transactions).map_err(|why| BranchClaimsFault::Refused { block, why })
 }
 
-/// The cap of the answer to a bundle body request for `references` (2017):
-/// the answer carrying every body they fix, which every legal answer is
-/// at most, since it carries a subset in request order.
-///
-/// # Errors
-///
-/// [`CapTooLarge`] past `u64`.
-pub fn bundle_bodies_answer_cap(references: &[BundleRef]) -> Result<u64, CapTooLarge> {
-    references
+/// The references one 2016 names: at most [`MAX_SECTION_REFERENCES`], the
+/// most one section holds, since a 2016 asks for the bodies of one block's
+/// section (the 2016 codec refuses more, `MAX_BUNDLE_BODY_REQUEST_COUNT`).
+#[derive(Clone, Debug)]
+pub struct AskedBundles(Vec<BundleRef>);
+
+/// A 2016 naming more references than one section holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooManyBundles {
+    /// The references offered.
+    pub count: usize,
+}
+
+impl std::fmt::Display for TooManyBundles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} bundle references are more than one section holds ({MAX_SECTION_REFERENCES})",
+            self.count
+        )
+    }
+}
+
+impl std::error::Error for TooManyBundles {}
+
+impl AskedBundles {
+    /// `references`, at most [`MAX_SECTION_REFERENCES`].
+    ///
+    /// # Errors
+    ///
+    /// [`TooManyBundles`] past it.
+    pub fn new(references: Vec<BundleRef>) -> Result<Self, TooManyBundles> {
+        if references.len() > MAX_SECTION_REFERENCES {
+            return Err(TooManyBundles {
+                count: references.len(),
+            });
+        }
+        Ok(Self(references))
+    }
+
+    /// The references, in the order asked.
+    #[must_use]
+    pub fn references(&self) -> &[BundleRef] {
+        &self.0
+    }
+
+    /// The references, in the order asked, as a list.
+    #[must_use]
+    pub fn into_references(self) -> Vec<BundleRef> {
+        self.0
+    }
+}
+
+/// The cap of the answer to a bundle body request for `asked` (2017): the
+/// answer carrying every body they fix, which every legal answer is at
+/// most, since it carries a subset in request order. At most
+/// [`MAX_SECTION_REFERENCES`] bodies of at most `BundleRef::MAX_BODY_LEN`
+/// each, which the assertion below holds inside `u64`.
+#[must_use]
+pub fn bundle_bodies_answer_cap(asked: &AskedBundles) -> u64 {
+    let size = asked
+        .references()
         .iter()
         .fold(ResponseBundleBodiesSize::EMPTY, |size, reference| {
             size.with(reference.body_len())
         })
-        .encoded_len()
+        .encoded_len();
+    u64::try_from(size).expect(
+        "a 2016's answer is at most MAX_SECTION_REFERENCES bodies of BundleRef::MAX_BODY_LEN (the const assertion)",
+    )
 }
+
+// The answer to the largest 2016, every body at the longest a reference
+// fixes, fits `u64`.
+const _: () = {
+    let mut size = ResponseBundleBodiesSize::EMPTY;
+    let mut asked = 0;
+    while asked < MAX_SECTION_REFERENCES {
+        size = size.with(BundleRef::MAX_BODY_LEN);
+        asked += 1;
+    }
+    assert!(size.encoded_len() <= u64::MAX as u128);
+};
 
 /// Why the advertised tip did not read.
 #[derive(Debug)]

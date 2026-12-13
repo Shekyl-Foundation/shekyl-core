@@ -13,9 +13,10 @@ use shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
 use shekyl_levin::{
     body_budget_bytes, new_bundle_cap, new_compact_block_cap, response_bodies_cap,
     BlockCompleteEntry, HeldBundleBody, NewBundle, NewCompactBlock, PortableMap, ResponseBodies,
-    ResponseBundleBodies, ResponseBundleBodiesSize, SectionBound, TxBlobEntry,
-    BODIES_RESPONSE_BYTES, HASH_SIZE, MAX_BLOCK_TXS, MAX_OBJECT_REQUEST_COUNT,
+    ResponseBundleBodies, ResponseBundleBodiesSize, TxBlobEntry, BODIES_RESPONSE_BYTES, HASH_SIZE,
+    MAX_BLOCK_TXS, MAX_OBJECT_REQUEST_COUNT,
 };
+use shekyl_types::archival::SectionBytes;
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash};
 use shekyl_wire::block::MAX_BLOCK_HEADER_SIZE;
 use shekyl_wire::varint::MAX_VARINT_LEN;
@@ -56,7 +57,7 @@ fn block_blob() -> Vec<u8> {
 /// then counts short.
 #[test]
 fn the_bundle_body_answer_count_is_the_encoder() {
-    let one = caps::bundle().bodies;
+    let one = caps::bundle().bodies();
     for lens in [
         vec![],
         vec![0],
@@ -79,10 +80,9 @@ fn the_bundle_body_answer_count_is_the_encoder() {
             .fold(ResponseBundleBodiesSize::EMPTY, |size, body_len| {
                 size.with(*body_len)
             })
-            .encoded_len()
-            .expect("fits");
+            .encoded_len();
         assert_eq!(
-            len(&answer.store().expect("stores")),
+            u128::from(len(&answer.store().expect("stores"))),
             counted,
             "{}",
             lens.len()
@@ -99,13 +99,13 @@ fn the_bundle_body_answer_count_is_the_encoder() {
 fn a_bundle_at_the_bound_is_the_cap() {
     let bound = caps::bundle();
     let relay = NewBundle {
-        reference: vec![1; usize_of(bound.references)],
-        body: vec![2; usize_of(bound.bodies)],
+        reference: vec![1; usize_of(bound.references())],
+        body: vec![2; usize_of(bound.bodies())],
     };
-    let cap = new_bundle_cap(bound).expect("fits");
+    let cap = new_bundle_cap(bound);
     assert_eq!(len(&relay.store().expect("stores")), cap);
     let more = NewBundle {
-        body: vec![2; usize_of(bound.bodies + 1)],
+        body: vec![2; usize_of(bound.bodies() + 1)],
         ..relay
     };
     assert!(len(&more.store().expect("stores")) > cap);
@@ -135,18 +135,18 @@ fn the_largest_compact_block_is_within_its_cap() {
             prunable_hash: [7; HASH_SIZE],
         })
         .collect(),
-        bundle_references: blobs(section.elements, section.references),
+        bundle_references: blobs(section.elements(), section.references()),
     };
     let block = NewCompactBlock {
         b: entry,
         current_blockchain_height: u64::MAX,
     };
     let encoded = len(&block.store().expect("stores"));
-    let cap = new_compact_block_cap(section).expect("fits");
+    let cap = new_compact_block_cap(section);
     assert!(encoded <= cap, "{encoded} over {cap}");
     // Without its references the block is far under a cap that has none:
     // the references term is what this block's size needs.
-    let bare = new_compact_block_cap(SectionBound::EMPTY).expect("fits");
+    let bare = new_compact_block_cap(SectionBytes::EMPTY);
     assert!(encoded > bare, "{encoded} within {bare}");
 }
 
@@ -191,15 +191,15 @@ fn one_largest_body_is_within_the_bodies_cap() {
     }
 }
 
-fn one_largest_body_at(section: SectionBound) {
+fn one_largest_body_at(section: SectionBytes) {
     let body = BlockBody {
         block: block_blob(),
         txs: skeletons(
             u64::try_from(MAX_BLOCK_TXS).expect("fits"),
             BLOCK_WEIGHT_MAX_BYTES,
         ),
-        bundle_references: blobs(section.elements, section.references),
-        bundle_bodies: blobs(section.elements, section.bodies),
+        bundle_references: blobs(section.elements(), section.references()),
+        bundle_bodies: blobs(section.elements(), section.bodies()),
     };
     assert!(u64::try_from(body_budget_bytes(&body)).expect("fits") > BODIES_RESPONSE_BYTES);
     let rest = usize_of(MAX_OBJECT_REQUEST_COUNT) - 1;
@@ -209,7 +209,7 @@ fn one_largest_body_at(section: SectionBound) {
         missed_ids: Vec::new(),
     };
     let encoded = len(&answer.store().expect("stores"));
-    let cap = response_bodies_cap(section).expect("fits");
+    let cap = response_bodies_cap(section);
     assert!(encoded <= cap, "{encoded} over {cap}");
 }
 
@@ -232,13 +232,13 @@ fn a_budget_of_framing_is_within_the_bodies_cap() {
     let short = BlockBody {
         block: block_blob(),
         txs: skeletons(txs, txs * segment),
-        bundle_references: blobs(section.elements, section.elements),
-        bundle_bodies: blobs(section.elements, section.elements),
+        bundle_references: blobs(section.elements(), section.elements()),
+        bundle_bodies: blobs(section.elements(), section.elements()),
     };
     let share = BODIES_RESPONSE_BYTES / MAX_OBJECT_REQUEST_COUNT;
     let pad = share - u64::try_from(body_budget_bytes(&short)).expect("fits");
     let body = BlockBody {
-        bundle_bodies: blobs(section.elements, section.elements + pad),
+        bundle_bodies: blobs(section.elements(), section.elements() + pad),
         ..short
     };
     let one = u64::try_from(body_budget_bytes(&body)).expect("fits");
@@ -253,6 +253,6 @@ fn a_budget_of_framing_is_within_the_bodies_cap() {
         missed_ids: Vec::new(),
     };
     let encoded = len(&answer.store().expect("stores"));
-    let cap = response_bodies_cap(section).expect("fits");
+    let cap = response_bodies_cap(section);
     assert!(encoded <= cap, "{encoded} over {cap}");
 }

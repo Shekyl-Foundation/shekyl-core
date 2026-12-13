@@ -2177,10 +2177,28 @@ pub fn bundle_byte_bound<P: ParamSet>(sizes: DrawableSizes<P>, seb: SettlementEp
   `check_section` does not judge support counts, so the retention crate's
   own tests cover the support term over every admissible shape.
 
-Placement follows the cover lane's option (b): `shekyl-levin` takes caps as
-numbers and does not depend on the retention crate. The layer that holds the
-sizes, the chain-sync owner, calls this function and hands the result to the
-session's reader.
+Placement follows the cover lane's option (b): `shekyl-levin` does not
+depend on the retention crate. `SectionBytes` lives in `shekyl-types`, below
+both, and the retention crate re-exports it; the framing crate's caps take
+it. The layer that holds the sizes, the chain-sync owner, calls this
+function and hands the result to the session's reader.
+
+**Every cap is infallible** (Rick, 2026-12-13). A `SectionBytes` holds its
+references and bodies together to `SECTION_BYTES_MAX`, a third of `u64`,
+and its elements to `MAX_SECTION_REFERENCES`; `validate` refuses a set whose
+bound at the bondable maximum passes it (`SectionBoundTooLarge`). Each cap
+(2008, 2014, 2015) adds a section's references and its bodies at most once
+each, so `k`, the most sections a cap adds together, is 1. The proof bounds
+each part by the whole maximum, so it counts each part once, two thirds of
+`u64` at most. The framing crate const-asserts each cap at both parts at
+`SECTION_BYTES_MAX` and every element: its fixed parts (the block and its
+transactions under the weight maximum, `BODIES_RESPONSE_BYTES`, and the
+framing) fit in the third left. Every formula grows with each part, so no
+section gives more. The 2017 cap is over a 2016's references, a list typed
+to at most `MAX_SECTION_REFERENCES` (`AskedBundles`), each body at most
+`BundleRef::MAX_BODY_LEN`; the runtime const-asserts the largest such
+answer inside `u64`. `CapTooLarge`, its fault arm, `TipCaps::at`'s `Result`
+and `SectionBound` are gone.
 
 ### 18.4 The clip, and a branch that crosses an epoch boundary
 
@@ -2452,7 +2470,10 @@ sender's.
 - **2017, the bundle bodies.** A request names references the requester
   holds, and each reference fixes its body's length (`BundleRef::body_len`).
   The cap is the sum of `body_len` over the requested references plus
-  per-body framing. It needs no sizes.
+  per-body framing. It needs no sizes. A request names the missing bodies
+  of one block's section, so at most `MAX_SECTION_REFERENCES` references,
+  and the list is typed to that (`AskedBundles`); the block codec held the
+  section to it, and no peer's 2016 codec takes more.
 - **Mid-reassembly.** `limit_for` reads the cap once, at each header. A
   message admitted under one cap completes under it, and a change applies
   from the next header. The reader's buffer ceiling follows: it is the

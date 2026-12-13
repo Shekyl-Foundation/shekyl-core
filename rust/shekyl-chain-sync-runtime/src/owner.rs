@@ -484,14 +484,6 @@ impl std::fmt::Display for CapNotRead {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Open(err) => write!(f, "the store did not open a read: {err}"),
-            Self::LocalChain(CapsFault::TooLarge) => write!(
-                f,
-                "the local chain's sizes give a cap past u64: a defect in the bound's arithmetic, not the store"
-            ),
-            Self::BranchSizes(CapsFault::TooLarge) => write!(
-                f,
-                "the branch's sizes give a cap past u64: a defect in the bound's arithmetic, not the store"
-            ),
             Self::LocalChain(fault) => write!(f, "the local chain's sizes did not read: {fault:?}"),
             Self::Claims(BranchClaimsFault::Refused { block, why }) => write!(
                 f,
@@ -509,17 +501,6 @@ impl std::fmt::Display for CapNotRead {
 }
 
 impl CapNotRead {
-    /// A cap past `u64`. The section bound is infallible for counts bonds
-    /// can lock, and only the framing added to it can pass `u64`
-    /// (`CapTooLarge`), so it is a defect in the caps' arithmetic: logged
-    /// as an error that names itself, never as a store that did not read.
-    const fn past_u64(&self) -> bool {
-        matches!(
-            self,
-            Self::LocalChain(CapsFault::TooLarge) | Self::BranchSizes(CapsFault::TooLarge)
-        )
-    }
-
     /// What the model is told. A read of the local chain's own state that
     /// fails is this node's store; a branch's claims and sizes that do not
     /// read are the branch's, and wait for it to move. A branch block
@@ -1367,25 +1348,34 @@ where
             self.close(session);
             return false;
         }
+        // The references are a subset of one block's section, which the
+        // block codec held to one section's references; a list past that
+        // is no section, and no peer's 2016 codec takes it.
+        let asked = match crate::caps::AskedBundles::new(references) {
+            Ok(asked) => asked,
+            Err(fault) => {
+                tracing::warn!(%session, %block, %fault, "a bundle body request is not sent");
+                return false;
+            }
+        };
         let request = RequestBundleBodies {
-            hashes: references
+            hashes: asked
+                .references()
                 .iter()
                 .map(|reference| *reference.prunable_hash())
                 .collect(),
         };
-        let Ok(cap) = crate::caps::bundle_bodies_answer_cap(&references) else {
-            // The bodies the references fix cannot be one message: no
-            // receiver admits the answer, so none is asked for.
-            tracing::debug!(%session, "a bundle body request whose answer cannot be framed");
-            return false;
-        };
+        let cap = crate::caps::bundle_bodies_answer_cap(&asked);
         if !self.request(session, &Message::RequestBundleBodies(request), cap) {
             return false;
         }
         self.bundle_asks
             .entry(session)
             .or_default()
-            .push_back(BundleAsk { block, references });
+            .push_back(BundleAsk {
+                block,
+                references: asked.into_references(),
+            });
         true
     }
 
@@ -1823,12 +1813,6 @@ where
             Err(err) => Err(CapNotRead::Open(err)),
         };
         match &read {
-            Err(fault) if fault.past_u64() => tracing::error!(
-                %session,
-                ?on,
-                %fault,
-                "a body request's answer cap is past u64: not sent"
-            ),
             Err(fault @ CapNotRead::Claims(BranchClaimsFault::Refused { .. })) => tracing::warn!(
                 %session,
                 ?on,

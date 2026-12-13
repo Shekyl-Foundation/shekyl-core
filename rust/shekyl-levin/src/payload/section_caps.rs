@@ -9,20 +9,26 @@
 //! A block's bundle section is outside block weight (`SCS-P21`), and its
 //! bytes grow with the drawable pairs `D` and the support roster `M`, chain
 //! state with no ceiling. So these four caps are not constants. Each is a
-//! function of a [`SectionBound`]: the retention crate's byte bound at the
-//! sizes the receiver holds (`section_byte_bound`, `bundle_byte_bound`),
-//! handed to this crate as numbers. The framing crate does not take the
+//! function of a [`SectionBytes`]: the retention crate's byte bound at the
+//! sizes the receiver holds (`section_byte_bound`, `bundle_byte_bound`).
+//! The type lives in `shekyl-types`, so the framing crate does not take the
 //! retention stack (`Cargo.toml`).
 //!
 //! Each cap is the command's encoded size at the largest legal content,
 //! counted from the codec's own members: the block and its transactions
-//! (bounded by block weight), the section (bounded by the [`SectionBound`]),
-//! and the portable-storage framing of every element. The arithmetic is
-//! `u128` and checked; a cap past `u64::MAX` is [`CapTooLarge`], never
-//! clamped (`SO-D12u` §18.3: a cap must not wrap or saturate).
+//! (bounded by block weight), the section (bounded by the [`SectionBytes`]),
+//! and the portable-storage framing of every element. Every cap is
+//! infallible: a cap adds the section's references and its bodies at most
+//! once each, a [`SectionBytes`] holds both together to
+//! [`SECTION_BYTES_MAX`] and its elements to [`MAX_SECTION_REFERENCES`],
+//! and every term grows with each of the three. So each cap at both parts
+//! at that maximum and every element is the largest any section gives, and
+//! a const assertion below holds it inside `u64` (`SO-D12u` §18.3, ruled
+//! 2026-12-13).
 
 use shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
 use shekyl_portable_storage::{varint_len, HEADER};
+use shekyl_types::archival::{SectionBytes, MAX_SECTION_REFERENCES, SECTION_BYTES_MAX};
 use shekyl_wire::block::MAX_BLOCK_HEADER_SIZE;
 use shekyl_wire::transaction::MAX_TX_SIZE;
 use shekyl_wire::varint::MAX_VARINT_LEN;
@@ -31,37 +37,6 @@ use super::get::HASH_SIZE;
 use super::notifies::MAX_BLOCK_TXS;
 use super::sync::BODIES_RESPONSE_BYTES;
 use crate::ingress::MAX_OBJECT_REQUEST_COUNT;
-
-/// A bundle section's byte bound at the sizes the receiver holds, as the
-/// retention crate's `SectionBytes` states it: the most reference bytes,
-/// the most body bytes, and the most elements (references, and bodies) one
-/// section carries. For one bundle (2015) the same three for one reference
-/// and its body, with `elements` one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SectionBound {
-    /// The most bytes of references.
-    pub references: u64,
-    /// The most bytes of bodies.
-    pub bodies: u64,
-    /// The most references, and the most bodies, the section carries.
-    pub elements: u64,
-}
-
-impl SectionBound {
-    /// A section with nothing in it: the bound where no epoch it can name
-    /// holds a drawable pair (no recorded tip, or no bond yet).
-    pub const EMPTY: Self = Self {
-        references: 0,
-        bodies: 0,
-        elements: 0,
-    };
-}
-
-/// A cap that does not fit `u64`. The sizes it was computed from are past
-/// what any receiver can take; it is refused, never clamped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a section cap does not fit u64")]
-pub struct CapTooLarge;
 
 /// The caps that move with this node's tip (§18.5): the compact block
 /// (2008) and the bundle relay (2015). The same on every node at the same
@@ -77,26 +52,21 @@ pub struct TipCaps {
 impl TipCaps {
     /// The caps at a section bound and a bundle bound, both at the sizes of
     /// the epochs a block at the tip's successor can name.
-    ///
-    /// # Errors
-    ///
-    /// [`CapTooLarge`] when either cap does not fit `u64`.
-    pub fn at(section: SectionBound, bundle: SectionBound) -> Result<Self, CapTooLarge> {
-        Ok(Self {
-            compact_block: new_compact_block_cap(section)?,
-            new_bundle: new_bundle_cap(bundle)?,
-        })
+    #[must_use]
+    pub fn at(section: SectionBytes, bundle: SectionBytes) -> Self {
+        Self {
+            compact_block: new_compact_block_cap(section),
+            new_bundle: new_bundle_cap(bundle),
+        }
     }
 
     /// The caps of empty sections, for a peer that keeps no chain to read
     /// its caps from (a test rig, the seam host, a regtest peer). A node
     /// reads its own from chain state, at no tip as at any other
-    /// (`shekyl_chain_sync_runtime::caps::tip_caps`). The block part alone
-    /// is a few megabytes, so these fit `u64`.
+    /// (`shekyl_chain_sync_runtime::caps::tip_caps`).
     #[must_use]
     pub fn of_empty_sections() -> Self {
-        Self::at(SectionBound::EMPTY, SectionBound::EMPTY)
-            .expect("the caps of an empty section fit u64")
+        Self::at(SectionBytes::EMPTY, SectionBytes::EMPTY)
     }
 
     /// The caps that admit whatever either `self` or `other` admits: each
@@ -224,31 +194,42 @@ const fn compact_entry(refs: u128, elements: u128) -> u128 {
         + string_array("bundle_references", elements, refs)
 }
 
+/// [`new_compact_block_cap`] over `refs` reference bytes and `elements`
+/// references, in `u128`.
+const fn compact_block_wide(refs: u128, elements: u128) -> u128 {
+    root(2)
+        + key("b")
+        + TYPE_TAG
+        + compact_entry(refs, elements)
+        + u64_member("current_blockchain_height")
+}
+
 /// The cap of a compact block (2008) at `section`: the largest block and
 /// transactions it may carry, its references (the section's references
 /// term, not its bodies), and the framing of each.
-///
-/// # Errors
-///
-/// [`CapTooLarge`] past `u64`.
-pub fn new_compact_block_cap(section: SectionBound) -> Result<u64, CapTooLarge> {
-    let entry = compact_entry(wide(section.references), wide(section.elements));
-    narrow(root(2) + key("b") + TYPE_TAG + entry + u64_member("current_blockchain_height"))
+#[must_use]
+pub fn new_compact_block_cap(section: SectionBytes) -> u64 {
+    narrow(compact_block_wide(
+        wide(section.references()),
+        wide(section.elements()),
+    ))
+}
+
+/// [`new_bundle_cap`] over `refs` reference bytes and `bodies` body bytes,
+/// in `u128`.
+const fn bundle_wide(refs: u128, bodies: u128) -> u128 {
+    root(2) + string_member("body", bodies) + string_member("reference", refs)
 }
 
 /// The cap of a bundle relay (2015) at `bundle`, one reference and its
 /// body: exactly the encoding at the largest of each, since every length
 /// varint grows with its length.
-///
-/// # Errors
-///
-/// [`CapTooLarge`] past `u64`.
-pub fn new_bundle_cap(bundle: SectionBound) -> Result<u64, CapTooLarge> {
-    narrow(
-        root(2)
-            + string_member("body", wide(bundle.bodies))
-            + string_member("reference", wide(bundle.references)),
-    )
+#[must_use]
+pub fn new_bundle_cap(bundle: SectionBytes) -> u64 {
+    narrow(bundle_wide(
+        wide(bundle.references()),
+        wide(bundle.bodies()),
+    ))
 }
 
 /// A body-response transaction section beyond what its body charges
@@ -269,16 +250,12 @@ const SKELETON_EXTRA_CHARGE: u128 = 32 + 32 + 8;
 
 /// One block body's charged bytes, at most (`body_budget_bytes`): the
 /// block and transactions, each skeleton's extra, and the whole section.
-const fn largest_body_charge(section: SectionBound) -> u128 {
-    BLOCK_AND_TXS_BYTES
-        + wide_usize(MAX_BLOCK_TXS) * SKELETON_EXTRA_CHARGE
-        + wide(section.references)
-        + wide(section.bodies)
+const fn largest_body_charge(refs: u128, bodies: u128) -> u128 {
+    BLOCK_AND_TXS_BYTES + wide_usize(MAX_BLOCK_TXS) * SKELETON_EXTRA_CHARGE + refs + bodies
 }
 
 /// One block body's framing beyond its charged bytes, at most.
-const fn body_framing(section: SectionBound, charged: u128) -> u128 {
-    let elements = wide(section.elements);
+const fn body_framing(elements: u128, charged: u128) -> u128 {
     // `block`, `txs`, `bundle_references`, `bundle_bodies`.
     ps_varint(4)
         + key("block")
@@ -292,6 +269,25 @@ const fn body_framing(section: SectionBound, charged: u128) -> u128 {
         + elements * ps_varint(charged)
 }
 
+/// [`response_bodies_cap`] over `refs` reference bytes, `bodies` body
+/// bytes and `elements` references, in `u128`.
+const fn response_bodies_wide(refs: u128, bodies: u128, elements: u128) -> u128 {
+    let one = largest_body_charge(refs, bodies);
+    let charged = if one > wide(BODIES_RESPONSE_BYTES) {
+        one
+    } else {
+        wide(BODIES_RESPONSE_BYTES)
+    };
+    let count = wide(MAX_OBJECT_REQUEST_COUNT);
+    let hashes = count * wide_usize(HASH_SIZE);
+    root(3)
+        + array_member("bodies", count)
+        + count * body_framing(elements, charged)
+        + charged
+        + string_member("deferred", hashes)
+        + string_member("missed_ids", hashes)
+}
+
 /// The cap of a body response (2014) at `section`, the bound over the
 /// epochs the requested span's blocks can name.
 ///
@@ -301,27 +297,13 @@ const fn body_framing(section: SectionBound, charged: u128) -> u128 {
 /// charged bytes are at most the larger of the budget and one largest
 /// body, beside the framing of at most [`MAX_OBJECT_REQUEST_COUNT`] bodies
 /// and the `deferred` and `missed_ids` hash lists.
-///
-/// # Errors
-///
-/// [`CapTooLarge`] past `u64`.
-pub fn response_bodies_cap(section: SectionBound) -> Result<u64, CapTooLarge> {
-    let one = largest_body_charge(section);
-    let charged = if one > wide(BODIES_RESPONSE_BYTES) {
-        one
-    } else {
-        wide(BODIES_RESPONSE_BYTES)
-    };
-    let bodies = wide(MAX_OBJECT_REQUEST_COUNT);
-    let hashes = bodies * wide_usize(HASH_SIZE);
-    narrow(
-        root(3)
-            + array_member("bodies", bodies)
-            + bodies * body_framing(section, charged)
-            + charged
-            + string_member("deferred", hashes)
-            + string_member("missed_ids", hashes),
-    )
+#[must_use]
+pub fn response_bodies_cap(section: SectionBytes) -> u64 {
+    narrow(response_bodies_wide(
+        wide(section.references()),
+        wide(section.bodies()),
+        wide(section.elements()),
+    ))
 }
 
 /// The encoded size of a bundle body response (2017), counted without
@@ -356,23 +338,42 @@ impl ResponseBundleBodiesSize {
 
     /// The payload bytes [`super::PortableMap::store`] writes: the storage
     /// header, the member count, and the `bodies` member when there is a
-    /// body (an empty list omits its key).
-    ///
-    /// # Errors
-    ///
-    /// [`CapTooLarge`] past `u64`.
-    pub fn encoded_len(self) -> Result<u64, CapTooLarge> {
+    /// body (an empty list omits its key). Exact, in `u128`: how many
+    /// bodies an answer carries, and how long each is, are the asker's to
+    /// bound, and the asker narrows it under its bound (the chain-sync
+    /// runtime's `bundle_bodies_answer_cap`, over a 2016's references).
+    #[must_use]
+    pub const fn encoded_len(self) -> u128 {
         if self.count == 0 {
-            return narrow(root(0));
+            return root(0);
         }
-        narrow(root(1) + array_member("bodies", self.count) + self.entries)
+        root(1) + array_member("bodies", self.count) + self.entries
     }
 }
 
-/// A `u128` sum as a cap.
-fn narrow(n: u128) -> Result<u64, CapTooLarge> {
-    u64::try_from(n).map_err(|_| CapTooLarge)
+/// A cap's sum as a `u64`. Each cap's formula grows with the section's
+/// references, its bodies and its elements, and a [`SectionBytes`] holds
+/// each part to [`SECTION_BYTES_MAX`] and the elements to
+/// [`MAX_SECTION_REFERENCES`]; the assertions below hold every formula
+/// there inside `u64`. The types guarantee it, and no input reaches the
+/// `expect`.
+fn narrow(n: u128) -> u64 {
+    u64::try_from(n).expect(
+        "every cap at both section parts at SECTION_BYTES_MAX and every element fits u64 (the const assertions)",
+    )
 }
+
+/// A section part at its most, and the most elements.
+const WORST_PART: u128 = SECTION_BYTES_MAX as u128;
+const WORST_ELEMENTS: u128 = MAX_SECTION_REFERENCES as u128;
+
+// Each cap at its largest section fits `u64`: the section's two parts take
+// at most two thirds of it (`SECTION_BYTES_MAX`), and the block, the
+// bodies budget and the framing of every element fit the third left.
+const _: () = assert!(compact_block_wide(WORST_PART, WORST_ELEMENTS) <= u64::MAX as u128);
+const _: () = assert!(bundle_wide(WORST_PART, WORST_PART) <= u64::MAX as u128);
+const _: () =
+    assert!(response_bodies_wide(WORST_PART, WORST_PART, WORST_ELEMENTS) <= u64::MAX as u128);
 
 // The block-and-transactions term at the shipped figures: 128 header, 10
 // count varint, 303 × 32 listed hashes, 4,000,000 of weight.

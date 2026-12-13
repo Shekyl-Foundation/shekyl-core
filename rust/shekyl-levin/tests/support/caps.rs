@@ -15,7 +15,7 @@ use shekyl_archival_retention::section_bytes::{
     bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes,
 };
 use shekyl_archival_retention::ArchivalParams;
-use shekyl_levin::{ReceiveCaps, SectionBound, TipCaps};
+use shekyl_levin::{ReceiveCaps, TipCaps};
 use shekyl_types::archival::SettlementEpochBlocks;
 
 /// §18.2's tabled epoch.
@@ -34,36 +34,28 @@ const fn sizes(pairs: u64, members: u64) -> DrawableSizes {
 /// body response cap carries, so a test there sees a lost bodies term.
 pub const LARGE: DrawableSizes = sizes(4 * 324_000, 100);
 
-fn bound(bytes: SectionBytes) -> SectionBound {
-    SectionBound {
-        references: bytes.references(),
-        bodies: bytes.bodies(),
-        elements: bytes.elements(),
-    }
-}
-
 fn seb() -> SettlementEpochBlocks {
     SettlementEpochBlocks::new(ArchivalParams::SHIPPED.settlement_epoch_blocks)
         .expect("the shipped epoch is non-zero")
 }
 
 /// A section's bound at [`SIZES`].
-pub fn section() -> SectionBound {
+pub fn section() -> SectionBytes {
     section_at(SIZES)
 }
 
-pub fn section_at(sizes: DrawableSizes) -> SectionBound {
-    bound(section_byte_bound(sizes, seb()))
+pub fn section_at(sizes: DrawableSizes) -> SectionBytes {
+    section_byte_bound(sizes, seb())
 }
 
 /// One bundle's bound at [`SIZES`].
-pub fn bundle() -> SectionBound {
-    bound(bundle_byte_bound(SIZES, seb()))
+pub fn bundle() -> SectionBytes {
+    bundle_byte_bound(SIZES, seb())
 }
 
 /// The tip caps at [`SIZES`].
 pub fn tip() -> TipCaps {
-    TipCaps::at(section(), bundle()).expect("the caps fit")
+    TipCaps::at(section(), bundle())
 }
 
 /// A session's caps at [`SIZES`], with no answer awaited.

@@ -186,12 +186,14 @@ pub enum ArchivalParamsError {
     #[error("bond floor {0} is below 2 atomic units")]
     BondFloorBelowTwo(u64),
     /// At the most pairs and support members bonds can lock under this
-    /// floor, `u64::MAX ÷ floor` each, the section byte bound would not fit
-    /// `u64` at one block an epoch: the cap arithmetic would need a refusal
-    /// for counts a chain under this set can hold (`SO-D12u`,
-    /// [`crate::section_byte_bound`]).
-    #[error("bond floor {0} lets the section byte bound pass 64 bits at the bondable maximum")]
-    SectionBoundPastU64(u64),
+    /// floor, `u64::MAX ÷ floor` each, the section byte bound would pass
+    /// [`crate::SECTION_BYTES_MAX`] at one block an epoch: the caps built on
+    /// it would need a refusal for counts a chain under this set can hold
+    /// (`SO-D12u`, [`crate::section_byte_bound`]).
+    #[error(
+        "bond floor {0} lets the section byte bound pass SECTION_BYTES_MAX at the bondable maximum"
+    )]
+    SectionBoundTooLarge(u64),
 }
 
 /// [`ArchivalParams`]' serde wire: the same fields, converted through
@@ -386,7 +388,7 @@ impl ArchivalParams {
         // After the floor, the cap multiple and the section multiple are
         // checked: the bound's terms are then far inside `u128`.
         if !crate::section_bytes::fits_at_bondable_max(self) {
-            return Err(ArchivalParamsError::SectionBoundPastU64(
+            return Err(ArchivalParamsError::SectionBoundTooLarge(
                 self.bond_floor_atomic,
             ));
         }
@@ -428,7 +430,8 @@ impl Default for ArchivalParams {
 /// field is not known to be valid. Arithmetic proved only for a valid set
 /// reads one of these: a [`crate::ParamSet`]'s set, which the bonded
 /// counts ([`crate::DrawablePairs`], [`crate::SupportMembers`]) carry and
-/// the section byte bound reads from them, its terms held inside `u64` at
+/// the section byte bound reads from them, its terms held within
+/// [`crate::SECTION_BYTES_MAX`] at
 /// the bondable maximum by `validate`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ValidArchivalParams(ArchivalParams);

@@ -46,8 +46,7 @@ pub use notifies::{
     NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 pub use section_caps::{
-    new_bundle_cap, new_compact_block_cap, response_bodies_cap, CapTooLarge,
-    ResponseBundleBodiesSize, SectionBound, TipCaps,
+    new_bundle_cap, new_compact_block_cap, response_bodies_cap, ResponseBundleBodiesSize, TipCaps,
 };
 pub use sync::{
     body_budget_bytes, plan_bodies, response_bodies_max_fields, response_bodies_max_objects,

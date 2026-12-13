@@ -614,8 +614,9 @@ fn far_answer_cap(
     use shekyl_chain_sync_runtime::caps::bodies_answer_cap;
     use shekyl_levin::{
         response_bodies_cap, AnswerCommand, BucketHead, Command, PortableMap, RequestBodies,
-        RequestBundleBodies, ResponseBundleBodiesSize, SectionBound, HEADER_SIZE,
+        RequestBundleBodies, ResponseBundleBodiesSize, HEADER_SIZE,
     };
+    use shekyl_types::archival::SectionBytes;
     use shekyl_types::{BlockHash, BlockHeight};
     let memo = std::sync::Mutex::new(DrawableMemo::new());
     Arc::new(move |frame: &[u8]| {
@@ -643,7 +644,7 @@ fn far_answer_cap(
                         bodies_answer_cap(&view, blocks, &rules.in_force(last), &mut memo)
                             .expect("the span's cap reads")
                     }
-                    _ => response_bodies_cap(SectionBound::EMPTY).expect("an empty section fits"),
+                    _ => response_bodies_cap(SectionBytes::EMPTY),
                 };
                 Some((AnswerCommand::Bodies, cap))
             }
@@ -664,7 +665,7 @@ fn far_answer_cap(
                         });
                 Some((
                     AnswerCommand::BundleBodies,
-                    size.encoded_len().expect("the held bodies fit one answer"),
+                    u64::try_from(size.encoded_len()).expect("the held bodies fit one answer"),
                 ))
             }
             _ => None,

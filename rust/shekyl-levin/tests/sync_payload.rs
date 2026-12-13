@@ -23,7 +23,7 @@ mod caps;
 
 /// A body response's cap at the test epoch's section bound.
 fn bodies_cap() -> usize {
-    usize::try_from(response_bodies_cap(caps::section()).expect("fits")).expect("fits usize")
+    usize::try_from(response_bodies_cap(caps::section())).expect("fits usize")
 }
 use shekyl_portable_storage::{store_to_binary, Array, Section, Value};
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash};

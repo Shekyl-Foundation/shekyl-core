@@ -1103,10 +1103,10 @@ fn an_answer_nothing_awaits_is_held_to_the_handshake_cap() {
 #[test]
 fn awaited_answers_take_their_caps_in_order_and_spend_them() {
     let small = shekyl_levin::ResponseBundleBodiesSize::EMPTY
-        .with(caps::bundle().bodies)
-        .encoded_len()
-        .unwrap();
-    let large = shekyl_levin::response_bodies_cap(caps::section()).unwrap();
+        .with(caps::bundle().bodies())
+        .encoded_len();
+    let small = u64::try_from(small).expect("one bundle's answer fits u64");
+    let large = shekyl_levin::response_bodies_cap(caps::section());
     let caps = caps::session();
     let mut reader = BucketReader::new();
     reader.complete_handshake(caps.clone());
@@ -1150,10 +1150,10 @@ fn awaited_answers_take_their_caps_in_order_and_spend_them() {
 #[test]
 fn a_bundle_body_answer_is_read_against_the_oldest_cap() {
     let small = shekyl_levin::ResponseBundleBodiesSize::EMPTY
-        .with(caps::bundle().bodies)
-        .encoded_len()
-        .unwrap();
-    let large = shekyl_levin::response_bodies_cap(caps::section()).unwrap();
+        .with(caps::bundle().bodies())
+        .encoded_len();
+    let small = u64::try_from(small).expect("one bundle's answer fits u64");
+    let large = shekyl_levin::response_bodies_cap(caps::section());
     assert!(small < large, "the caps differ");
     let caps = caps::session();
     let mut reader = BucketReader::new();
@@ -1183,7 +1183,7 @@ fn a_bundle_body_answer_is_read_against_the_oldest_cap() {
 #[test]
 fn a_body_request_never_answered_leaves_no_cap_behind() {
     let unanswered = 2 * CAP_BEFORE_SESSION;
-    let answered = shekyl_levin::response_bodies_cap(caps::section()).unwrap();
+    let answered = shekyl_levin::response_bodies_cap(caps::section());
     assert!(unanswered < answered, "the caps differ");
     let caps = caps::session();
     let mut reader = BucketReader::new();

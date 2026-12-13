@@ -91,3 +91,29 @@ fn a_branch_block_no_valid_block_matches_is_refused_by_name() {
         other => panic!("an over-full block is refused by name: {other:?}"),
     }
 }
+
+/// A 2016 names the missing bodies of one block's section, so at most
+/// `MAX_SECTION_REFERENCES` references: a list of that many is taken, and
+/// one more is refused by name. Its answer's cap is then infallible.
+///
+/// Red edit: compare with `>=` in `AskedBundles::new`; the full section is
+/// then refused.
+#[test]
+fn a_2016_names_at_most_one_section() {
+    use crate::caps::{bundle_bodies_answer_cap, AskedBundles, TooManyBundles};
+    use shekyl_types::archival::MAX_SECTION_REFERENCES;
+
+    let reference = shekyl_archival_retention::BundleRef::decode(&[0; 80])
+        .expect("two empty bitmaps are a reference");
+    let full = vec![reference.clone(); MAX_SECTION_REFERENCES];
+    let asked = AskedBundles::new(full.clone()).expect("one section's references");
+    assert!(bundle_bodies_answer_cap(&asked) > 0);
+    let mut over = full;
+    over.push(reference);
+    assert_eq!(
+        AskedBundles::new(over).err(),
+        Some(TooManyBundles {
+            count: MAX_SECTION_REFERENCES + 1
+        })
+    );
+}

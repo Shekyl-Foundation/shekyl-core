@@ -34,7 +34,8 @@
 //! a count above what bonds can lock, `u64::MAX ÷ bond_floor_atomic`, where
 //! the count enters (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.3, ruled
 //! 2026-12-13). [`ArchivalParams::validate`] refuses a set whose bound at
-//! that maximum, at one block an epoch, does not fit `u64`, so for a
+//! that maximum, at one block an epoch, passes [`SECTION_BYTES_MAX`], a
+//! third of `u64` that leaves the framing crate's caps room, so for a
 //! [`ValidArchivalParams`] the bound is exact and infallible: no epoch a
 //! chain can hold makes it overflow, and there is no error to class. The
 //! set is a type the counts carry ([`ParamSet`]; production reads
@@ -280,64 +281,20 @@ impl<P: ParamSet> DrawableSizes<P> {
     }
 }
 
-/// A byte bound on a section's bundles, or on one bundle. Built only by
-/// [`section_byte_bound`] and [`bundle_byte_bound`], so the two parts and
-/// their sum fit `u64`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SectionBytes {
-    references: u64,
-    bodies: u64,
-    elements: u64,
-}
+pub use shekyl_types::archival::{SectionBytes, SECTION_BYTES_MAX};
 
-impl SectionBytes {
-    /// Every reference's encoded bytes together.
-    #[must_use]
-    pub const fn references(&self) -> u64 {
-        self.references
-    }
-
-    /// Every body's bytes together.
-    #[must_use]
-    pub const fn bodies(&self) -> u64 {
-        self.bodies
-    }
-
-    /// The most references the section carries, and the most bodies: a
-    /// caller adds its own framing per element.
-    #[must_use]
-    pub const fn elements(&self) -> u64 {
-        self.elements
-    }
-
-    /// References and bodies together.
-    #[must_use]
-    pub const fn references_and_bodies(&self) -> u64 {
-        // `narrow` built both from a sum `validate` holds inside `u64`.
-        self.references + self.bodies
-    }
-
-    /// The bound's parts, held to `u64`. The bound is taken under the set
-    /// the sizes carry ([`ParamSet`]), whose `validate` holds references
-    /// plus bodies inside `u64` at its bondable maximum and one block an
-    /// epoch ([`fits_at_bondable_max`]). Every term grows with `D`, with
-    /// `M` and as the epoch shortens, and the counts' type holds `D` and
-    /// `M` to that same set's maximum, so each part fits: the types
-    /// guarantee it, and no input reaches the `expect`.
-    fn narrow((references, bodies): (u128, u128), elements: u128) -> Self {
-        let fits = |part: u128| -> u64 {
-            u64::try_from(part).expect(
-                "the sizes carry the set the bound is taken under, whose validate holds the bound inside u64 at its bondable maximum",
-            )
-        };
-        // The sum is what `validate` checks; the parts are below it.
-        let _ = fits(references + bodies);
-        Self {
-            references: fits(references),
-            bodies: fits(bodies),
-            elements: fits(elements),
-        }
-    }
+/// The bound's parts, as [`SectionBytes`]. The bound is taken under the
+/// set the sizes carry ([`ParamSet`]), whose `validate` holds references
+/// plus bodies within [`SECTION_BYTES_MAX`] at its bondable maximum and
+/// one block an epoch ([`fits_at_bondable_max`]). Every term grows with
+/// `D`, with `M` and as the epoch shortens, and the counts' type holds `D`
+/// and `M` to that same set's maximum, so the parts fit; `R` is at most
+/// [`MAX_SECTION_REFERENCES`]. The types guarantee it, and no input
+/// reaches the `expect`.
+fn narrow((references, bodies): (u128, u128), elements: u128) -> SectionBytes {
+    const PROVED: &str = "the sizes carry the set the bound is taken under, whose validate holds the bound within SECTION_BYTES_MAX at its bondable maximum";
+    let part = |part: u128| u64::try_from(part).expect(PROVED);
+    SectionBytes::new(part(references), part(bodies), part(elements)).expect(PROVED)
 }
 
 /// `R`, the economy budget `B` and the support draws `S` of a section, in
@@ -379,7 +336,7 @@ const fn bound_wide(references: u128, economy: u128, support: u128) -> (u128, u1
     (reference_bytes, body_bytes)
 }
 
-/// Whether the section bound fits `u64` at `params`' bondable maximum for
+/// Whether the section bound fits [`SECTION_BYTES_MAX`] at `params`' bondable maximum for
 /// `D` and `M`, at one block an epoch, the shortest schedule a
 /// [`SettlementEpochBlocks`] admits. [`ArchivalParams::validate`] calls it
 /// after it has checked the floor (at least 2), the cap multiple (at most
@@ -394,7 +351,7 @@ pub(crate) const fn fits_at_bondable_max(params: &ArchivalParams) -> bool {
     };
     let (references, budget, support) = section_terms(params, count_cap(params, max, one), max);
     let (reference_bytes, body_bytes) = bound_wide(references, budget, support);
-    reference_bytes + body_bytes <= u64::MAX as u128
+    reference_bytes + body_bytes <= SECTION_BYTES_MAX as u128
 }
 
 /// The most bytes a block's bundle section can carry, over epochs of at
@@ -410,7 +367,7 @@ pub fn section_byte_bound<P: ParamSet>(
         count_cap(set, sizes.pairs.get(), seb),
         sizes.support_members.get(),
     );
-    SectionBytes::narrow(bound_wide(references, budget, support), references)
+    narrow(bound_wide(references, budget, support), references)
 }
 
 /// The most bytes one bundle can carry, over an epoch of at most `sizes`,
@@ -421,7 +378,7 @@ pub fn bundle_byte_bound<P: ParamSet>(
     seb: SettlementEpochBlocks,
 ) -> SectionBytes {
     let set = P::SET.params();
-    SectionBytes::narrow(
+    narrow(
         bound_wide(
             1,
             count_cap(set, sizes.pairs.get(), seb),

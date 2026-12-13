@@ -198,7 +198,7 @@ pub use secret_draw::{
 };
 pub use section_bytes::{
     bundle_byte_bound, section_byte_bound, DrawablePairs, DrawableSizes, ParamSet, PastBondable,
-    SectionBytes, Shipped, SupportMembers, REFERENCE_FIXED_BYTES,
+    SectionBytes, Shipped, SupportMembers, REFERENCE_FIXED_BYTES, SECTION_BYTES_MAX,
 };
 pub use segment_freeze::SEGMENT_LEAF_COUNT;
 pub use shard_coverage::{
