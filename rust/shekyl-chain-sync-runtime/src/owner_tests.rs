@@ -421,3 +421,78 @@ fn a_body_request_not_served_is_answered() {
         "nothing"
     );
 }
+
+/// A body request whose answer cap did not read is not sent, and no
+/// deadline is armed for it: no answer is coming, and a deadline would
+/// exclude a session that was never asked (`ARCHIVAL_SETTLEMENT_WRITER.md`
+/// §18.5). The model is told at once, with the cause: a branch's claims or
+/// sizes are the branch's, and a read of the local chain is the store's.
+/// A cap that read is sent under, with its deadline armed.
+///
+/// Red edit: arm the deadline in `body_request_act` whatever the read.
+#[test]
+fn a_body_request_whose_cap_does_not_read_arms_no_deadline() {
+    use super::{body_request_act, BodyRequestAct, CapNotRead};
+    use crate::caps::{BranchClaimsFault, CapsFault};
+    use shekyl_chain_sync::CapUnread;
+
+    assert_eq!(
+        body_request_act(&Ok(4_096)),
+        BodyRequestAct {
+            send: Some(4_096),
+            arm: true,
+            unsent: None,
+        }
+    );
+    let branch = CapNotRead::Claims(BranchClaimsFault::NoBodies(BlockHash::from_bytes([3; 32])));
+    assert_eq!(
+        body_request_act(&Err(branch)),
+        BodyRequestAct {
+            send: None,
+            arm: false,
+            unsent: Some(CapUnread::Branch),
+        }
+    );
+    assert_eq!(
+        body_request_act(&Err(CapNotRead::BranchSizes(CapsFault::TooLarge))),
+        BodyRequestAct {
+            send: None,
+            arm: false,
+            unsent: Some(CapUnread::Branch),
+        }
+    );
+    assert_eq!(
+        body_request_act(&Err(CapNotRead::LocalChain(CapsFault::TooLarge))),
+        BodyRequestAct {
+            send: None,
+            arm: false,
+            unsent: Some(CapUnread::Store),
+        }
+    );
+}
+
+/// The stall line names its cause: the branch whose span's cap does not
+/// read, by its fork and the fault, beside the cause it had before, no
+/// session covering what is wanted.
+///
+/// Red edit: answer the second cause's text whatever the model's
+/// `uncapped` fork.
+#[test]
+fn a_stall_names_the_branch_whose_cap_does_not_read() {
+    use super::{stall_cause, CapNotRead};
+    use crate::caps::BranchClaimsFault;
+
+    let fault = CapNotRead::Claims(BranchClaimsFault::Fork {
+        named: BlockHeight::from_raw(17),
+        stored: BlockHeight::from_raw(16),
+    });
+    let cause = stall_cause(Some(BlockHeight::from_raw(17)), Some(&fault));
+    assert!(
+        cause.contains("branch leaving the chain at 17") && cause.contains("Fork"),
+        "{cause}"
+    );
+    assert_eq!(
+        stall_cause(None, None),
+        "no session's chain serves what the node still needs"
+    );
+}

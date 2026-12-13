@@ -35,8 +35,8 @@ use crate::tree::{HeaderTree, Star};
 pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
 
 pub use crate::protocol::{
-    BoundArrival, CloseCause, Command, Event, HashClass, HeadersFormFault, Job, OfferedBody,
-    Outcome, ProveItem, Proved, SpanOn, Spent,
+    BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault, Job,
+    OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent,
 };
 
 /// How long a refused latch write waits before it is asked again.
@@ -120,6 +120,10 @@ pub struct Sync<K, R> {
     /// The entry could not read the store. Body planning stays stopped:
     /// a later seat report does not ask for the body or offer it again.
     pub(crate) unreadable: bool,
+    /// A branch whose body span's answer cap did not read, at the state
+    /// the span was planned at (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). Its
+    /// spans are not planned again until that state moves.
+    pub(crate) uncapped: Option<crate::peer::SpanBranch>,
     /// Bound bodies waiting for a seat.
     pub(crate) held: crate::arrivals::Held<K>,
     /// Bound bodies waiting for their bundle bodies (`runs::awaiting`).
@@ -197,6 +201,7 @@ where
             next_tag: 1,
             seats: None,
             unreadable: false,
+            uncapped: None,
             held: crate::arrivals::Held::new(),
             awaiting: BTreeMap::new(),
             outstanding: crate::arrivals::Offered::new(),
@@ -416,6 +421,15 @@ where
             && self.relays(tip.hash, tip.height, record.cumulative_difficulty))
     }
 
+    /// The fork of the branch whose body span's answer cap did not read
+    /// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5), while that branch and the
+    /// chain have not moved. When [`Self::stalled`] holds, this is its
+    /// cause; with none, no session covers what is wanted.
+    #[must_use]
+    pub fn uncapped(&self) -> Option<BlockHeight> {
+        self.uncapped.map(|branch| branch.fork)
+    }
+
     /// Whether the store's latch is set. It does not withhold [`SyncState::Synced`].
     #[must_use]
     pub const fn alarm(&self) -> bool {
@@ -432,7 +446,9 @@ where
     /// state stays `Behind`, which is what the miner and the relay read.
     /// The entry's own refusals are not a stall: an unreadable store, and
     /// seats not yet reported or spent, stop planning for the node's own
-    /// reason. A new claim or frontier clears it on its next event.
+    /// reason. A new claim or frontier clears it on its next event. A
+    /// branch whose cap does not read ([`Self::uncapped`]) is a stall: its
+    /// span is not planned, so nothing is in flight.
     #[must_use]
     pub fn stalled(&self) -> bool {
         matches!(self.state(), SyncState::Behind { .. })
@@ -579,6 +595,11 @@ where
             Event::AlarmRetry => self.alarm_retry(out),
             Event::Fill { frontier } => self.fill_frontier = frontier,
             Event::Deadline { session, request } => self.on_deadline(session, request),
+            Event::Unsent {
+                session,
+                request,
+                cause,
+            } => self.on_unsent(session, request, cause),
             Event::Headers { session, bytes } => {
                 self.on_headers(main, session, &bytes, now, out)?
             }

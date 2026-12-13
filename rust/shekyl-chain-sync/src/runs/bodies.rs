@@ -18,7 +18,7 @@ use shekyl_wire::Block;
 use crate::model::{
     BoundArrival, CloseCause, Command, OfferedBody, SpanOn, Sync, BODY_REQUESTS_IN_FLIGHT,
 };
-use crate::peer::{rate, BodySpan, Dispute};
+use crate::peer::{rate, BodySpan, BranchState, Dispute, SpanBranch};
 
 impl<K, R> Sync<K, R>
 where
@@ -129,9 +129,9 @@ where
         // A chain with no local observation has nothing to extend. The
         // cursor is the branch base, which is `L + 1` when `H*` extends
         // the local tip and the fork's child when `H*` diverges below it.
-        if self.local.is_none() {
+        let Some(local_hash) = self.local.as_ref().map(|local| local.hash) else {
             return;
-        }
+        };
         let Some(star_height) = self.tree.connecting(self.star.hash) else {
             return;
         };
@@ -161,6 +161,20 @@ where
                 held,
             )
         };
+        // A branch whose span's cap did not read is not asked again until
+        // the state that cap is read from moves (§18.5): the same read
+        // would fail the same way. Any move clears the mark.
+        let state = (!extends).then_some(BranchState {
+            star: self.star.hash,
+            local: local_hash,
+            held,
+        });
+        if let Some(uncapped) = self.uncapped {
+            if Some(uncapped.state) == state {
+                return;
+            }
+            self.uncapped = None;
+        }
         let mut hashes = Vec::new();
         let mut first = None;
         let mut last = None;
@@ -195,20 +209,27 @@ where
         // The walk emits heights upward, so the ends are ordered.
         let blocks = IncludingBlocks::new(first, last).expect("a span walks heights upward");
         let end = *hashes.last().expect("the span names a hash");
-        let on = if extends {
-            SpanOn::LocalChain { blocks }
-        } else {
-            // The tree's placement is the one fork, including a branch
-            // whose base is genesis: that fork is height 0, and the bodies
-            // are still asked for.
-            let placed = self
-                .tree
-                .placement(end)
-                .expect("a hash the span walked is in the header tree");
-            SpanOn::Branch {
-                fork: placed.fork,
-                held,
-                blocks,
+        let (on, branch) = match state {
+            None => (SpanOn::LocalChain { blocks }, None),
+            Some(state) => {
+                // The tree's placement is the one fork, including a branch
+                // whose base is genesis: that fork is height 0, and the
+                // bodies are still asked for.
+                let placed = self
+                    .tree
+                    .placement(end)
+                    .expect("a hash the span walked is in the header tree");
+                (
+                    SpanOn::Branch {
+                        fork: placed.fork,
+                        held,
+                        blocks,
+                    },
+                    Some(SpanBranch {
+                        state,
+                        fork: placed.fork,
+                    }),
+                )
             }
         };
         let Some(session) = self.body_source(end) else {
@@ -222,7 +243,7 @@ where
             .get(&session)
             .map(|s| s.transit)
             .unwrap_or_default();
-        let span = BodySpan::new(id, hashes, now, transit);
+        let span = BodySpan::new(id, hashes, now, transit, branch);
         let deadline = span.deadline;
         if let Some(peer) = self.peers.get_mut(&session) {
             peer.span = Some(span);
