@@ -9,7 +9,6 @@ CEN-A7's per-block transaction-count bound is `10^6` (`shekyl_wire::READ_LEN_CAP
 `PRINCIPAL_STAKE_LIFECYCLE.md` §4a PR-row table: the dated UPDATE / Corrected chains accrete instead of resolving; PR-P4's row is the extreme case.
 The leaf-era archival data-scope schema (sets A/B/C, "B + C") survives outside its owner after `PDM-Q6` re-keyed `V3_STAKER_ARCHIVAL.md` §*Archival data scope* and its two declared consumers (`PUBLIC_NARRATIVE_FAQ.md`, `FOUNDATION_ARCHIVAL_DISCLOSURE.md`; #797).
 `CEN-L8`'s settlement clause has no production caller; census home is already the slash pass.
-`release_readiness` query (frozen §2 surface) deferred — blocker: persona addressing.
 `LmdbHashKey::from_bytes` / `Key::compare` still `expect` on redb's fixed-width promise.
 Collected-total earmark warning (§12.3 carve UX, ruled 2026-09-04 with the carve countersign).
 §12.3 carve UNMEASURED bound — rule-21 measurement obligation with a named expected resolution.
@@ -32,7 +31,6 @@ Round-2 stressnet re-pin of the failure-window `m`/`n` — must be JOINT with re
 Forfeited-claim record does not survive a wallet restart.
 Q11 zero-fee-input emission claim has no settlement evidence
 Enumerate the greenfield pending set: items whose only callers are tests
-GF-7 `stake_in` change-co-presence residual — shipped with a warning, not closed.
 Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.
 Wallet thin-market entry disclosure — the §13.2 re-disposition's build item.
 Solo address registry: decide (a registration tx type is genesis-only)
@@ -41,7 +39,6 @@ Daemon Axum: onion-as-remote-RPC docs + operator story
 Rust wallet stack: no Windows support (blocks Windows wallet [`WINDOWS_WALLET_SUPPORT.md`](design/WINDOWS_WALLET_SUPPORT.md)
 Phase 4c: no way to abandon an unconfirmed submitted transaction, so a never-mined tx can wedge `rescan`
 Phase 4b: build concurrency permit stays 1 — raising it is a rule-21 reopen gated on anonymized segment fetch.
-GF4b-2 genesis gate — bond-post funding-input-count leak; `stake_in` single-structured-output funding must land before genesis.
 Block-height representation unification at the WI-2 anchoring seam
 External cryptographic review of the `FcmpMembershipOnly` soundness [`completed/FCMP_MEMBERSHIP_ONLY.md`](./completed/FCMP_MEMBERSHIP_ONLY.md)
 Emission leg: verify reward→identity binding is structural, not [`design/ARCHIVAL_FIREWALL_GATE6.md`](./design/ARCHIVAL_FIREWALL_GATE6.md)
@@ -104,7 +101,7 @@ CL-7 forward-compat audit of trait-owned value/error types [`engine/error/send.r
 `shekyl-tx-builder::SpendInput` derives plain `#[derive(Debug)]` over [`rust/shekyl-tx-builder/src/types.rs`](../rust/shekyl-tx-builder/src/types.rs)
 Migrate residual consensus-parity Keccak (`keccak256`) call sites to cSHAKE256 / [`shekyl_crypto_hash::keccak256`](../rust/shekyl-crypto-hash/src/lib.rs)
 Multisig FROST spend path needs the single-sig spend-path consensus fixes.
-Market-bond wallet entry — `first_stake`'s genesis posture cannot earn an emission.
+Market-bond wallet entry — `stake`'s genesis posture cannot earn an emission.
 Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.
 F5 pruning inherits two constraints from the CompleteTree round
 The wallet-RPC server parses every request into a `serde_json::Value`

@@ -3,12 +3,12 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Unit tests for the engine cadence driver (`engine/cadence/`).
+//! Scheduler tests for the engine cadence driver (`engine/cadence/`).
 //!
 //! Wired as a `#[path]` child of `cadence::tests`, so `use super::*`
-//! resolves into the driver module and private items stay testable;
-//! the sibling file exists so the decomposition ratchet counts the
-//! workflow file, not its test suite (the `proofs_tests.rs` pattern).
+//! resolves into the driver module and private items stay testable.
+//! The serving-liveness and claim legs keep their suites beside
+//! themselves (`serving_liveness_tests.rs`, `claim_tests.rs`).
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -23,6 +23,27 @@ use super::*;
 fn scripted(polls: Vec<TipPoll>) -> impl FnMut() -> std::future::Ready<TipPoll> + Send + 'static {
     let mut script: VecDeque<TipPoll> = polls.into();
     move || std::future::ready(script.pop_front().unwrap_or(TipPoll::EngineGone))
+}
+
+/// [`scripted`], with each poll one production poll interval later on
+/// `clock`: the loop ages the stall on that clock, not on tokio's.
+fn scripted_on(
+    clock: shekyl_timing_engine::ManualClock,
+    polls: Vec<TipPoll>,
+) -> impl FnMut() -> std::future::Ready<TipPoll> + Send + 'static {
+    use shekyl_timing_engine::{Clock, Tick};
+    let mut script: VecDeque<TipPoll> = polls.into();
+    move || {
+        clock.set(Tick::new(clock.now().get() + POLL_NANOS));
+        std::future::ready(script.pop_front().unwrap_or(TipPoll::EngineGone))
+    }
+}
+
+/// One poll interval of the stall tests, in the clock's nanoseconds.
+const POLL_NANOS: u64 = 60 * 1_000_000_000;
+
+fn hand_clock() -> shekyl_timing_engine::ManualClock {
+    shekyl_timing_engine::ManualClock::new(shekyl_timing_engine::Tick::new(0))
 }
 
 /// A schedule that fires immediately, every time; the scripted tip
@@ -159,9 +180,11 @@ async fn watchdog_raises_on_stall_and_clears_on_resume() {
     polls.push(TipPoll::Height(6));
     polls.push(TipPoll::Unavailable); // one read of the cleared board
     let alarms = Arc::new(OperatorAlarms::new());
-    let handle = spawn_cadence_loop(
+    let clock = hand_clock();
+    let handle = spawn_cadence_loop_on(
+        Arc::new(clock.clone()),
         FixedRateSchedule::new(Duration::from_secs(60)),
-        scripted(polls),
+        scripted_on(clock, polls),
         vec![RecordingLeg::recording("leg", &log)],
         Arc::clone(&alarms),
         Duration::from_secs(120),
@@ -193,14 +216,19 @@ async fn watchdog_raises_on_stall_and_clears_on_resume() {
 #[tokio::test(start_paused = true)]
 async fn stall_alarm_carries_last_height_and_duration() {
     let alarms = Arc::new(OperatorAlarms::new());
-    let handle = spawn_cadence_loop(
+    let clock = hand_clock();
+    let handle = spawn_cadence_loop_on(
+        Arc::new(clock.clone()),
         FixedRateSchedule::new(Duration::from_secs(60)),
-        scripted(vec![
-            TipPoll::Height(42),
-            TipPoll::Unavailable,
-            TipPoll::Unavailable,
-            TipPoll::Unavailable,
-        ]),
+        scripted_on(
+            clock,
+            vec![
+                TipPoll::Height(42),
+                TipPoll::Unavailable,
+                TipPoll::Unavailable,
+                TipPoll::Unavailable,
+            ],
+        ),
         Vec::new(),
         Arc::clone(&alarms),
         Duration::from_secs(120),
@@ -224,6 +252,59 @@ async fn stall_alarm_carries_last_height_and_duration() {
             );
         }
         other => panic!("expected ChainProgressStalled, got {other:?}"),
+    }
+}
+
+/// **A wallet that wakes to the tip it slept on reads stalled at once.**
+/// The chain went on while the machine slept, so the stall's age counts the
+/// sleep: one poll after the wake, with no awake time near the horizon, the
+/// board says the chain is not advancing, and for how long it was away.
+///
+/// Red edit: age the stall on awake time (`now - at`) and no alarm is
+/// raised, because only one poll interval of awake time has passed.
+#[tokio::test]
+async fn a_sleep_counts_toward_the_stall() {
+    use shekyl_timing_engine::Clock;
+    let alarms = Arc::new(OperatorAlarms::new());
+    let clock = hand_clock();
+    let slept = clock.clone();
+    let mut script: VecDeque<TipPoll> = vec![TipPoll::Height(42), TipPoll::Height(42)].into();
+    let handle = spawn_cadence_loop_on(
+        Arc::new(clock.clone()),
+        EagerSchedule,
+        move || {
+            if script.len() == 1 {
+                // Eight hours asleep between the two polls, and a second awake.
+                slept.sleep(8 * 3_600 * 1_000_000_000);
+                slept.set(shekyl_timing_engine::Tick::new(
+                    slept.now().get() + 1_000_000_000,
+                ));
+            }
+            std::future::ready(script.pop_front().unwrap_or(TipPoll::EngineGone))
+        },
+        Vec::new(),
+        Arc::clone(&alarms),
+        Duration::from_secs(120),
+        ServingSlot::default(),
+        crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let mut handle = handle;
+    handle.join.take().expect("join").await.expect("loop exit");
+
+    let board = alarms.board();
+    match board
+        .condition(AlarmCondition::ChainProgress)
+        .live()
+        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+    {
+        Some(OperatorAlarm::ChainProgressStalled {
+            last_height,
+            stalled_for_secs,
+        }) => {
+            assert_eq!(last_height, 42);
+            assert!(stalled_for_secs >= 8 * 3_600, "got {stalled_for_secs}");
+        }
+        other => panic!("a sleep on a stale tip did not read stalled, got {other:?}"),
     }
 }
 
@@ -327,6 +408,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
         "terminal-reject",
         "pending-outcomes",
         "epoch-claim",
+        "stopped-release",
         "body-store",
     ] {
         assert!(
@@ -336,13 +418,14 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     }
     // Fire order is the §3 retire-before-assemble registration order.
     assert_eq!(
-        fired[..6],
+        fired[..7],
         [
             ("submit-lifecycle", 1),
             ("serving-liveness", 1),
             ("terminal-reject", 1),
             ("pending-outcomes", 1),
             ("epoch-claim", 1),
+            ("stopped-release", 1),
             ("body-store", 1)
         ],
         "registration order must be preserved per tick"
@@ -446,406 +529,4 @@ async fn leg_teardown_runs_on_engine_gone_too() {
     );
     handle.join.take().expect("join").await.expect("loop exit");
     assert_eq!(*log.lock().expect("probe log"), vec!["torn-down"]);
-}
-
-/// A schedule the test steps by hand: one tick per `send`, pending
-/// forever once the sender drops (the loop then ends via cancel or
-/// engine-gone). This is what lets a test interleave its own actions —
-/// killing the serving task — between ticks deterministically.
-struct StepSchedule(tokio::sync::mpsc::UnboundedReceiver<()>);
-
-impl ScanSchedule for StepSchedule {
-    fn next_tick(&mut self) -> impl Future<Output = ()> + Send {
-        let recv = self.0.recv();
-        async move {
-            if recv.await.is_none() {
-                std::future::pending::<()>().await;
-            }
-        }
-    }
-}
-
-/// Poll `probe` until it returns true or the budget runs out. The
-/// serving task's exit and the leg's restart are both asynchronous to
-/// the test; this is the bounded wait that observes them.
-async fn eventually(mut probe: impl FnMut() -> bool, what: &str) {
-    for _ in 0..500 {
-        if probe() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("timed out waiting for: {what}");
-}
-
-/// Leg 2 end-to-end (`ENGINE_CADENCE_DRIVER.md` §3 leg 2, §7): against a
-/// real staker engine, the serving-liveness leg starts the host when the
-/// slot is empty, no-ops while it is live, and — the fire-once fix —
-/// restarts it after the running task dies mid-session.
-#[tokio::test(flavor = "multi_thread")]
-async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 11).await;
-    crate::engine::test_support::activate_persona(&engine, 3).await;
-    let arc = Arc::new(RwLock::new(engine));
-
-    let slot = ServingSlot::default();
-    let alarms = Arc::new(OperatorAlarms::new());
-    let legs = production_legs(
-        Arc::downgrade(&arc),
-        &crate::TorFile::discover(),
-        &slot,
-        &alarms,
-        &crate::engine::body_reconcile::ShardAlarms::default(),
-    );
-    let (tick, rx) = tokio::sync::mpsc::unbounded_channel();
-    let heights = std::sync::atomic::AtomicU64::new(0);
-    let handle = spawn_cadence_loop(
-        StepSchedule(rx),
-        move || {
-            let h = heights.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            std::future::ready(TipPoll::Height(h))
-        },
-        legs,
-        alarms,
-        CHAIN_STALL_HORIZON,
-        Arc::clone(&slot),
-        crate::engine::body_reconcile::ShardAlarms::default(),
-    );
-
-    // Tick 1: the slot is empty, the predicate holds, the leg starts
-    // the host.
-    tick.send(()).expect("loop alive");
-    eventually(
-        || {
-            slot.lock()
-                .expect("slot")
-                .as_ref()
-                .is_some_and(ServingHandle::is_live)
-        },
-        "leg 2 to start the serving host from an empty slot",
-    )
-    .await;
-
-    // Kill the running task in place (a panic/Tor-drop stand-in),
-    // leaving the dead handle parked — the died-later case the
-    // unregister design could not recover.
-    slot.lock()
-        .expect("slot")
-        .as_ref()
-        .expect("parked handle")
-        .cancel();
-    eventually(
-        || {
-            slot.lock()
-                .expect("slot")
-                .as_ref()
-                .is_some_and(|h| !h.is_live())
-        },
-        "the cancelled serving task to read dead",
-    )
-    .await;
-
-    // Tick 2: the predicate holds again (obligation exists, task not
-    // live); the leg reaps the dead handle and starts a fresh host.
-    tick.send(()).expect("loop alive");
-    eventually(
-        || {
-            slot.lock()
-                .expect("slot")
-                .as_ref()
-                .is_some_and(ServingHandle::is_live)
-        },
-        "leg 2 to reap the dead handle and restart the host",
-    )
-    .await;
-
-    // Shutdown tears the restarted host down via the leg's teardown and
-    // releases the engine's serving slot guard.
-    handle.shutdown().await;
-    assert!(
-        !arc.read().await.open_slots.serving.is_claimed(),
-        "driver shutdown must wind the serving task down and release its slot"
-    );
-}
-
-/// Leg 3's refusal taxonomy (`ENGINE_CADENCE_DRIVER.md` §4): yields,
-/// idle, and value-deferral are policy outcomes, never faults — and
-/// everything else is one.
-#[test]
-fn claim_classify_maps_the_refusal_taxonomy() {
-    use super::super::claim_dispatch::{ClaimTickOutcome, EmissionClaimRequestError as E};
-    use super::super::claim_orchestrator::ClaimOrchestrationError as O;
-    use super::super::emission_claim::EmissionClaimError as C;
-    use super::super::stake_engine::StakeEngineError as SE;
-
-    assert!(matches!(
-        E::ClaimPending.tick_outcome(),
-        ClaimTickOutcome::Yield
-    ));
-    assert!(matches!(
-        E::InputRaced.tick_outcome(),
-        ClaimTickOutcome::Yield
-    ));
-    assert!(matches!(
-        E::ForegroundHold.tick_outcome(),
-        ClaimTickOutcome::Yield
-    ));
-    assert!(matches!(
-        E::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs))).tick_outcome(),
-        ClaimTickOutcome::Idle
-    ));
-    // The orchestrator sizes the claim before the actor, so the same two
-    // outcomes arrive as `Shape` on the production path.
-    assert!(matches!(
-        E::Claim(O::Shape(C::NoClaimableEpochs)).tick_outcome(),
-        ClaimTickOutcome::Idle
-    ));
-    let deferred_epochs = vec![(7, 100), (8, 200)];
-    for deferred in [
-        E::Claim(O::Stake(SE::EmissionClaim(C::ValueDeferred {
-            value_deferred: deferred_epochs.clone(),
-            total_reward: 300,
-            fee: 1_000,
-        }))),
-        E::Claim(O::Shape(C::ValueDeferred {
-            value_deferred: deferred_epochs.clone(),
-            total_reward: 300,
-            fee: 1_000,
-        })),
-    ] {
-        match deferred.tick_outcome() {
-            ClaimTickOutcome::Deferred(held) => assert_eq!(held, deferred_epochs),
-            _ => panic!("ValueDeferred must classify as Deferred"),
-        }
-    }
-    assert!(matches!(
-        E::NotStaker.tick_outcome(),
-        ClaimTickOutcome::Fault
-    ));
-}
-
-/// §4 evaluate-and-forfeit: a completed evaluation forfeits a
-/// previously-held epoch only when it is missing from both new sets
-/// *and* expired — an unexpired missing epoch is next close's problem,
-/// and a still-held epoch is never a forfeit.
-#[test]
-fn claim_complete_forfeits_only_expired_missing_epochs() {
-    let settled = 1_000;
-    let floor = shekyl_archival_retention::claim_window_floor(
-        settled,
-        shekyl_archival_retention::archival_params(),
-    );
-    assert!(floor > 1, "test needs room below the claim window");
-    let expired = floor - 1;
-    let unexpired = settled - 1;
-
-    let alarms = OperatorAlarms::new();
-    let state = std::sync::Mutex::new(ClaimLegState {
-        evaluated_at_epoch: None,
-        held: vec![(expired, 111), (unexpired, 222), (settled - 2, 333)],
-        consecutive_faults: 2,
-        forfeited_total: 0,
-    });
-    // The new evaluation claims one held epoch, re-defers nothing, and
-    // drops the other two: one expired (forfeit), one not (no record).
-    claim_complete(&state, &alarms, settled, &[settled - 2], Vec::new());
-
-    let s = state.lock().expect("state");
-    assert_eq!(s.forfeited_total, 111, "only the expired epoch's reward");
-    assert_eq!(s.evaluated_at_epoch, Some(settled));
-    assert_eq!(s.consecutive_faults, 0, "completion clears the streak");
-    assert!(s.held.is_empty());
-    drop(s);
-
-    let board = alarms.board();
-    match board
-        .condition(AlarmCondition::ClaimForfeiture)
-        .live()
-        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
-    {
-        Some(OperatorAlarm::ClaimForfeited {
-            epoch,
-            forfeited_atomic,
-        }) => {
-            assert_eq!(epoch, expired);
-            assert_eq!(forfeited_atomic, 111, "priced at the held reward");
-        }
-        other => panic!("expected a ClaimForfeited alarm, got {other:?}"),
-    }
-    // The claim condition itself reads healthy: forfeiture is its own
-    // latched condition, not a claim-backlog fault.
-    assert!(
-        board.condition(AlarmCondition::EpochClaim).live().is_none(),
-        "a completed evaluation reads current on the claim board"
-    );
-}
-
-/// Fault accounting: the backlog alarm raises only at the threshold,
-/// and one completed evaluation clears both the streak and the board.
-#[test]
-fn claim_fault_threshold_raises_and_complete_clears() {
-    let alarms = OperatorAlarms::new();
-    let state = std::sync::Mutex::new(ClaimLegState::default());
-    let settled = 50;
-
-    let below = CLAIM_FAULT_ALARM_THRESHOLD - 1;
-    for _ in 0..below {
-        claim_fault(&state, &alarms, settled, &"transport refused");
-    }
-    assert!(
-        alarms
-            .board()
-            .condition(AlarmCondition::EpochClaim)
-            .live()
-            .is_none(),
-        "below the threshold the board stays quiet"
-    );
-
-    claim_fault(&state, &alarms, settled, &"transport refused");
-    match alarms
-        .board()
-        .condition(AlarmCondition::EpochClaim)
-        .live()
-        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
-    {
-        Some(OperatorAlarm::EpochUnclaimed {
-            oldest_epoch,
-            outstanding_epochs,
-        }) => {
-            // No completed evaluation yet: the leg claims one
-            // outstanding epoch — honest, never overstated.
-            assert_eq!(oldest_epoch, settled);
-            assert_eq!(outstanding_epochs, 1);
-        }
-        other => panic!("expected EpochUnclaimed at the threshold, got {other:?}"),
-    }
-    assert_eq!(
-        alarms
-            .board()
-            .condition(AlarmCondition::ClaimForfeiture)
-            .arming(),
-        shekyl_operator_alarm::Arming::Disarmed(shekyl_operator_alarm::DisarmedReason::Unreported),
-        "a fault does not sweep the forfeit floor, so that row stays unreported"
-    );
-
-    claim_complete(&state, &alarms, settled, &[], Vec::new());
-    assert!(
-        alarms
-            .board()
-            .condition(AlarmCondition::EpochClaim)
-            .live()
-            .is_none(),
-        "a completed evaluation clears the backlog alarm"
-    );
-    assert_eq!(
-        state.lock().expect("state").consecutive_faults,
-        0,
-        "and the streak"
-    );
-    let forfeited = alarms.board().condition(AlarmCondition::ClaimForfeiture);
-    assert_eq!(
-        forfeited.arming(),
-        shekyl_operator_alarm::Arming::Armed,
-        "the completed evaluation swept the floor"
-    );
-    assert!(
-        forfeited.live().is_none(),
-        "nothing was held, so nothing was forfeited"
-    );
-}
-
-/// §3's asymmetry, the mirror of the stale-seal test: while a
-/// user-initiated pending-post operation is registered on the foreground
-/// gauge the leg yields its whole tick — no evaluation, no fault, no
-/// alarm. Dropping the registration proves the yield was the gauge's
-/// doing: the same fire then proceeds past the skip (and faults on this
-/// rig's unreachable daemon, which is the point — the gate opened). The
-/// authoritative in-seal half of the rule lives in the dispatch seam
-/// (`ForegroundHold`, mapped to a yield by the classify test above).
-#[tokio::test(flavor = "multi_thread")]
-async fn claim_leg_yields_while_user_work_is_in_flight() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 13).await;
-    crate::engine::test_support::activate_persona(&engine, 3).await;
-    let pending_gate = engine.pending_gate.clone();
-    let arc = Arc::new(RwLock::new(engine));
-
-    let alarms = Arc::new(OperatorAlarms::new());
-    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
-    let mut leg = EpochClaimLeg {
-        engine: Arc::downgrade(&arc),
-        alarms: Arc::clone(&alarms),
-        state: Arc::clone(&state),
-    };
-
-    let tip = 10 * shekyl_archival_retention::effective_settlement_epoch_blocks();
-
-    // User work in flight (a drain/unstake/first-stake somewhere in its
-    // assemble→seal span): the leg must yield without evaluating.
-    let user_op = super::super::pending_post_gate::ForegroundSession::enter(
-        super::super::pending_post_gate::UserPendingPost::DrainToPrincipal,
-        &pending_gate,
-    );
-    leg.fire(tip).await;
-    {
-        let s = state.lock().expect("state");
-        assert_eq!(
-            s.evaluated_at_epoch, None,
-            "a yielded tick is not an evaluation"
-        );
-        assert_eq!(s.consecutive_faults, 0, "a yield is never a fault");
-    }
-    drop(user_op);
-
-    // Registration dropped: the same fire proceeds past the skip and
-    // reaches the daemon (unreachable here → fault), proving the earlier
-    // yield was the foreground gauge and nothing else.
-    leg.fire(tip).await;
-    assert_eq!(
-        state.lock().expect("state").consecutive_faults,
-        1,
-        "with the gauge idle the leg proceeds to the daemon round-trip"
-    );
-}
-
-/// §4 policy determinism (not timing): given the same settled epoch and
-/// the same leg state, the inclusion decision is the same — one
-/// evaluation per settlement close, and a clean cursor never re-fires
-/// within the epoch. A faulted fire does retry on the next advance.
-#[tokio::test(flavor = "multi_thread")]
-async fn claim_leg_evaluates_once_per_settled_epoch() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 17).await;
-    crate::engine::test_support::activate_persona(&engine, 3).await;
-    let arc = Arc::new(RwLock::new(engine));
-
-    let alarms = Arc::new(OperatorAlarms::new());
-    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
-    let mut leg = EpochClaimLeg {
-        engine: Arc::downgrade(&arc),
-        alarms: Arc::clone(&alarms),
-        state: Arc::clone(&state),
-    };
-
-    let blocks = shekyl_archival_retention::effective_settlement_epoch_blocks();
-    let tip = 10 * blocks;
-    let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
-
-    // A completed evaluation for this settled epoch already exists: any
-    // tip inside the same epoch is a deterministic no-op.
-    state.lock().expect("state").evaluated_at_epoch = Some(settled);
-    leg.fire(tip).await;
-    leg.fire(tip + 1).await;
-    {
-        let s = state.lock().expect("state");
-        assert_eq!(s.consecutive_faults, 0, "same epoch: gated, no attempt");
-        assert_eq!(s.evaluated_at_epoch, Some(settled));
-    }
-
-    // The next settlement close opens the gate (observable on this rig
-    // as the daemon round-trip faulting).
-    leg.fire(tip + blocks).await;
-    assert_eq!(
-        state.lock().expect("state").consecutive_faults,
-        1,
-        "a new settled epoch must re-open the evaluation gate"
-    );
 }

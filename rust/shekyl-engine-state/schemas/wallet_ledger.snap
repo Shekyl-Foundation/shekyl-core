@@ -3026,6 +3026,18 @@
                     }
                   }
                 }
+              },
+              {
+                "name": "stopped_slots",
+                "ty": {
+                  "name": "BTreeSet<K>",
+                  "ty": {
+                    "Seq": {
+                      "name": "u32",
+                      "ty": "U32"
+                    }
+                  }
+                }
               }
             ]
           }

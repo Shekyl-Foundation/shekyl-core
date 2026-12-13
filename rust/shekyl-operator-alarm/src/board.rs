@@ -477,6 +477,29 @@ impl OperatorAlarms {
         });
     }
 
+    /// [`Self::clear`], only while the live alarm satisfies `ended`: the
+    /// read and the clear are one step, so a producer that clears on what
+    /// the alarm carries cannot clear a newer report it did not read.
+    pub(crate) fn clear_if(
+        &self,
+        condition: AlarmCondition,
+        ended: impl Fn(OperatorAlarm) -> bool,
+    ) {
+        self.board.send_if_modified(|board| {
+            let state = board.entry(condition);
+            match state.live {
+                Some(live) if ended(live.alarm) => {
+                    state.live = None;
+                    if live.lifetime() == AlarmLifetime::LatchedRederived {
+                        board.unacknowledged.push(live);
+                    }
+                    true
+                }
+                _ => false,
+            }
+        });
+    }
+
     fn set_arming(&self, condition: AlarmCondition, arming: Arming) {
         self.board.send_if_modified(|board| {
             let state = board.entry(condition);

@@ -80,6 +80,10 @@ pub enum OutcomeKind {
     /// its due block passed (v15). Nothing was sent; the persona's funding
     /// is drained to the principal.
     WaitedOut,
+    /// The send that funds a planned stake could no longer land
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q2). Nothing reached the persona, so
+    /// nothing is drained, and its slot retires.
+    Unfunded,
 }
 
 impl From<super::PlanEnding> for OutcomeKind {
@@ -89,6 +93,7 @@ impl From<super::PlanEnding> for OutcomeKind {
             super::PlanEnding::Withdrawn => Self::Withdrawn,
             super::PlanEnding::Unbondable => Self::Unbondable,
             super::PlanEnding::WaitedOut => Self::WaitedOut,
+            super::PlanEnding::Unfunded => Self::Unfunded,
         }
     }
 }

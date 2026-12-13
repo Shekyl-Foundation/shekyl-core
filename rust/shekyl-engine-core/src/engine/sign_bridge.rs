@@ -744,7 +744,7 @@ mod tests {
         }
     }
 
-    /// `stake_in`'s destination through the sign pass: a persona destination
+    /// A stake's funding destination through the sign pass: a persona destination
     /// resolves to that persona's own keys with nothing encoded or decoded,
     /// and the output the builder makes from them is one the persona's
     /// scan recovers, owned by its spend key. A persona destination built

@@ -272,6 +272,11 @@ pub(crate) fn tip_reading_from_status(status: &DaemonStatus) -> TipReading {
 
 /// Read the tip once and stamp it, returning what was read.
 ///
+/// A reply whose read began before a wake is returned as
+/// [`TipReading::Unusable`]: the cache does not hold it
+/// ([`shekyl_p_host::Stamp::Stale`]), and the tip watch must not date a wake
+/// by a height read before it.
+///
 /// Separate from the loop so the wiring can take a first reading *before* the
 /// host binds its endpoint, rather than serving a refusal until the first
 /// tick.
@@ -279,6 +284,9 @@ pub(crate) async fn refresh_tip_once<R>(rpc: &R, tip: &DaemonTipCache) -> TipRea
 where
     R: WalletChainReader,
 {
+    // Dated at its start: a reply that crosses a sleep is not fresh after
+    // the wake (`DaemonTipCache`'s module doc).
+    let began = tip.begin_read();
     let reading = match rpc.call::<wire::DaemonStatus>(NoParams).await {
         Ok(status) => tip_reading_from_status(&status),
         // An unreachable daemon is absence of a fact, not a fact — and so is
@@ -287,7 +295,14 @@ where
         Err(_) => TipReading::Unusable,
     };
     match reading {
-        TipReading::Synced(top_block_height) => tip.stamp_synced(top_block_height),
+        TipReading::Synced(top_block_height) => {
+            // A reply that crossed a wake is no reading of the chain now:
+            // the cache does not hold it, and the watch must not date a
+            // wake by it.
+            if tip.stamp_synced_read_at(began, top_block_height) == shekyl_p_host::Stamp::Stale {
+                return TipReading::Unusable;
+            }
+        }
         TipReading::NotFollowing(_) => tip.stamp_not_following(),
         TipReading::Unusable => {}
     }
@@ -295,7 +310,7 @@ where
 }
 
 /// Poll the daemon's tip on `interval` for as long as anyone can still read
-/// the cache.
+/// the cache, and at once whenever the serving task asks.
 ///
 /// # Why a `Weak` and not a cancellation token
 ///
@@ -313,10 +328,19 @@ where
 /// share the serving cancellation token — would add a transport type
 /// parameter to the serving lifecycle in exchange for a bound the `Weak`
 /// already gives.
+///
+/// # The interval counts awake time, so a wake asks
+///
+/// The ticker is tokio's, which stops while the machine is suspended: after
+/// a wake the next tick is still up to one interval away, and the cache
+/// refuses every stamp from before the wake. `source` carries the serving
+/// task's request to read now ([`TipSource::reread`](super::tip_gate::TipSource::reread)), made at a wake. Every reading is
+/// published on it, so a held start wakes on the reading and does not poll.
 pub(crate) async fn run_daemon_tip_refresher<R>(
     rpc: R,
     tip: Weak<DaemonTipCache>,
     interval: Duration,
+    source: super::tip_gate::TipSource,
 ) where
     R: WalletChainReader,
 {
@@ -325,9 +349,22 @@ pub(crate) async fn run_daemon_tip_refresher<R>(
     // reads: the tip is a level, not a stream, and only the latest matters.
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        ticker.tick().await;
+        let asked = tokio::select! {
+            _ = ticker.tick() => false,
+            () = source.asked() => true,
+        };
         let Some(tip) = tip.upgrade() else { return };
-        let _reading = refresh_tip_once(&rpc, &tip).await;
+        let mut reading = refresh_tip_once(&rpc, &tip).await;
+        if asked && reading == TipReading::Unusable {
+            // A read is asked for at a wake, and the first call after a
+            // wake can meet a connection its daemon closed during the
+            // sleep. That call fails and is not sent again below this, so
+            // it is read once more here; otherwise the cache would stay
+            // empty for a whole interval. Once: a daemon that is down
+            // waits for the interval like any other.
+            reading = refresh_tip_once(&rpc, &tip).await;
+        }
+        source.publish(reading);
     }
 }
 
@@ -389,6 +426,63 @@ mod tests {
     }
 
     impl WalletChainReader for CannedRpc {}
+
+    /// A daemon whose first `failing` calls find no connection, as the
+    /// first call after a wake can, and whose later ones answer `then`.
+    #[derive(Clone)]
+    struct HungUpFirst {
+        failing: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        then: CannedRpc,
+    }
+
+    impl Rpc for HungUpFirst {
+        fn post(
+            &self,
+            body: Vec<u8>,
+        ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
+            use std::sync::atomic::Ordering;
+            let fails = self
+                .failing
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok();
+            let then = self.then.clone();
+            async move {
+                if fails {
+                    Err(RpcError::ConnectionError("test: hung up".to_string()))
+                } else {
+                    then.post(body).await
+                }
+            }
+        }
+    }
+
+    impl WalletChainReader for HungUpFirst {}
+
+    /// A daemon whose reply comes after the machine slept past a wake: the
+    /// call puts the cache's clock to sleep, then answers `then`.
+    #[derive(Clone)]
+    struct SleptMidRead {
+        clock: shekyl_timing_engine::ManualClock,
+        then: CannedRpc,
+    }
+
+    impl Rpc for SleptMidRead {
+        fn post(
+            &self,
+            body: Vec<u8>,
+        ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
+            let past_a_wake =
+                shekyl_tor_control_client::control::RESUMED_AFTER + Duration::from_secs(1);
+            self.clock.sleep(
+                u64::try_from(past_a_wake.as_nanos()).expect("a test span fits u64 nanoseconds"),
+            );
+            self.then.post(body)
+        }
+    }
+
+    impl WalletChainReader for SleptMidRead {}
 
     /// A complete `daemon_status` reply with `over`'s members laid over it.
     ///
@@ -689,6 +783,138 @@ mod tests {
             Some(BlockHeight::from_raw(9_000)),
             "the reading reached the cache"
         );
+    }
+
+    /// **A reply that crossed a wake is no reading.** The read began, the
+    /// machine slept past a wake, and the synced reply arrived after: the
+    /// cache does not hold it, and the refresher returns it as unusable, so
+    /// the tip watch does not give a wake that height's epoch.
+    ///
+    /// Red edit: return the reading whatever the stamp says, and the first
+    /// assertion reads `Synced`.
+    #[tokio::test]
+    async fn a_reply_that_crossed_a_wake_is_no_reading() {
+        let clock = shekyl_timing_engine::ManualClock::new(shekyl_timing_engine::Tick::new(1));
+        let tip = DaemonTipCache::on_clock(tip_max_age(BLOCK_TARGET), clock.clone());
+        let rpc = SleptMidRead {
+            clock,
+            then: CannedRpc::replying(&reply(&json!({ "height": 9_000 }))),
+        };
+        assert_eq!(refresh_tip_once(&rpc, &tip).await, TipReading::Unusable);
+        assert_eq!(tip.height(), None, "a reply read before the wake gated");
+    }
+
+    /// **The producer reads the daemon at once on a start and at once when
+    /// asked, not one polling interval later** (Rick, 2026-12-11). Time is
+    /// paused and the interval is an hour: a reading that waited for the
+    /// interval shows as an hour on the clock.
+    ///
+    /// Red edit: drop the `source.asked()` arm of the refresher's `select!`
+    /// and the second reading comes an hour late; skip the interval's
+    /// first tick and the first one does.
+    #[tokio::test(start_paused = true)]
+    async fn the_refresher_reads_at_once_on_a_start_and_when_asked() {
+        use super::super::tip_gate::tip_channel;
+        use std::sync::Arc;
+
+        const INTERVAL: Duration = Duration::from_secs(3_600);
+        let tip = Arc::new(DaemonTipCache::new(Duration::from_secs(36_000)));
+        let rpc = CannedRpc::replying(&reply(&json!({ "height": 9_000 })));
+        let (source, mut feed) = tip_channel();
+        let began = tokio::time::Instant::now();
+        let refresher = tokio::spawn(run_daemon_tip_refresher(
+            rpc,
+            Arc::downgrade(&tip),
+            INTERVAL,
+            source,
+        ));
+        let synced = Some(TipReading::Synced(BlockHeight::from_raw(9_000)));
+
+        assert_eq!(feed.next_reading().await, synced);
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "the first reading waited {:?}",
+            began.elapsed()
+        );
+        assert_eq!(tip.height(), Some(BlockHeight::from_raw(9_000)));
+
+        // A wake: the cache is cleared and a read asked for.
+        tip.clear();
+        feed.reread();
+        assert_eq!(feed.next_reading().await, synced);
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "the reading asked for waited {:?}",
+            began.elapsed()
+        );
+        assert_eq!(
+            tip.height(),
+            Some(BlockHeight::from_raw(9_000)),
+            "the read that was asked for stamped the cache"
+        );
+
+        // Nothing asked: the next reading is the interval's.
+        assert_eq!(feed.next_reading().await, synced);
+        assert!(began.elapsed() >= INTERVAL);
+        refresher.abort();
+    }
+
+    /// **A read asked for at a wake that meets a hung-up connection is
+    /// made once more, at once.** The first call after a wake can find the
+    /// connection its daemon closed during the sleep. Without the second
+    /// read the cache stays empty, and every read of the persona is
+    /// refused, for a whole interval.
+    ///
+    /// Red edit: drop the `asked && reading == Unusable` retry and the
+    /// stamp comes an hour late.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_asked_for_that_finds_no_connection_is_made_once_more() {
+        use super::super::tip_gate::tip_channel;
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+
+        const INTERVAL: Duration = Duration::from_secs(3_600);
+        let tip = Arc::new(DaemonTipCache::new(Duration::from_secs(36_000)));
+        let failing = Arc::new(AtomicUsize::new(0));
+        let rpc = HungUpFirst {
+            failing: Arc::clone(&failing),
+            then: CannedRpc::replying(&reply(&json!({ "height": 9_000 }))),
+        };
+        let (source, mut feed) = tip_channel();
+        let began = tokio::time::Instant::now();
+        let refresher = tokio::spawn(run_daemon_tip_refresher(
+            rpc,
+            Arc::downgrade(&tip),
+            INTERVAL,
+            source,
+        ));
+        let synced = Some(TipReading::Synced(BlockHeight::from_raw(9_000)));
+        assert_eq!(feed.next_reading().await, synced);
+
+        // The wake: the cache is cleared, and the next call hangs up.
+        tip.clear();
+        failing.store(1, std::sync::atomic::Ordering::Release);
+        feed.reread();
+        assert_eq!(feed.next_reading().await, synced);
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "the read after the hung-up one waited {:?}",
+            began.elapsed()
+        );
+        assert_eq!(tip.height(), Some(BlockHeight::from_raw(9_000)));
+
+        // A daemon that stays down is not hammered: two calls, then the
+        // interval.
+        tip.clear();
+        failing.store(usize::MAX, std::sync::atomic::Ordering::Release);
+        feed.reread();
+        assert_eq!(feed.next_reading().await, Some(TipReading::Unusable));
+        assert_eq!(
+            usize::MAX - failing.load(std::sync::atomic::Ordering::Acquire),
+            2,
+            "a daemon that stayed down was read more than twice at a wake"
+        );
+        refresher.abort();
     }
 
     #[tokio::test]

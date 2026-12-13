@@ -357,23 +357,44 @@ mod tests {
             .expect("an unheld slot's refusal leaves the pre-flight as it was");
     }
 
-    /// The decoded key's life is the persona's. Activating the next slot
-    /// wipes the retired ephemeral persona, and the receipt key goes with
-    /// it: there is no second place it is held.
+    /// The decoded key's life is the persona's. Retiring the persona wipes
+    /// it, and the receipt key goes with it: there is no second place it is
+    /// held.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_wiped_persona_takes_its_receipt_key_with_it() {
-        let stake = spawn_over(&[SLOT, OTHER_SLOT], &[], Some(SLOT));
+        use crate::engine::stake_engine::types::{FundedSlots, RetireOutcome, RetirementWitness};
+        use shekyl_archival_retention::{p_canonical_id_from_hybrid_pubkey, MAX_CLAIM_AGE_W};
+        use shekyl_types::SettlementEpoch;
+
+        let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT], Some(OTHER_SLOT));
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         sign(Arc::clone(&key), transcript())
             .await
             .expect("held → signs");
 
-        let handle = stake.mint_handle(slot(OTHER_SLOT)).await.expect("mint");
-        stake.activate_persona(handle).await.expect("activate");
+        let id = p_canonical_id_from_hybrid_pubkey(
+            &derive_bundle(SLOT)
+                .hybrid_bond_id()
+                .to_canonical_bytes()
+                .expect("derived bond id is canonical"),
+        );
+        let witness = RetirementWitness::from_confirmed_release(
+            id,
+            SettlementEpoch::from_raw(0),
+            SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
+        )
+        .expect("eligible");
+        assert_eq!(
+            stake
+                .retire_bonded_persona(witness, Arc::new(FundedSlots::default()))
+                .await
+                .expect("retire"),
+            RetireOutcome::Retired { slot: slot(SLOT) }
+        );
 
         let refused = sign(Arc::clone(&key), transcript())
             .await
-            .expect_err("the retired ephemeral slot was wiped");
+            .expect_err("the retired slot was wiped");
         assert!(refused.detail.contains("lookahead exhausted"), "{refused}");
         // Nor did a wiped persona's refusal latch it.
         ready(&key)

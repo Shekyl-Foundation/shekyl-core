@@ -17,7 +17,7 @@ pub use super::pending::SubmitReceipt;
 
 use super::dispatch_durability::EngineLedgerCommit;
 use super::error::SubmitError;
-use super::pending::ReservationId;
+use super::pending::{ReservationId, TxHash};
 use super::traits::{DaemonEngine, PendingTxEngine, RefreshEngine};
 use super::{Engine, EngineSignerKind, LocalLedger};
 
@@ -64,5 +64,24 @@ impl<
     ) -> Result<SubmitReceipt, SubmitError> {
         let commit = EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
         self.pending.submit(id, seen_gen, &commit).await
+    }
+
+    /// [`Self::submit_pending_tx`], broadcasting only bytes whose id is
+    /// `bound` ([`PendingTxEngine::submit_bound`]). A caller that recorded
+    /// the id before the send binds the submit to it: a re-anchor that gave
+    /// the bytes another id sends nothing and returns
+    /// [`SubmitError::BoundIdChanged`]
+    /// with the new id, for the caller to record durably before it submits
+    /// again bound to that id.
+    pub async fn submit_pending_tx_bound(
+        &self,
+        id: ReservationId,
+        seen_gen: u64,
+        bound: TxHash,
+    ) -> Result<SubmitReceipt, SubmitError> {
+        let commit = EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+        self.pending
+            .submit_bound(id, seen_gen, bound, &commit)
+            .await
     }
 }

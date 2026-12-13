@@ -120,7 +120,9 @@ DESIGN_DIR = os.path.join(ROOT, "docs", "design")
 # closed the two rustdoc rows (the gate that named its crates, and the
 # blocked workspace-wide lane). 222, the list's length, on 2026-12-04, when the
 # upstream watch closed the shekyl-oxide divergence escalation-policy row.
-GRANDFATHER_CEILING = 222
+# 216, the list's length, on 2026-12-11, when the single stake entry's
+# merge with dev met the rows dev had closed meanwhile.
+GRANDFATHER_CEILING = 216
 # How far the ceiling may sit above the list before the gate demands it be
 # lowered. Small enough that a burn-down is locked in within a few rows.
 GRANDFATHER_SLACK = 5

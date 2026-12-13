@@ -65,11 +65,12 @@ where
     /// active persona** — the lifecycle auto-start, sibling to
     /// [`start_pscan_if_staker`](Self::start_pscan_if_staker).
     ///
-    /// Returns `Ok(None)` for a non-staker, and for a staker with no *active*
-    /// persona: there is nothing to serve until one is activated, and
-    /// first-stake mid-session already collapses onto reopen under Model D, so
-    /// the serving start follows the same rule rather than inventing a
-    /// mid-session activation hook.
+    /// Returns `Ok(None)` for a non-staker, and for a staker with no serving
+    /// persona: there is nothing to serve until one begins, at its due or at
+    /// an open that finds its bond (`SINGLE_STAKE_ENTRY.md` SV-Q4). The
+    /// cadence driver's serving-liveness leg calls this on every chain
+    /// advance, so a persona that begins mid-session is served from the next
+    /// one.
     ///
     /// The returned [`ServingHandle`] parks with the **engine cadence driver**
     /// (`CadenceHandle::adopt_serving`) for the wallet's open lifetime: the
@@ -161,9 +162,31 @@ where
             .await
             .map_err(|e| ServingStartError::Identity(Box::new(e)))?
         else {
-            // A staker with no active persona has nothing to serve yet.
+            // A staker with no serving persona has nothing to serve yet.
             return Ok(None);
         };
+        // A saved stop is final (SV-Q5): a persona the ledger holds stopped
+        // is not served, whatever the serving slot still says. The slot
+        // still naming it means the stop's own `end_serving` did not reach
+        // the stake engine; it is ended here, or the next due stake would
+        // wait on it for good. The serving leg runs this on every chain
+        // advance, so a refusal now is retried.
+        if self_arc
+            .read()
+            .await
+            .ledger
+            .stopped_slots()
+            .contains(&active.p_slot.index())
+        {
+            if let Err(error) = stake.end_serving(active.p_slot).await {
+                tracing::warn!(
+                    %error,
+                    "staking: a stopped persona is still on the serving slot and could not be \
+                     taken off it; the serving leg tries again at the next block"
+                );
+            }
+            return Ok(None);
+        }
 
         // The serving host reads bodies by message to the body store's
         // owning actor, chunk by chunk, through a weak reference: it holds
@@ -174,13 +197,13 @@ where
             std::sync::Arc::new(stake.bodies.reads());
 
         // Claim only once we know we will start a host. An idle staker must
-        // not occupy the slot; a second start after activation must.
-        let slot_guard = {
+        // not occupy the lane; a second start while one serves must.
+        let lane = {
             let g = self_arc.read().await;
             g.open_slots
                 .serving
-                .try_claim()
-                .ok_or(ServingStartError::AlreadyRunning)?
+                .try_claim(active.p_slot)
+                .map_err(|super::lane::LaneBusy| ServingStartError::AlreadyRunning)?
         };
 
         let identity = stake
@@ -205,11 +228,18 @@ where
         // stamped, or known unstampable, before a caller can observe a started
         // persona. A failure is not fatal — the refresher retries on its
         // cadence and an unstamped cache refuses, which is the safe direction.
-        let _first_reading = daemon_tip::refresh_tip_once(&claim_rpc, &tip).await;
+        //
+        // It is also the read "at once on a start": the serving task holds
+        // the host's start until the cache answers (`tip_gate`), and a
+        // daemon already following the chain releases it here, with no
+        // polling interval to wait out.
+        let (tip_source, tip_feed) = super::tip_gate::tip_channel();
+        tip_source.publish(daemon_tip::refresh_tip_once(&claim_rpc, &tip).await);
         tokio::spawn(daemon_tip::run_daemon_tip_refresher(
             claim_rpc.clone(),
             std::sync::Arc::downgrade(&tip),
             daemon_tip::tip_refresh_interval(block_target),
+            tip_source,
         ));
 
         let pinner = crate::engine::stake_engine::serve_set_source::EngineServeSetPinner::new(
@@ -267,8 +297,9 @@ where
                 // ledger without holding the engine.
                 synced_height,
                 admission: super::admission::Admission::of_process(),
+                tip_feed,
             },
-            slot_guard,
+            lane,
         )))
     }
 }
@@ -294,7 +325,7 @@ mod tests {
     }
 
     async fn activate(engine: &Engine<SoloSigner>, slot: u32) {
-        crate::engine::test_support::activate_persona(engine, slot).await;
+        crate::engine::test_support::serve_persona(engine, slot).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

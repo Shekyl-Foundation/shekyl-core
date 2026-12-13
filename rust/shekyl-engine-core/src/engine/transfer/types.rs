@@ -143,6 +143,10 @@ pub(crate) struct ConsumerHeldEntry {
     // `dead_code` allow: the C7 TTL sweep is the reader. The field lost its
     // interim reader when the `consumer_held → in_flight` flip started moving
     // the whole entry (verdict-cutover reshape) instead of projecting fields.
+    //
+    // It is awake time, and the transaction it stamps is anchored on the
+    // chain, which goes on while the machine sleeps: the sweep that ages it
+    // takes the sleep-counting clock, not `elapsed()`.
     #[allow(dead_code)]
     pub created_at: Instant,
     /// [`SnapshotId`] pinned at build for submit-time comparison.

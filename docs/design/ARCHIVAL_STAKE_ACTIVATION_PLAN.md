@@ -6,7 +6,9 @@ the production path by which a wallet **becomes a staker**. It is the **genesis 
 entire archival-`P` subsystem: nothing downstream runs in production until it lands.
 
 **Status:** ROUND 0 (scoping) + **ROUND 1 (per-SA-DQ design, §5 — source-grounded; SA-R1-a/c/d
-ratified, SA-R1-b ratified-with-crash-taxonomy, §5.7, 2026-07-18)** — for review; no code. Rounds
+ratified, SA-R1-b ratified-with-crash-taxonomy, §5.7, 2026-07-18)**; built 2026-07-18 (§5.8). The entry it
+built is replaced by [`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) (RULED 2026-12-09): one `stake` verb that
+funds and plans, SA-R1-b's sweep removed; SA-R1-a's intent open stays the path. Rounds
 accrete in this one doc. **Process rule:**
 [`126-sub-pr-design-discipline`](../../.cursor/rules/126-sub-pr-design-discipline.mdc) (the
 first-stake bootstrap derives persona key material — getting the derive boundary wrong is a
@@ -229,7 +231,7 @@ first-stake to `persist_bond_record`, skip/crash the dispatch, advance the scan 
 assert arm #3 collects the phantom `bonded_slots[S]` — through the real production path, no
 `for_test()` (SP-R0 DQ-F Guard 1). This is the *one* fixture both rounds share.
 
-### 5.4 SA-DQ-4 — the input-count invariant (owned here) realized by `stake_in`'s shape
+### 5.4 SA-DQ-4 — the input-count invariant (owned here) realized by `stake_in`'s shape — the funding half SUPERSEDED 2026-12-09: `stake` funds its persona with one output and `stake_in` is REJECTED (`SINGLE_STAKE_ENTRY.md` SV-Q1)
 
 - **Ground truth:** the bond post **sweeps the entire eligible funding set** (`sweep_funding_outputs`,
   `bond_assembly.rs:363-384`, no subset), so the first bond's input count = the number of
@@ -251,15 +253,16 @@ assert arm #3 collects the phantom `bonded_slots[S]` — through the real produc
 
 > **Correction 2026-09-11 — `stake_in` was built on 2026-07-18 and this row said
 > otherwise for 55 days.** The bullet above described it as an "unbuilt
-> principal-orchestrator wallet method"; it is at
-> `rust/shekyl-engine-core/src/engine/principal_stake.rs:153`, with the facade at
-> `stake_facade.rs:108`, the wallet-RPC action at
-> `shekyl-wallet-rpc/src/staking_actions.rs:77`, CLI resolution in `resolve.rs`, and
-> tests at each layer. **SA-DQ-4's invariant is unaffected and its shape criterion is
+> principal-orchestrator wallet method"; it was at line 153 of
+> `rust/shekyl-engine-core/src/engine/principal_stake.rs` at `ad08c1157c`, with the
+> facade at line 108 of `stake_facade.rs`, the wallet-RPC action at line 77 of
+> `shekyl-wallet-rpc/src/staking_actions.rs`, CLI resolution in `resolve.rs`, and
+> tests at each layer (all at that commit; `stake_in` was deleted 2026-12-10,
+> `SINGLE_STAKE_ENTRY.md` SV-Q1). **SA-DQ-4's invariant is unaffected and its shape criterion is
 > met:** the funding-shape half this row points at `stake_in` for is discharged in
 > `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.5, against
 > `stake_in_request_is_a_single_output_to_the_active_persona`
-> (`principal_stake.rs:276`). Dated rather than applied silently: this row reads as a
+> (line 276 of `principal_stake.rs` at `ad08c1157c`). Dated rather than applied silently: this row reads as a
 > *plan* for work not yet begun, and a reader grounding on it would have set out to
 > build a method already carrying tests.
 
@@ -300,7 +303,7 @@ uses `AssembleBond`→pending-store (never a bespoke send).
   first-stake-intent (re)open. Confirm this over a create-time-only first-stake (which would forbid
   staking an existing wallet — likely too restrictive).
 
-### 5.7 Ratifications + pins (maintainer review, 2026-07-18)
+### 5.7 Ratifications + pins (maintainer review, 2026-07-18) — SA-R1-b's sweep and its W1/W2/W3 table SUPERSEDED 2026-12-09 by `SINGLE_STAKE_ENTRY.md` SV-Q2's windows; SA-R1-a, -c and -d stand
 
 **SA-R1-a — RATIFIED, with a pin.** Equivalence is stronger than §5.2 stated: `derive_archival_p_keys`
 has *one* production caller (`lifecycle.rs:934`); the others are `#[cfg(test)]`. So the gate relaxation
@@ -361,7 +364,7 @@ freeze-the-frozen-primitive obligation is **met**, not outstanding. (2) §5.5's 
 **bond** dispatch driver specifically (`claim_dispatch.rs:14` is a separate reward-claim broadcast); the
 no-inline-broadcast-from-first-stake property that GF-7 rests on is unaffected.
 
-### 5.8 BUILD RECORD — first implementation (2026-07-18, `feat/stake-activation-entry`)
+### 5.8 BUILD RECORD — first implementation (2026-07-18, `feat/stake-activation-entry`) — its preflight sweep, `-29500`/`-29502` and `stake_in` funding SUPERSEDED 2026-12-09 (`SINGLE_STAKE_ENTRY.md` SV-Q1/SV-Q2)
 
 Landed exactly as ratified, plus one composition fact §5.0 left implicit:
 

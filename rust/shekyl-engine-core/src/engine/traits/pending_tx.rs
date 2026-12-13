@@ -102,7 +102,7 @@ use crate::engine::diagnostics::DiscardReason;
 use crate::engine::dispatch_durability::LedgerCommit;
 use crate::engine::error::{PendingTxError, SendError, SubmitError};
 use crate::engine::pending::{
-    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxRequest,
+    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
 };
 
 /// Engine-side surface for the [`PendingTx`] lifecycle (§2.4).
@@ -296,6 +296,28 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
         commit: &C,
     ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send;
 
+    /// [`Self::submit`], broadcasting only bytes whose id is `bound`.
+    ///
+    /// For a caller that recorded the transaction's id before submitting:
+    /// a stake's plan names its funding by id, and must name the id that
+    /// reaches the network. A re-anchor re-proves the bytes under a new id.
+    /// When the bytes' id is not `bound` at the broadcast gate, nothing is
+    /// sent and the submit returns [`SubmitError::BoundIdChanged`] with the
+    /// new id, the reservation `consumer_held` with the re-anchored bytes.
+    /// The caller moves its record to that id durably, then submits again
+    /// bound to it. Everything else is [`Self::submit`]'s.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::submit`]'s, and [`SubmitError::BoundIdChanged`].
+    fn submit_bound<C: LedgerCommit>(
+        &self,
+        id: ReservationId,
+        seen_gen: u64,
+        bound: TxHash,
+        commit: &C,
+    ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send;
+
     /// Discard the named reservation with an explicit reason.
     ///
     /// **F2 ownership-boundary discipline (segment-2h pin).**
@@ -376,6 +398,14 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// [`outstanding_reservations`]: Self::outstanding_reservations
     fn outstanding(&self) -> usize {
         self.outstanding_reservations().count()
+    }
+
+    /// This engine as the submit lifecycle's host for its held sends, when
+    /// it is one. A stake's funding send is offered to the daemon again at
+    /// the next open through it (`SINGLE_STAKE_ENTRY.md` SV-Q2, W2). An
+    /// engine that keeps no send journal has none.
+    fn watchdog_host(&self) -> Option<&dyn crate::engine::submit_lifecycle::WatchdogHost> {
+        None
     }
 
     /// Test-only: mint a dummy consumer-held reservation so tests can

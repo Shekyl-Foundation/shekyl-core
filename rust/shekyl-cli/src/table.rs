@@ -15,8 +15,6 @@ use shekyl_options::{
 };
 use shekyl_wallet_rpc::server::TOR_FILE_OPTION;
 
-use crate::commands::FOUNDATION_PHRASE;
-
 /// The subsystems `shekyl-cli` logs under: the wallet's crates, `shekyl-fcmp`'s
 /// proof checks (`chain`), the peer list it reads (`p2p`), the RPC transport
 /// (`rpc`) and the process (`daemon`). The audit of the workspace's source
@@ -87,8 +85,6 @@ const ROWS: &[Row] = &[
     rejected("daemon-ca-cert", Takes::Value, "the https arm is removed: the RPC channel replaces TLS (RPC_TRANSPORT_POSTURE.md RT-O8)"),
     row("debug", Kind::Switch, Default::Unset, Surface::Both, "Print the machine detail of a failure."),
     row("wallet-password-file", Kind::Path { keywords: &[PASSWORD_STDIN] }, Default::Unset, Surface::Both, "The wallet password: a file only this account can read, or `stdin` for one line of standard input. Required when standard input is not a terminal."),
-    row("archival-complete-tree", Kind::Switch, Default::Unset, Surface::Both, "Post a Foundation CompleteTree bond before the first command: unbounded disk, no reward. Needs wallet-file."),
-    row("archival-acknowledge", Kind::OneOf(&[FOUNDATION_PHRASE]), Default::Unset, Surface::Cli, "The exact phrase that accepts archival-complete-tree's terms when standard input is not a terminal."),
     row("json", Kind::Switch, Default::Unset, Surface::Cli, "Print one JSON object per command. Seeds and passwords are never included."),
     row("script-file", Kind::PATH, Default::Unset, Surface::Cli, "Run the commands in this file as one session. `#` starts a comment. The first failure stops the file."),
     row("log-file", Kind::PATH, Default::Unset, Surface::Both, "A log file. Unset, logs go to standard error and no file is written."),
@@ -128,14 +124,6 @@ mod tests {
         }
     }
 
-    /// The ruled phrase has spaces, so the one-of row has to take it whole
-    /// as a single argument.
-    #[test]
-    fn the_acknowledgement_is_the_ruled_phrase() {
-        let row = TABLE.row("archival-acknowledge").expect("the row");
-        assert!(row.kind.parse_text(FOUNDATION_PHRASE).is_ok());
-        assert!(row.kind.parse_text("serve").is_err());
-    }
     /// `shekyl-cli`'s `log-category` keys are the subsystems its code and its
     /// dependencies log under, no more and no fewer; a subsystem it writes
     /// nothing under is refused naming `shekyl-cli`. Red edit: add or drop a

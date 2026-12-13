@@ -26,9 +26,9 @@ use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::persona::{
-    ActivatePersona, ActivePersona, ActivePersonaPaymentDestination, DeactivateEndedPersona,
-    MintPersonaHandle, PersonaIdentityOf, PersonaOnionIdentityOf, PlanBondPost,
-    SignReceiptTranscript,
+    ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, NotePersistedBond,
+    PersonaIdentityOf, PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost,
+    SignReceiptTranscript, SubscribeServing,
 };
 use super::release::{AssembleRelease, AssembledReleasePost};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
@@ -83,13 +83,25 @@ impl WeakStakeEngineHandle {
     }
 }
 
+/// Ids the actor gave for a set of slots, and the slots it did not.
+///
+/// `ids` holds only the slots that were read. `unread` is in ascending slot
+/// order, the order of the `BTreeSet` the read walked.
+pub(crate) struct CanonicalIdRead {
+    /// Slots whose canonical id was read.
+    pub(crate) ids: BTreeMap<PSlot, PCanonicalId>,
+    /// Slots whose id could not be read, with the actor's error.
+    pub(crate) unread: Vec<(PSlot, StakeEngineError)>,
+}
+
 impl StakeEngineHandle {
     /// Spawn the StakeEngine over the pre-derived derive-forward set.
     ///
     /// The bundles were derived at `assemble()` while the master seed was
     /// transiently borrowed; the seed is dropped there and never reaches the
     /// actor (Model D). `bonded` tags which held slots carry a live bond
-    /// (activation never wipes them); `active` is the initial current slot.
+    /// (scanned, and retirable on a witness); `active` is the slot serving at
+    /// open.
     ///
     /// **Runtime hosting — require-ambient.** A [`StakeEngine`] is an async
     /// task; spawning one *requires* a Tokio runtime. `spawn` asserts an ambient
@@ -197,9 +209,9 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Project the public canonical id of held slot `p_slot` (no activation,
-    /// no rotation side effects — an identity read for the first-stake
-    /// W2/confirmed split and reconcile lookups).
+    /// Project the public canonical id of held slot `p_slot` (no side
+    /// effects — an identity read for the stake entry's W2/confirmed split
+    /// and reconcile lookups).
     pub(crate) async fn persona_canonical_id(
         &self,
         p_slot: PSlot,
@@ -210,31 +222,83 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Activate the persona named by `handle` and return its public identity.
-    /// Activation (with ephemeral-only wipe) when a different slot is active.
-    #[allow(dead_code)] // 2c-2a: the production caller lands with the assemble wiring; today's callers are all `cfg(test)`.
-    pub(crate) async fn activate_persona(
-        &self,
-        handle: PersonaHandle,
-    ) -> Result<PersonaIdentity, StakeEngineError> {
+    /// The canonical id of each slot in `slots`, and the slots whose id the
+    /// actor did not give.
+    ///
+    /// An unread slot is absent from [`CanonicalIdRead::ids`]. A caller that
+    /// treats absence as "not this persona" refuses when [`CanonicalIdRead::unread`]
+    /// is non-empty: the claim leg faults, the release leg will not go quiet,
+    /// and a new stake refuses. The three policies stay at those callers; the
+    /// walk lives here because the actor is the only place a slot's id is derived.
+    pub(crate) async fn read_canonical_ids(&self, slots: &BTreeSet<u32>) -> CanonicalIdRead {
+        let mut ids = BTreeMap::new();
+        let mut unread = Vec::new();
+        for &raw in slots {
+            let slot = PSlot::from_raw(raw);
+            match self.persona_canonical_id(slot).await {
+                Ok(id) => {
+                    ids.insert(slot, id);
+                }
+                Err(error) => unread.push((slot, error)),
+            }
+        }
+        CanonicalIdRead { ids, unread }
+    }
+
+    /// Promote `p_slot` to bonded after its bond record was saved
+    /// ([`NotePersistedBond`]).
+    pub(crate) async fn note_persisted_bond(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
         self.actor
-            .ask(ActivatePersona { handle })
+            .ask(NotePersistedBond { p_slot })
             .await
             .map_err(collapse_send_error)
     }
 
-    /// Stop an ended persona being the active one ([`DeactivateEndedPersona`]).
-    pub(crate) async fn deactivate_ended_persona(
+    /// Make the persona at `p_slot` the one this wallet serves
+    /// ([`BeginServing`]); refuses while another serves.
+    pub(crate) async fn begin_serving(
         &self,
         p_slot: PSlot,
-    ) -> Result<(), StakeEngineError> {
+    ) -> Result<PersonaIdentity, StakeEngineError> {
         self.actor
-            .ask(DeactivateEndedPersona { p_slot })
+            .ask(BeginServing { p_slot })
             .await
             .map_err(collapse_send_error)
     }
 
-    /// The public identity of the currently-active persona, or `None` when idle.
+    /// Draw the gap after another persona's stop for the plan at `p_slot`
+    /// ([`DrawStopGap`]); refuses while another still serves.
+    pub(crate) async fn draw_stop_gap(
+        &self,
+        p_slot: PSlot,
+    ) -> Result<BlockCount, StakeEngineError> {
+        self.actor
+            .ask(DrawStopGap { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Stop the persona at `p_slot` being the one this wallet serves
+    /// ([`EndServing`]).
+    pub(crate) async fn end_serving(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
+        self.actor
+            .ask(EndServing { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Each change of the slot this wallet serves ([`SubscribeServing`]).
+    pub(crate) async fn serving_changes(
+        &self,
+    ) -> Result<tokio::sync::watch::Receiver<Option<PSlot>>, StakeEngineError> {
+        self.actor
+            .ask(SubscribeServing)
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// The public identity of the persona this wallet serves, or `None` when
+    /// none serves.
     pub(crate) async fn active_persona(&self) -> Result<Option<PersonaIdentity>, StakeEngineError> {
         self.actor
             .ask(ActivePersona)
@@ -242,21 +306,20 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// The currently-active persona's payment destination, or `None` when
-    /// idle — the funding side of `Engine::stake_in`. Public keys only
-    /// (rule 36).
-    pub(crate) async fn active_persona_payment_destination(
+    /// The payment destination of the persona `handle` names: where its
+    /// stake's funding goes. Public keys only (rule 36).
+    pub(crate) async fn persona_payment_destination(
         &self,
-    ) -> Result<Option<PersonaDestination>, StakeEngineError> {
+        handle: PersonaHandle,
+    ) -> Result<PersonaDestination, StakeEngineError> {
         self.actor
-            .ask(ActivePersonaPaymentDestination)
+            .ask(PersonaPaymentDestination { handle })
             .await
             .map_err(collapse_send_error)
     }
 
     /// The public identity of the held persona at `p_slot` — a pure
-    /// projection: no activation, no retired-slot wipe, no generation advance
-    /// (see [`PersonaIdentityOf`]).
+    /// projection (see [`PersonaIdentityOf`]).
     pub(crate) async fn persona_identity(
         &self,
         p_slot: PSlot,

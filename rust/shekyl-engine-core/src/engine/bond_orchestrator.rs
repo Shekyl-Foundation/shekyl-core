@@ -4,8 +4,9 @@
 // BSD-3-Clause
 
 //! The stake's two halves (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.3,
-//! `ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, BD-Q3): the request seals a plan
-//! (funding reserved, delay drawn, nothing signed), and the due block signs
+//! `ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, BD-Q3, `SINGLE_STAKE_ENTRY.md`
+//! SV-Q1): the request sends the persona's funding and seals a plan that
+//! waits for it (delay drawn, nothing signed), and the due block signs
 //! it (fill, live fee, sweep at a fresh canonical reference, curve-tree
 //! paths, `AssembleBond` ask, checked seal via an independently constructed
 //! [`PendingPostStore`]). Secrets stay inside the stake actor (rule 36).
@@ -13,15 +14,20 @@
 use std::sync::Arc;
 
 use super::local_ledger::LocalLedger;
+use rand_core::RngCore as _;
 use shekyl_archival_retention::{
     bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet, ShardSetError,
 };
+use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_curve_tree::{
     select_reference_height, should_reanchor, BlockHash, CurveTreeRoot, ReferenceBlock,
 };
 use shekyl_engine_file::WalletFile;
-use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture, SealAdmission};
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
+use shekyl_engine_state::pending_post_block::{
+    PendingBondPlan, PlanEnding, PlannedPosture, SealAdmission,
+};
+use shekyl_standoff::draw_cover_amount;
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
@@ -29,18 +35,25 @@ use super::bond_assembly::{
     bond_funding_limit, eligible_funding_count, sweep_funding_outputs, BondAssemblyError,
     SpentRecordsDurablyPruned,
 };
+use super::bond_funding_send::{follow_reanchored_funding, send_bound_funding};
 use super::curve_tree_actor::CurveTreeHandle;
+use super::error::{ReservationAfterSubmit, SubmitError};
+use super::fee_estimator::FeePriority;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
 use super::fee_snapshot::map_daemon_engine_fee_error;
-use super::p_lane_fee::{p_lane_estimates, BondFunding, PLaneLeg, PLaneShape};
+use super::p_lane_fee::{
+    p_lane_estimates, stake_requirement, BondFunding, BondPostFeeError, PLaneLeg, PLaneShape,
+};
+use super::pending::{TxDestination, TxRecipient, TxRequest};
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::dispatch::PendingPostStore;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
-use super::pscan::start::{
-    load_pscan_state_for_engine, pending_post_store_for_engine, WalletFilePendingSealStore,
-};
+use super::pscan::start::{pending_post_store_for_engine, WalletFilePendingSealStore};
+use super::stake_timing::OsRngGapAdapter;
+use super::transaction_submitter::canonical_tx_id;
 use super::tx_fee_model::InputCount;
+use super::SendError;
 use shekyl_engine_state::PendingPostBlock;
 
 /// The first-stake's fee snapshot, checked before anything is swept: the
@@ -61,33 +74,111 @@ use shekyl_engine_state::PendingPostBlock;
 ///
 /// # Errors
 ///
-/// [`FirstStakeError::FeeUnreasonable`] when the daemon answered and
-/// the ceiling refused it; [`FirstStakeError::FeeEstimate`] when the
+/// [`StakeError::FeeUnreasonable`] when the daemon answered and
+/// the ceiling refused it; [`StakeError::FeeEstimate`] when the
 /// reply was malformed. The split is by remedy (rule 82), mirroring
 /// `-29109` vs `-29102` on the send path.
 fn bond_fee_estimates(
     estimates: super::traits::FeeEstimates,
-) -> Result<super::fee_policy::ValidatedFeeEstimates, FirstStakeError> {
+) -> Result<super::fee_policy::ValidatedFeeEstimates, StakeError> {
     p_lane_estimates(estimates).map_err(|e| match e {
-        FeeEstimatorError::DaemonFeeUnreasonable(v) => FirstStakeError::FeeUnreasonable(v),
-        other => FirstStakeError::FeeEstimate(other),
+        FeeEstimatorError::DaemonFeeUnreasonable(v) => StakeError::FeeUnreasonable(v),
+        other => StakeError::FeeEstimate(other),
     })
 }
 
-/// What a completed first-stake reports back to the stake entry (public
-/// identity only).
+/// Refuse an `amount` that cannot bond (`ARCHIVAL_BOND_POST_DELAY.md`
+/// §3.7): the cheapest bond, its post's fee and the exit's fee at today's
+/// rate. The gate reads the caller's `amount` alone, never the cover, which
+/// is the protocol's and not the staker's.
+async fn refuse_unbondable(
+    curve_tree: &CurveTreeHandle,
+    estimates: super::fee_policy::ValidatedFeeEstimates,
+    amount: AtomicUnits,
+) -> Result<(), StakeError> {
+    let unsynced = || StakeError::State("the curve tree has not ingested a block".into());
+    let tip = curve_tree
+        .ingested_tip_height()
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(unsynced)?;
+    let (_, depth) = curve_tree
+        .reference_root_and_depth(tip)
+        .await
+        .map_err(|_| unsynced())?;
+    // With no spend depth yet, the requirement is the one-layer formula,
+    // as the transfer quotes a fee before a spend depth: the post it prices
+    // cannot be built until the tree has something to spend.
+    let layers = shekyl_tx_weight::SpendLayers::new(depth).map_or(
+        shekyl_tx_weight::ProofLayers::ONE,
+        shekyl_tx_weight::SpendLayers::as_proof,
+    );
+    let required = stake_requirement(estimates, layers).map_err(|e| match e {
+        BondPostFeeError::Fee(e) => StakeError::FeeEstimate(e),
+        BondPostFeeError::Holdings(e) => StakeError::State(funding_refusal_detail(&e)),
+    })?;
+    if amount < required {
+        return Err(StakeError::AmountCannotBond {
+            amount: amount.to_raw(),
+            required: required.to_raw(),
+        });
+    }
+    Ok(())
+}
+
+/// `amount` plus the funding seam's cover (`ARCHIVAL_COVER_DRAW.md` §8).
+///
+/// The persona stakes the floor and holds the cover as working capital.
+/// Without it the funding carries a clean bond-shaped amount: a direct
+/// amount fingerprint tying the principal's send to the public bond. The
+/// cover is system-determined, never a caller parameter: a caller-chosen
+/// cover is a cross-wallet uniformity break, which is itself the leak.
+///
+/// The source is probed first so a dead RNG returns a typed refusal; the
+/// draw's panic stays the backstop for a source dying between probe and
+/// draw, which must never yield a silent low-entropy cover.
+fn funded_with_cover(amount: AtomicUnits) -> Result<AtomicUnits, StakeError> {
+    let mut probe = [0u8; 8];
+    rand_core::OsRng
+        .try_fill_bytes(&mut probe)
+        .map_err(StakeError::RngSourceFailed)?;
+    let cover = AtomicUnits::from_raw(draw_cover_amount(
+        &mut OsRngGapAdapter,
+        shekyl_archival_retention::archival_params().bond_floor_atomic,
+    ));
+    amount.checked_add(cover).ok_or(StakeError::CoverOverflow {
+        stake: amount.to_raw(),
+        cover: cover.to_raw(),
+    })
+}
+
+/// A stake's funding: one output to the persona, carrying `funded`.
+///
+/// One recipient, so the persona's funding is one output and its bond
+/// post spends one input from it (GF4b-2, `SINGLE_STAKE_ENTRY.md` SV-Q1).
+/// A second recipient here would put that count on chain.
+fn stake_funding_request(destination: PersonaDestination, funded: AtomicUnits) -> TxRequest {
+    TxRequest {
+        recipients: vec![TxRecipient {
+            destination: TxDestination::OwnPersona(destination),
+            amount_atomic_units: funded,
+            rid: None,
+        }],
+        priority: FeePriority::Standard,
+    }
+}
+
+/// What a stake reports back to its caller (public identity only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FirstStakeOutcome {
-    /// The persona slot the first bond was posted for (raw — the pub
-    /// boundary follows the `make_staker_for_test` precedent: no
-    /// crate-internal newtype leaks to embedders).
+pub struct StakeOutcome {
+    /// The persona slot staked (raw — the pub boundary follows the
+    /// `make_staker_for_test` precedent: no crate-internal newtype leaks to
+    /// embedders).
     pub p_slot: u32,
-    /// How many funding inputs the sweep consumed (SA-DQ-4: the common case
-    /// is exactly 1 — the structured `stake_in` output).
-    pub swept_inputs: usize,
-    /// Whether this call resumed a W2 crash (durable slot, no post) rather
-    /// than starting fresh.
-    pub resumed: bool,
+    /// The funding send's transaction id. The plan waits for the scan to
+    /// find it (`SINGLE_STAKE_ENTRY.md` SV-Q2 W3).
+    pub funding_tx: TxHash,
 }
 
 /// Render a bond-assembly error for the `stake` error surface **without
@@ -148,64 +239,38 @@ fn engine_failure_detail(e: &StakeEngineError) -> String {
 /// stage, so a stage added later is refused too. An ended stake whose funds
 /// are still returning, with nothing else in flight, is its own reason
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6, ruled 2026-11-27).
-pub(super) fn in_flight_refusal(block: &PendingPostBlock) -> Option<FirstStakeError> {
+pub(super) fn in_flight_refusal(block: &PendingPostBlock) -> Option<StakeError> {
     if block.stake_slots().is_empty() {
         None
     } else if block.plans().is_empty() && block.posts().is_empty() {
-        Some(FirstStakeError::EndedStakeReturning)
+        Some(StakeError::EndedStakeReturning)
     } else {
-        Some(FirstStakeError::BondInFlight)
+        Some(StakeError::BondInFlight)
     }
 }
 
-/// A post-persist assembly failure on the first-stake surface: an unsaved
-/// seal and the signer's own fault keep their types, and anything else
-/// renders through the amount-free sanitizer.
-pub(super) fn post_assembly_failure(e: StakeEngineError) -> FirstStakeError {
+/// A failure sealing the stake's plan: an unsaved seal keeps its type, the
+/// node's own remedy keeps its fault, and anything else renders through the
+/// amount-free sanitizer. Nothing is signed at the request, so no signer
+/// fault reaches here.
+pub(super) fn plan_seal_failure(e: StakeEngineError) -> StakeError {
     match e {
-        StakeEngineError::Daemon(fault) => FirstStakeError::Daemon(fault),
+        StakeEngineError::Daemon(fault) => StakeError::Daemon(fault),
         StakeEngineError::Assembly(BondAssemblyError::SealNotSaved(error)) => {
-            FirstStakeError::SealNotSaved(error)
+            StakeError::SealNotSaved(error)
         }
-        e => match e.sign_fault() {
-            Some(fault) => FirstStakeError::Signer(fault),
-            None => FirstStakeError::Engine(engine_failure_detail(&e)),
-        },
-    }
-}
-
-/// Map a W1 preflight [`BondAssemblyError`] onto the first-stake taxonomy
-/// (rule 82): only genuine wait-and-retry states become the
-/// [`FirstStakeError::Funding`] refusal (the RPC's `-29500` "fund and retry
-/// once synced"); internal build/decode/arithmetic failures become
-/// [`FirstStakeError::State`] so the operator is never told to fund their
-/// way out of a corrupt state file. Both render through the amount-free
-/// sanitizer.
-fn preflight_error(e: &BondAssemblyError) -> FirstStakeError {
-    match e {
-        BondAssemblyError::InsufficientFunding { .. }
-        | BondAssemblyError::OutputsUnfillable { .. }
-        | BondAssemblyError::NoSpendableFunding
-        | BondAssemblyError::ReferenceResyncing { .. }
-        | BondAssemblyError::OutputNotYetDrained { .. }
-        | BondAssemblyError::OutputNotYetRegistered { .. } => {
-            FirstStakeError::Funding(funding_refusal_detail(e))
+        // The seal's wallet-wide recheck, or this persona's own live row.
+        StakeEngineError::Assembly(BondAssemblyError::PendingPostExists) => {
+            StakeError::BondInFlight
         }
-        // Its own arm, because BOTH standing buckets misdiagnose it
-        // (rule 82): "fund and retry" makes fragmentation worse, and
-        // "corrupt state" is false — the funding is intact, there is just
-        // more of it than one bond post's vin headroom carries.
-        BondAssemblyError::TooManyFundingInputs { max, .. } => {
-            FirstStakeError::FundingFragmented { max: *max }
-        }
-        _ => FirstStakeError::State(funding_refusal_detail(e)),
+        e => StakeError::Engine(engine_failure_detail(&e)),
     }
 }
 
 /// Which archival posture a first-stake bonds into
 /// (`COMPLETETREE_ACTIVATION.md` D-3).
 ///
-/// **Mandatory on [`Engine::first_stake`], with no default, deliberately.**
+/// **Mandatory on [`Engine::stake_entry`], with no default, deliberately.**
 /// A defaulted parameter is exactly the `ARCHIVAL_BOND_CONSTRUCTION.md`
 /// §9.1 footgun this round exists to close: it makes one posture reachable
 /// without anyone stating it, and the posture that would be reachable is
@@ -230,7 +295,7 @@ pub enum StakePosture {
     /// subset of the corpus, inside the reward market.
     ///
     /// **A stub in this round** — shard assignment does not exist yet, so
-    /// this arm refuses with [`FirstStakeError::NoShardsAvailable`] rather
+    /// this arm refuses with [`StakeError::NoShardsAvailable`] rather
     /// than posting anything. The refusal is typed and names its remedy
     /// (rule 22: scoped work lands where scoped, and a deferral is
     /// disclosed, never silent). When the assignment round lands, this arm
@@ -249,13 +314,13 @@ pub enum StakePosture {
     SupportCompleteTree,
 }
 
-/// First-stake refusal/failure taxonomy (rule 82;
-/// `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` §5.1/§5.7). Refusals are
-/// caller-recoverable states with user-meaning, each carrying the remedy
-/// that actually fixes it; `Engine`/`Persist` arms are mid-flow failures
-/// whose recovery is a `stake` re-invoke (W2).
+/// Stake refusal/failure taxonomy (rule 82; `SINGLE_STAKE_ENTRY.md` SV-Q1,
+/// SV-Q2). Refusals are caller-recoverable states with user-meaning, each
+/// carrying the remedy that actually fixes it. Every arm but
+/// [`Self::FundingNotSent`] leaves no funds moved: the funding is discarded
+/// and its inputs released before the arm is returned (W1).
 #[derive(Debug, thiserror::Error)]
-pub enum FirstStakeError {
+pub enum StakeError {
     /// No StakeEngine is resident — first-stake must enter through the
     /// credentialed open-with-intent (SA-R1-a). An internal sequencing
     /// defect at the caller, not a user refusal.
@@ -274,67 +339,72 @@ pub enum FirstStakeError {
     /// signed post awaiting its send. The dispatch driver finishes it.
     #[error("a stake is already in flight")]
     BondInFlight,
-    /// A stake ended without bonding and its funds are still returning to
-    /// the principal balance: its drain is owed. A new persona's funding
+    /// A stake ended without bonding, or a stopped persona was released,
+    /// and its funds are still returning to the principal balance: its drain
+    /// is owed (`SINGLE_STAKE_ENTRY.md` SV-Q6). A new persona's funding
     /// never overlaps the last one's drain (`ARCHIVAL_BOND_POST_DELAY.md`
     /// §3.6, ruled 2026-11-27). The drain has no maximum, so while the
     /// network fee stays above what the funds hold, staking waits for the
     /// fee to fall.
     #[error("an ended stake's funds are still returning to the principal balance")]
     EndedStakeReturning,
-    /// A confirmed bond post exists on-chain for **any** recorded bonded
-    /// persona: the wallet is already staking; a second call must not mint
-    /// a second first-stake (SA-DQ-1 idempotency). Deliberately
-    /// wallet-level, not per-slot — a call naming a different slot must not
-    /// slip past the refusal.
-    #[error("already staking: a confirmed bond post exists for a bonded persona")]
-    AlreadyStaked,
-    /// The requested slot is not one a first-stake may act on: a staker
-    /// wallet resumes only a **recorded bonded slot** (W2), and a fresh
-    /// stake targets only the **monotone cursor** (any other slot would
-    /// mint an unrequested second stake or re-activate a rotated-past
-    /// persona — the no-reuse privacy invariant). An embedder sequencing
-    /// defect or a raced wallet swap; nothing durable was written. Slots
-    /// are public-function data (they appear in [`FirstStakeOutcome`]), so
-    /// naming them here leaks nothing.
-    #[error(
-        "first-stake slot mismatch: requested {requested}, expected {expected} \
-         (the recorded bonded slot for a resume, the monotone cursor for a fresh stake)"
-    )]
+    /// The requested slot is not the monotone cursor, the one slot a stake
+    /// may fund (any other slot would re-activate a rotated-past persona —
+    /// the no-reuse privacy invariant — or burn cursor slots). An embedder
+    /// sequencing defect or a raced wallet swap; nothing durable was
+    /// written. Slots are public-function data (they appear in
+    /// [`StakeOutcome`]), so naming them here leaks nothing.
+    #[error("stake slot mismatch: requested {requested}, the monotone cursor is {expected}")]
     WrongSlot {
         /// The slot the caller passed.
         requested: u32,
-        /// The slot a first-stake would act on in the wallet's current state.
+        /// The monotone cursor in the wallet's current state.
         expected: u32,
     },
-    /// Funding validation failed **before** any durable staker state was
-    /// written (W1-clean): fund the persona (`stake_in`) and/or let the
-    /// P-scan catch up, then retry.
-    #[error("first-stake funding not ready: {0}")]
-    Funding(String),
-    /// The persona's spendable funding is fragmented across more than the
-    /// bond post's funding limit (its legal shape at the reference depth,
-    /// `max_spends_beside`) — W1-clean, and NEITHER standing remedy applies: the funding is
-    /// intact (not [`Self::State`]) and funding more makes it worse (not
-    /// [`Self::Funding`]). The bond sweep must consume everything (GF-4b),
-    /// so it refuses rather than silently bonding a subset; no
-    /// consolidation verb exists yet for un-bonded persona funding, so the
-    /// actionable half is avoidance — do not split persona funding across
-    /// more `stake_in` transfers than the headroom. Carries the headroom
-    /// (a public constant), never the wallet's record count (P-activity
-    /// volume, the redacted class).
+    /// `amount` cannot bond: it is below the cheapest bond plus its post's
+    /// fee and the exit's fee at today's rate (`ARCHIVAL_BOND_POST_DELAY.md`
+    /// §3.7). A persona funded below that never bonds, and its owner pays
+    /// for the funding and then for the drain. Nothing was built.
     #[error(
-        "persona funding is fragmented across more than {max} spendable outputs —          more than one bond post can carry; consolidate before retrying          (avoid splitting persona funding across more than {max} stake_in transfers)"
+        "stake amount {amount} cannot bond: a bond and its fees need {required} at today's \
+         network fee, {shortfall} more",
+        shortfall = required.saturating_sub(*amount)
     )]
-    FundingFragmented {
-        /// The per-transaction funding-input headroom (public constant).
-        max: usize,
+    AmountCannotBond {
+        /// The amount the caller asked to stake.
+        amount: u64,
+        /// The cheapest bond, its post's fee and the exit's fee.
+        required: u64,
     },
-    /// A wallet-state read/decode failed **before** the durable point
-    /// (pending seal, pscan seal, persona id, funding arithmetic) —
-    /// W1-clean like a funding refusal, but **not** one: funding cannot fix
-    /// a corrupt seal, so this arm keeps its own diagnosis instead of the
-    /// `-29500` "fund and retry" remedy (rule 82's misdiagnosis guard).
+    /// The OS entropy source failed the pre-draw probe for the funding's
+    /// cover. Typed rather than left to the draw's panic backstop: a stake
+    /// is user-initiated, so a dead entropy source refuses the call rather
+    /// than felling the process (rule 82). Nothing was built.
+    #[error("OS entropy source unavailable for the cover draw: {0}")]
+    RngSourceFailed(#[source] rand_core::Error),
+    /// `amount + cover` overflowed `AtomicUnits`. Unreachable for any real
+    /// amount (the cover is one rung); loud rather than wrapping, because a
+    /// wrapped total would send the wrong amount.
+    #[error("stake amount {stake} + cover {cover} overflows the money type")]
+    CoverOverflow {
+        /// The amount the caller asked to stake.
+        stake: u64,
+        /// The drawn cover.
+        cover: u64,
+    },
+    /// The funding transfer could not be built (funds, fee snapshot,
+    /// reservation, …). Nothing was written and nothing was sent.
+    #[error("the stake's funding could not be built: {0}")]
+    FundingBuild(#[source] SendError),
+    /// The funding send was refused or could not be sent, after the plan's
+    /// seal: nothing reached the persona, the plan ended unfunded and its
+    /// slot retires (`SINGLE_STAKE_ENTRY.md` SV-Q2). A new `stake` funds the
+    /// next slot.
+    #[error("the stake's funding was not sent: {0}")]
+    FundingNotSent(#[source] SubmitError),
+    /// A wallet-state read failed before anything was built (the pending
+    /// seal, persona id, tree depth): funding cannot fix it, so this arm
+    /// keeps its own diagnosis (rule 82's misdiagnosis guard).
     #[error("staking state unavailable: {0}")]
     State(String),
     /// The node named its own remedy while the bond was being read.
@@ -353,36 +423,30 @@ pub enum FirstStakeError {
     /// (W1-clean) — the refusal happens before the durable point.
     #[error("bond fee estimate refused: {0}")]
     FeeUnreasonable(CeilingViolation),
-    /// The durable staker record could not be written.
+    /// The durable staker record could not be written. The funding was
+    /// discarded unsent (W1).
     #[error("persisting the bond record failed: {0}")]
     Persist(String),
-    /// The bond post's seal was saved, but the save was not confirmed on
-    /// disk, so nothing was sent; the seal was removed and a `stake`
-    /// re-invoke resumes (Rick, 2026-11-19). The cause is the save's, and
-    /// names its fix.
-    #[error("the bond post was not sent: {0}")]
+    /// The plan's seal was saved, but the save was not confirmed on disk:
+    /// the seal was removed and the funding discarded unsent (W1; Rick,
+    /// 2026-11-19). The cause is the save's, and names its fix.
+    #[error("the stake was not sent: {0}")]
     SealNotSaved(#[source] super::error::PersistenceError),
-    /// The actor/assembly path failed. If this surfaced after the durable
-    /// point it is the W2 window — re-invoke `stake` to resume.
+    /// The actor or the plan's seal failed. The funding was discarded
+    /// unsent (W1).
     #[error("stake engine failed: {0}")]
     Engine(String),
-    /// The wallet's signer refused the bond post: `-29119`, or the code of
-    /// the fault the user can act on. Nothing was sent, and the durable slot
-    /// stands, so a later `stake` resumes it (the W2 window).
-    #[error("the signer refused the bond post: {0}")]
-    Signer(shekyl_tx_builder::SignFault),
     /// [`StakePosture::Market`] was requested and **no shard assignment
     /// exists yet** (`COMPLETETREE_ACTIVATION.md` §10 item 1): market
     /// staking bonds over an assigned subset of the corpus, and the
     /// mechanism that picks that subset is its own design round.
     ///
     /// A typed refusal with a named remedy rather than a silent deferral
-    /// (rule 22), and W1-clean: it fires after the idempotency guards —
-    /// so a wallet that is already staking still gets *that* diagnosis,
-    /// which is the more specific one — but before the fee estimate, the
-    /// funding sweep, and every durable write. Nothing is written, nothing
-    /// is swept, and no daemon round trip is spent on a bond that cannot
-    /// be assembled.
+    /// (rule 22), and W1-clean: it fires after the in-flight guard — so a
+    /// wallet with a stake in flight still gets *that* diagnosis, which is
+    /// the more specific one — but before the fee estimate, the funding
+    /// build, and every durable write. Nothing is written and no daemon
+    /// round trip is spent on a bond that cannot be assembled.
     ///
     /// **Not** an invitation to pass
     /// [`StakePosture::SupportCompleteTree`] instead: that posture is a
@@ -400,13 +464,6 @@ pub enum FirstStakeError {
     /// was written and nothing was posted. Each arm names its remedy.
     #[error("{0}; nothing was posted")]
     Fill(CompleteTreeFillError),
-}
-
-/// What a sealed plan reports back to the stake entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PlannedStake {
-    /// How many funding outputs the plan reserved.
-    pub(crate) swept_inputs: usize,
 }
 
 /// The holdings a planned posture posts at its due block: the one
@@ -435,31 +492,21 @@ impl StakePosture {
     /// The posture as the plan persists it. [`Self::Market`] refuses here,
     /// before anything is written: market staking assigns shards, and shard
     /// assignment is not built.
-    pub(crate) fn planned(self) -> Result<PlannedPosture, FirstStakeError> {
+    pub(crate) fn planned(self) -> Result<PlannedPosture, StakeError> {
         match self {
-            Self::Market => Err(FirstStakeError::NoShardsAvailable),
+            Self::Market => Err(StakeError::NoShardsAvailable),
             Self::SupportCompleteTree => Ok(PlannedPosture::SupportCompleteTree),
         }
     }
 }
 
+use super::cadence::stopped_drain_owed;
 use super::holdings_fill::CompleteTreeFillError;
 use super::signer::EngineSignerKind;
-use super::stake_engine::{PersonaHandle, StakeEngineError};
+use super::stake_engine::{PersonaHandle, StakeEngineError, StakeEngineHandle};
 use super::stake_persist::PersistedBondTicket;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
-
-/// Which reference the funding sweep anchors at.
-pub(crate) enum SweepReference {
-    /// The ordinary send-path reference for the wallet's own tip
-    /// (`tip − REF_ANCHOR_AGE`): the request paths, whose reference is only
-    /// the sweep's maturity bar.
-    FromWalletTip(BlockHeight),
-    /// A named reference: the canonical one for the daemon-claimed tip a due
-    /// post is signed against (BD-Q3).
-    At(BlockHeight),
-}
 
 /// Obtain one [`ReferenceBlock`] via the ordinary send-path anchoring
 /// procedure (WI-2 F-6): reorg-safe ∧ not-too-stale (loud) ∧ ingest-available ∧
@@ -540,41 +587,32 @@ where
     Self: Send + Sync,
 {
     /// Seal the stake's plan at the request (`ARCHIVAL_BOND_POST_DELAY.md`
-    /// BD-Q2, BD-Q3): the funding sweep reserves the persona's funding, the
-    /// actor draws the delay once, and the plan is sealed with no bytes. The
-    /// post is assembled, proved and signed at its due block by
-    /// [`Self::sign_bond_at_due`]; nothing is emitted at the request.
-    ///
-    /// The SP-R0 witness precondition is **discharged** (arm #1, 2026-07-18):
-    /// [`SpentRecordsDurablyPruned::arm1_watch_pruning_live`] is the sole
-    /// production mint. Tests pass `SpentRecordsDurablyPruned::for_test`.
-    #[allow(clippy::too_many_arguments)] // the request's whole input: handle, ticket, posture, fee snapshot, witness
+    /// BD-Q2, BD-Q3; `SINGLE_STAKE_ENTRY.md` SV-Q1): the actor draws the
+    /// delay once, and the plan is sealed with no bytes and no funding
+    /// outputs yet. The plan names the funding send it waits for
+    /// (`funding_tx`); the P-scan finds that send's output and the plan's
+    /// due counts from it. The post is assembled, proved and signed at its
+    /// due block by [`Self::sign_bond_at_due`]; nothing is emitted here.
     pub(crate) async fn seal_bond_plan(
         self_arc: Arc<RwLock<Self>>,
         handle: PersonaHandle,
         ticket: PersistedBondTicket,
         posture: PlannedPosture,
-        estimates: super::fee_policy::ValidatedFeeEstimates,
-        pruning_landed: &SpentRecordsDurablyPruned,
-    ) -> Result<PlannedStake, StakeEngineError> {
+        funding_tx: TxHash,
+    ) -> Result<PCanonicalId, StakeEngineError> {
         let p_slot = handle.p_slot();
 
-        // Brief read: clone the spawn inputs the plan needs.
-        let (daemon, stake, curve_tree, pending_gate, chain_tip, tip_hash_at) = {
+        // Brief read: clone the inputs the plan needs.
+        let (daemon, stake, pending_gate, chain_tip) = {
             let g = self_arc.read().await;
             let stake = g
                 .stake_handle()
                 .ok_or_else(|| BondAssemblyError::build("plan", "no stake engine"))?;
-            let snap = g.ledger.snapshot();
-            let chain_tip = g.ledger.synced_height();
-            let tip_hash_at = move |h: BlockHeight| snap.block_hash_at(h);
             (
                 g.daemon().clone(),
                 stake,
-                g.curve_tree.clone(),
                 g.pending_gate.clone(),
-                chain_tip,
-                tip_hash_at,
+                g.ledger.synced_height(),
             )
         };
         let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
@@ -604,58 +642,36 @@ where
             }
         };
 
-        // The authoritative funding sweep — the SAME body the W1 preflight
-        // ran — selects what the plan reserves. Its reference is only the
-        // sweep's maturity bar; the post is proved against a fresh one at due.
-        let holdings = planned_holdings(&posture)
-            .map_err(|e| BondAssemblyError::build("planned holdings", format!("{e:?}")))?;
-        let BondFunding {
-            selection,
-            snapshot_generation,
-            ..
-        } = Self::sweep_bond_funding(
-            self_arc.clone(),
-            &store,
-            &curve_tree,
-            SweepReference::FromWalletTip(chain_tip),
-            tip_hash_at,
-            p_slot,
-            &holdings,
-            estimates,
-            pruning_landed,
-            &[],
-        )
-        .await?;
-
         // The delay, drawn once (BD-Q2). A refused seal discards it with the
         // plan; an existing plan is never re-drawn.
         let draw = stake.plan_bond_post(handle, ticket).await?;
 
-        let funding_gindexes: Vec<_> = selection.records.iter().map(|r| r.gindex).collect();
-        let funded_through = selection
-            .records
-            .iter()
-            .map(|r| r.height)
-            .max()
-            .unwrap_or(BlockHeight::ZERO);
-        let swept_inputs = funding_gindexes.len();
         let plan = PendingBondPlan {
             p_slot,
             persona,
             posture,
             draw,
             requested_at,
-            funding_gindexes,
-            funded_through,
+            funding_tx,
+            funding_gindexes: Vec::new(),
+            funded_through: chain_tip,
             wait: None,
+            entry_gap: None,
         };
         let (admission, durability) = store
             .seal_reporting(
                 |block| {
-                    // Seal-time reservation re-check under the write lock (see
-                    // `classify_seal`): a claim or drain assembled concurrently
-                    // may have reserved one of these inputs since the sweep.
-                    let admission = block.seal_plan(plan, snapshot_generation);
+                    // Wallet-wide, under the seal lock. The read before the
+                    // fill can go stale: another stake can persist its slot
+                    // and reach this seal while this one was building
+                    // (SV-Q1, one stake in flight).
+                    if in_flight_refusal(block).is_some() {
+                        return (false, SealAdmission::PersonaLive);
+                    }
+                    // The plan reserves no input yet, so the block's own
+                    // generation is the basis: only the persona check binds.
+                    let generation = block.generation();
+                    let admission = block.seal_plan(plan, generation);
                     (admission == SealAdmission::Admit, admission)
                 },
                 move |block| block.remove_plan(&persona).is_some(),
@@ -682,25 +698,20 @@ where
         super::dispatch_durability::require_confirmed(durability)
             .map_err(BondAssemblyError::SealNotSaved)?;
 
-        Ok(PlannedStake { swept_inputs })
+        Ok(persona)
     }
 
-    /// The one funding-sweep body (SA-R1-b): sealed funding records +
-    /// reserved gindexes + floor/fee arithmetic (including the
-    /// [`BondAssemblyError::BondFloorZero`] typed refusal) + anchored
-    /// reference + [`sweep_funding_outputs`]. Both the W1 preflight
-    /// ([`Engine::first_stake`], pre-durable) and the authoritative
-    /// plan's sweep ([`Engine::seal_bond_plan`], post-durable) and the sweep at
-    /// due ([`Engine::sign_bond_at_due`]) call
-    /// **this** function, so the two can never drift — the preflight's
-    /// W1-clean promise ("assemble cannot refuse on funding after preflight
-    /// passed, absent a state change") is exactly their equality.
-    #[allow(clippy::too_many_arguments)] // the sweep's full input surface, shared by two call sites
+    /// The funding sweep at due ([`Engine::sign_bond_at_due`]): sealed
+    /// funding records + reserved gindexes + floor/fee arithmetic (including
+    /// the [`BondAssemblyError::BondFloorZero`] typed refusal) + the
+    /// reference at `reference_height` (the canonical one for the
+    /// daemon-claimed tip, BD-Q3) + [`sweep_funding_outputs`].
+    #[allow(clippy::too_many_arguments)] // the sweep's full input surface
     pub(crate) async fn sweep_bond_funding(
         self_arc: Arc<RwLock<Self>>,
         store: &PendingPostStore<WalletFilePendingSealStore<S, D, L, E, R, P>>,
         curve_tree: &CurveTreeHandle,
-        at: SweepReference,
+        reference_height: BlockHeight,
         tip_hash_at: impl FnOnce(BlockHeight) -> Option<BlockHash>,
         p_slot: PSlot,
         holdings: &HoldingsDescriptor,
@@ -708,16 +719,8 @@ where
         pruning_landed: &SpentRecordsDurablyPruned,
         own: &[GlobalOutputIndex],
     ) -> Result<BondFunding, BondAssemblyError> {
-        let (reference, tree_depth) = match at {
-            // Anchored ReferenceBlock via the ordinary procedure (WI-2 F-6).
-            SweepReference::FromWalletTip(chain_tip) => {
-                anchored_reference_block(curve_tree, chain_tip, tip_hash_at).await?
-            }
-            SweepReference::At(height) => {
-                reference_block_at(curve_tree, height, tip_hash_at).await?
-            }
-        };
-        let reference_height = reference.height;
+        let (reference, tree_depth) =
+            reference_block_at(curve_tree, reference_height, tip_hash_at).await?;
 
         // The seal basis is ONE ordered read — pending block, then pscan seal.
         // The order is `load_seal_basis`'s guarantee: loading the pscan seal
@@ -828,56 +831,87 @@ impl<
 where
     Self: Send + Sync,
 {
-    /// The first-stake continuation (`ARCHIVAL_STAKE_ACTIVATION_PLAN.md`
-    /// §5.0 steps 4–6, SA-R1-b typestate-forced order; `ARCHIVAL_BOND_POST_DELAY.md`
-    /// BD-Q2, BD-Q3): idempotency/W2 split → **preflight sweep** → **the fill**
-    /// (every shard the bond owes is fetched from the wallet's own daemon, verified and written
-    /// to the persona body store, `WSS-Q4`) → both before any durable staker
-    /// state, so a failure here is W1-clean → `persist_bond_record` (the
-    /// durable point: mints the ticket, flips `staking_enabled`, writes
-    /// `bonded_slots[slot]`) → [`Self::seal_bond_plan`]. Nothing is signed
-    /// here. The dispatch driver signs the post at its due block
-    /// ([`Self::sign_bond_at_due`]) and sends it in that tick. **No broadcast**
-    /// from this call (SA-DQ-5).
+    /// End a stake's plan unfunded: nothing reached its persona, so nothing
+    /// is drained and its slot retires (SV-Q2). A failed end leaves the plan
+    /// for the dispatch driver, which judges a funding with no live send
+    /// unfunded the same way.
+    async fn end_unfunded(
+        self_arc: &Arc<RwLock<Self>>,
+        store: &PendingPostStore<
+            WalletFilePendingSealStore<S, D, LocalLedger, E, super::LocalRefresh, P>,
+        >,
+        persona: &PCanonicalId,
+    ) {
+        let at = self_arc.read().await.ledger.synced_height();
+        if let Err(end) = store
+            .mutate(|block| {
+                let ended = block.end_plan(persona, PlanEnding::Unfunded, at);
+                (ended.is_some(), ())
+            })
+            .await
+        {
+            tracing::warn!(error = %end, "the unfunded stake's plan could not be ended now");
+        }
+    }
+
+    /// Stake: fund the cursor persona and plan its bond, in one call
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q2; `ARCHIVAL_BOND_POST_DELAY.md`
+    /// BD-Q2).
     ///
-    /// Entry precondition: a StakeEngine is resident — either the wallet is
-    /// already a staker (W2 resume) or this open carried the transient
-    /// first-stake intent (SA-R1-a). The caller is the credentialed `stake`
-    /// RPC (or an in-process embedder like the GUI).
+    /// The gates run before anything is durable: a stake in flight or an
+    /// owed drain refuses, the slot must be the monotone cursor, the
+    /// posture must be one a bond can post, `amount` must carry the
+    /// cheapest bond and its fees at today's rate, and the fill
+    /// (`WSS-Q4`) must complete. The funding is then built as one
+    /// structured output to the cursor persona, carrying `amount` plus the
+    /// system-drawn cover (GF-4b-2, `ARCHIVAL_COVER_DRAW.md` §8).
     ///
-    /// A failure **after** `persist_bond_record` and before a confirmed plan
-    /// seal is the W2 window: `staking_enabled` and `bonded_slots[slot]` are
-    /// durable, and the pending block holds no plan, post, or ended plan.
-    /// Recovery is re-invoking `stake` (this function detects the resume and
-    /// re-mints the ticket — `persist_bond_record` is re-entrant — then seals
-    /// the plan). A plan, a signed post, or an ended plan already in the
-    /// block is in flight and refuses. The un-resumed slot is benign by the
-    /// `StakingBlock` hint design and, post-genesis, arm #3's backstop.
+    /// The order is the crash story:
+    ///
+    /// 1. `persist_bond_record` (`bonded_slots[S]`) and the plan's seal,
+    ///    which names the funding's transaction id. A failure here discards
+    ///    the built funding and releases its inputs (W1).
+    /// 2. The submit saves the funding's bytes in the send journal before
+    ///    they leave. A crash after the seal and before that save leaves a
+    ///    plan with no saved send, which ends unfunded at the next open.
+    ///    The submit is bound to the id the plan names: a submit-time
+    ///    re-anchor sends nothing until the plan has followed the new id
+    ///    with a confirmed save, so the id the plan names is always the one
+    ///    the journal holds, or one nothing was sent under.
+    /// 3. A crash after the save resubmits the saved bytes at the next
+    ///    open, with no seed needed (W2). A sent funding the daemon has not
+    ///    answered for leaves the plan waiting for the scan (W3).
+    ///
+    /// A submit that is refused or never sent ends the plan unfunded: no
+    /// drain is owed, and the slot retires. A new `stake` funds the next
+    /// slot.
+    ///
+    /// Nothing is signed here. The dispatch driver signs the post at its
+    /// due block ([`Self::sign_bond_at_due`]).
     ///
     /// # The posture is the caller's, and it is mandatory
     ///
     /// `posture` names the obligation this bond takes on
     /// ([`StakePosture`], `COMPLETETREE_ACTIVATION.md` D-3). There is no
     /// default: the entry used to hardcode `CompleteTree` ("genesis
-    /// posture", the named PR-4c deviation), which made every first-stake
+    /// posture", the named PR-4c deviation), which made every staking
     /// wallet owe the whole corpus without anyone asking for it. That
-    /// hardcode is deleted here rather than re-anchored behind a default,
-    /// so no code state exists in which an ordinary staker silently owes
-    /// the corpus.
+    /// hardcode is deleted rather than re-anchored behind a default, so no
+    /// code state exists in which an ordinary staker silently owes the
+    /// corpus. The plan persists the posture (`PlannedPosture`) until the
+    /// due block, where it becomes the post's holdings.
     ///
-    /// The plan persists the posture (`PlannedPosture`) until the due block,
-    /// where it becomes the post's holdings. After the post lands, the
-    /// **connected bond record** is the durable, chain-owned marker later
-    /// consumers read (the serving pinner derives its obligation from it;
-    /// `staking_info` renders it). A W2 resume passes the posture again, and
-    /// the seal stores that one.
-    pub async fn first_stake(
+    /// This is the body of [`StakeFacade::stake`](super::stake_facade::StakeFacade::stake).
+    /// [`Engine::stake`] is the façade
+    /// constructor, so the entry cannot take that name.
+    pub(crate) async fn stake_entry(
         self_arc: Arc<RwLock<Self>>,
         slot: u32,
+        amount: AtomicUnits,
         posture: StakePosture,
-    ) -> Result<FirstStakeOutcome, FirstStakeError> {
+    ) -> Result<StakeOutcome, StakeError> {
         let slot = PSlot::from_raw(slot);
-        let (daemon, stake, curve_tree, pending_gate, chain_tip, tip_hash_at, staking) = {
+        let (daemon, stake, curve_tree, pending_gate, cursor) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -886,187 +920,232 @@ where
                 // (reopen) rather than reporting an internal sequencing
                 // fault over a healthy wallet.
                 None if g.ledger.read().ledger.staking.staking_enabled => {
-                    return Err(FirstStakeError::RecoveredPendingReopen);
+                    return Err(StakeError::RecoveredPendingReopen);
                 }
-                None => return Err(FirstStakeError::NoStakeEngine),
+                None => return Err(StakeError::NoStakeEngine),
             };
-            let snap = g.ledger.snapshot();
-            let chain_tip = g.ledger.synced_height();
-            let tip_hash_at = move |h: BlockHeight| snap.block_hash_at(h);
-            // One consistent snapshot of the staking block for every guard
-            // below (enabled flag, recorded slots, monotone cursor).
-            let staking = g.ledger.read().ledger.staking.clone();
+            let cursor = g
+                .ledger
+                .read()
+                .ledger
+                .staking
+                .monotone_current_slot_from_record();
             (
                 g.daemon().clone(),
                 stake,
                 g.curve_tree.clone(),
                 g.pending_gate.clone(),
-                chain_tip,
-                tip_hash_at,
-                staking,
+                cursor,
             )
         };
         // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3): register
-        // this user-initiated first-stake on the foreground gauge for its
-        // whole assemble→seal span, so the cadence driver's epoch-claim leg
-        // yields rather than racing it to the funding set.
-        let _foreground = ForegroundSession::enter(UserPendingPost::FirstStake, &pending_gate);
+        // this user-initiated stake on the foreground gauge for its whole
+        // build→seal→submit span, so the cadence driver's epoch-claim leg
+        // yields rather than racing it to the funding set, and the dispatch
+        // driver does not judge the plan's funding missing before the send.
+        let _foreground = ForegroundSession::enter(UserPendingPost::Stake, &pending_gate);
         let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
 
-        // Idempotency / W2 split (§5.1 + §5.7 W2) — every guard is
-        // **wallet-level**, keyed on the wallet's own recorded state rather
-        // than the caller-passed slot, so no slot value can route around a
-        // refusal. A plan or a signed post is in flight — refuse; an ended
-        // plan whose funds are returning refuses with its own reason. A confirmed on-chain post for any bonded persona makes this
-        // wallet an active staker — refuse (a second call must not mint a
-        // second first-stake). A durable slot with neither a record nor a
-        // confirmation is the W2 phantom — resume, and only at a recorded
-        // bonded slot.
+        // A plan, a signed post, or an ended or stopped stake whose funds are
+        // returning refuses (SV-Q6: a serving stake does not).
         let refusal = store
             .read(in_flight_refusal)
             .await
-            .map_err(|e| FirstStakeError::State(format!("pending read: {e}")))?;
+            .map_err(|e| StakeError::State(format!("pending read: {e}")))?;
         if let Some(refusal) = refusal {
             return Err(refusal);
         }
-        let resumed = if staking.staking_enabled {
-            let matches = load_pscan_state_for_engine(self_arc.clone())
-                .await
-                .map_err(|e| FirstStakeError::State(format!("pscan state load: {e}")))?
-                .map(|s| s.bond_post_matches().to_vec())
-                .unwrap_or_default();
-            for &bonded in &staking.bonded_slots {
-                // A bond-watch sighting is confirmed on-chain evidence at the
-                // same tier as a pscan match — the principal scan OBSERVED
-                // this slot's bond post. A probe-adopted slot's pscan seal
-                // lags until the P-scan catches up, so without this check the
-                // resume path would read "durable slot, no match" (the W2
-                // phantom shape) and mint a DUPLICATE JoinMarket post for an
-                // already-bonded persona. Checked first: no actor round-trip.
-                if staking.bond_sightings.contains_key(&bonded) {
-                    return Err(FirstStakeError::AlreadyStaked);
-                }
-                let id = stake
-                    .persona_canonical_id(PSlot::from_raw(bonded))
-                    .await
-                    .map_err(|e| FirstStakeError::State(e.to_string()))?;
-                if matches.iter().any(|m| m.p_canonical_id == id) {
-                    return Err(FirstStakeError::AlreadyStaked);
-                }
-            }
-            // A W2 resume acts only on a recorded bonded slot; any other
-            // slot would mint an unrequested second first-stake.
-            if !staking.bonded_slots.contains(&slot.index()) {
-                return Err(FirstStakeError::WrongSlot {
-                    requested: slot.to_raw(),
-                    expected: staking
-                        .bonded_slots
-                        .first()
-                        .copied()
-                        .unwrap_or_else(|| staking.monotone_current_slot_from_record()),
-                });
-            }
-            true
-        } else {
-            // A fresh first-stake acts only on the monotone cursor: a lower
-            // slot would re-activate a rotated-past persona (the no-reuse
-            // privacy invariant `persist_bond_record` maintains), a higher
-            // one would burn cursor slots. The RPC computes exactly this
-            // value; the guard makes the `pub` surface safe for embedders.
-            let cursor = staking.monotone_current_slot_from_record();
-            if slot.index() != cursor {
-                return Err(FirstStakeError::WrongSlot {
-                    requested: slot.to_raw(),
-                    expected: cursor,
-                });
-            }
-            false
-        };
+        if Self::stopped_drain_pending(&self_arc, &stake).await? {
+            return Err(StakeError::EndedStakeReturning);
+        }
+        // A stake funds only the monotone cursor: a lower slot would
+        // re-activate a rotated-past persona (the no-reuse privacy invariant
+        // `persist_bond_record` maintains), a higher one would burn cursor
+        // slots. The RPC computes exactly this value; the guard makes the
+        // `pub` surface safe for embedders.
+        if slot.index() != cursor {
+            return Err(StakeError::WrongSlot {
+                requested: slot.to_raw(),
+                expected: cursor,
+            });
+        }
 
-        // After the idempotency/W2 guards and before the fee estimate on
-        // purpose. The guards above are pure reads, and their refusals
-        // are *more specific* than a refused posture: a wallet with a
-        // post in flight should hear `BondInFlight`, not "no shards
-        // available" (rule 82's misdiagnosis guard). Everything below is
-        // either a daemon round trip, a funding sweep, or durable — so a
-        // refused posture costs none of it. The conversions live on
-        // [`StakePosture::planned`] and [`planned_holdings`].
+        // After the in-flight guard and before the fee estimate on purpose:
+        // a wallet with a stake in flight should hear `BondInFlight`, not
+        // "no shards available" (rule 82's misdiagnosis guard), and a
+        // refused posture costs no daemon round trip.
         let planned = posture.planned()?;
         let holdings = planned_holdings(&planned)
-            .map_err(|e| FirstStakeError::State(format!("planned holdings: {e:?}")))?;
-        // The daemon's live fee snapshot, refused by name when unusable (see
-        // [`bond_fee_estimates`]); the sweep prices the post on its own
-        // weight from it.
+            .map_err(|e| StakeError::State(format!("planned holdings: {e:?}")))?;
+
         let estimates = bond_fee_estimates(
             daemon
                 .get_fee_estimates()
                 .await
-                .map_err(|e| FirstStakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
+                .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
         )?;
+        refuse_unbondable(&curve_tree, estimates, amount).await?;
 
-        // W1 preflight sweep (SA-R1-b, sweep-before-persist): the SAME body
-        // the assemble path runs (`sweep_bond_funding` — including the
-        // BondFloorZero typed refusal), run BEFORE the durable point so a
-        // refusable first-stake fails closed as a non-staker instead of
-        // minting a W2 phantom and refusing after it.
-        let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
-        Self::sweep_bond_funding(
-            self_arc.clone(),
-            &store,
-            &curve_tree,
-            SweepReference::FromWalletTip(chain_tip),
-            tip_hash_at,
-            slot,
-            &holdings,
-            estimates,
-            &witness,
-            &[],
-        )
-        .await
-        .map(drop)
-        .map_err(|e| preflight_error(&e))?;
-
-        // Fill at the request too (WSS-Q4, WSS-Q15): the shards final now
-        // are in the persona body store before anything durable is written,
-        // so a wallet whose node cannot fill hears it here, W1-clean, and not
-        // only when the plan comes due. The fill at due adds the shards that
-        // close while the plan waits.
+        // Fill at the request (WSS-Q4, WSS-Q15): the shards final now are in
+        // the persona body store before anything durable is written, so a
+        // wallet whose node cannot fill hears it here, W1-clean. The fill at
+        // due adds the shards that close while the plan waits.
         Self::fill_complete_tree(self_arc.clone(), holdings)
             .await
             .map(drop)
-            .map_err(FirstStakeError::Fill)?;
+            .map_err(StakeError::Fill)?;
 
-        // The durable point (W1 above it, W2 below it). Re-entrant for the
-        // resume path: the slot-set push is idempotent and a fresh ticket is
-        // minted regardless (§5.7 W2).
-        let ticket = {
-            let g = self_arc.read().await;
-            g.persist_bond_record(slot)
-                .map_err(|e| FirstStakeError::Persist(e.to_string()))?
-        };
+        // The funding: one output to the cursor persona, `amount + cover`.
+        let funded = funded_with_cover(amount)?;
         let handle = stake
             .mint_handle(slot)
             .await
-            .map_err(|e| FirstStakeError::Engine(engine_failure_detail(&e)))?;
-        // Post-durable failures render through the amount-free sanitizer:
-        // the plan re-runs the funding sweep, and its refusals must not leak
-        // the persona figures the preflight arm withholds.
-        let planned = Self::seal_bond_plan(
-            self_arc.clone(),
-            handle,
-            ticket,
-            planned,
-            estimates,
-            &witness,
+            .map_err(|e| StakeError::Engine(engine_failure_detail(&e)))?;
+        // The actor hands over the persona's payment keys (public only, taken
+        // in-actor from the bundle — rule 36). A persona has no address: the
+        // keys go to the transfer path as they are.
+        let destination = stake
+            .persona_payment_destination(handle)
+            .await
+            .map_err(|e| StakeError::Engine(engine_failure_detail(&e)))?;
+        let request = stake_funding_request(destination, funded);
+        let pending = self_arc
+            .read()
+            .await
+            .build_pending_tx(&request)
+            .await
+            .map_err(StakeError::FundingBuild)?;
+        let funding_tx = canonical_tx_id(&pending.tx_bytes);
+
+        // W1: anything refused from here to the seal discards the funding.
+        let discard = |self_arc: Arc<RwLock<Self>>, id| async move {
+            if let Err(e) = self_arc.read().await.discard_pending_tx(id) {
+                tracing::warn!(error = %e, "discarding an unsent stake funding failed");
+            }
+        };
+        let ticket = {
+            let g = self_arc.read().await;
+            g.persist_bond_record(slot)
+                .map_err(|e| StakeError::Persist(e.to_string()))
+        };
+        let ticket = match ticket {
+            Ok(ticket) => ticket,
+            Err(e) => {
+                discard(self_arc.clone(), pending.id).await;
+                return Err(e);
+            }
+        };
+        // The scan reads bonded holds only. The record is durable now, so
+        // the resident actor must tag the slot before the funding is sent
+        // or this session never finds it (SV-Q6). A failed tag leaves the
+        // record; the next open tags it from the ledger.
+        if let Err(error) = stake.note_persisted_bond(slot).await {
+            tracing::warn!(
+                error = %error,
+                "staking: the persisted persona was not marked bonded; its funding is found at the next open"
+            );
+        }
+        let handle = match stake.mint_handle(slot).await {
+            Ok(handle) => handle,
+            Err(e) => {
+                discard(self_arc.clone(), pending.id).await;
+                return Err(StakeError::Engine(engine_failure_detail(&e)));
+            }
+        };
+        let persona =
+            match Self::seal_bond_plan(self_arc.clone(), handle, ticket, planned, funding_tx).await
+            {
+                Ok(persona) => persona,
+                Err(e) => {
+                    discard(self_arc.clone(), pending.id).await;
+                    return Err(plan_seal_failure(e));
+                }
+            };
+
+        // The plan names its funding by id, and the send must leave under
+        // that id: a funding sent under another one is never found by the
+        // scan, and the plan would end unfunded with the payment out. So the
+        // submit is bound to the plan's id. A submit-time re-anchor re-proves
+        // the funding under a new id; the bound submit then sends nothing,
+        // the plan follows the new id with a confirmed save, and the submit
+        // is made again bound to it. A crash at any point leaves the plan on
+        // an id the wallet has not sent anything under yet, or on the one it
+        // sent.
+        let (submitted, bound) = match send_bound_funding(
+            funding_tx,
+            |bound| {
+                let self_arc = self_arc.clone();
+                async move {
+                    self_arc
+                        .read()
+                        .await
+                        .submit_pending_tx_bound(pending.id, pending.content_gen, bound)
+                        .await
+                }
+            },
+            |txid| follow_reanchored_funding(&store, &persona, txid),
         )
         .await
-        .map_err(post_assembly_failure)?;
+        {
+            Ok(sent) => sent,
+            Err(detail) => {
+                discard(self_arc.clone(), pending.id).await;
+                Self::end_unfunded(&self_arc, &store, &persona).await;
+                return Err(StakeError::Persist(detail));
+            }
+        };
+        match submitted {
+            Ok(receipt) => Ok(StakeOutcome {
+                p_slot: slot.to_raw(),
+                funding_tx: receipt.hash(),
+            }),
+            // The daemon may have it: the send journal holds it until a
+            // verdict, and the plan waits for the scan (W3).
+            Err(e) if e.reservation_after() == ReservationAfterSubmit::InFlight => {
+                tracing::warn!(error = %e, "stake funding sent without a verdict; the plan waits");
+                Ok(StakeOutcome {
+                    p_slot: slot.to_raw(),
+                    funding_tx: bound,
+                })
+            }
+            // Nothing reached the persona: release what is still held, and
+            // end the plan unfunded (SV-Q2).
+            Err(e) => {
+                if e.reservation_after() == ReservationAfterSubmit::Held {
+                    discard(self_arc.clone(), pending.id).await;
+                }
+                Self::end_unfunded(&self_arc, &store, &persona).await;
+                Err(StakeError::FundingNotSent(e))
+            }
+        }
+    }
 
-        Ok(FirstStakeOutcome {
-            p_slot: slot.to_raw(),
-            swept_inputs: planned.swept_inputs,
-            resumed,
-        })
+    /// Whether a stopped persona's funds are still returning
+    /// ([`stopped_drain_owed`]): the drain the stopped-release leg owes runs
+    /// before a new funding. A stopped persona whose id cannot be read
+    /// refuses rather than being taken as drained.
+    async fn stopped_drain_pending(
+        self_arc: &Arc<RwLock<Self>>,
+        stake: &StakeEngineHandle,
+    ) -> Result<bool, StakeError> {
+        let (stopped, records) = {
+            let g = self_arc.read().await;
+            let stopped = g.ledger.stopped_slots();
+            if stopped.is_empty() {
+                return Ok(false);
+            }
+            (stopped, g.sealed_staking_records())
+        };
+        let (pscan, pending) =
+            records.map_err(|e| StakeError::State(format!("staking records read: {e}")))?;
+        let Some(pscan) = pscan else {
+            return Ok(false);
+        };
+        let read = stake.read_canonical_ids(&stopped).await;
+        if let Some((_, error)) = read.unread.first() {
+            return Err(StakeError::Engine(engine_failure_detail(error)));
+        }
+        Ok(stopped_drain_owed(&read.ids, &pscan, pending.as_ref()))
     }
 }
 
