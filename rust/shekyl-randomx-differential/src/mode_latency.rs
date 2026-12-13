@@ -126,9 +126,17 @@ use crate::rust_subject::RustSubjectSession;
 /// `runtime-modes` jobs from 2026-10-17 through 2026-12-12, on
 /// unchanged `main` (`07c8abb`) and `dev`, the 3.0 budget failed on
 /// the fastest `ubuntu-latest` CPU band and passed on the slower
-/// ones. Within-run p95 sat 2–6% above the median, so the spread is
-/// CPU heterogeneity in the runner pool, not a verifier regression
-/// and not noisy-neighbor jitter. On that fast band the C
+/// ones. The failures cluster by C-median class (the bands below).
+/// Run 49022527931 passed on one host and failed on another (`dev`
+/// 3.326× on `southcentralus`, job 150787333149; `main` 2.666× on
+/// `us-west-2`, job 150787333076). Within-run p95 does not carry
+/// the re-derivation. That failing `dev` C lane has p95 7.9% above
+/// its median (79,121,731 ns versus 73,319,772 ns), outside a 2–6%
+/// band; its Rust lane is 5.5% (257,321,107 ns versus 243,849,400
+/// ns). The same run's passing `main` lane is tighter (C p95 1.6%
+/// above 114,496,756 ns; Rust p95 0.9% above 305,285,059 ns). The
+/// re-derivation rests on the between-class gap in that run's C
+/// medians (73.3 ms versus 114.5 ms). On the fast band the C
 /// interpreter runs about 2.5× faster than on the slower runners
 /// while the Rust interpreter gains about 20%, which lifts the
 /// ratio:
@@ -168,9 +176,10 @@ use crate::rust_subject::RustSubjectSession;
 /// workflow probe.
 pub const LATENCY_RATIO_BUDGET: f64 = 4.0;
 
-/// Shown when `/proc/cpuinfo` cannot be read or has no `model name`
-/// line. A missing model must not fail the latency gate.
-const CPU_MODEL_UNAVAILABLE: &str = "unavailable";
+/// Display word for a missing host CPU model. Absence stays
+/// `None` on [`LatencyReport::cpu_model`] and on [`host_cpu_model`];
+/// this word is rendered only by [`LatencyReport`]'s `Display`.
+const CPU_MODEL_DISPLAY_ABSENT: &str = "unavailable";
 
 /// First `model name` value in a Linux `/proc/cpuinfo` body.
 ///
@@ -197,14 +206,14 @@ fn cpu_model_from_cpuinfo(body: &str) -> Option<String> {
 /// Host CPU model for the T5 report.
 ///
 /// Linux publishes it as `model name` in `/proc/cpuinfo`. Any other
-/// platform, an unreadable file, or a body with no such line yields
-/// [`CPU_MODEL_UNAVAILABLE`]. The read failure is the fallback: this
-/// function does not panic, and it does not shell out.
-fn host_cpu_model() -> String {
+/// platform, an unreadable file, or a body with no such line is
+/// `None`. [`LatencyReport`]'s `Display` renders that absence as
+/// [`CPU_MODEL_DISPLAY_ABSENT`]. The read failure is the fallback:
+/// this function does not panic, and it does not shell out.
+fn host_cpu_model() -> Option<String> {
     std::fs::read_to_string("/proc/cpuinfo")
         .ok()
         .and_then(|body| cpu_model_from_cpuinfo(&body))
-        .unwrap_or_else(|| CPU_MODEL_UNAVAILABLE.to_string())
 }
 
 /// Successful run summary surfaced on the stdout report path
@@ -230,20 +239,25 @@ pub struct LatencyReport {
     /// `rust_median_ns / c_median_ns`; passes when
     /// `≤ LATENCY_RATIO_BUDGET`.
     pub ratio: f64,
-    /// Host CPU model (`model name` from `/proc/cpuinfo`, or
-    /// `unavailable`). Both the success report
-    /// and [`LatencyError::RatioBudgetExceeded`] print it, which is
-    /// the T5 log a CI run keeps. The hash-divergence
+    /// Host CPU model (`model name` from `/proc/cpuinfo`). `None`
+    /// when the file cannot be read or has no such line.
+    /// [`Display`](fmt::Display) renders that absence as
+    /// `unavailable`. Both the success report and
+    /// [`LatencyError::RatioBudgetExceeded`] print it, which is the
+    /// T5 log a CI run keeps. The hash-divergence
     /// [`crate::failure_output::FailureOutput`] schema stays the
     /// 11-field R1-D11 record; a latency failure is not a hash
-    /// divergence, and this string rides on the report instead.
-    pub cpu_model: String,
+    /// divergence, and this value rides on the report instead.
+    pub cpu_model: Option<String>,
 }
 
 impl fmt::Display for LatencyReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "latency mode (N={}):", self.samples)?;
-        writeln!(f, "  cpu: {}", self.cpu_model)?;
+        match self.cpu_model.as_deref() {
+            Some(model) => writeln!(f, "  cpu: {model}")?,
+            None => writeln!(f, "  cpu: {CPU_MODEL_DISPLAY_ABSENT}")?,
+        }
         writeln!(
             f,
             "  Rust median={} ns, p95={} ns, max={} ns",
@@ -511,7 +525,7 @@ mod tests {
             c_p95_ns: 350_000,
             c_max_ns: 400_000,
             ratio: 2.0,
-            cpu_model: "test-cpu".to_string(),
+            cpu_model: Some("test-cpu".to_string()),
         };
         let s = format!("{report}");
         assert!(s.contains("N=1024"), "got: {s}");
@@ -535,7 +549,7 @@ mod tests {
             c_p95_ns: 100,
             c_max_ns: 100,
             ratio: 10.0,
-            cpu_model: "test-cpu".to_string(),
+            cpu_model: Some("test-cpu".to_string()),
         };
         let err = LatencyError::RatioBudgetExceeded { report };
         let s = format!("{err}");
@@ -543,6 +557,29 @@ mod tests {
         assert!(s.contains("10.000x"), "got: {s}");
         assert!(s.contains("4.0x"), "got: {s}");
         assert!(s.contains("cpu: test-cpu"), "got: {s}");
+    }
+
+    /// A missing model stays `None` on the report and renders as
+    /// `unavailable` only in `Display`. This bites against a field
+    /// that stores the display word as a model name; it does NOT
+    /// cover a live `/proc/cpuinfo` read.
+    #[test]
+    fn latency_report_display_absent_cpu_is_unavailable() {
+        let report = LatencyReport {
+            samples: 1,
+            rust_median_ns: 1,
+            rust_p95_ns: 1,
+            rust_max_ns: 1,
+            c_median_ns: 1,
+            c_p95_ns: 1,
+            c_max_ns: 1,
+            ratio: 1.0,
+            cpu_model: None,
+        };
+        assert_eq!(report.cpu_model, None);
+        let s = format!("{report}");
+        assert!(s.contains("cpu: unavailable"), "got: {s}");
+        assert_eq!(CPU_MODEL_DISPLAY_ABSENT, "unavailable");
     }
 
     /// `LATENCY_RATIO_BUDGET` is the 2026-12-13 re-derivation: the
@@ -570,7 +607,7 @@ mod tests {
     /// `model name` and ignores `model`, blank lines, and an empty
     /// value. This bites against a parser that takes the `model`
     /// key or a later core's name; it does NOT cover a live
-    /// `/proc/cpuinfo` read (that is `host_cpu_model_reads_proc`).
+    /// `/proc/cpuinfo` read (that is `host_cpu_model_reads_proc_or_none`).
     #[test]
     fn cpu_model_from_cpuinfo_first_model_name() {
         let body = "\
@@ -604,20 +641,19 @@ Hardware\t: BCM2711
     }
 
     /// `host_cpu_model` agrees with the parser when `/proc/cpuinfo`
-    /// is readable, and is `unavailable` when it is not. It does not
-    /// panic. This bites against a read that panics or disagrees
-    /// with the parser; it does NOT cover non-Linux sysctl paths.
+    /// is readable, and is `None` when it is not. It does not panic
+    /// and it does not substitute the display word. This bites
+    /// against a read that panics or returns `"unavailable"`; it
+    /// does NOT cover non-Linux sysctl paths.
     #[test]
-    fn host_cpu_model_reads_proc_or_unavailable() {
+    fn host_cpu_model_reads_proc_or_none() {
         let got = host_cpu_model();
-        assert!(!got.is_empty(), "cpu model string was empty");
         match std::fs::read_to_string("/proc/cpuinfo") {
-            Ok(body) => {
-                let expect = cpu_model_from_cpuinfo(&body)
-                    .unwrap_or_else(|| CPU_MODEL_UNAVAILABLE.to_string());
-                assert_eq!(got, expect);
-            }
-            Err(_) => assert_eq!(got, CPU_MODEL_UNAVAILABLE),
+            Ok(body) => assert_eq!(got, cpu_model_from_cpuinfo(&body)),
+            Err(_) => assert_eq!(got, None),
+        }
+        if let Some(model) = &got {
+            assert!(!model.is_empty(), "cpu model string was empty");
         }
     }
 
