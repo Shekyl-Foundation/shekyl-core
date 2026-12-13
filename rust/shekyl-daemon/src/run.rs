@@ -30,7 +30,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 use shekyl_daemon_config::sections::{log_location_writable, DaemonConfig};
-use shekyl_daemon_config::{announce, marker, Lock, Platform, TABLE};
+use shekyl_daemon_config::{announce, marker, ConsoleSession, Lock, Platform, TABLE};
 use shekyl_options::{read_cli, Cli, Code, Diagnostic};
 use shekyl_runtime::{RuntimeBudget, ThreadName};
 use shekyl_spawn::owning::OwningConnection;
@@ -43,6 +43,13 @@ use crate::{help, levers, network, notify, stop, tor, verify};
 use shekyl_daemon_rpc::options::OptionsHandle;
 
 pub use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_REFUSED};
+
+/// Whether `cli` gave `session`. The name is the table's.
+fn gave(cli: &Cli, session: ConsoleSession) -> bool {
+    cli.given
+        .iter()
+        .any(|given| given.row.name == session.name())
+}
 
 /// One line for the operator. Help and version use standard output; a
 /// refusal or a failure uses standard error. A closed stream does not
@@ -168,7 +175,12 @@ pub fn main(args: &[OsString], platform: &Platform) -> i32 {
 pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i32 {
     // Before any handler: what this process can know about an inherited
     // ignore. On Unix those are `SIGINT`'s and `SIGHUP`'s dispositions.
-    sequence(args, platform, load, &Starter::console())
+    sequence(
+        args,
+        platform,
+        load,
+        &Starter::console(shekyl_process::stop::Inherited::at_start()),
+    )
 }
 
 /// The sequence, reporting to `starter` as it goes: a step of the start,
@@ -217,14 +229,14 @@ pub(crate) fn sequence(
     // The build identity, from the one home every binary reads (DC-Q20).
     let release_name = shekyl_version::RELEASE_NAME;
     let version_full = shekyl_version::VERSION_FULL;
-    if cli.given.iter().any(|g| g.row.name == "help") {
+    if gave(&cli, ConsoleSession::Help) {
         print!(
             "{}",
             help::render(&TABLE, &program, release_name, version_full)
         );
         return 0;
     }
-    if cli.given.iter().any(|g| g.row.name == "version") {
+    if gave(&cli, ConsoleSession::Version) {
         tell(
             &mut std::io::stdout(),
             &format!(

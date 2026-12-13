@@ -31,32 +31,43 @@ pub(crate) const START_STEP_HINT: std::time::Duration = std::time::Duration::fro
 #[cfg(windows)]
 pub(crate) const STOP_STEP_HINT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Who started this daemon.
-pub(crate) enum Starter {
-    /// Nothing to report to: a console, a wallet, a Unix service manager.
-    /// `inherited` was read before any handler was installed.
-    Console { inherited: Inherited },
-    /// The Windows service manager, through its dispatcher's status.
+/// Who started this daemon: the stops it takes, and on Windows the status
+/// it reports to the service manager. A console start has no status.
+pub(crate) struct Starter {
+    /// Read before any handler was installed, or
+    /// [`Inherited::under_service_manager`] for the service manager.
+    inherited: Inherited,
+    /// The service manager's status. `None` for a console, a wallet, or a
+    /// Unix service manager: there is nothing to report to.
     #[cfg(windows)]
-    ServiceManager(&'static shekyl_win_sec::dispatcher::Status),
+    status: Option<&'static shekyl_win_sec::dispatcher::Status>,
 }
 
 impl Starter {
-    /// A console start, reading the inherited ignores now: call it before
-    /// anything in the process installs a handler.
-    pub(crate) fn console() -> Self {
-        Self::Console {
-            inherited: Inherited::at_start(),
+    /// A console start. `inherited` is [`Inherited::at_start`], read before
+    /// anything in the process installs a handler, or [`Inherited::none`]
+    /// in a test.
+    pub(crate) fn console(inherited: Inherited) -> Self {
+        Self {
+            inherited,
+            #[cfg(windows)]
+            status: None,
+        }
+    }
+
+    /// The Windows service manager, through its dispatcher's status. Its
+    /// stops are the manager's controls, not the console's events.
+    #[cfg(windows)]
+    pub(crate) fn service_manager(status: &'static shekyl_win_sec::dispatcher::Status) -> Self {
+        Self {
+            inherited: Inherited::under_service_manager(),
+            status: Some(status),
         }
     }
 
     /// The stops this start takes.
     pub(crate) fn inherited(&self) -> Inherited {
-        match self {
-            Self::Console { inherited } => *inherited,
-            #[cfg(windows)]
-            Self::ServiceManager(_) => Inherited::under_service_manager(),
-        }
+        self.inherited
     }
 
     /// Where a refusal made before the configuration names a log file is
@@ -76,72 +87,84 @@ impl Starter {
         cli: &shekyl_options::Cli,
         platform: &Platform,
     ) -> Option<std::path::PathBuf> {
-        match self {
-            Self::Console { .. } => {
-                let _ = (cli, platform);
-                None
-            }
-            #[cfg(windows)]
-            Self::ServiceManager(_) => {
-                use shekyl_daemon_config::{paths, resolve::chosen_network, RunMode};
-                paths::root(platform, RunMode::Service, "service")
-                    .ok()
-                    .map(|root| paths::log_file_default(&root, chosen_network(cli)))
-            }
+        #[cfg(windows)]
+        if self.status.is_some() {
+            use shekyl_daemon_config::{paths, resolve::chosen_network, RunMode};
+            return paths::root(platform, RunMode::Service, "service")
+                .ok()
+                .map(|root| paths::log_file_default(&root, chosen_network(cli)));
         }
+        let _ = (self, cli, platform);
+        None
     }
 
     /// One step of the start is done.
     pub(crate) fn step(&self) {
-        match self {
-            Self::Console { .. } => {}
-            #[cfg(windows)]
-            Self::ServiceManager(status) => {
-                if let Err(e) = status.starting(START_STEP_HINT) {
-                    tracing::debug!(target: "daemon", "the service manager was not told of a start step: {e}");
-                }
-            }
+        #[cfg(windows)]
+        if let Err(e) = self.tell(|status| status.starting(START_STEP_HINT)) {
+            tracing::debug!(
+                target: "daemon",
+                "the service manager was not told of a start step: {e}"
+            );
         }
+        #[cfg(not(windows))]
+        let _ = self;
     }
 
-    /// The node can be found: its rendezvous record is published.
+    /// The node can be found: its rendezvous record is published. A missed
+    /// report is a warning: "running" is what an install waits on.
     pub(crate) fn running(&self) {
-        match self {
-            Self::Console { .. } => {}
-            #[cfg(windows)]
-            Self::ServiceManager(status) => {
-                if let Err(e) = status.running() {
-                    tracing::warn!(target: "daemon", "the service manager was not told the node runs: {e}");
-                }
-            }
+        #[cfg(windows)]
+        if let Err(e) = self.tell(shekyl_win_sec::dispatcher::Status::running) {
+            tracing::warn!(
+                target: "daemon",
+                "the service manager was not told the node runs: {e}"
+            );
         }
+        #[cfg(not(windows))]
+        let _ = self;
     }
 
     /// One step of the stop is done, or begins.
     pub(crate) fn stopping(&self) {
-        match self {
-            Self::Console { .. } => {}
-            #[cfg(windows)]
-            Self::ServiceManager(status) => {
-                if let Err(e) = status.stopping(STOP_STEP_HINT) {
-                    tracing::debug!(target: "daemon", "the service manager was not told of a stop step: {e}");
-                }
-            }
+        #[cfg(windows)]
+        if let Err(e) = self.tell(|status| status.stopping(STOP_STEP_HINT)) {
+            tracing::debug!(
+                target: "daemon",
+                "the service manager was not told of a stop step: {e}"
+            );
+        }
+        #[cfg(not(windows))]
+        let _ = self;
+    }
+
+    /// Report one status, when this start has a service manager to tell.
+    /// A console start has none, which is success: there is nobody to tell.
+    /// The caller logs a refusal; the manager's record is not the node's.
+    #[cfg(windows)]
+    fn tell(
+        &self,
+        report: impl FnOnce(&shekyl_win_sec::dispatcher::Status) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        match self.status {
+            Some(status) => report(status),
+            None => Ok(()),
         }
     }
 }
 
 /// Whether a start with this command line answers the service manager:
-/// `service` on a real start. `--help`, `--version`, `--config-verify` and
-/// `--rpc-console-key-reset` run at an administrator's console with
-/// `service` too, and print or check without starting a service.
+/// `service` on a real start. A [`shekyl_daemon_config::ConsoleSession`]
+/// runs at an administrator's console with `service` too, and prints or
+/// checks without starting a service.
 #[cfg(any(windows, test))]
 fn serves_the_service_manager(cli: &shekyl_options::Cli) -> bool {
     let given = |name: &str| cli.given.iter().any(|g| g.row.name == name);
-    given("service")
-        && !["help", "version", "config-verify", "rpc-console-key-reset"]
-            .into_iter()
-            .any(given)
+    let console_session = cli
+        .given
+        .iter()
+        .any(|g| shekyl_daemon_config::ConsoleSession::from_name(g.row.name).is_some());
+    given("service") && !console_session
 }
 
 /// [`serves_the_service_manager`] for the process's argument vector. A
@@ -171,13 +194,13 @@ pub(crate) fn serve(args: &[std::ffi::OsString], platform: &Platform) -> i32 {
             &owned_args,
             &owned_platform,
             shekyl_daemon_config::load,
-            &Starter::ServiceManager(status),
+            &Starter::service_manager(status),
         )
     };
     let on_control = |control: Control| {
         shekyl_process::stop::service_control(match control {
-            Control::Stop => shekyl_process::stop::Trigger::ServiceStop,
-            Control::Preshutdown => shekyl_process::stop::Trigger::Preshutdown,
+            Control::Stop => shekyl_process::stop::ServiceControl::Stop,
+            Control::Preshutdown => shekyl_process::stop::ServiceControl::Preshutdown,
         });
     };
     match dispatch(body, on_control, STOP_STEP_HINT) {
@@ -204,23 +227,31 @@ mod tests {
 
     /// Only a real start with `service` enters the service manager's
     /// dispatcher: the installed service's command line does, and an
-    /// administrator's check, recovery, help or version with `service` runs
-    /// at the console. Red edits: enter on `service` whatever else is
-    /// given, or drop any one of the four console words.
+    /// administrator's console session with `service` runs at the console.
+    /// The sessions are the table's ([`shekyl_daemon_config::ConsoleSession`]).
+    /// Red edits: enter on `service` whatever else is given, or drop a
+    /// session from that set.
     #[test]
     fn only_a_real_service_start_answers_the_service_manager() {
+        use shekyl_daemon_config::{ConsoleSession, TABLE};
         assert!(serves(&["--service", "--network", "testnet"]));
         assert!(!serves(&["--network", "testnet"]));
-        for console in [
-            "--help",
-            "--version",
-            "--config-verify",
-            "--rpc-console-key-reset",
-        ] {
+        let mut sessions = 0;
+        for row in TABLE.rows {
+            let Some(session) = ConsoleSession::from_name(row.name) else {
+                continue;
+            };
+            sessions += 1;
+            let flag = format!("--{}", session.name());
             assert!(
-                !serves(&["--service", "--network", "testnet", console]),
-                "{console} runs at the console"
+                !serves(&["--service", "--network", "testnet", &flag]),
+                "{flag} runs at the console"
             );
         }
+        assert_eq!(
+            sessions,
+            ConsoleSession::ALL.len(),
+            "a console session has no row"
+        );
     }
 }

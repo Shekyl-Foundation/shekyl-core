@@ -175,9 +175,7 @@ fn a_stop_request_runs_the_one_stop_path() {
         crate::tor::prepare(None).0,
         shekyl_daemon_rpc::run::prepare(None, None).expect("the RPC's runtime"),
         None,
-        &crate::service::Starter::Console {
-            inherited: shekyl_process::stop::Inherited::none(),
-        },
+        &crate::service::Starter::console(shekyl_process::stop::Inherited::none()),
     );
     requester.join().unwrap();
     assert_eq!(status, 0, "a requested stop is the exit status 0");
@@ -344,9 +342,7 @@ fn a_tor_supervisor_the_scheduler_refuses_stops_the_daemon_failed() {
         crate::tor::prepare(None).0,
         shekyl_daemon_rpc::run::prepare(None, None).expect("the RPC's runtime"),
         None,
-        &crate::service::Starter::Console {
-            inherited: shekyl_process::stop::Inherited::none(),
-        },
+        &crate::service::Starter::console(shekyl_process::stop::Inherited::none()),
     );
     // A backstop that already fired has gone; the status says so below.
     let _sent = finished.send(());
