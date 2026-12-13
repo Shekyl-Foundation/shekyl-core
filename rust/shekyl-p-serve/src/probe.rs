@@ -241,11 +241,18 @@ impl std::fmt::Debug for ProbeHold {
     }
 }
 
-/// Who is told that a probe arrived. Called on the connection task, at
-/// once, with the mark the holder gave when it put the nonce in the table.
+/// Who is told what came in through the onion: the holder's probe, with the
+/// mark it gave when it put the nonce in the table, or any other request.
+/// Called on the connection task, at once, when the head has been read.
 pub trait ProbeSink: Send + Sync + 'static {
     /// The probe minted at `minted_at` came back through the onion.
     fn arrived(&self, minted_at: u64);
+
+    /// A head that is not one of the holder's probes was read, whatever it
+    /// is answered with. Something came in through the onion (Rick,
+    /// 2026-12-12: an arrival restarts the persona's wait for its own
+    /// check). It proves nothing about the path and is told nothing else.
+    fn request(&self);
 }
 
 /// What an endpoint recognises probes with: the table, and who hears an

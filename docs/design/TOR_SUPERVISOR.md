@@ -1200,7 +1200,10 @@ an outage sooner. On the floor device, with its link taken down under a
 running Tor, Tor spoke 61 s later in one run and 991 s later in another
 (2026-12-11): how soon depends on what Tor was doing when the link went.
 Until Tor says so the facet stays `Reachable` on the last probe's evidence,
-and its age says how old that is.
+and its age says how old that is. This is the daemon's limit. A persona's
+host also asks for a check of its own when nothing has come in through its
+onion for `CHECK_SPACING` (`TOR_PERSONA_HOST_ROUND.md` §5; Rick,
+2026-12-12), since Tor sometimes never speaks.
 
 A republish has two triggers only: the overdue upload and the two-miss
 rule.

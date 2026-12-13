@@ -322,3 +322,57 @@ async fn a_cancelled_run_is_still_up() {
         }
     );
 }
+
+/// **An arrival restarts the wait for silence and does nothing else**
+/// (Rick, 2026-12-12). A request and the probe's own arrival each move the
+/// wait's latest arrival. Neither changes the row or the bond gate's
+/// confirmation: only the instance's check does. The edits that make this
+/// red: a request that is not told to the wait, or an arrival that mints a
+/// confirmation or touches the verdict.
+#[test]
+fn an_arrival_restarts_the_wait_and_moves_no_verdict() {
+    use shekyl_p_serve::ProbeSink as _;
+
+    use super::verdict::Confirmations;
+    use super::{ArrivalsToInstance, Heard};
+
+    let mut rig = rig();
+    let onion = OnionIdentity::from_keypair(
+        shekyl_onion_key::OnionKeypair::ephemeral().expect("OS CSPRNG"),
+    );
+    let mark = rig.host.route_up(SOCKS);
+    rig.host.inbound(mark, onion.service_id(), held());
+    let confirmations = Confirmations::new(Arc::clone(&rig.shared.verdicts), PSlot::from_raw(3));
+    let reading = rig.reading();
+    assert_eq!(reading, OnionReading::Confirmed);
+    let confirmed = format!("{:?}", confirmations.confirmed());
+
+    let (_owner, inbox) = instance_inbox();
+    let (heard, mut hearing) = Heard::new();
+    let arrivals = ArrivalsToInstance {
+        instance: inbox.poster(),
+        heard,
+    };
+
+    arrivals.request();
+    assert!(
+        hearing.has_changed().expect("the sender lives"),
+        "a request restarts the wait"
+    );
+    let after_request = *hearing.borrow_and_update();
+    assert_eq!(rig.reading(), reading, "and moves no verdict");
+    assert_eq!(format!("{:?}", confirmations.confirmed()), confirmed);
+
+    arrivals.arrived(MINTED_AT);
+    assert!(
+        hearing.has_changed().expect("the sender lives"),
+        "the probe's arrival restarts it too"
+    );
+    assert!(*hearing.borrow_and_update() >= after_request);
+    assert_eq!(
+        rig.reading(),
+        reading,
+        "its verdict is the instance's to give"
+    );
+    assert_eq!(format!("{:?}", confirmations.confirmed()), confirmed);
+}
