@@ -2,10 +2,12 @@
 Description=Shekyl RPC tunnel
 After=network-online.target
 Wants=network-online.target
-# A failed start or exit is restarted 30 seconds later, at most three times
-# in ten minutes; the fourth start is refused and the unit shows as failed
-# (SWR-Q4; Rick, 2026-12-13), as the daemon's does. Clear the count with
-# `systemctl reset-failed shekyl-rpc-tunnel` once the cause is fixed.
+# Restart= below runs the tunnel again 30 seconds after a failed start or
+# exit. The unit allows 3 starts in the 600 seconds that begin at the
+# first of them; the next start in that window is refused and the unit
+# shows as failed (SWR-Q4; Rick, 2026-12-13). A long run does not clear
+# the count. Clear it with `systemctl reset-failed shekyl-rpc-tunnel`
+# once the cause is fixed.
 StartLimitIntervalSec=600
 StartLimitBurst=3
 

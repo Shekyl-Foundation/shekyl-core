@@ -13,12 +13,16 @@ Five checks over an enumerated set of files:
    a `shekyl-daemon-config` test holds equal to the table). A command-line
    row is fine there; a file-only row is not. A unit that restarts
    `shekyld` counts exit 130 clean (`SuccessExitStatus=130`): a second
-   stop is the operator's, never restarted (Rick, 2026-11-21). It also
-   stops after three failed starts in ten minutes and shows as failed
-   (`StartLimitBurst=3`, `StartLimitIntervalSec=600`, in `[Unit]`; SWR-Q4,
-   Rick, 2026-12-13): systemd's own limit, five starts in ten seconds, is
-   never reached at a `RestartSec` of seconds, so the unit would retry
-   forever. The tunnel's unit is held to the same limit (check 6).
+   stop is the operator's, never restarted (Rick, 2026-11-21). `Restart`
+   and `SuccessExitStatus` are read from `[Service]`; an assignment in
+   another section does not change them. A unit that restarts also carries
+   the start limit in `[Unit]` and in no other section
+   (`StartLimitBurst=3`, `StartLimitIntervalSec=600`; SWR-Q4, Rick,
+   2026-12-13). systemd allows those three starts in the 600 seconds that
+   begin at the first and refuses the next start until that window has
+   passed. A long run does not open a new window. systemd's own limit,
+   five starts in ten seconds, is never reached at a `RestartSec` of
+   seconds. The tunnel's unit is held to the same limit (check 6).
 2. No launcher (a unit, the rc.d script, the launchd job) passes
    `--data-dir`: a node's data directory is the daemon's default, the
    network's name under its root (Rick, 2026-12-11). A unit that names
@@ -65,8 +69,9 @@ Five checks over an enumerated set of files:
    directory, `/var/lib/<StateDirectory>` at mode 0700 (`/var/db/...` made
    0700 by the rc.d prestart), and its log in its own log directory; and
    pass `--listen`, if they pass it, as a loopback address. The unit is
-   `Restart=on-failure` with `SuccessExitStatus=130` and check 1's start
-   limit, and the rc.d script's restart loop and clean-exit
+   `Restart=on-failure` with `SuccessExitStatus=130`, both read from
+   `[Service]`, and check 1's start limit in `[Unit]`. The rc.d script's
+   restart loop and clean-exit
    rule are the daemon script's, at the tunnel unit's `RestartSec`. The
    unit carries the hardening set (Rick, 2026-11-16), each directive at its
    ruled value (`TUNNEL_HARDENING`).
@@ -152,6 +157,7 @@ import re
 import shlex
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 TABLE_FRAGMENT = "docs/generated/shekyld_options.md"
@@ -282,56 +288,93 @@ def tunnel_rows(table_rs: str) -> dict[str, str]:
 # Settings systemd adds to on each line, as a list of words; an empty
 # assignment clears the list. Every other setting is the last line's value.
 LIST_SETTINGS = ("SuccessExitStatus",)
-# A restarting unit's start limit (check 1; SWR-Q4, Rick, 2026-12-13): the
-# fourth start in ten minutes is refused and the unit shows as failed.
-# systemd reads it from [Unit].
-START_LIMIT = {"StartLimitIntervalSec": "600", "StartLimitBurst": "3"}
+# The sections systemd reads. A setting in another section is not the setting.
+UNIT_SECTION = "Unit"
+SERVICE_SECTION = "Service"
+# A restarting unit's start limit (check 1; SWR-Q4, Rick, 2026-12-13).
+# The window begins at the first counted start and lasts
+# START_LIMIT_INTERVAL_SEC. systemd allows START_LIMIT_BURST_COUNT starts
+# in that window and refuses the next one. A long run does not open a new
+# window. systemd reads the two settings from [Unit].
+START_LIMIT_INTERVAL_KEY = "StartLimitIntervalSec"
+START_LIMIT_BURST_KEY = "StartLimitBurst"
+START_LIMIT_INTERVAL_SEC = "600"
+START_LIMIT_BURST_COUNT = "3"
+START_LIMIT = {
+    START_LIMIT_INTERVAL_KEY: START_LIMIT_INTERVAL_SEC,
+    START_LIMIT_BURST_KEY: START_LIMIT_BURST_COUNT,
+}
 
 
-def unit_fields(text: str) -> dict[str, str]:
-    fields: dict[str, str] = {}
+@dataclass(frozen=True)
+class ParsedUnit:
+    """One unit file, read once, with each assignment under the `[section]` systemd reads.
+
+    A later assignment in another section cannot stand in for this one.
+    Restart policy is `[Service]`. The start limit is `[Unit]`.
+    """
+
+    sections: dict[str, dict[str, str]]
+
+    def section(self, name: str) -> dict[str, str]:
+        """The assignments under `[name]`, or an empty map when the section is absent."""
+        return self.sections.get(name, {})
+
+
+def assign_setting(fields: dict[str, str], key: str, value: str) -> None:
+    """Record one assignment. A list setting appends words; an empty assignment clears it; anything else is last-wins."""
+    if key in LIST_SETTINGS and value and fields.get(key):
+        value = f"{fields[key]} {value}"
+    fields[key] = value
+
+
+def parse_unit(text: str) -> ParsedUnit:
+    """Read a unit file once. Each assignment stays in the section that contains it."""
+    sections: dict[str, dict[str, str]] = {}
+    current: dict[str, str] | None = None
     for line in text.splitlines():
         line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = sections.setdefault(line[1:-1].strip(), {})
+            continue
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
         key, value = key.strip(), value.strip()
-        if key in LIST_SETTINGS and value and fields.get(key):
-            value = f"{fields[key]} {value}"
-        fields[key] = value
-    return fields
+        if current is None:
+            current = sections.setdefault("", {})
+        assign_setting(current, key, value)
+    return ParsedUnit(sections)
 
 
-def section_fields(text: str, section: str) -> dict[str, str]:
-    """The settings of one `[section]` of a unit, the last assignment of each winning."""
-    fields: dict[str, str] = {}
-    current = None
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("[") and line.endswith("]"):
-            current = line[1:-1]
-            continue
-        if current != section or not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        fields[key.strip()] = value.strip()
-    return fields
+def _placed(section: str) -> str:
+    """Where a setting sits, for an error. A blank section is the lines before the first header."""
+    return f"[{section}]" if section else "the lines before a section"
 
 
-def start_limit(rel: str, text: str) -> list[str]:
-    """A restarting unit carries the start limit in [Unit] and nowhere else."""
+def start_limit(rel: str, parsed: ParsedUnit) -> list[str]:
+    """A restarting unit carries the start limit in [Unit] and in no other section."""
     errors: list[str] = []
-    unit = section_fields(text, "Unit")
-    service = section_fields(text, "Service")
+    for section, fields in parsed.sections.items():
+        if section == UNIT_SECTION:
+            continue
+        for key in START_LIMIT:
+            if key in fields:
+                errors.append(f"{rel}: {key} is in {_placed(section)}; the start limit is a [{UNIT_SECTION}] setting")
+    unit = parsed.section(UNIT_SECTION)
     for key, value in START_LIMIT.items():
-        if key in service:
-            errors.append(f"{rel}: {key} is in [Service]; the start limit is a [Unit] setting")
-        elif unit.get(key) != value:
+        if unit.get(key) != value:
             errors.append(
-                f"{rel}: [Unit] {key}={unit.get(key)}, not {value}; a restarting unit stops after three "
-                "failed starts in ten minutes and shows as failed (SWR-Q4)"
+                f"{rel}: [{UNIT_SECTION}] {key}={unit.get(key)}, not {value}; a restarting unit allows "
+                f"{START_LIMIT_BURST_COUNT} starts in {START_LIMIT_INTERVAL_SEC} seconds from the first, "
+                "and the next start in that window shows it failed (SWR-Q4)"
             )
     return errors
+
+
+def service_restarts(service: dict[str, str]) -> bool:
+    """`[Service] Restart=` asks systemd to start the process again. `no`, and an absent setting, do not."""
+    return service.get("Restart") not in (None, "no")
 
 
 def second_stop_is_clean(fields: dict[str, str]) -> bool:
@@ -377,35 +420,36 @@ def no_data_dir(rel: str, where: str, values: dict[str, str]) -> list[str]:
     return []
 
 
-def check_unit(rel: str, text: str, live: dict[str, str], service_home: str) -> list[str]:
+def check_unit(rel: str, parsed: ParsedUnit, live: dict[str, str], service_home: str) -> list[str]:
     errors: list[str] = []
-    fields = unit_fields(text)
-    exec_start = fields.get("ExecStart")
+    # systemd runs [Service]. A later assignment in [Install] is not the process it starts.
+    service = parsed.section(SERVICE_SECTION)
+    exec_start = service.get("ExecStart")
     if not exec_start or "shekyld" not in exec_start:
         return [f"{rel}: no ExecStart that runs shekyld"]
     flags, values = exec_flags(exec_start)
     errors.extend(command_line_rows(rel, "ExecStart", flags, live))
-    restart = fields.get("Restart")
-    if restart not in (None, "no") and not second_stop_is_clean(fields):
+    restart = service.get("Restart")
+    if service_restarts(service) and not second_stop_is_clean(service):
         errors.append(
             f"{rel}: Restart={restart} without SuccessExitStatus={SECOND_STOP_STATUS}; a second stop's "
             "exit is the operator's and must not restart shekyld"
         )
-    if restart not in (None, "no"):
-        errors.extend(start_limit(rel, text))
-    state = fields.get("StateDirectory")
-    logs = fields.get("LogsDirectory")
+    if service_restarts(service):
+        errors.extend(start_limit(rel, parsed))
+    state = service.get("StateDirectory")
+    logs = service.get("LogsDirectory")
     errors.extend(no_data_dir(rel, "ExecStart", values))
     if "log-file" in values:
         if not logs:
             errors.append(f"{rel}: ExecStart names --log-file but the unit has no LogsDirectory")
         elif str(Path(values["log-file"]).parent) != f"/var/log/{logs}":
             errors.append(f"{rel}: --log-file {values['log-file']} is not under /var/log/{logs} (LogsDirectory)")
-    runtime = fields.get("RuntimeDirectory")
+    runtime = service.get("RuntimeDirectory")
     if "service" in flags:
         if "rpc-socket-dir" in values:
             errors.append(f"{rel}: ExecStart names --service and --rpc-socket-dir; a service is given no socket directory")
-        if runtime != "shekyl" or fields.get("RuntimeDirectoryMode") != "0755":
+        if runtime != "shekyl" or service.get("RuntimeDirectoryMode") != "0755":
             errors.append(f"{rel}: a --service unit needs the service's rendezvous directory: RuntimeDirectory=shekyl with RuntimeDirectoryMode=0755")
         data_dir = f"{service_home}/{values.get('network', 'mainnet')}"
         if state and f"/var/lib/{state}" != data_dir:
@@ -415,7 +459,7 @@ def check_unit(rel: str, text: str, live: dict[str, str], service_home: str) -> 
             )
         if not state:
             errors.append(f"{rel}: a --service unit has no StateDirectory for its data directory")
-        elif fields.get("StateDirectoryMode") != DATA_HOME_MODE:
+        elif service.get("StateDirectoryMode") != DATA_HOME_MODE:
             errors.append(
                 f"{rel}: the service's data directory /var/lib/{state} is not StateDirectoryMode={DATA_HOME_MODE}"
             )
@@ -425,7 +469,7 @@ def check_unit(rel: str, text: str, live: dict[str, str], service_home: str) -> 
         errors.append(f"{rel}: ExecStart names --rpc-socket-dir but the unit has no RuntimeDirectory")
     elif values["rpc-socket-dir"] != f"/run/{runtime}":
         errors.append(f"{rel}: --rpc-socket-dir {values['rpc-socket-dir']} is not /run/{runtime} (RuntimeDirectory)")
-    elif fields.get("RuntimeDirectoryMode") != "0700":
+    elif service.get("RuntimeDirectoryMode") != "0700":
         errors.append(f"{rel}: the socket directory /run/{runtime} is not RuntimeDirectoryMode=0700")
     return errors
 
@@ -899,47 +943,47 @@ def loopback_listen(rel: str, values: dict[str, str]) -> list[str]:
     return [f"{rel}: --listen {values['listen']} is not a loopback address; the tunnel serves its consumers on this host only"]
 
 
-def check_tunnel_unit(rel: str, text: str, rows: dict[str, str]) -> list[str]:
+def check_tunnel_unit(rel: str, parsed: ParsedUnit, rows: dict[str, str]) -> list[str]:
     errors: list[str] = []
-    fields = unit_fields(text)
-    exec_start = fields.get("ExecStart")
+    service = parsed.section(SERVICE_SECTION)
+    exec_start = service.get("ExecStart")
     if not exec_start or TUNNEL_BINARY not in exec_start:
         return [f"{rel}: no ExecStart that runs {TUNNEL_BINARY}"]
     flags, values = exec_flags(exec_start)
     errors.extend(command_line_rows(rel, "ExecStart", flags, rows, "the tunnel's table"))
     for key in ("User", "Group"):
-        if fields.get(key) != TUNNEL_ACCOUNT:
-            errors.append(f"{rel}: {key}={fields.get(key)}; the tunnel runs as its own account {TUNNEL_ACCOUNT}, never {SERVICE_ACCOUNT} and never root")
+        if service.get(key) != TUNNEL_ACCOUNT:
+            errors.append(f"{rel}: {key}={service.get(key)}; the tunnel runs as its own account {TUNNEL_ACCOUNT}, never {SERVICE_ACCOUNT} and never root")
     if "config-file" not in values:
         errors.append(f"{rel}: ExecStart names no --config-file; the tunnel's node, bundle and listener live there")
-    state = fields.get("StateDirectory")
+    state = service.get("StateDirectory")
     if not state:
         errors.append(f"{rel}: no StateDirectory for the tunnel's key")
     else:
-        if fields.get("StateDirectoryMode") != DATA_HOME_MODE:
+        if service.get("StateDirectoryMode") != DATA_HOME_MODE:
             errors.append(f"{rel}: the tunnel's state directory /var/lib/{state} is not StateDirectoryMode={DATA_HOME_MODE}")
         key = values.get("rpc-key-file")
         if key is None:
             errors.append(f"{rel}: ExecStart names no --rpc-key-file in the state directory")
         elif str(Path(key).parent) != f"/var/lib/{state}":
             errors.append(f"{rel}: --rpc-key-file {key} is not in /var/lib/{state} (StateDirectory)")
-    logs = fields.get("LogsDirectory")
+    logs = service.get("LogsDirectory")
     if "log-file" in values and (not logs or str(Path(values["log-file"]).parent) != f"/var/log/{logs}"):
         errors.append(f"{rel}: --log-file {values['log-file']} is not under /var/log/<LogsDirectory>")
     errors.extend(loopback_listen(rel, values))
     if (
-        fields.get("Restart") != "on-failure"
-        or not fields.get("RestartSec")
-        or not second_stop_is_clean(fields)
+        service.get("Restart") != "on-failure"
+        or not service.get("RestartSec")
+        or not second_stop_is_clean(service)
     ):
         errors.append(
             f"{rel}: the tunnel's unit is not Restart=on-failure with RestartSec "
             f"and SuccessExitStatus={SECOND_STOP_STATUS}"
         )
-    errors.extend(start_limit(rel, text))
+    errors.extend(start_limit(rel, parsed))
     for key, value in TUNNEL_HARDENING.items():
-        if fields.get(key) != value:
-            errors.append(f"{rel}: {key}={fields.get(key)}; the hardening set is {key}={value}")
+        if service.get(key) != value:
+            errors.append(f"{rel}: {key}={service.get(key)}; the hardening set is {key}={value}")
     return errors
 
 
@@ -1171,8 +1215,10 @@ def check(
         except OSError as e:
             errors.append(f"cannot read {rel}: {e}")
             continue
-        unit_texts[rel] = unit_fields(text)
-        errors.extend(check_unit(rel, text, live, linux_home))
+        parsed = parse_unit(text)
+        # The other launchers agree with the process systemd runs, which is [Service].
+        unit_texts[rel] = parsed.section(SERVICE_SECTION)
+        errors.extend(check_unit(rel, parsed, live, linux_home))
         if rel == template:
             errors.extend(check_template(rel, text, live))
     if template is not None and template not in unit_texts:
@@ -1214,9 +1260,10 @@ def check(
             tmpfiles_text = (repo / tmpfiles_rel).read_text(encoding="utf-8")
         except OSError as e:
             return errors + [f"cannot read the tunnel's launchers or the package's declarations: {e}"]
-        errors.extend(check_tunnel_unit(unit_rel, unit_text, tunnel_live))
-        errors.extend(check_tunnel_rc(rc_rel, rc_text, tunnel_live, unit_fields(unit_text)))
-        exec_start = unit_fields(unit_text).get("ExecStart") or ""
+        tunnel_unit = parse_unit(unit_text)
+        errors.extend(check_tunnel_unit(unit_rel, tunnel_unit, tunnel_live))
+        errors.extend(check_tunnel_rc(rc_rel, rc_text, tunnel_live, tunnel_unit.section(SERVICE_SECTION)))
+        exec_start = tunnel_unit.section(SERVICE_SECTION).get("ExecStart") or ""
         _, unit_values = exec_flags(exec_start)
         errors.extend(
             check_tunnel_packaging(sysusers_rel, sysusers_text, tmpfiles_rel, tmpfiles_text, unit_rel, unit_values)
@@ -1293,7 +1340,11 @@ def selftest() -> int:
         ("a fleet unit whose empty assignment clears 130 is named", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\nSuccessExitStatus=\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),
         ("a shipped unit without the start limit is named", unit_ok.replace("StartLimitBurst=3\n", ""), fleet_ok, gen_ok, ["u/shipped.service: [Unit] StartLimitBurst=None, not 3"]),
         ("a shipped unit with another start limit is named", unit_ok.replace("StartLimitIntervalSec=600", "StartLimitIntervalSec=10"), fleet_ok, gen_ok, ["[Unit] StartLimitIntervalSec=10, not 600"]),
-        ("a start limit in [Service] is named", unit_ok.replace("StartLimitBurst=3\n", "") + "StartLimitBurst=3\n", fleet_ok, gen_ok, ["StartLimitBurst is in [Service]"]),
+        ("a start limit in [Service] is named", unit_ok.replace("StartLimitBurst=3\n", "") + "StartLimitBurst=3\n", fleet_ok, gen_ok, ["StartLimitBurst is in [Service]", "[Unit] StartLimitBurst=None, not 3"]),
+        ("a start limit copied into [Service] is named", unit_ok + "StartLimitBurst=3\n", fleet_ok, gen_ok, ["u/shipped.service: StartLimitBurst is in [Service]"]),
+        ("a start limit copied into [Install] is named", unit_ok + "[Install]\nStartLimitIntervalSec=600\n", fleet_ok, gen_ok, ["StartLimitIntervalSec is in [Install]"]),
+        ("a Restart=no outside [Service] does not hide a restarting unit", unit_ok, fleet_ok.replace("[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n", "") + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\n[Install]\nRestart=no\n", gen_ok, ["u/fleet@.service: [Unit] StartLimitIntervalSec=None", "u/fleet@.service: [Unit] StartLimitBurst=None"]),
+        ("a SuccessExitStatus outside [Service] does not count a second stop clean", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\n[Install]\nSuccessExitStatus=130\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),
         ("a fleet unit that restarts without the start limit is named", unit_ok, fleet_ok.replace("[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n", "") + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\n", gen_ok, ["u/fleet@.service: [Unit] StartLimitIntervalSec=None", "u/fleet@.service: [Unit] StartLimitBurst=None"]),
         ("a unit that never restarts needs no start limit", unit_ok.replace("[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n", "").replace("Restart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n", "Restart=no\n"), fleet_ok, gen_ok, []),
         ("a fleet unit with 1300 is named", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=1300\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),

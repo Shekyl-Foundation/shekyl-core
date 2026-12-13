@@ -20,8 +20,8 @@
 [Unit]
 Description=Shekyl stagenet fleet node %i (clearnet detector, no tor)
 PartOf=skl-fleet.target
-# The shipped unit's start limit (SWR-Q4): a node that fails four starts in
-# ten minutes shows as failed rather than restarting forever.
+# The shipped unit's start limit (SWR-Q4): 3 starts in the 600 seconds that
+# begin at the first; the next start in that window is refused.
 StartLimitIntervalSec=600
 StartLimitBurst=3
 
