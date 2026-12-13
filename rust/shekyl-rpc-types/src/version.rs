@@ -164,7 +164,16 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// probe alone decided). A `reachable` that rests on the probe alone is
 /// thereby told apart from one the directories agreed with. A 4.15 reader
 /// ignores the key; a 4.16 reader of a 4.15 reply reads `null`.
-pub const CORE_RPC_VERSION_MINOR: u32 = 16;
+///
+/// 4.17: `archival_claim_show` loses `slash_epoch`, the slash scheduler's
+/// watermark (Rick, 2026-12-13). Its one reader was the wallet's check that
+/// the watermark had reached a Release's anchor, which the L16 pin makes
+/// always true at any block the cooldown admits
+/// (`shekyl-archival-retention`'s `release_cooldown` module docs); the
+/// check is deleted at the chain rule and in the wallet with it. A 4.16
+/// reader of a 4.17 reply finds the key missing; this tree's wallet reads
+/// a 4.17 reply.
+pub const CORE_RPC_VERSION_MINOR: u32 = 17;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -178,15 +187,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 16)` is `(4 << 16) | 16` = 262160. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 17)` is `(4 << 16) | 17` = 262161. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_160);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 16);
+        assert_eq!(CORE_RPC_VERSION, 262_161);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 17);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 16);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.16");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 17);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.17");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

@@ -1047,24 +1047,22 @@ enum ReleaseAuthKey {
 }
 
 /// The settlement epochs the fixture's facts sit in. Chosen so the cooldown
-/// and slash gates are **live** rather than vacuously satisfied: a
-/// never-served record passes both by short-circuit, which would make rows
-/// UB5/UB6 untested by a green fixture.
+/// is **live** rather than vacuously satisfied: a never-served record passes
+/// it by short-circuit, which would make row UB5 untested by a green
+/// fixture.
 const RELEASE_SERVED_EPOCH: u64 = 1;
 const RELEASE_CURRENT_EPOCH: u64 = 3;
 
 /// The record facts the door's Release arm reads (`release_terms_hold` in
 /// `shekyl-chain-rules`): the record's balance and interval-log length, its
-/// last served epoch, the slash watermark, and the current epoch. The
-/// admitting plant is a `CompleteTree` record serving through
-/// `RELEASE_SERVED_EPOCH` with a clean log, so the cooldown and slash gates
-/// are live, never vacuously satisfied.
+/// last served epoch, and the current epoch. The admitting plant is a
+/// `CompleteTree` record serving through `RELEASE_SERVED_EPOCH` with a clean
+/// log, so the cooldown is live, never vacuously satisfied.
 #[derive(Clone, Copy, Debug)]
 struct ReleasePlant {
     bonded_total: Option<u64>,
     bad_intervals: usize,
     last_served: Option<u64>,
-    watermark: Option<u64>,
     current: u64,
 }
 
@@ -1074,7 +1072,6 @@ impl ReleasePlant {
             bonded_total: Some(release_fixture().record_bonded_total),
             bad_intervals: 0,
             last_served: Some(RELEASE_SERVED_EPOCH),
-            watermark: Some(RELEASE_SERVED_EPOCH),
             current: RELEASE_CURRENT_EPOCH,
         }
     }
@@ -1090,7 +1087,6 @@ fn release_terms(parsed: &ParsedSubmission, plant: ReleasePlant) -> Result<(), B
         plant.bonded_total,
         plant.bad_intervals,
         plant.last_served,
-        plant.watermark,
         plant.current,
     )
 }
@@ -1968,8 +1964,8 @@ fn release_row_verdict(parsed: &ParsedSubmission, row: CenRow) -> Verdict {
 fn consensus_valid_release_passes_the_production_battery() {
     // Every leg the door runs on a Release: step 1's crypto (O6 → CT
     // balance → Bp+ → FCMP++ → PQC, the bond slot included), J13's pin
-    // against the record's committed key, and J16's terms (UB2, UB5, UB6,
-    // UB7, UB9) over the record the admitting plant describes.
+    // against the record's committed key, and J16's terms (UB2, UB5, UB7,
+    // UB9) over the record the admitting plant describes.
     let fx = release_fixture();
     assert!(
         step1(spend_chain(), &fx.parsed.tx).is_ok(),
@@ -1982,23 +1978,19 @@ fn consensus_valid_release_passes_the_production_battery() {
     assert_eq!(
         release_terms(&fx.parsed, ReleasePlant::admitting()),
         Ok(()),
-        "J16: a full exit past the cooldown with the slashes settled"
+        "J16: a full exit past the cooldown"
     );
 }
 
 #[test]
-fn the_cooldown_and_slash_gates_are_live_under_the_admitting_facts() {
+fn the_cooldown_is_live_under_the_admitting_facts() {
     // The positive case would go green with a never-served record, because
-    // the cooldown and the slash gate both short-circuit on `None`. This
-    // asserts the oracle is not that.
+    // the cooldown short-circuits on `None`. This asserts the oracle is not
+    // that.
     let plant = ReleasePlant::admitting();
     assert!(
         plant.last_served.is_some(),
-        "a never-served record satisfies UB5/UB6 vacuously"
-    );
-    assert!(
-        plant.watermark.is_some(),
-        "an unset watermark satisfies UB6 vacuously"
+        "a never-served record satisfies UB5 vacuously"
     );
 }
 
@@ -2079,7 +2071,6 @@ fn the_cooldown_is_enforced_against_the_gathered_anchor() {
     let fx = release_fixture();
     let recent = ReleasePlant {
         last_served: Some(RELEASE_CURRENT_EPOCH),
-        watermark: Some(RELEASE_CURRENT_EPOCH),
         ..ReleasePlant::admitting()
     };
     assert_eq!(
@@ -2091,26 +2082,6 @@ fn the_cooldown_is_enforced_against_the_gathered_anchor() {
         release_row_verdict(&fx.parsed, CenRow::J16),
         rejected(Rejection::Malformed)
     );
-}
-
-#[test]
-fn an_unsettled_slash_watermark_blocks_the_release() {
-    // Row UB6. The cooldown alone leaves a connect-ordering race open; the
-    // watermark must have reached the serve anchor. A watermark BEHIND the
-    // anchor is the fail-closed direction, and nothing settled yet is
-    // refused too.
-    let fx = release_fixture();
-    for watermark in [Some(RELEASE_SERVED_EPOCH - 1), None] {
-        let plant = ReleasePlant {
-            watermark,
-            ..ReleasePlant::admitting()
-        };
-        assert_eq!(
-            release_terms(&fx.parsed, plant),
-            Err(BondPostError::SlashSettlementPending),
-            "watermark {watermark:?} has not settled the served epoch"
-        );
-    }
 }
 
 #[test]

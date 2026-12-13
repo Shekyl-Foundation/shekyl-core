@@ -325,6 +325,23 @@ const _: () = assert!(
      yet; reorder the connect hooks before re-pinning this to zero"
 );
 
+/// **The L16 pin — every `Release` connects after its anchor epoch's fold**
+/// (`ARCHIVAL_TIMING_CONSTANTS.md` §2.2). The fold for epoch `E` runs in the
+/// block at `last_block(E + k)`; the cooldown first admits a `Release` for
+/// anchor `L` in the first block of epoch `L + RELEASE_COOLDOWN_EPOCHS`, judged
+/// against a parent at `last_block(L + RELEASE_COOLDOWN_EPOCHS − 1)`. That
+/// parent has folded `L` exactly when the cooldown exceeds `k`, on every
+/// schedule, since both are in epochs (`release_cooldown` module docs). No
+/// `Release` check reads the slash watermark: this pin is the guarantee.
+/// [`crate::ArchivalParams::validate`] refuses a parameter set that breaks it
+/// (`CooldownNotPastGrace`); this assert names it at the shipped constants.
+const _: () = assert!(
+    crate::bond_floor::RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS,
+    "RELEASE_COOLDOWN_EPOCHS must exceed SLASH_GRACE_EPOCHS: otherwise a Release \
+     the cooldown admits can connect before the block that folds its anchor \
+     epoch's slashes, and exit a record the fold would have slashed"
+);
+
 /// One baseline observation for a `(P_id, shard)` pair: an epoch at which a
 /// challenge was posed and could have been answered.
 ///

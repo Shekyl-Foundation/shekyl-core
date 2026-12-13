@@ -38,7 +38,6 @@ fn ready() -> ReleaseRecordState {
         bonded_total_atomic: BONDED_TOTAL,
         bad_interval_count: 0,
         last_served: ServeAnchor::ServedAt(4),
-        last_settled_slash: SlashWatermark::SettledThrough(4),
         // The boundary, read from the config-generated constant rather than
         // written out: a fixture that hardcodes the genesis value states the
         // cooldown a second time, and the copy is what goes stale.
@@ -215,7 +214,6 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             bonded_total_atomic: BONDED_TOTAL,
             bad_interval_count: 0,
             last_served: ServeAnchor::ServedAt(4),
-            last_settled_slash: SlashWatermark::SettledThrough(4),
         }),
         epochs: vec![],
     };
@@ -379,7 +377,6 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
                 bonded_total_atomic: BONDED_TOTAL,
                 bad_interval_count: 0,
                 last_served: ServeAnchor::ServedAt(4),
-                last_settled_slash: SlashWatermark::SettledThrough(4),
             }),
             epochs: vec![],
         },
@@ -534,7 +531,6 @@ fn the_record_carries_the_persona_it_was_read_for() {
             bonded_total_atomic: 2_250_000_000,
             bad_interval_count: 1,
             last_served: ServeAnchor::ServedAt(4),
-            last_settled_slash: SlashWatermark::SettledThrough(4),
         }),
         epochs: vec![],
     };
@@ -585,7 +581,6 @@ fn a_record_served_at_epoch_zero_is_refused_by_its_own_anchor() {
     );
     let mut r = ready();
     r.last_served = ServeAnchor::ServedAt(0);
-    r.last_settled_slash = SlashWatermark::SettledThrough(0);
     r.current_settlement_epoch = 0;
 
     let err = r
@@ -629,55 +624,14 @@ fn the_cooldown_boundary_is_refused_below_and_allowed_at() {
         .expect("the boundary epoch itself is elapsed");
 }
 
-/// Slash settlement is a separate gate from the cooldown and is NOT implied
-/// by it: this record's cooldown has elapsed and it is still refused,
-/// because the scheduler has not folded the anchor epoch. That is the
-/// one-block connect-ordering race the second predicate closes.
-#[test]
-fn slash_settlement_is_checked_even_when_the_cooldown_has_elapsed() {
-    let mut r = ready();
-    r.last_settled_slash = SlashWatermark::SettledThrough(3);
-    assert!(release_cooldown_elapsed(
-        r.last_served.as_verify_operand(),
-        r.current_settlement_epoch,
-        shekyl_archival_retention::archival_params()
-    ));
-    assert_eq!(
-        r.ensure_exit_ready(),
-        Err(ReleaseNotReady::SlashSettlementPending {
-            last_served: ServeAnchor::ServedAt(4),
-            watermark: SlashWatermark::SettledThrough(3),
-        })
-    );
-}
-
-/// A watermark of "nothing settled yet" refuses a served record — the one
-/// operand whose absence is restrictive rather than permissive. A shared
-/// "absent" encoding across both anchors would have made this permissive by
-/// construction, which is why they are separate types.
-#[test]
-fn an_unsettled_scheduler_refuses_a_served_record() {
-    let mut r = ready();
-    r.last_settled_slash = SlashWatermark::NothingSettled;
-    assert_eq!(
-        r.ensure_exit_ready(),
-        Err(ReleaseNotReady::SlashSettlementPending {
-            last_served: ServeAnchor::ServedAt(4),
-            watermark: SlashWatermark::NothingSettled,
-        })
-    );
-}
-
-/// A never-served record exits immediately: both predicates are vacuous,
-/// and the watermark being absent does not matter because there is no
-/// anchor to cover. The permissive branch is correct when the daemon
-/// asserts it — the producer must not be fail-closed on a fact not in
+/// A never-served record exits immediately: the cooldown is vacuous, as
+/// there is no anchor to cover. The permissive branch is correct when the
+/// daemon asserts it — the producer must not be fail-closed on a fact not in
 /// doubt.
 #[test]
-fn a_never_served_record_is_ready_regardless_of_the_watermark() {
+fn a_never_served_record_is_ready_at_any_epoch() {
     let mut r = ready();
     r.last_served = ServeAnchor::NeverServed;
-    r.last_settled_slash = SlashWatermark::NothingSettled;
     r.current_settlement_epoch = 0;
     r.ensure_exit_ready()
         .expect("nothing served means nothing whose settlement an exit could outrun");

@@ -99,10 +99,9 @@ pub struct EpochSnapshot {
 /// The whole-record release-cooldown anchor, as the **daemon folded it**.
 ///
 /// Deliberately not an `Option<u64>` at rest, and the reason is a safety
-/// boundary rather than a style preference. Both consensus predicates that
-/// consume this operand treat an absent anchor as *permissive*:
-/// `release_cooldown_elapsed` returns `true` on `None`, and
-/// `slashes_settled_through` returns `true` on `None`. That is correct at the
+/// boundary rather than a style preference. The consensus predicate that
+/// consumes this operand treats an absent anchor as *permissive*:
+/// `release_cooldown_elapsed` returns `true` on `None`. That is correct at the
 /// daemon, where absence can only mean "no pass inside the cooldown's
 /// window": the record never passed a draw, or its last pass is old enough
 /// that its cooldown has elapsed and its epoch's slash deadline has run
@@ -129,11 +128,11 @@ pub enum ServeAnchor {
 }
 
 impl ServeAnchor {
-    /// The consensus predicates' operand form.
+    /// The consensus predicate's operand form.
     ///
     /// The single place this becomes an `Option`, so every `None` reaching
-    /// `release_cooldown_elapsed` / `slashes_settled_through` provably came
-    /// from a daemon that said "never served" — not from a missing field.
+    /// `release_cooldown_elapsed` provably came from a daemon that said
+    /// "never served" — not from a missing field.
     #[must_use]
     pub const fn as_verify_operand(self) -> Option<u64> {
         match self {
@@ -150,46 +149,6 @@ impl fmt::Display for ServeAnchor {
         match self {
             Self::NeverServed => f.write_str("never"),
             Self::ServedAt(epoch) => write!(f, "epoch {epoch}"),
-        }
-    }
-}
-
-/// The slash scheduler's monotone watermark, as the daemon reported it.
-///
-/// The storage sentinel (`u64::MAX` = nothing settled yet) is resolved
-/// daemon-side, so it never reaches this type.
-///
-/// Note the deliberate asymmetry with [`ServeAnchor`]: absence on *this*
-/// operand is already fail-closed at consensus — `slashes_settled_through`
-/// returns `false` when the watermark is absent but an anchor exists. The two
-/// therefore cannot share one "absent" encoding without being wrong for one of
-/// them, which is why they are separate types rather than two `Option<u64>`s.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlashWatermark {
-    /// No settlement epoch has been slash-processed yet.
-    NothingSettled,
-    /// Every epoch up to and including this one has been processed.
-    SettledThrough(u64),
-}
-
-impl SlashWatermark {
-    /// The consensus predicate's operand form.
-    #[must_use]
-    pub const fn as_verify_operand(self) -> Option<u64> {
-        match self {
-            Self::NothingSettled => None,
-            Self::SettledThrough(epoch) => Some(epoch),
-        }
-    }
-}
-
-/// As [`ServeAnchor`]'s: the absent arm names itself rather than rendering as a
-/// missing or defaulted number.
-impl fmt::Display for SlashWatermark {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NothingSettled => f.write_str("nothing settled"),
-            Self::SettledThrough(epoch) => write!(f, "settled through epoch {epoch}"),
         }
     }
 }
@@ -225,8 +184,6 @@ pub struct BondContext {
     /// The release-cooldown anchor. See [`ServeAnchor`] for why this is not an
     /// `Option<u64>`.
     pub last_served: ServeAnchor,
-    /// The slash scheduler's watermark. See [`SlashWatermark`].
-    pub last_settled_slash: SlashWatermark,
 }
 
 impl BondContext {
@@ -453,12 +410,6 @@ impl EmissionClaimSource {
                         .0
                         .map_or(ServeAnchor::NeverServed, |epoch| {
                             ServeAnchor::ServedAt(epoch.0)
-                        }),
-                    last_settled_slash: reply
-                        .slash_epoch
-                        .0
-                        .map_or(SlashWatermark::NothingSettled, |epoch| {
-                            SlashWatermark::SettledThrough(epoch.0)
                         }),
                 })
             }

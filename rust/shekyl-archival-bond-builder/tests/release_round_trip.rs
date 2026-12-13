@@ -19,8 +19,8 @@
 //! vin and asserting the specific arm. That is mutation-testing the producer:
 //! it proves the field is load-bearing rather than incidentally correct.
 //!
-//! Four arms are *record state the producer does not set*: `IntervalLogFull`,
-//! `CooldownNotElapsed`, `SlashSettlementPending`, `RecordMissing`. Driving
+//! Three arms are *record state the producer does not set*: `IntervalLogFull`,
+//! `CooldownNotElapsed`, `RecordMissing`. Driving
 //! those here would test the verifier, which consensus already covers. What is
 //! worth testing on them is the **caller's precondition check** — that
 //! `AssembleRelease` refuses to assemble against a record that is not ready
@@ -73,9 +73,8 @@ fn verify(v: &ArchivalBondPostVin) -> Result<(), BondPostError> {
         Some(BONDED),
         0,
         // Never served: the record has earned nothing whose settlement an exit
-        // could outrun, so both cooldown predicates pass vacuously. This is the
+        // could outrun, so the cooldown passes vacuously. This is the
         // verifier's own permissive branch, exercised deliberately.
-        None,
         None,
         7,
     )
@@ -94,7 +93,7 @@ fn a_built_release_vin_verifies_against_consensus() {
 #[test]
 fn never_served_is_a_legitimate_exit_not_a_refusal() {
     let v = vin();
-    verify_release_bond_post(&v, Some(BONDED), 0, None, None, 0)
+    verify_release_bond_post(&v, Some(BONDED), 0, None, 0)
         .expect("a record that never served can exit immediately");
 }
 
