@@ -514,8 +514,9 @@ implies. They were set against a C path that no longer exists, and the
 measured costs are many times them
 ([`RANDOMX_ROUNDING_DECISION.md`](RANDOMX_ROUNDING_DECISION.md) §7).
 No new target is stated here. The gate that holds is the ratio:
-`LATENCY_RATIO_BUDGET` = 3.0 in
-`rust/shekyl-randomx-differential/src/mode_latency.rs`, the Rust
+`LATENCY_RATIO_BUDGET` = 4.0 in
+`rust/shekyl-randomx-differential/src/mode_latency.rs` (re-derived
+from 3.0 on 2026-12-13; the derivation is on the constant), the Rust
 verifier's median hash time against the C reference's interpreter on
 the same hardware. Restated targets are Rick's ruling
 ([`docs/FOLLOWUPS.md`](../FOLLOWUPS.md)).
@@ -523,7 +524,8 @@ the same hardware. Restated targets are Rick's ruling
 The C baseline is the current light-VM-JIT path described by
 `src/crypto/rx-slow-hash.c` comments: roughly 10-15 ms per hash.
 
-Phase 2 targets:
+Phase 2 targets (WITHDRAWN 2026-11-29 — the figures below are that
+withdrawn wording; the live gate is the 4.0 ratio above):
 
 - Rust interpreter median per-hash latency must be at most 3.0x the C
   light-VM-JIT median on the same hardware.
@@ -532,7 +534,7 @@ Phase 2 targets:
   Phase 2 adds an opt-in `VmPool` type; the pool is caller-owned and
   not module-level state.
 
-At the 3.0x ratio, a 600k-block sync adds about four hours of PoW
+At the 3.0x ratio (WITHDRAWN 2026-11-29 Phase 0 wording), a 600k-block sync adds about four hours of PoW
 verification time over the C light-VM-JIT baseline:
 
 - C baseline midpoint: 12 ms/hash.

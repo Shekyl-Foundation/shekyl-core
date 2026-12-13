@@ -43,17 +43,18 @@
 //!   wall-clock fits `u64` ns for any realistic measurement —
 //!   `u64::MAX / 1e9 ≈ 584 years`).
 //!
-//! ## T5 assertion (≤ 3.0× ratio)
+//! ## T5 assertion (≤ [`LATENCY_RATIO_BUDGET`])
 //!
-//! Per R1-D7's "median(Rust per-hash wall-clock) / median(C
-//! per-hash wall-clock) ≤ 3.0×" close + parent §6 line 237's "≤
-//! 3.0× on the cache mode daemons actually run in" budget, this
-//! module computes the **median** Rust per-hash latency and the
-//! **median** C per-hash latency and asserts the ratio. The
-//! median (rather than mean) is used per R1-D7's explicit pin
-//! ("parent plan §6 line 243 names median"), which is robust to
-//! outliers from OS-level pre-emption or one-off CPU-cache miss
-//! spikes that would skew a mean.
+//! R1-D7 closed the ratio at ≤ 3.0× (parent §6 line 237, "≤ 3.0×
+//! on the cache mode daemons actually run in"). That pin was
+//! re-derived to 4.0 on 2026-12-13; the derivation is on
+//! [`LATENCY_RATIO_BUDGET`]. This module computes the **median**
+//! Rust per-hash latency and the **median** C per-hash latency and
+//! asserts the ratio against that constant. The median (rather
+//! than mean) is used per R1-D7's explicit pin ("parent plan §6
+//! line 243 names median"), which is robust to outliers from
+//! OS-level pre-emption or one-off CPU-cache miss spikes that
+//! would skew a mean.
 //!
 //! Per §6.2 T5, the report also surfaces **p95** and **max** for
 //! each side; these are informational at 2g (no assertion) and
@@ -91,40 +92,129 @@ use crate::cache_precondition::{assert_equivalent, PreconditionMismatch};
 use crate::corpus_random::generate_latency_data;
 use crate::rust_subject::RustSubjectSession;
 
-/// Latency-ratio budget per R1-D7 + parent §6 line 237.
+/// Latency-ratio budget.
 ///
+/// Originally pinned at 3.0 by R1-D7 + parent §6 line 237.
+/// Re-derived to 4.0 on 2026-12-13 per the triage policy below.
 /// Pinned as a constant here so the assertion is centralized;
 /// changing the budget requires a plan-doc round per §5.7's
-/// drift-prevention discipline. Encoded as `f64` because the
+/// drift-prevention discipline. The living gate row is
+/// `docs/design/RANDOMX_V2_PHASE3_PLAN.md` §9; the 2g plan is
+/// archived and is not reopened. Encoded as `f64` because the
 /// ratio is `median_rust_ns / median_c_ns`, an `f64` quotient.
+/// Displayed to one decimal, so a re-derivation rounds to that
+/// encoding. This comment is the canonical disclosure site;
+/// workflow comments point here.
 ///
-/// **Recorded baselines (2026-07-04, the gate's first executions —
-/// canonical disclosure site; workflow comments point here):**
+/// **Recorded baselines (2026-07-04, the gate's first executions):**
 ///
-/// - **Committed runner class (`ubuntu-latest`), the budget's
-///   substrate — 1.817×** (workflow_dispatch run 28690002177,
-///   N=1024, medians rust 377.5 ms / C 207.8 ms). The budget HOLDS
-///   with ~39% headroom.
+/// - **Committed runner class (`ubuntu-latest`) — 1.817×**
+///   (workflow_dispatch run 28690002177, N=1024, medians rust
+///   377.5 ms / C 207.8 ms). Against the then-current 3.0 budget
+///   that reading held with ~39% headroom.
 /// - **Dev hardware (i9-11950H) — 3.041–3.139×** at the wiring tip,
 ///   and **3.124–3.209×** at the Phase-2g-close pin `d60186fa9`
 ///   under the same 1.94 toolchain: statistically identical, so the
 ///   ratio did NOT drift while the gate was unwired. The ratio is
 ///   **hardware-dependent** — the C interpreter gains more from
-///   desktop cache/IPC than the Rust interpreter does — so local
-///   runs on developer hardware may exceed the budget while the
-///   committed runner class passes. A local red off the committed
-///   runner class is an expected artifact, not a regression.
+///   desktop cache/IPC than the Rust interpreter does. Those i9
+///   readings sit under the re-derived 4.0 budget; a still-faster
+///   host can exceed it. A local red off the committed runner class
+///   is an expected artifact, not a regression.
 ///
-/// Triage: a red **on the committed runner class** is a real
-/// tripwire hit. Disposition per §5.7: budget round (context for a
-/// re-derivation: T5 protects sync/reorg throughput and serves as a
+/// **Re-derivation (2026-12-13).** Across 112 scheduled
+/// `runtime-modes` jobs from 2026-10-17 through 2026-12-12, on
+/// unchanged `main` (`07c8abb`) and `dev`, the 3.0 budget failed on
+/// the fastest `ubuntu-latest` CPU band and passed on the slower
+/// ones. The failures cluster by C-median class (the bands below).
+/// Run 49022527931 passed on one host and failed on another (`dev`
+/// 3.326× on `southcentralus`, job 150787333149; `main` 2.666× on
+/// `us-west-2`, job 150787333076). Within-run p95 does not carry
+/// the re-derivation. That failing `dev` C lane has p95 7.9% above
+/// its median (79,121,731 ns versus 73,319,772 ns), outside a 2–6%
+/// band; its Rust lane is 5.5% (257,321,107 ns versus 243,849,400
+/// ns). The same run's passing `main` lane is tighter (C p95 1.6%
+/// above 114,496,756 ns; Rust p95 0.9% above 305,285,059 ns). The
+/// re-derivation rests on the between-class gap in that run's C
+/// medians (73.3 ms versus 114.5 ms). On the fast band the C
+/// interpreter runs about 2.5× faster than on the slower runners
+/// while the Rust interpreter gains about 20%, which lifts the
+/// ratio:
+///
+/// - ~66–80 ms C / ~234–276 ms Rust → 3.22–3.61× (21/21 failed;
+///   `centralus`, `southcentralus`, `westus3`). Named runs:
+///   49022527931 (2026-12-12, `dev`, `southcentralus`, 243.8 ms /
+///   73.3 ms = 3.326×; the same run's `main` lane on `us-west-2`
+///   was 2.666× and passed) and 47528465671 (2026-12-05, `dev`,
+///   `centralus`, 275.7 ms / 77.4 ms = 3.562×; `main` on the same
+///   region was 3.374× and also failed).
+/// - ~113–121 ms C / ~281–325 ms Rust → 2.65–2.70× (0/12 failed).
+/// - ~128–155 ms C / ~331–463 ms Rust → 2.55–3.13× (2/11 failed:
+///   2026-11-21 `main` 3.128× and 2026-11-23 `main` 3.077×, both
+///   `westus3`).
+/// - ~160–183 ms C / ~283–318 ms Rust → 1.71–1.92× (0/26 failed).
+/// - ~194–224 ms C / ~382–521 ms Rust → 1.78–2.57× (0/42 failed).
+///
+/// The policy's re-derivation is the worst runner class plus a
+/// 10–15% margin, rounded to the one-decimal encoding. Worst class
+/// 3.61× × 1.10 = 3.971, which rounds to **4.0**. 4.0 / 3.61 =
+/// 1.108 (10.8% margin), inside the band. The 15% end (4.15,
+/// one-decimal 4.2) is not taken: 4.0 already clears every run in
+/// that census, and a wider constant weakens the regression
+/// tripwire. T5 still protects sync/reorg throughput and is the
 /// regression tripwire; T6 owns the adversarial/DoS bound; nothing
-/// consensus-relevant binds near 3.0×, so a re-derived budget should
-/// be runner-baseline + 10–15% margin, recorded with that
-/// derivation) versus verifier perf work (features-tier: interpreter
-/// churn in consensus-critical code buys no security). Never
-/// rerun-until-green; never a silent budget bump.
-pub const LATENCY_RATIO_BUDGET: f64 = 3.0;
+/// consensus-relevant binds near the ratio.
+///
+/// Triage: a red **on the committed runner class** above this budget
+/// is a real tripwire hit. Disposition per §5.7: another budget
+/// round (same shape: worst measured class on the committed runner,
+/// plus 10–15%, recorded here) versus verifier perf work
+/// (features-tier: interpreter churn in consensus-critical code buys
+/// no security). Never rerun-until-green; never a silent budget bump.
+/// The report's `cpu:` line names the model the run landed on, so the
+/// next red can be placed on one of the bands above without a separate
+/// workflow probe.
+pub const LATENCY_RATIO_BUDGET: f64 = 4.0;
+
+/// Display word for a missing host CPU model. Absence stays
+/// `None` on [`LatencyReport::cpu_model`] and on [`host_cpu_model`];
+/// this word is rendered only by [`LatencyReport`]'s `Display`.
+const CPU_MODEL_DISPLAY_ABSENT: &str = "unavailable";
+
+/// First `model name` value in a Linux `/proc/cpuinfo` body.
+///
+/// The file repeats one block per logical CPU. The T5 report needs
+/// the package's model, so the first non-empty `model name` line is
+/// the record. A line is the key, optional whitespace, a colon, then
+/// the value. Other keys (`model`, `CPU part`, `Hardware`) are not
+/// the model string.
+fn cpu_model_from_cpuinfo(body: &str) -> Option<String> {
+    for line in body.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if key.trim() == "model name" {
+            let value = value.trim();
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Host CPU model for the T5 report.
+///
+/// Linux publishes it as `model name` in `/proc/cpuinfo`. Any other
+/// platform, an unreadable file, or a body with no such line is
+/// `None`. [`LatencyReport`]'s `Display` renders that absence as
+/// [`CPU_MODEL_DISPLAY_ABSENT`]. The read failure is the fallback:
+/// this function does not panic, and it does not shell out.
+fn host_cpu_model() -> Option<String> {
+    std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|body| cpu_model_from_cpuinfo(&body))
+}
 
 /// Successful run summary surfaced on the stdout report path
 /// (plus consumed at C9 to populate the BENCH_RESULTS.md row per
@@ -147,13 +237,27 @@ pub struct LatencyReport {
     /// C reference's max per-hash wall-clock (nanoseconds).
     pub c_max_ns: u64,
     /// `rust_median_ns / c_median_ns`; passes when
-    /// `≤ LATENCY_RATIO_BUDGET` (3.0).
+    /// `≤ LATENCY_RATIO_BUDGET`.
     pub ratio: f64,
+    /// Host CPU model (`model name` from `/proc/cpuinfo`). `None`
+    /// when the file cannot be read or has no such line.
+    /// [`Display`](fmt::Display) renders that absence as
+    /// `unavailable`. Both the success report and
+    /// [`LatencyError::RatioBudgetExceeded`] print it, which is the
+    /// T5 log a CI run keeps. The hash-divergence
+    /// [`crate::failure_output::FailureOutput`] schema stays the
+    /// 11-field R1-D11 record; a latency failure is not a hash
+    /// divergence, and this value rides on the report instead.
+    pub cpu_model: Option<String>,
 }
 
 impl fmt::Display for LatencyReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "latency mode (N={}):", self.samples)?;
+        match self.cpu_model.as_deref() {
+            Some(model) => writeln!(f, "  cpu: {model}")?,
+            None => writeln!(f, "  cpu: {CPU_MODEL_DISPLAY_ABSENT}")?,
+        }
         writeln!(
             f,
             "  Rust median={} ns, p95={} ns, max={} ns",
@@ -304,6 +408,7 @@ pub fn run(samples: usize) -> Result<LatencyReport, LatencyError> {
         c_p95_ns,
         c_max_ns,
         ratio,
+        cpu_model: host_cpu_model(),
     };
 
     if ratio > LATENCY_RATIO_BUDGET {
@@ -420,13 +525,15 @@ mod tests {
             c_p95_ns: 350_000,
             c_max_ns: 400_000,
             ratio: 2.0,
+            cpu_model: Some("test-cpu".to_string()),
         };
         let s = format!("{report}");
         assert!(s.contains("N=1024"), "got: {s}");
+        assert!(s.contains("cpu: test-cpu"), "got: {s}");
         assert!(s.contains("Rust median=600000 ns"), "got: {s}");
         assert!(s.contains("C    median=300000 ns"), "got: {s}");
         assert!(s.contains("2.000x"), "got: {s}");
-        assert!(s.contains("≤3.0x"), "got: {s}");
+        assert!(s.contains("≤4.0x"), "got: {s}");
     }
 
     /// `LatencyError::Display` includes the report on
@@ -442,19 +549,112 @@ mod tests {
             c_p95_ns: 100,
             c_max_ns: 100,
             ratio: 10.0,
+            cpu_model: Some("test-cpu".to_string()),
         };
         let err = LatencyError::RatioBudgetExceeded { report };
         let s = format!("{err}");
         assert!(s.contains("latency budget exceeded"), "got: {s}");
         assert!(s.contains("10.000x"), "got: {s}");
-        assert!(s.contains("3.0x"), "got: {s}");
+        assert!(s.contains("4.0x"), "got: {s}");
+        assert!(s.contains("cpu: test-cpu"), "got: {s}");
     }
 
-    /// `LATENCY_RATIO_BUDGET` is pinned at 3.0× per R1-D7 + parent
-    /// §6 line 237.
+    /// A missing model stays `None` on the report and renders as
+    /// `unavailable` only in `Display`. This bites against a field
+    /// that stores the display word as a model name; it does NOT
+    /// cover a live `/proc/cpuinfo` read.
     #[test]
-    fn latency_ratio_budget_pinned() {
-        assert!((LATENCY_RATIO_BUDGET - 3.0).abs() < f64::EPSILON);
+    fn latency_report_display_absent_cpu_is_unavailable() {
+        let report = LatencyReport {
+            samples: 1,
+            rust_median_ns: 1,
+            rust_p95_ns: 1,
+            rust_max_ns: 1,
+            c_median_ns: 1,
+            c_p95_ns: 1,
+            c_max_ns: 1,
+            ratio: 1.0,
+            cpu_model: None,
+        };
+        assert_eq!(report.cpu_model, None);
+        let s = format!("{report}");
+        assert!(s.contains("cpu: unavailable"), "got: {s}");
+        assert_eq!(CPU_MODEL_DISPLAY_ABSENT, "unavailable");
+    }
+
+    /// `LATENCY_RATIO_BUDGET` is the 2026-12-13 re-derivation: the
+    /// worst measured `ubuntu-latest` class (3.61×) plus the policy's
+    /// 10% margin, rounded to the one-decimal encoding. A silent edit
+    /// of the constant fails this test.
+    #[test]
+    fn latency_ratio_budget_is_the_recorded_derivation() {
+        let worst_class = 3.61_f64;
+        let at_ten_percent = worst_class * 1.10;
+        let one_decimal = (at_ten_percent * 10.0).round() / 10.0;
+        assert!(
+            (one_decimal - 4.0).abs() < 1e-9,
+            "one-decimal encoding moved: {one_decimal}"
+        );
+        assert!((LATENCY_RATIO_BUDGET - one_decimal).abs() < f64::EPSILON);
+        let margin = LATENCY_RATIO_BUDGET / worst_class - 1.0;
+        assert!(
+            (0.10..=0.15).contains(&margin),
+            "margin {margin} left the 10–15% band"
+        );
+    }
+
+    /// `cpu_model_from_cpuinfo` returns the first non-empty
+    /// `model name` and ignores `model`, blank lines, and an empty
+    /// value. This bites against a parser that takes the `model`
+    /// key or a later core's name; it does NOT cover a live
+    /// `/proc/cpuinfo` read (that is `host_cpu_model_reads_proc_or_none`).
+    #[test]
+    fn cpu_model_from_cpuinfo_first_model_name() {
+        let body = "\
+processor\t: 0
+vendor_id\t: GenuineIntel
+model\t\t: 85
+model name\t: 
+model name\t: Intel(R) Xeon(R) Platinum 8171M CPU @ 2.60GHz
+processor\t: 1
+model name\t: Other
+";
+        assert_eq!(
+            cpu_model_from_cpuinfo(body).as_deref(),
+            Some("Intel(R) Xeon(R) Platinum 8171M CPU @ 2.60GHz")
+        );
+    }
+
+    /// A body with no `model name` line is absence, not a guessed
+    /// model. This bites against a fallback that invents a string
+    /// from `CPU part` or `Hardware`; it does NOT cover the
+    /// filesystem read.
+    #[test]
+    fn cpu_model_from_cpuinfo_absent_is_none() {
+        let body = "\
+processor\t: 0
+CPU part\t: 0xd0c
+Hardware\t: BCM2711
+";
+        assert_eq!(cpu_model_from_cpuinfo(body), None);
+        assert_eq!(cpu_model_from_cpuinfo(""), None);
+    }
+
+    /// `host_cpu_model` agrees with the parser when `/proc/cpuinfo`
+    /// is readable, and is `None` when it is not. It does not panic
+    /// and it does not substitute the display word. This bites
+    /// against a read that panics or returns `"unavailable"`; it
+    /// does NOT cover non-Linux sysctl paths.
+    #[test]
+    fn host_cpu_model_reads_proc_or_none() {
+        let got = host_cpu_model();
+        match std::fs::read_to_string("/proc/cpuinfo") {
+            Ok(body) => assert_eq!(got, cpu_model_from_cpuinfo(&body)),
+            Err(_) => assert_eq!(got, None),
+        }
+        if let Some(model) = &got {
+            assert!(!model.is_empty(), "cpu model string was empty");
+        }
     }
 
     /// `duration_to_ns` converts a sub-microsecond duration
