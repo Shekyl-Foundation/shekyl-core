@@ -1234,7 +1234,17 @@ where
     /// Relay a bundle this node filed (2015) to every established session.
     fn relay_filed(&mut self, filed: &FiledBundle) {
         match encode(&relay_message(&filed.reference, &filed.body)) {
-            Ok(encoded) => relay::fan_out(self.sessions.iter(), None, &encoded),
+            Ok(encoded) => {
+                let h = filed.reference.h();
+                relay::fan_out(
+                    self.sessions.iter(),
+                    None,
+                    &encoded,
+                    relay::Relayed::Bundle(h),
+                    &self.sync.rules_at(h),
+                    |session| self.sync.claimed_count(session),
+                );
+            }
             Err(err) => tracing::error!(%err, "a filed bundle did not encode"),
         }
     }
@@ -1329,7 +1339,14 @@ where
                 // session, as the supplier had it (`SCS-P25`).
                 Ok(BundleOffered::Queued { .. }) => {
                     if let Some(encoded) = relay {
-                        relay::fan_out(self.sessions.iter(), Some(session), &encoded);
+                        relay::fan_out(
+                            self.sessions.iter(),
+                            Some(session),
+                            &encoded,
+                            relay::Relayed::Bundle(h),
+                            &self.sync.rules_at(h),
+                            |session| self.sync.claimed_count(session),
+                        );
                     }
                 }
                 // Already held, already revealed, or refused against this
@@ -1400,8 +1417,8 @@ where
     /// session but `from`, its supplier. A block no session supplied, such as one
     /// this node mined, goes to every established session.
     fn relay(&mut self, hash: BlockHash, from: Option<Session>) {
-        let compact = match relay::announcement(&self.store, &hash) {
-            Ok(Some(compact)) => compact,
+        let (height, compact) = match relay::announcement(&self.store, &hash) {
+            Ok(Some(announced)) => announced,
             Ok(None) => {
                 tracing::debug!(?hash, "a relayed block is no longer on the main chain");
                 return;
@@ -1419,7 +1436,14 @@ where
                 return;
             }
         };
-        relay::fan_out(self.sessions.iter(), from, &encoded);
+        relay::fan_out(
+            self.sessions.iter(),
+            from,
+            &encoded,
+            relay::Relayed::Block(height),
+            &self.sync.rules_at(height),
+            |session| self.sync.claimed_count(session),
+        );
     }
 
     fn tip(&mut self, changed: &TipChanged) {
@@ -1638,8 +1662,13 @@ where
                     id,
                     request,
                     deadline,
+                    on,
                 } => {
                     let hashes = request.hashes.len();
+                    // `on.blocks()` is what the session reader will pass to
+                    // `span_section_sizes` (`SO-D12u` §18.5). That reader
+                    // sets the answer's cap. This owner sends the request.
+                    tracing::trace!(%session, id, hashes, ?on, "a body request");
                     self.send(session, &Message::RequestBodies(request));
                     self.transit.note_bodies(session, Instant::now(), hashes);
                     self.arm(deadline, session, id);

@@ -795,3 +795,6 @@ mod admission_chain_tests;
 
 #[path = "support_seats_chain_tests.rs"]
 mod support_seats_chain_tests;
+
+#[path = "section_size_tests.rs"]
+mod section_size_tests;

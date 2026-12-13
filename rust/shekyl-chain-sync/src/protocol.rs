@@ -12,7 +12,7 @@
 use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{
-    FormAttempt, FormedHeader, HeaderJudged, InvalidBlock, RuleSet, Target, Tip,
+    FormAttempt, FormedHeader, HeaderJudged, IncludingBlocks, InvalidBlock, RuleSet, Target, Tip,
 };
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_levin::{BodiesFormFault, RequestBodies, RequestHeaders};
@@ -162,6 +162,52 @@ pub enum Proved {
     Refused(InvalidBlock),
 }
 
+/// Where a body span lies (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md`
+/// §18.4–§18.5). [`Self::blocks`] is the argument `span_section_sizes`
+/// takes: the answer's byte cap is the section bound at the sizes of the
+/// epochs those blocks' sections name. Which chain holds the epochs is
+/// this enum. The session reader applies the cap; the owner that sends
+/// the request does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpanOn {
+    /// Extending the local tip. The span stops at the next epoch opening,
+    /// so every epoch its sections name is open on the local chain.
+    LocalChain {
+        /// The blocks asked for, lowest through highest.
+        blocks: IncludingBlocks,
+    },
+    /// On a branch that diverges below the local tip. The epochs the
+    /// branch opened above `fork` are not the local chain's (§18.4): their
+    /// sizes are estimated from the local state at `fork` and the joins
+    /// the branch blocks from the fork's child to `held` claim. `fork` is
+    /// the header tree's placement of the span: height zero when the
+    /// branch's base is genesis. The span stops at the first opening above
+    /// the block after `held` (after `fork` when `held` is `None`), so
+    /// every opening its sections name above `fork` has every branch block
+    /// below it at or below `held`.
+    Branch {
+        /// The highest height the branch shares with the local chain.
+        fork: BlockHeight,
+        /// The highest branch block the entry has taken, from the fork's
+        /// child up without a gap; `None` when it has taken none. The
+        /// session reader reads the branch's stored blocks back from it.
+        held: Option<BlockHash>,
+        /// The blocks asked for, lowest through highest.
+        blocks: IncludingBlocks,
+    },
+}
+
+impl SpanOn {
+    /// The blocks asked for. The session reader passes them to
+    /// `span_section_sizes`.
+    #[must_use]
+    pub const fn blocks(self) -> IncludingBlocks {
+        match self {
+            Self::LocalChain { blocks } | Self::Branch { blocks, .. } => blocks,
+        }
+    }
+}
+
 /// What the model asks the executor to do.
 #[derive(Clone, Debug)]
 pub enum Command<K> {
@@ -218,6 +264,9 @@ pub enum Command<K> {
         request: RequestBodies,
         /// When the response is late.
         deadline: Instant,
+        /// The heights the span covers and the chain they lie on: what the
+        /// answer's byte cap is set from (`SO-D12u`).
+        on: SpanOn,
     },
     /// Run `form_header` on each item, in order, and answer with `Proven`.
     Prove {

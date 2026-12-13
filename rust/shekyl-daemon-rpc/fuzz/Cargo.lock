@@ -2130,6 +2130,7 @@ dependencies = [
  "shekyl-crypto-hash",
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
+ "shekyl-economics",
  "shekyl-fcmp-proofs",
  "shekyl-network",
  "shekyl-types",
