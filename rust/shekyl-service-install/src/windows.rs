@@ -7,7 +7,7 @@
 //! gives (D2), each through `shekyl-win-sec`.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use shekyl_win_sec::install::{
     account_sid, canonical_sddl, create_directory, create_key, delete_key, foreign_writers,
@@ -134,12 +134,7 @@ fn configure(service: &Service) -> Result<(), Refusal> {
     service
         .set_required_privileges(PRIVILEGES)
         .map_err(os("setting the service's privileges"))?;
-    service
-        .set_failure_actions(&failure_actions(), FAILURE_RESET)
-        .map_err(os("setting the service's failure actions"))?;
-    service
-        .set_failure_on_error_stop(FAILURE_ON_ERROR_STOP)
-        .map_err(os("counting an error stop as a failure"))?;
+    set_failure_policy(service, &RESTART_DELAYS)?;
     service
         .set_delayed_start(true)
         .map_err(os("delaying the service's start"))
@@ -180,7 +175,7 @@ fn check_settings(service: &Service, command_line: &str, account: &str) -> Resul
             &delay_words(settings.failure_reset),
         ));
     }
-    let actions = failure_actions();
+    let actions = failure_actions(&RESTART_DELAYS);
     if settings.failure_actions != actions {
         return Err(read_back(
             "failure actions",
@@ -217,11 +212,31 @@ fn read_back(what: &str, asked: &str, found: &str) -> Refusal {
     }
 }
 
-/// The failure actions an install writes and reads back: a restart after
-/// each of [`RESTART_DELAYS`], then no action, which the service manager
-/// repeats for every later failure.
-pub(crate) fn failure_actions() -> Vec<FailureAction> {
-    RESTART_DELAYS
+/// What the service manager does when the service fails: a restart after
+/// each of `restart_delays`, then no action, kept for [`FAILURE_RESET`]; a
+/// stop the service reports with a nonzero exit code counts as a failure
+/// ([`FAILURE_ON_ERROR_STOP`]). So a node that keeps refusing its start
+/// ends stopped, its exit code readable, and is not started again until the
+/// operator starts it. An install passes [`RESTART_DELAYS`]; shekyld's
+/// test of that cycle passes shorter ones, and everything else is this.
+///
+/// # Errors
+///
+/// [`Refusal::Os`] naming the setting the service manager refused.
+pub fn set_failure_policy(service: &Service, restart_delays: &[Duration]) -> Result<(), Refusal> {
+    service
+        .set_failure_actions(&failure_actions(restart_delays), FAILURE_RESET)
+        .map_err(os("setting the service's failure actions"))?;
+    service
+        .set_failure_on_error_stop(FAILURE_ON_ERROR_STOP)
+        .map_err(os("counting an error stop as a failure"))
+}
+
+/// The failure actions [`set_failure_policy`] writes and an install reads
+/// back: a restart after each of `restart_delays`, then no action, which
+/// the service manager repeats for every later failure.
+pub(crate) fn failure_actions(restart_delays: &[Duration]) -> Vec<FailureAction> {
+    restart_delays
         .iter()
         .copied()
         .map(FailureAction::Restart)

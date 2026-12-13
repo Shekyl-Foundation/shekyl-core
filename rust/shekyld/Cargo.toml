@@ -36,5 +36,14 @@ shekyl-transport-layer = { path = "../shekyl-transport-layer" }
 shekyl-clearnet = { path = "../shekyl-clearnet" }
 shekyl-relay = { path = "../shekyl-relay" }
 
+# The refused start's failure cycle under the real service manager
+# (tests/service_failure.rs): the install's failure policy, the service
+# manager's calls and the refusal's exit code.
+[target.'cfg(windows)'.dev-dependencies]
+shekyl-daemon-config = { path = "../shekyl-daemon-config" }
+shekyl-network = { path = "../shekyl-network" }
+shekyl-service-install = { path = "../shekyl-service-install" }
+shekyl-win-sec = { path = "../shekyl-win-sec" }
+
 [lints]
 workspace = true

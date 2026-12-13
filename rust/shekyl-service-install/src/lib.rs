@@ -44,7 +44,7 @@ use shekyl_network::Network;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{install, remove};
+pub use windows::{install, remove, set_failure_policy};
 
 /// The node's service name for a network is this, then the network's name
 /// (D3: one service, account, directory and subkey per network).

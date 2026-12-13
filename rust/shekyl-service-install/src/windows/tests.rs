@@ -88,18 +88,13 @@ impl Drop for Scratch {
     }
 }
 
-/// An install registers the service as D2 says and reads every setting
-/// back; its data home and subkey carry exactly their descriptors; every
-/// account may read its state; and a removal takes the service, the subkey
-/// and, asked to, the data away. Red edit: drop `set_delayed_start`, and
-/// the read-back refuses the install and undoes it.
 /// Two restarts, then no action: a service that keeps failing ends stopped
 /// (Rick, 2026-12-11). Red edit: drop the trailing `None`, and the service
 /// manager repeats the last restart for every later failure.
 #[test]
 fn a_service_that_keeps_failing_ends_stopped() {
     assert_eq!(
-        failure_actions(),
+        failure_actions(&RESTART_DELAYS),
         [
             FailureAction::Restart(Duration::from_secs(10)),
             FailureAction::Restart(Duration::from_secs(60)),
@@ -108,6 +103,11 @@ fn a_service_that_keeps_failing_ends_stopped() {
     );
 }
 
+/// An install registers the service as D2 says and reads every setting
+/// back; its data home and subkey carry exactly their descriptors; every
+/// account may read its state; and a removal takes the service, the subkey
+/// and, asked to, the data away. Red edit: drop `set_delayed_start`, and
+/// the read-back refuses the install and undoes it.
 #[test]
 fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     let scratch = Scratch::new("full");
@@ -126,7 +126,11 @@ fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     assert_eq!(settings.sid, SidKind::Restricted);
     assert_eq!(settings.privileges, PRIVILEGES);
     assert_eq!(settings.failure_reset, FAILURE_RESET);
-    assert_eq!(settings.failure_actions, failure_actions());
+    assert_eq!(settings.failure_actions, failure_actions(&RESTART_DELAYS));
+    assert!(
+        settings.failure_on_error_stop,
+        "a refused start is a failure"
+    );
     assert_eq!(
         settings.failure_actions.last(),
         Some(&FailureAction::None),
