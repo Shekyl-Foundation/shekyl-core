@@ -241,11 +241,14 @@ Both packages, the same way:
 ## Windows Installer Details
 
 The NSIS installer:
-- Installs `shekyld.exe`, `shekyl-rpc-tunnel.exe` and `shekyld.example.toml`
-  (the settings reference, every option commented out) to `Program Files\Shekyl`,
-  and the pinned Tor in `tor\` beside them, where the daemon looks for it on
-  Windows; the package job checks that Tor against its pin. Windows ships no
-  `shekyl-cli` or `shekyl-wallet-rpc`
+- Installs `shekyld.exe`, `shekyl-cli.exe`, `shekyl-wallet-rpc.exe`,
+  `shekyl-rpc-tunnel.exe` and `shekyld.example.toml` (the settings reference,
+  every option commented out) to `Program Files\Shekyl`, and the pinned Tor
+  in `tor\` beside them, where the daemon looks for it on Windows; the
+  package job checks that Tor against its pin
+- Excludes the four programs from Windows Error Reporting's reporting, the
+  backstop for a fail-fast a program cannot route itself (USER_GUIDE.md,
+  "Crash dumps")
 - Optionally adds to system PATH
 - Creates Start Menu shortcuts for the daemon and the uninstaller
 - Registers a standard Windows uninstaller
