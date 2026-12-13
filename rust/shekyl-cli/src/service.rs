@@ -27,7 +27,7 @@ use serde_json::json;
 use shekyl_daemon_config::exit::EXIT_FAILED;
 use shekyl_service_install::Refusal;
 #[cfg(any(windows, test))]
-use shekyl_service_install::{Failed, Plan, Report};
+use shekyl_service_install::{Failed, Plan, Released, Report, STOP_WITHIN};
 use shekyl_wallet_rpc::Network;
 
 use crate::outcome::{CommandFailed, CommandResult, LOCAL_REFUSAL};
@@ -208,10 +208,25 @@ fn installed(
 }
 
 #[cfg(any(windows, test))]
-/// How a removal ended.
-fn removed(plan: &Plan, data: bool, remove: Result<(), Refusal>) -> Ended {
+/// How a removal ended: whether the node's process had to be ended, and
+/// whether its data went. Nothing here says whether the node closed its
+/// store: a stop taken during the store's open, or a kill before the
+/// removal, leaves it unclosed as an ended process does, and the release
+/// cannot tell them apart. The next node to open the store finds out, and
+/// reports its repair as it starts.
+fn removed(plan: &Plan, data: bool, remove: Result<Option<Released>, Refusal>) -> Ended {
     match remove {
-        Ok(()) => {
+        Ok(released) => {
+            let ended = released == Some(Released::Ended);
+            let process = if ended {
+                format!(
+                    " The node did not stop when asked: it was still starting, or its stop \
+                     ran past {} seconds. Its process was ended.",
+                    STOP_WITHIN.as_secs()
+                )
+            } else {
+                String::new()
+            };
             let data = if data {
                 format!("Its data directory {} went too.", plan.data_dir.display())
             } else {
@@ -222,7 +237,7 @@ fn removed(plan: &Plan, data: bool, remove: Result<(), Refusal>) -> Ended {
             };
             Ended {
                 result: Ok(format!(
-                    "The service {} and its registry key were removed. {data}",
+                    "The service {} and its registry key were removed.{process} {data}",
                     plan.name
                 )),
                 status: 0,

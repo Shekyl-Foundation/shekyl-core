@@ -9,7 +9,12 @@
 //!
 //! - **Unix:** `SIGTERM`, `SIGINT` and `SIGHUP`. **Windows:** every console
 //!   event (Ctrl-C, Ctrl-Break, the window's close, logoff and shutdown).
-//!   The first is a clean stop: the program closes what it holds and exits.
+//!   A program the service manager started takes no console event: its
+//!   stops are the manager's stop and pre-shutdown controls, delivered by
+//!   `service_control` on the manager's thread
+//!   (`Inherited::under_service_manager`; both are built on Windows only).
+//!   The first stop is a clean one: the program closes what it holds and
+//!   exits.
 //! - **A second stop exits at once** with [`EXIT_SECOND_STOP`] and no
 //!   cleanup (Rick, 2026-10-14, restated 2026-11-20): `SIGINT`, `SIGTERM`
 //!   or any Windows console event after the first stop. **A `SIGHUP` never
@@ -24,12 +29,14 @@
 //!   attribute, so a Windows start names the stops that always work.
 //!
 //! [`Stops::arm`] opens the streams on a thread of their own, with a
-//! runtime of their own, for the process's life. A program's runtimes can
-//! end, and a second stop must still exit at once: the program's runtime
-//! shuts down before its last steps (the lock's release, the log's flush),
-//! and a stream nobody polls neither exits nor lets Windows end the
-//! process with the status ruled. The first stop waits in [`Stops`] until
-//! the program asks for it, so one that arrives before the program's
+//! runtime of their own, for the process's life. A Windows service opens
+//! none: nothing there arrives on a stream, and a console handler would
+//! stop the service when some other account logs off. A program's runtimes
+//! can end, and a second stop must still exit at once: the program's
+//! runtime shuts down before its last steps (the lock's release, the log's
+//! flush), and a stream nobody polls neither exits nor lets Windows end
+//! the process with the status ruled. The first stop waits in [`Stops`]
+//! until the program asks for it, so one that arrives before the program's
 //! first wait is kept.
 
 use std::fmt;
@@ -69,6 +76,14 @@ pub enum Trigger {
     /// The system is shutting down.
     #[cfg(windows)]
     Shutdown,
+    /// The service manager's stop control (`SERVICE_CONTROL_STOP`).
+    #[cfg(windows)]
+    ServiceStop,
+    /// The service manager's pre-shutdown control
+    /// (`SERVICE_CONTROL_PRESHUTDOWN`): the system is about to shut down,
+    /// and waits for the service's stop.
+    #[cfg(windows)]
+    Preshutdown,
 }
 
 impl Trigger {
@@ -92,13 +107,19 @@ impl Trigger {
             Self::Logoff => "logoff",
             #[cfg(windows)]
             Self::Shutdown => "shutdown",
+            #[cfg(windows)]
+            Self::ServiceStop => "the service stop",
+            #[cfg(windows)]
+            Self::Preshutdown => "the system's shutdown",
         }
     }
 }
 
 impl Trigger {
     /// Whether this trigger, arriving after the first stop, exits at once.
-    /// Every trigger but `SIGHUP` does (Rick, 2026-11-21).
+    /// Every trigger but `SIGHUP` does (Rick, 2026-11-21). A service
+    /// control never arrives second: the dispatcher accepts no control once
+    /// the service is stopping.
     #[must_use]
     pub fn counts_as_a_second_stop(self) -> bool {
         match self {
@@ -107,9 +128,13 @@ impl Trigger {
             #[cfg(unix)]
             Self::Interrupt | Self::Terminate => true,
             #[cfg(windows)]
-            Self::CtrlC | Self::CtrlBreak | Self::WindowClose | Self::Logoff | Self::Shutdown => {
-                true
-            }
+            Self::CtrlC
+            | Self::CtrlBreak
+            | Self::WindowClose
+            | Self::Logoff
+            | Self::Shutdown
+            | Self::ServiceStop
+            | Self::Preshutdown => true,
         }
     }
 }
@@ -127,7 +152,9 @@ impl fmt::Display for Trigger {
 /// background list (`sh -c 'p &'`) and `trap "" INT` ignore `SIGINT`;
 /// `nohup` ignores `SIGHUP`. An interactive `&` sets neither. On Windows
 /// the request is the inherited ignore-Ctrl-C attribute, which has no
-/// documented read; `start /b` does not set it.
+/// documented read; `start /b` does not set it. A Windows program the
+/// service manager started takes no console event at all
+/// (`Self::under_service_manager`, built on Windows only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inherited {
     /// `SIGINT` was `SIG_IGN`: it is not taken, and the start says so.
@@ -136,6 +163,14 @@ pub struct Inherited {
     /// `SIGHUP` was `SIG_IGN`: it is not taken, and nothing is said.
     #[cfg(unix)]
     hangup_ignored: bool,
+    /// The service manager started this process: its stop and pre-shutdown
+    /// controls are the stops, and no console event is taken. The system
+    /// sends every service process the console's logoff event whenever any
+    /// account logs off, and its shutdown event after the pre-shutdown
+    /// control, so a service that took them would stop at someone else's
+    /// logoff and read the shutdown as a second stop.
+    #[cfg(windows)]
+    service_manager: bool,
 }
 
 impl Inherited {
@@ -151,7 +186,20 @@ impl Inherited {
         }
         #[cfg(windows)]
         {
-            Self {}
+            Self {
+                service_manager: false,
+            }
+        }
+    }
+
+    /// A process the service manager started (`StartServiceCtrlDispatcherW`
+    /// connected): its stops are the controls [`service_control`] delivers,
+    /// and no console event is taken.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn under_service_manager() -> Self {
+        Self {
+            service_manager: true,
         }
     }
 
@@ -168,14 +216,17 @@ impl Inherited {
         }
         #[cfg(windows)]
         {
-            Self {}
+            Self {
+                service_manager: false,
+            }
         }
     }
 
     /// Whether this process takes `trigger`: `false` only for a stop its
     /// start inherited an ignore of, which a child it spawns inherits too.
     /// `SIGTERM` is always taken. Windows cannot read its one request, so
-    /// every trigger reads as taken there.
+    /// every console event reads as taken there, except by a process the
+    /// service manager started, which takes the service controls alone.
     #[must_use]
     pub fn takes(self, trigger: Trigger) -> bool {
         match trigger {
@@ -190,14 +241,18 @@ impl Inherited {
             | Trigger::CtrlBreak
             | Trigger::WindowClose
             | Trigger::Logoff
-            | Trigger::Shutdown => true,
+            | Trigger::Shutdown => !self.service_manager,
+            #[cfg(windows)]
+            Trigger::ServiceStop | Trigger::Preshutdown => self.service_manager,
         }
     }
 
     /// The IG-14 line this start owes, naming `program`, if it owes one.
     ///
     /// Unix owes a line only when `SIGINT` was ignored. Windows owes its
-    /// line on every start, because the attribute cannot be read.
+    /// line on every start, because the attribute cannot be read, except
+    /// under the service manager, which has no console and stops the
+    /// service its own way.
     #[must_use]
     pub fn line(self, program: &str) -> Option<String> {
         #[cfg(unix)]
@@ -206,11 +261,13 @@ impl Inherited {
         }
         #[cfg(windows)]
         {
-            Some(format!(
-                "Stop {program} with Ctrl-Break or by closing its window. Ctrl-C stops it \
+            (!self.service_manager).then(|| {
+                format!(
+                    "Stop {program} with Ctrl-Break or by closing its window. Ctrl-C stops it \
                  too, unless the program that started it asked for Ctrl-C to be ignored, \
                  which Windows does not let {program} read."
-            ))
+                )
+            })
         }
     }
 
@@ -282,12 +339,15 @@ static OWNER: OnceLock<Result<(), (io::ErrorKind, String)>> = OnceLock::new();
 impl Stops {
     /// Take the stop triggers `inherited` allows, for the process's life.
     ///
-    /// The first call opens the streams on the owner's thread; a platform
-    /// that refuses one refuses this call and every later one. A later call
-    /// (a test that starts a program twice in one process) starts a fresh
-    /// arm on the same streams. The previous arm's [`Stops::first`] ends
-    /// [`FirstStop::Replaced`] and does not yield a stop it had stored.
-    /// `inherited` is the first call's.
+    /// The first call opens the streams on the owner's thread. A Windows
+    /// service (`Inherited::under_service_manager`, built on Windows only)
+    /// opens none: its stops arrive through `service_control` on the service
+    /// manager's thread.
+    /// A platform that refuses a stream refuses this call and every later
+    /// one. A later call (a test that starts a program twice in one process)
+    /// starts a fresh arm on the same streams. The previous arm's
+    /// [`Stops::first`] ends [`FirstStop::Replaced`] and does not yield a
+    /// stop it had stored. `inherited` is the first call's.
     ///
     /// # Errors
     /// The operating system refused a stream, or the owner's thread or
@@ -336,22 +396,58 @@ async fn wait_for_first(slot: &mut watch::Receiver<Option<Trigger>>) -> FirstSto
 
 /// A trigger, from the owner's thread: the first stop of the current arm,
 /// or a second stop, which exits at once. A `SIGHUP` after the first stop
-/// is not a second stop: it is dropped.
-fn deliver(trigger: Trigger) {
+/// is not a second stop: it is dropped. Returns whether an arm took it:
+/// before the first [`Stops::arm`] nothing does.
+fn deliver(trigger: Trigger) -> bool {
     let arm = CURRENT
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
+    deliver_to(arm, trigger)
+}
+
+/// [`deliver`], to `arm`.
+fn deliver_to(arm: Option<Arm>, trigger: Trigger) -> bool {
     let Some(arm) = arm else {
-        return;
+        return false;
     };
     if arm.borrow().is_some() {
         if trigger.counts_as_a_second_stop() {
             exit_at_once();
         }
-        return;
+        return true;
     }
     arm.send_replace(Some(trigger));
+    true
+}
+
+/// A stop the Windows service manager sent. These are the only stops a
+/// service takes: a console event is not one of them, so it cannot be
+/// delivered here.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceControl {
+    /// `SERVICE_CONTROL_STOP`.
+    Stop,
+    /// `SERVICE_CONTROL_PRESHUTDOWN`: the system is about to shut down, and
+    /// waits for the service's stop.
+    Preshutdown,
+}
+
+/// A control the service manager sent this process, delivered as every
+/// other trigger is. Called on the dispatcher's thread by the program's
+/// control handler, which must return at once: this only stores the stop.
+/// Returns whether the program took it. Before the program armed its stops
+/// it does not, and the dispatcher ends the process, as a Unix stop that
+/// arrives before the handlers are installed does.
+#[cfg(windows)]
+#[must_use]
+pub fn service_control(control: ServiceControl) -> bool {
+    let trigger = match control {
+        ServiceControl::Stop => Trigger::ServiceStop,
+        ServiceControl::Preshutdown => Trigger::Preshutdown,
+    };
+    deliver(trigger)
 }
 
 /// Ends this process now, with [`EXIT_SECOND_STOP`], running nothing: no
@@ -372,8 +468,15 @@ fn exit_at_once() -> ! {
     }
 }
 
-/// Starts the owner's thread and waits until its streams are open.
+/// Starts the owner's thread and waits until its streams are open. A
+/// Windows service has no stream to open: its controls arrive on the
+/// service manager's thread through `service_control`, and opening a
+/// console stream would install the process's console handler.
 fn start_owner(inherited: Inherited) -> io::Result<()> {
+    #[cfg(windows)]
+    if inherited.service_manager {
+        return Ok(());
+    }
     let (opened, opening) = std::sync::mpsc::sync_channel::<io::Result<()>>(1);
     std::thread::Builder::new()
         .name("shekyl-stops".to_owned())
@@ -451,11 +554,14 @@ async fn fired(stream: Option<&mut tokio::signal::unix::Signal>) -> Option<()> {
     stream?.recv().await
 }
 
-/// Every console event. Opening `ctrl_c` does not clear the inherited
-/// ignore-Ctrl-C attribute, and Windows withholds Ctrl-C while it is set.
-/// The window's close, logoff and shutdown end the process when the handler
-/// returns; tokio parks the handler's thread instead, so the program's
-/// clean stop runs inside the system's grace period.
+/// Every console event. A service never builds one: opening these streams
+/// installs the process's console handler, and the system sends every
+/// service the console's logoff event whenever any account logs off.
+/// Opening `ctrl_c` does not clear the inherited ignore-Ctrl-C attribute,
+/// and Windows withholds Ctrl-C while it is set. The window's close, logoff
+/// and shutdown end the process when the handler returns; tokio parks the
+/// handler's thread instead, so the program's clean stop runs inside the
+/// system's grace period.
 #[cfg(windows)]
 struct Streams {
     ctrl_c: tokio::signal::windows::CtrlC,
@@ -467,8 +573,15 @@ struct Streams {
 
 #[cfg(windows)]
 impl Streams {
-    fn open(_inherited: Inherited) -> io::Result<Self> {
+    fn open(inherited: Inherited) -> io::Result<Self> {
         use tokio::signal::windows;
+        // `start_owner` does not call this for a service. A call that did
+        // would install the console handler the early return exists to avoid.
+        if inherited.service_manager {
+            return Err(io::Error::other(
+                "a service opens no console stream; its stops are service controls",
+            ));
+        }
         Ok(Self {
             ctrl_c: windows::ctrl_c()?,
             ctrl_break: windows::ctrl_break()?,
@@ -496,11 +609,15 @@ mod tests {
     /// What a start says about an interrupt. On Unix only an ignored
     /// `SIGINT` is said, naming the program and the stop that works; an
     /// ignored `SIGHUP` alone says nothing, and an ignored trigger is not
-    /// taken while `SIGTERM` always is. On Windows every start names the
-    /// stops that always work, except where the operator's own console is
-    /// the program's, and every trigger is taken. Red edits: say the Unix
-    /// line when `SIGINT` is taken, say a line for `nohup`, drop the
-    /// program's name, take an ignored trigger, or refuse a Windows one.
+    /// taken while `SIGTERM` always is. On Windows every console start names
+    /// the stops that always work, except where the operator's own console
+    /// is the program's, and every console event is taken; a start under the
+    /// service manager says nothing and takes the service controls alone,
+    /// never a console event (another account's logoff reaches every
+    /// service). Red edits: say the Unix line when `SIGINT` is taken, say a
+    /// line for `nohup`, drop the program's name, take an ignored trigger,
+    /// refuse a Windows console event at a console, or take a logoff under
+    /// the service manager.
     #[test]
     fn the_start_names_the_program_and_the_stops_that_work() {
         assert_eq!(Inherited::none().observed_line("shekyld"), None);
@@ -542,16 +659,29 @@ mod tests {
                 ) && line.ends_with("which Windows does not let shekyl-rpc-tunnel read."),
                 "{line}"
             );
+            let console = [
+                Trigger::CtrlC,
+                Trigger::CtrlBreak,
+                Trigger::WindowClose,
+                Trigger::Logoff,
+                Trigger::Shutdown,
+            ];
+            let service = [Trigger::ServiceStop, Trigger::Preshutdown];
             for start in [Inherited::none(), Inherited::at_start()] {
-                for trigger in [
-                    Trigger::CtrlC,
-                    Trigger::CtrlBreak,
-                    Trigger::WindowClose,
-                    Trigger::Logoff,
-                    Trigger::Shutdown,
-                ] {
-                    assert!(start.takes(trigger), "Windows takes {trigger}");
+                for trigger in console {
+                    assert!(start.takes(trigger), "a console start takes {trigger}");
                 }
+                for trigger in service {
+                    assert!(!start.takes(trigger), "a console start has no {trigger}");
+                }
+            }
+            let served = Inherited::under_service_manager();
+            assert_eq!(served.line("shekyld"), None, "a service has no console");
+            for trigger in console {
+                assert!(!served.takes(trigger), "a service takes no {trigger}");
+            }
+            for trigger in service {
+                assert!(served.takes(trigger), "a service takes {trigger}");
             }
         }
     }
@@ -572,6 +702,8 @@ mod tests {
             (Trigger::WindowClose, "window close"),
             (Trigger::Logoff, "logoff"),
             (Trigger::Shutdown, "shutdown"),
+            (Trigger::ServiceStop, "the service stop"),
+            (Trigger::Preshutdown, "the system's shutdown"),
         ];
         for (trigger, name) in all {
             assert_eq!(trigger.to_string(), name);
@@ -587,6 +719,46 @@ mod tests {
         {
             Trigger::CtrlC
         }
+    }
+
+    /// A service control is the stop, and arming a service opens no console
+    /// stream: the delivery is this call, on the caller's thread. Red edit:
+    /// drop the `deliver` in `service_control`, and the wait times out.
+    #[cfg(windows)]
+    #[test]
+    fn a_service_control_is_delivered_without_a_console_stream() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let mut stops = Stops::arm(Inherited::under_service_manager()).expect("the arm");
+            assert!(service_control(ServiceControl::Stop), "the arm took it");
+            let delivered =
+                tokio::time::timeout(std::time::Duration::from_secs(2), stops.first()).await;
+            assert_eq!(
+                delivered,
+                Ok(FirstStop::Stop(Trigger::ServiceStop)),
+                "the service stop did not arrive"
+            );
+        });
+    }
+
+    /// A stop before any arm is taken by none, and the caller hears so: the
+    /// Windows dispatcher then ends the process, as a Unix stop before the
+    /// handlers are installed does. An arm takes the first stop, and a
+    /// repeat that is not a second stop. Red edit: answer `true` with no
+    /// arm, and a service stop during the node's store open is lost.
+    #[test]
+    fn a_stop_before_any_arm_is_taken_by_none() {
+        let trigger = one_trigger();
+        assert!(!deliver_to(None, trigger));
+        let (sender, _held) = watch::channel(None::<Trigger>);
+        let arm: Arm = Arc::new(sender);
+        assert!(deliver_to(Some(arm.clone()), trigger));
+        assert_eq!(*arm.borrow(), Some(trigger));
+        #[cfg(unix)]
+        assert!(deliver_to(Some(arm), Trigger::Hangup));
     }
 
     /// A live arm delivers the stop it holds. A replaced arm ends, and a

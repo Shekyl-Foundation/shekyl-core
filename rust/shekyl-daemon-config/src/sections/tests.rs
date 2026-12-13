@@ -1054,21 +1054,6 @@ fn the_owning_connection_is_the_command_lines_and_not_a_services() {
     assert_eq!(build_from(&[], "").unwrap().session.owning_connection, None);
 }
 
-/// On Windows `service` also answers the service manager, whose dispatcher
-/// is RT-W14's, so the switch is refused there as the reserved row was.
-#[cfg(windows)]
-#[test]
-fn a_windows_start_refuses_service_until_rt_w14() {
-    let d = codes(build_from(
-        &["--service"],
-        &format!("log-file = '{}'\n", abs("/var/log/s.log")),
-    ));
-    assert!(
-        d.contains(&(Code::ServicePlatform, "service".into())),
-        "{d:?}"
-    );
-}
-
 /// A wallet binary writes no log file unless `log-file` names one (Rick,
 /// 2026-11-23), at the same filter either way, and a named file takes the
 /// `log-size-max` budget. Red edit: fall back to a default path when

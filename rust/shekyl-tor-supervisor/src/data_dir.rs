@@ -32,7 +32,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use shekyl_tor_control_client::control::LOG_FILE_NAME;
-use shekyl_tor_control_client::directory_cache::DirectoryCache;
 use shekyl_tor_control_client::supervisor::{DirectoryPlan, LaunchDirectory};
 
 use crate::ClaimedRoot;
@@ -105,10 +104,12 @@ pub const TOR_WRITE_HEADROOM: u64 = 32 * 1024 * 1024;
 /// `DataDirectory` is seeded from the public directory cache, so it also
 /// needs the bytes [`DirectoryCache::copy_bytes`] would write; a reused one
 /// (a respawn into a kept directory) already holds that copy.
+///
+/// [`DirectoryCache::copy_bytes`]: shekyl_tor_control_client::directory_cache::DirectoryCache::copy_bytes
 #[must_use]
 pub fn space_needed(root: &ClaimedRoot, new_directory: bool) -> u64 {
     let cache = if new_directory {
-        DirectoryCache::at(root.cache_dir()).copy_bytes()
+        root.cache().copy_bytes()
     } else {
         0
     };

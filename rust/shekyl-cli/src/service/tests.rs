@@ -183,9 +183,14 @@ fn a_home_moved_aside_is_said_first() {
 /// A removal says whether the data went; a refusal exits with its code.
 #[test]
 fn a_removal_says_whether_the_data_went() {
-    let kept = removed(&plan(), false, Ok(())).result.unwrap();
-    assert!(kept.contains("and its keys were kept"), "{kept}");
-    let gone = removed(&plan(), true, Ok(())).result.unwrap();
+    let kept = removed(&plan(), false, Ok(Some(Released::Stopped)))
+        .result
+        .unwrap();
+    assert!(kept.contains("and its keys were kept."), "{kept}");
+    assert!(!kept.contains("was ended"), "{kept}");
+    let gone = removed(&plan(), true, Ok(Some(Released::Stopped)))
+        .result
+        .unwrap();
     assert!(gone.contains("went too"), "{gone}");
     let refused = removed(
         &plan(),
@@ -194,6 +199,32 @@ fn a_removal_says_whether_the_data_went() {
     );
     assert_eq!(refused.status, EXIT_FAILED);
     assert_eq!(code(&refused).as_deref(), Some("service.not-installed"));
+}
+
+/// A removal whose node took no stop says its process was ended. Neither
+/// it nor a stopped node's removal says anything of the store's state,
+/// which the release cannot know: the data line is the same either way.
+/// Red edit: give the ended removal its own data line, and the two differ.
+#[test]
+fn a_removal_that_ended_the_node_says_so() {
+    let ended = removed(&plan(), false, Ok(Some(Released::Ended)))
+        .result
+        .unwrap();
+    assert!(ended.contains("Its process was ended."), "{ended}");
+    let stopped = removed(&plan(), false, Ok(Some(Released::Stopped)))
+        .result
+        .unwrap();
+    let data_line = |said: &str| {
+        said.rsplit_once(" Its data directory ")
+            .map(|(_, rest)| rest.to_owned())
+    };
+    assert_eq!(data_line(&ended), data_line(&stopped));
+    assert!(data_line(&ended).is_some(), "{ended}");
+    let gone = removed(&plan(), true, Ok(Some(Released::Ended)))
+        .result
+        .unwrap();
+    assert!(gone.contains("Its process was ended."), "{gone}");
+    assert!(gone.contains("went too"), "{gone}");
 }
 
 /// Off Windows a service word is refused with its own code: the platform's

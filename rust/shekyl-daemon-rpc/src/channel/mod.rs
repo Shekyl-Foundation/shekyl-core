@@ -76,8 +76,10 @@ pub mod codes {
 pub struct ChannelSetup {
     /// The network's data directory, under the daemon's exclusive lock.
     pub data_dir: PathBuf,
-    /// The network id the handshake's prologue binds.
-    pub network_id: NetworkId,
+    /// The network: its id is what the handshake's prologue binds, and on
+    /// Windows its name names the registry subkey a service publishes in
+    /// (RT-W14 D3).
+    pub network: shekyl_network::Network,
     /// Whether this is the machine's service instance, which has a console
     /// key (§5).
     pub service: bool,
@@ -242,7 +244,7 @@ impl Channel {
         }
         Ok(Arc::new(Self {
             key,
-            network_id: setup.network_id,
+            network_id: setup.network.network_id(),
             store,
             sessions: Arc::new(Sessions::default()),
             budget: HandshakeBudget::new(Instant::now()),
@@ -437,15 +439,18 @@ pub fn reset_console_key(data_dir: &Path) -> Result<PathBuf, StartFault> {
 
 /// Where a service publishes its record: the file in the walk's checked
 /// rendezvous directory on Linux, FreeBSD and macOS; on Windows the value
-/// under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18). `None` for a
-/// daemon run as its user.
+/// under its network's subkey of `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick,
+/// 2026-11-18; RT-W14 D3). `None` for a daemon run as its user.
 fn service_record_at(setup: &ChannelSetup) -> Option<shekyl_rpc_rendezvous::ServiceRecordAt> {
     #[cfg(windows)]
     {
         setup.service.then(|| {
             shekyl_rpc_rendezvous::ServiceRecordAt::registry(
-                shekyl_win_sec::registry::RENDEZVOUS_KEY,
-                &setup.network_id,
+                &shekyl_rpc_rendezvous::network_key(
+                    shekyl_rpc_rendezvous::RENDEZVOUS_KEY,
+                    setup.network,
+                ),
+                &setup.network.network_id(),
                 &setup.instance,
             )
         })
@@ -453,7 +458,11 @@ fn service_record_at(setup: &ChannelSetup) -> Option<shekyl_rpc_rendezvous::Serv
     #[cfg(not(windows))]
     {
         setup.service_rendezvous.as_deref().map(|dir| {
-            shekyl_rpc_rendezvous::ServiceRecordAt::file(dir, &setup.network_id, &setup.instance)
+            shekyl_rpc_rendezvous::ServiceRecordAt::file(
+                dir,
+                &setup.network.network_id(),
+                &setup.instance,
+            )
         })
     }
 }

@@ -72,6 +72,8 @@
 #[cfg(windows)]
 mod disk;
 #[cfg(windows)]
+pub mod dispatcher;
+#[cfg(windows)]
 mod file;
 #[cfg(windows)]
 pub mod install;
