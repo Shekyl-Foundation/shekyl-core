@@ -15,14 +15,21 @@
 //!
 //! - **Starting:** `SERVICE_START_PENDING`, reported as soon as the
 //!   handler is registered and then a checkpoint per [`Status::starting`],
-//!   accepting no control. A start report once the state has moved on is
-//!   not made.
-//! - **Running:** [`Status::running`], once the program can be reached; it
-//!   accepts the stop and pre-shutdown controls.
+//!   accepting the stop and pre-shutdown controls: a start is as long as
+//!   the open of a store the last stop did not close, and a stop must reach
+//!   it. A start report once the state has moved on is not made.
+//! - **Running:** [`Status::running`], once the program can be reached,
+//!   unless a stop came first; it accepts the same two controls.
 //! - **Stopping:** the handler reports `SERVICE_STOP_PENDING` itself, before
 //!   it hands the control on, so a second stop finds a service that accepts
 //!   none; [`Status::stopping`] advances the checkpoint through the
-//!   program's teardown.
+//!   program's teardown. A stop the program does not take, because it has
+//!   not yet armed its stops (the node arms them once its store is open),
+//!   ends the process at once, as a Unix stop that arrives before a
+//!   program installs its handlers does: the handler reports the service
+//!   stopped, cleanly, so the service manager does not read the end as a
+//!   failure and start it again, and then ends the process. Every Shekyl
+//!   program is safe to kill; its next start repairs what a kill left.
 //! - **Stopped:** when the body returns, with its exit status: `NO_ERROR`
 //!   for 0, otherwise `ERROR_SERVICE_SPECIFIC_ERROR` with the status as the
 //!   service-specific code. Nothing runs after it but the dispatcher's
@@ -51,6 +58,7 @@ use windows_sys::Win32::System::Services::{
     SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STOPPED, SERVICE_STOP_PENDING,
     SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
 };
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 use crate::sid::last_error;
 
@@ -85,6 +93,19 @@ impl std::fmt::Display for DispatchFault {
 
 impl std::error::Error for DispatchFault {}
 
+/// The controls a starting or running service accepts: the stop and the
+/// pre-shutdown. A stopping one accepts none.
+const STOPS: u32 = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_PRESHUTDOWN;
+
+/// The controls a service accepts in `state`.
+const fn accepted_in(state: u32) -> u32 {
+    if state == SERVICE_START_PENDING || state == SERVICE_RUNNING {
+        STOPS
+    } else {
+        0
+    }
+}
+
 /// The program's body: it runs on the service manager's thread, reports on
 /// `Status`, and returns the process's exit status.
 type Body = Box<dyn FnOnce(&'static Status) -> i32 + Send>;
@@ -92,7 +113,7 @@ type Body = Box<dyn FnOnce(&'static Status) -> i32 + Send>;
 /// What [`dispatch`] hands the service's main function and its handler.
 struct Dispatch {
     body: Option<Body>,
-    on_control: fn(Control),
+    on_control: fn(Control) -> bool,
     start_hint: Duration,
     stop_hint: Duration,
     /// The body's exit status, once it returned.
@@ -121,10 +142,13 @@ fn dispatch_state() -> std::sync::MutexGuard<'static, Option<Dispatch>> {
 /// until the body has returned and its stop is reported; returns the body's
 /// exit status. The start is reported, with `start_hint`, before the body
 /// runs: the service manager's own report, made before the process
-/// connected, is not the service's. `on_control` is called on the dispatcher's thread for each
-/// stop or pre-shutdown control, after the handler reported
-/// `SERVICE_STOP_PENDING` with `stop_hint` as its wait hint, and must
-/// return at once. A process enters this once.
+/// connected, is not the service's. `on_control` is called on the
+/// dispatcher's thread for each stop or pre-shutdown control, after the
+/// handler reported `SERVICE_STOP_PENDING` with `stop_hint` as its wait
+/// hint, and must return at once: whether the program took the stop. One
+/// it did not take, made before the program armed its stops, ends the
+/// process once the service is reported stopped. A process enters this
+/// once.
 ///
 /// # Errors
 ///
@@ -134,7 +158,7 @@ fn dispatch_state() -> std::sync::MutexGuard<'static, Option<Dispatch>> {
 #[allow(unsafe_code)]
 pub fn dispatch(
     body: impl FnOnce(&'static Status) -> i32 + Send + 'static,
-    on_control: fn(Control),
+    on_control: fn(Control) -> bool,
     start_hint: Duration,
     stop_hint: Duration,
 ) -> Result<i32, DispatchFault> {
@@ -234,30 +258,63 @@ unsafe extern "system" fn handler(
     _event_data: *mut c_void,
     _context: *mut c_void,
 ) -> u32 {
-    handle_control(control)
+    let (code, end) = handle_control(control);
+    if end == Then::End {
+        end_now();
+    }
+    code
+}
+
+/// What the handler does once it has answered a control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    /// Returns: the program has the stop, or there was none.
+    Return,
+    /// Ends the process: the program could not take the stop, and the
+    /// service is reported stopped.
+    End,
 }
 
 /// What [`handler`] does with one control code. Stop and pre-shutdown are
-/// handed to the program after the status says stopping; an interrogate is
-/// acknowledged; anything else is refused.
-fn handle_control(control: u32) -> u32 {
-    let taken = match control {
+/// handed to the program after the status says stopping; one the program
+/// does not take is reported stopped and ends the process. An interrogate
+/// is acknowledged; anything else is refused.
+fn handle_control(control: u32) -> (u32, Then) {
+    let stop = match control {
         SERVICE_CONTROL_STOP => Control::Stop,
         SERVICE_CONTROL_PRESHUTDOWN => Control::Preshutdown,
-        SERVICE_CONTROL_INTERROGATE => return NO_ERROR,
-        _ => return ERROR_CALL_NOT_IMPLEMENTED,
+        SERVICE_CONTROL_INTERROGATE => return (NO_ERROR, Then::Return),
+        _ => return (ERROR_CALL_NOT_IMPLEMENTED, Then::Return),
     };
     let (on_control, hint) = match dispatch_state().as_ref() {
         Some(state) => (state.on_control, state.stop_hint),
-        None => return NO_ERROR,
+        None => return (NO_ERROR, Then::Return),
     };
     // Stopping before the program hears it: a second control finds a
-    // service that accepts none.
+    // service that accepts none, and a start report after it is not made.
     if let Some(status) = STATUS.get() {
         drop(status.stopping(hint));
     }
-    on_control(taken);
-    NO_ERROR
+    if on_control(stop) {
+        return (NO_ERROR, Then::Return);
+    }
+    // Stopped, as a clean stop, before the end: an end the service manager
+    // saw first would be a failure, and its failure actions would start
+    // the service again.
+    if let Some(status) = STATUS.get() {
+        drop(status.stopped(0));
+    }
+    (NO_ERROR, Then::End)
+}
+
+/// End this process at once, running nothing; the service is reported
+/// stopped.
+#[allow(unsafe_code)]
+fn end_now() -> ! {
+    // SAFETY: the pseudo-handle of this process, which needs no close; the
+    // call does not return when it ends the calling process.
+    unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    std::process::abort()
 }
 
 /// What the service reports to the service manager, from any thread.
@@ -301,16 +358,21 @@ impl Status {
     }
 
     /// `SERVICE_RUNNING`, accepting the stop and pre-shutdown controls.
+    /// Once the service reported its stop, the stop came during the start:
+    /// the report is not made, and the program takes the stop.
     ///
     /// # Errors
     ///
     /// The OS error.
     pub fn running(&self) -> io::Result<()> {
         let mut reported = self.lock();
+        if reported.0 != SERVICE_START_PENDING {
+            return Ok(());
+        }
         *reported = (SERVICE_RUNNING, 0);
         self.report(
             SERVICE_RUNNING,
-            SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_PRESHUTDOWN,
+            accepted_in(SERVICE_RUNNING),
             NO_ERROR,
             0,
             0,
@@ -336,7 +398,7 @@ impl Status {
             1
         };
         *reported = (state, checkpoint);
-        self.report(state, 0, NO_ERROR, 0, checkpoint, hint)
+        self.report(state, accepted_in(state), NO_ERROR, 0, checkpoint, hint)
     }
 
     /// `SERVICE_STOPPED`, with `exit` as the process's exit status.
@@ -393,7 +455,7 @@ fn os_error(code: u32) -> io::Error {
 mod tests {
     use std::sync::{Mutex, PoisonError};
 
-    use super::{handle_control, Control, Dispatch};
+    use super::{accepted_in, handle_control, Control, Dispatch, Then, STOPS};
     use windows_sys::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
     use windows_sys::Win32::System::Services::{
         SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_PRESHUTDOWN, SERVICE_CONTROL_STOP,
@@ -403,17 +465,41 @@ mod tests {
     /// dispatcher state.
     static HANDED: Mutex<Vec<Control>> = Mutex::new(Vec::new());
 
-    fn record(control: Control) {
+    /// A program that has armed its stops: it takes each.
+    fn record(control: Control) -> bool {
         HANDED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(control);
+        true
+    }
+
+    /// A program that has not armed them yet.
+    fn not_armed(control: Control) -> bool {
+        let _taken = record(control);
+        false
+    }
+
+    fn handed_to(on_control: fn(Control) -> bool) {
+        *super::dispatch_state() = Some(Dispatch {
+            body: None,
+            on_control,
+            start_hint: std::time::Duration::from_secs(60),
+            stop_hint: std::time::Duration::from_secs(60),
+            exit: None,
+            unregistered: None,
+        });
     }
 
     /// Stop and pre-shutdown are handed to the program. An interrogate is
-    /// acknowledged and not handed on. Any other control is refused. Red
-    /// edit: drop the `on_control` call, and nothing is recorded; or hand
-    /// an interrogate on, and the record is not the two stops.
+    /// acknowledged and not handed on. Any other control is refused. A stop
+    /// the program does not take, made before it armed its stops, ends the
+    /// process. One test, because each case sets the process's dispatcher
+    /// state. Red edits: drop the `on_control` call, and nothing is
+    /// recorded; hand an interrogate on, and the record is not the stops;
+    /// or return without ending on a stop the program did not take, and a
+    /// stop during the open of a store is lost while the service reports
+    /// that it is stopping.
     #[test]
     fn a_stop_and_a_preshutdown_are_handed_to_the_program() {
         *super::dispatch_state() = Some(Dispatch {
@@ -436,18 +522,67 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
 
-        assert_eq!(handle_control(SERVICE_CONTROL_INTERROGATE), NO_ERROR);
-        assert_eq!(handle_control(SERVICE_CONTROL_STOP), NO_ERROR);
-        assert_eq!(handle_control(SERVICE_CONTROL_PRESHUTDOWN), NO_ERROR);
-        assert_eq!(handle_control(0), ERROR_CALL_NOT_IMPLEMENTED);
+        let answered = (NO_ERROR, Then::Return);
+        assert_eq!(handle_control(SERVICE_CONTROL_INTERROGATE), answered);
+        assert_eq!(handle_control(SERVICE_CONTROL_STOP), answered);
+        assert_eq!(handle_control(SERVICE_CONTROL_PRESHUTDOWN), answered);
+        assert_eq!(
+            handle_control(0),
+            (ERROR_CALL_NOT_IMPLEMENTED, Then::Return)
+        );
+
+        handed_to(not_armed);
+        assert_eq!(handle_control(SERVICE_CONTROL_STOP), (NO_ERROR, Then::End));
+        assert_eq!(
+            handle_control(SERVICE_CONTROL_PRESHUTDOWN),
+            (NO_ERROR, Then::End)
+        );
+        assert_eq!(handle_control(SERVICE_CONTROL_INTERROGATE), answered);
 
         assert_eq!(
             HANDED
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_slice(),
-            &[Control::Stop, Control::Preshutdown]
+            &[
+                Control::Stop,
+                Control::Preshutdown,
+                Control::Stop,
+                Control::Preshutdown
+            ]
         );
+    }
+
+    /// A starting service accepts the stop, as a running one does: a start
+    /// is as long as the open of a store the last stop did not close, and
+    /// the service manager refuses a stop to a service that accepts none
+    /// (`ERROR_INVALID_SERVICE_CONTROL`, measured on a Windows host). A
+    /// stopping one accepts none. Red edit: accept nothing while starting,
+    /// and `sc stop` cannot stop a node repairing its store.
+    #[test]
+    fn a_starting_service_accepts_the_stop() {
+        use windows_sys::Win32::System::Services::{
+            SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STOP_PENDING,
+        };
+        assert_eq!(accepted_in(SERVICE_START_PENDING), STOPS);
+        assert_eq!(accepted_in(SERVICE_RUNNING), STOPS);
+        assert_eq!(accepted_in(SERVICE_STOP_PENDING), 0);
+    }
+
+    /// Once a stop came during the start, the running report is not made:
+    /// the program takes the stop instead. The handle is no service's, so
+    /// a report made fails. Red edit: drop the state check in `running`,
+    /// and a node stopped during its start reports running after stopping.
+    #[test]
+    fn a_running_report_is_not_made_once_a_stop_came() {
+        use super::Status;
+        use std::time::Duration;
+        use windows_sys::Win32::System::Services::SERVICE_STOP_PENDING;
+
+        let status = Status::new(std::ptr::null_mut());
+        assert!(status.stopping(Duration::from_secs(60)).is_err());
+        status.running().expect("the running report is not made");
+        assert_eq!(*status.lock(), (SERVICE_STOP_PENDING, 1));
     }
 
     /// A start report is made while the start is pending, and not once the

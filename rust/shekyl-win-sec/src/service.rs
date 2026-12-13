@@ -5,7 +5,8 @@
 
 //! The service manager (RT-W14, `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D2):
 //! register a service, set what `CreateServiceW` cannot, read every setting
-//! back, and start, query, stop and delete it.
+//! back, and start, query, stop and delete it, and end its process when it
+//! takes no stop.
 //!
 //! Each call here is one service-manager API behind a safe signature; the
 //! order of an install and the policy it applies are the install library's.
@@ -19,8 +20,10 @@ use std::io;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_EXISTS,
-    ERROR_SERVICE_NOT_ACTIVE,
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_INVALID_SERVICE_CONTROL,
+    ERROR_PROCESS_ABORTED, ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST,
+    ERROR_SERVICE_EXISTS, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE, HANDLE,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 use windows_sys::Win32::System::Services::{
@@ -38,6 +41,10 @@ use windows_sys::Win32::System::Services::{
     SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING,
     SERVICE_SID_INFO, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
     SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, TerminateProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+    PROCESS_TERMINATE,
 };
 
 use crate::sddl::{sddl_of, OwnerOnlyDescriptor};
@@ -139,6 +146,28 @@ pub struct Progress {
     pub checkpoint: u32,
     /// `dwWaitHint`.
     pub hint: Duration,
+}
+
+/// How the service manager answered a stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopAnswer {
+    /// The stop was sent to the service, or the service was not running.
+    Sent,
+    /// The service takes no stop in the state it is in: it accepts none
+    /// there (`ERROR_INVALID_SERVICE_CONTROL`, as a start that reports no
+    /// accepted control answers), or it is already stopping
+    /// (`ERROR_SERVICE_CANNOT_ACCEPT_CTRL`).
+    NotNow,
+}
+
+/// What [`Service::end_process`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessEnd {
+    /// The service's process was ended, and has exited.
+    Ended,
+    /// The service had no process, or its process changed between the
+    /// reads: nothing was ended.
+    NoProcess,
 }
 
 /// How the service manager starts the service. A value this install asks
@@ -721,13 +750,15 @@ impl Service {
         Ok(())
     }
 
-    /// Ask the service to stop. A service that is not running is done.
+    /// Ask the service to stop. A service that is not running is done
+    /// ([`StopAnswer::Sent`]); one that takes no control in its state is
+    /// [`StopAnswer::NotNow`].
     ///
     /// # Errors
     ///
     /// The OS error.
     #[allow(unsafe_code)]
-    pub fn stop(&self) -> io::Result<()> {
+    pub fn stop(&self) -> io::Result<StopAnswer> {
         let mut status = SERVICE_STATUS {
             dwServiceType: 0,
             dwCurrentState: 0,
@@ -741,11 +772,14 @@ impl Service {
         let ok = unsafe { ControlService(self.0 .0, SERVICE_CONTROL_STOP, &raw mut status) };
         if ok == 0 {
             return match last_error() {
-                ERROR_SERVICE_NOT_ACTIVE => Ok(()),
+                ERROR_SERVICE_NOT_ACTIVE => Ok(StopAnswer::Sent),
+                ERROR_INVALID_SERVICE_CONTROL | ERROR_SERVICE_CANNOT_ACCEPT_CTRL => {
+                    Ok(StopAnswer::NotNow)
+                }
                 code => Err(os_error(code)),
             };
         }
-        Ok(())
+        Ok(StopAnswer::Sent)
     }
 
     /// The service's state.
@@ -753,15 +787,8 @@ impl Service {
     /// # Errors
     ///
     /// The OS error.
-    #[allow(unsafe_code)]
     pub fn state(&self) -> io::Result<State> {
-        let buffer = query_sized(|buffer, len, needed| {
-            // SAFETY: `buffer` is `len` bytes and aligned; `needed` a local.
-            unsafe { QueryServiceStatusEx(self.0 .0, SC_STATUS_PROCESS_INFO, buffer, len, needed) }
-        })?;
-        // SAFETY: the buffer holds the `SERVICE_STATUS_PROCESS` the call
-        // filled.
-        let status = unsafe { &*buffer.as_ptr().cast::<SERVICE_STATUS_PROCESS>() };
+        let status = self.status()?;
         let progress = Progress {
             checkpoint: status.dwCheckPoint,
             hint: Duration::from_millis(u64::from(status.dwWaitHint)),
@@ -781,8 +808,92 @@ impl Service {
         })
     }
 
+    /// The id of the service's process, while it has one.
+    ///
+    /// # Errors
+    ///
+    /// The OS error.
+    pub fn process_id(&self) -> io::Result<Option<u32>> {
+        let id = self.status()?.dwProcessId;
+        Ok((id != 0).then_some(id))
+    }
+
+    /// End the service's process at once, as a person's "end task" does,
+    /// with `ERROR_PROCESS_ABORTED`, the status the service manager gives a
+    /// service process that ends without reporting its stop; then wait up
+    /// to `within` for it to exit. It is for a service that takes no stop.
+    ///
+    /// The process ended is the service's: it is opened by the id the
+    /// service manager reports, and that report is read again once the
+    /// handle is held. An id is reused only after every handle to the
+    /// process it named is closed, and the service manager holds one to its
+    /// service's process, so a process that still has the service's id
+    /// while this one is held is that process.
+    ///
+    /// # Errors
+    ///
+    /// The OS error, or [`io::ErrorKind::TimedOut`] when the process has
+    /// not exited within `within`.
+    #[allow(unsafe_code)]
+    pub fn end_process(&self, within: Duration) -> io::Result<ProcessEnd> {
+        let Some(id) = self.process_id()? else {
+            return Ok(ProcessEnd::NoProcess);
+        };
+        // SAFETY: no pointer arguments; the handle is checked below.
+        let raw = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, id) };
+        if raw.is_null() {
+            return match last_error() {
+                // No process has the id any more: it exited.
+                ERROR_INVALID_PARAMETER => Ok(ProcessEnd::NoProcess),
+                code => Err(os_error(code)),
+            };
+        }
+        let process = ProcessHandle(raw);
+        if self.process_id()? != Some(id) {
+            return Ok(ProcessEnd::NoProcess);
+        }
+        // SAFETY: the handle is open with `PROCESS_TERMINATE`.
+        if unsafe { TerminateProcess(process.0, ERROR_PROCESS_ABORTED) } == 0 {
+            let code = last_error();
+            // A process already exiting refuses the call; it has ended.
+            return if process.wait(Duration::ZERO)? {
+                Ok(ProcessEnd::Ended)
+            } else {
+                Err(os_error(code))
+            };
+        }
+        if process.wait(within)? {
+            Ok(ProcessEnd::Ended)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "the service's process did not exit within {} s of its end",
+                    within.as_secs()
+                ),
+            ))
+        }
+    }
+
+    /// The service's status and process, as `QueryServiceStatusEx` gives
+    /// them.
+    #[allow(unsafe_code)]
+    fn status(&self) -> io::Result<SERVICE_STATUS_PROCESS> {
+        let buffer = query_sized(|buffer, len, needed| {
+            // SAFETY: `buffer` is `len` bytes and aligned; `needed` a local.
+            unsafe { QueryServiceStatusEx(self.0 .0, SC_STATUS_PROCESS_INFO, buffer, len, needed) }
+        })?;
+        if buffer.len() * 8 < std::mem::size_of::<SERVICE_STATUS_PROCESS>() {
+            return Err(os_error(ERROR_INSUFFICIENT_BUFFER));
+        }
+        // SAFETY: the buffer is aligned for `u64`, at least as long as a
+        // `SERVICE_STATUS_PROCESS`, and holds the one the call filled.
+        Ok(unsafe { *buffer.as_ptr().cast::<SERVICE_STATUS_PROCESS>() })
+    }
+
     /// Mark the service for deletion; the service manager removes it once
-    /// every handle to it is closed and it has stopped.
+    /// every handle to it is closed and it has stopped. A service already
+    /// marked is done.
     ///
     /// # Errors
     ///
@@ -792,7 +903,10 @@ impl Service {
         // SAFETY: the handle is open with `DELETE`.
         let ok = unsafe { DeleteService(self.0 .0) };
         if ok == 0 {
-            return Err(os_error(last_error()));
+            return match last_error() {
+                ERROR_SERVICE_MARKED_FOR_DELETE => Ok(()),
+                code => Err(os_error(code)),
+            };
         }
         Ok(())
     }
@@ -815,6 +929,34 @@ fn query_sized(call: impl Fn(*mut u8, u32, *mut u32) -> i32) -> io::Result<Vec<u
         buffer = vec![0u64; (needed as usize).div_ceil(8)];
     }
     Err(os_error(ERROR_INSUFFICIENT_BUFFER))
+}
+
+/// A process handle, closed on drop.
+struct ProcessHandle(HANDLE);
+
+impl ProcessHandle {
+    /// Whether the process exited within `within`.
+    #[allow(unsafe_code)]
+    fn wait(&self, within: Duration) -> io::Result<bool> {
+        // `INFINITE` is a wait without end; any longer bound is cut to the
+        // longest finite one.
+        let millis =
+            u32::try_from(within.as_millis()).map_or(INFINITE - 1, |m| m.min(INFINITE - 1));
+        // SAFETY: the handle is open with `SYNCHRONIZE`.
+        match unsafe { WaitForSingleObject(self.0, millis) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => Err(os_error(last_error())),
+        }
+    }
+}
+
+impl Drop for ProcessHandle {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // SAFETY: a handle `OpenProcess` returned, closed once.
+        unsafe { CloseHandle(self.0) };
+    }
 }
 
 /// A service-manager handle, closed on drop.

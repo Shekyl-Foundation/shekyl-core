@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -143,6 +143,155 @@ fn wait_over(states: &[ServiceState]) -> (Result<(), Refusal>, usize) {
         },
     );
     (end, at.get())
+}
+
+const STOPPED: ServiceState = ServiceState::Stopped {
+    win32: 0,
+    specific: 0,
+};
+
+fn stopping(checkpoint: u32) -> ServiceState {
+    ServiceState::StopPending(Pending {
+        checkpoint,
+        hint: Duration::from_secs(60),
+    })
+}
+
+/// A service's controls, scripted: `stop` is answered with `answer`, and
+/// each read of the state takes the next of `states` (the last repeats)
+/// until the process is ended, after which the service reads stopped. The
+/// calls are kept in order.
+struct Scripted {
+    answer: StopAnswer,
+    states: Vec<ServiceState>,
+    at: Cell<usize>,
+    ended: Cell<bool>,
+    end_refused: bool,
+    calls: RefCell<Vec<&'static str>>,
+}
+
+impl Scripted {
+    fn new(answer: StopAnswer, states: &[ServiceState]) -> Self {
+        Self {
+            answer,
+            states: states.to_vec(),
+            at: Cell::new(0),
+            ended: Cell::new(false),
+            end_refused: false,
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl Controls for Scripted {
+    fn state(&self) -> std::io::Result<ServiceState> {
+        if self.ended.get() {
+            return Ok(STOPPED);
+        }
+        let state = self.states[self.at.get().min(self.states.len() - 1)];
+        self.at.set(self.at.get() + 1);
+        Ok(state)
+    }
+
+    fn stop(&self) -> std::io::Result<StopAnswer> {
+        self.calls.borrow_mut().push("stop");
+        Ok(self.answer)
+    }
+
+    fn delete(&self) -> std::io::Result<()> {
+        self.calls.borrow_mut().push("delete");
+        Ok(())
+    }
+
+    fn end_process(&self, within: Duration) -> std::io::Result<()> {
+        self.calls.borrow_mut().push("end");
+        assert_eq!(within, END_WITHIN);
+        if self.end_refused {
+            return Err(std::io::Error::other("Access is denied."));
+        }
+        self.ended.set(true);
+        Ok(())
+    }
+}
+
+/// Release `service`, counting the waits it makes.
+fn release_counted(service: &Scripted) -> (Result<Released, Refusal>, usize) {
+    let slept = Cell::new(0);
+    let end = release(service, |_| slept.set(slept.get() + 1), POLL);
+    (end, slept.get())
+}
+
+/// A running service is marked for deletion, stopped, and waited on: its
+/// node closes what it holds, and nothing is ended.
+#[test]
+fn a_running_service_is_stopped_not_ended() {
+    let service = Scripted::new(
+        StopAnswer::Sent,
+        &[ServiceState::Running, stopping(1), STOPPED],
+    );
+    let (end, slept) = release_counted(&service);
+    assert_eq!(end, Ok(Released::Stopped));
+    assert_eq!(service.calls(), ["delete", "stop"]);
+    assert_eq!(slept, 2);
+}
+
+/// A start still reporting progress takes no stop (the service manager
+/// refuses it, `ERROR_SERVICE_CANNOT_ACCEPT_CTRL`), so its process is
+/// ended, after the service is marked for deletion so that no failure
+/// action starts it again. Red edit: return the refused stop as the
+/// release's end, and a removal during a store's repair fails while the
+/// process keeps the data directory, as `release_service` and `remove`
+/// did before.
+#[test]
+fn a_start_that_takes_no_stop_has_its_process_ended() {
+    let service = Scripted::new(StopAnswer::NotNow, &[starting(1577, 60)]);
+    let (end, slept) = release_counted(&service);
+    assert_eq!(end, Ok(Released::Ended));
+    assert_eq!(service.calls(), ["delete", "stop", "end"]);
+    assert_eq!(slept, 0);
+}
+
+/// A stop that has not ended within [`STOP_WITHIN`] has its process ended,
+/// as systemd ends a unit whose stop runs past its bound.
+#[test]
+fn a_stop_that_runs_past_its_bound_is_ended() {
+    let service = Scripted::new(StopAnswer::Sent, &[stopping(1)]);
+    let (end, slept) = release_counted(&service);
+    assert_eq!(end, Ok(Released::Ended));
+    assert_eq!(service.calls(), ["delete", "stop", "end"]);
+    let bound = usize::try_from(STOP_WITHIN.as_millis() / POLL.as_millis()).unwrap();
+    assert_eq!(slept, bound);
+}
+
+/// A service already stopping takes no second stop; it is waited on as a
+/// stopped one is, and ended only if its stop runs past the bound.
+#[test]
+fn a_service_already_stopping_is_waited_on() {
+    let service = Scripted::new(StopAnswer::NotNow, &[stopping(1), stopping(2), STOPPED]);
+    let (end, _) = release_counted(&service);
+    assert_eq!(end, Ok(Released::Stopped));
+    assert_eq!(service.calls(), ["delete", "stop"]);
+}
+
+/// A process that cannot be ended is refused with the step that failed;
+/// the service is marked for deletion all the same.
+#[test]
+fn a_process_that_cannot_be_ended_names_the_step() {
+    let mut service = Scripted::new(StopAnswer::NotNow, &[starting(3, 60)]);
+    service.end_refused = true;
+    let (end, _) = release_counted(&service);
+    assert_eq!(
+        end,
+        Err(Refusal::Os {
+            step: "ending the service's process",
+            error: "Access is denied.".to_owned(),
+        })
+    );
+    assert_eq!(service.calls(), ["delete", "stop", "end"]);
 }
 
 /// A start is waited on for as long as its checkpoints advance, however

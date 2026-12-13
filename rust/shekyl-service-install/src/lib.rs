@@ -88,6 +88,12 @@ pub const PRESHUTDOWN_TIMEOUT: Duration = Duration::from_secs(90);
 /// How long a removal waits for the service to stop.
 pub const STOP_WITHIN: Duration = Duration::from_secs(120);
 
+/// How long a release waits for the process it ended to exit, and then
+/// for the service manager to see the service stopped. Ending a process is
+/// the kernel's, not the node's: it is done once the process's I/O in
+/// flight is cancelled, which a disk that holds a read can delay.
+pub const END_WITHIN: Duration = Duration::from_secs(30);
+
 /// How often a wait reads the service's state.
 pub const POLL: Duration = Duration::from_millis(500);
 
@@ -450,6 +456,123 @@ pub fn wait(
         sleep(poll);
         waited += poll;
         quiet += poll;
+    }
+}
+
+/// How the service manager answered a stop (`shekyl_win_sec`'s, as a
+/// release reads it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopAnswer {
+    /// The stop was sent, or the service was not running.
+    Sent,
+    /// The service takes no control in its state: it is starting, or
+    /// already stopping.
+    NotNow,
+}
+
+/// The service manager's controls a release uses, on one service.
+pub trait Controls {
+    /// The service's state.
+    ///
+    /// # Errors
+    ///
+    /// The OS error.
+    fn state(&self) -> std::io::Result<ServiceState>;
+    /// Ask the service to stop.
+    ///
+    /// # Errors
+    ///
+    /// The OS error.
+    fn stop(&self) -> std::io::Result<StopAnswer>;
+    /// Mark the service for deletion: the service manager starts it no
+    /// more, and removes it once it has stopped and every handle to it is
+    /// closed.
+    ///
+    /// # Errors
+    ///
+    /// The OS error.
+    fn delete(&self) -> std::io::Result<()>;
+    /// End the service's process at once, and wait up to `within` for it to
+    /// exit.
+    ///
+    /// # Errors
+    ///
+    /// The OS error, or a process that did not exit.
+    fn end_process(&self, within: Duration) -> std::io::Result<()>;
+}
+
+/// How [`release`] took the service down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Released {
+    /// It stopped: the node closed what it held.
+    Stopped,
+    /// It took no stop, or its stop did not end within [`STOP_WITHIN`], so
+    /// its process was ended. Its store is as a kill leaves it, and the
+    /// next open repairs it.
+    Ended,
+}
+
+/// Take a service down for good, as a removal and an undone install do.
+///
+/// It is marked for deletion first: the service manager then starts it no
+/// more, so neither a failure action nor a boot brings it back while this
+/// runs, and a release that fails part way leaves nothing that starts
+/// again. Then it is stopped, and waited on for [`STOP_WITHIN`]. A service
+/// that takes no stop (a start that is still reporting progress, as the
+/// open of a store the last stop did not close does for as long as the
+/// file takes to read), or whose stop does not end in time, has its process
+/// ended, as systemd ends a unit whose stop runs past its bound: every
+/// Shekyl program is safe to kill, and its next start clears what a kill
+/// left. A service already stopping is waited on as one sent the stop is.
+///
+/// # Errors
+///
+/// [`Refusal::Os`] when the service manager refuses a step or a process it
+/// ended does not exit, and [`Refusal::Stop`] when the service is not seen
+/// stopped once its process has exited.
+pub fn release(
+    service: &impl Controls,
+    mut sleep: impl FnMut(Duration),
+    poll: Duration,
+) -> Result<Released, Refusal> {
+    service.delete().map_err(os("deleting the service"))?;
+    let answer = service.stop().map_err(os("stopping the service"))?;
+    let stopping = answer == StopAnswer::Sent
+        || matches!(
+            service.state().map_err(os("reading the service's state"))?,
+            ServiceState::StopPending(_)
+        );
+    if stopping {
+        match wait(
+            || service.state(),
+            &mut sleep,
+            poll,
+            Goal::Stopped {
+                within: STOP_WITHIN,
+            },
+        ) {
+            Ok(()) => return Ok(Released::Stopped),
+            Err(Refusal::Stop { .. }) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    service
+        .end_process(END_WITHIN)
+        .map_err(os("ending the service's process"))?;
+    wait(
+        || service.state(),
+        &mut sleep,
+        poll,
+        Goal::Stopped { within: END_WITHIN },
+    )?;
+    Ok(Released::Ended)
+}
+
+/// A step's OS failure as its refusal.
+fn os<E: fmt::Display>(step: &'static str) -> impl Fn(E) -> Refusal {
+    move |error| Refusal::Os {
+        step,
+        error: error.to_string(),
     }
 }
 

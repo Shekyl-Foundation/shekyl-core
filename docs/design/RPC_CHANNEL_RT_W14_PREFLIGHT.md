@@ -93,13 +93,20 @@ library (§2, D2).
   second: the open of a store the last stop did not close is a repair that
   reads the whole file three times, as long as the file and the disk make
   it, so the 60 s hint bounds the silence between two reports, never the
-  open. A start report once the state has moved on is not made. While the
-  start is pending the service accepts no control, so a shutdown during a
-  long repair ends the process; the next start repairs again, from the
-  file's last commit.
+  open. A start report once the state has moved on is not made.
 - **Stopping.** `SERVICE_CONTROL_STOP` and `SERVICE_CONTROL_PRESHUTDOWN`
   feed `shekyl-process`'s one stop path, reported as `SERVICE_STOP_PENDING`
-  with checkpoints.
+  with checkpoints. Both are accepted while the start is pending too: the
+  service manager refuses a stop to a service that accepts none
+  (`ERROR_INVALID_SERVICE_CONTROL`, measured on a Windows host), and a
+  start lasts as long as a store's repair. The node arms its stops once
+  its store is open. A stop before that is taken by nothing, and ends the
+  process at once, as a Unix stop before the handlers are installed does:
+  the dispatcher reports the service stopped, cleanly, so no failure
+  action starts it again, and ends the process. The next start repairs the
+  store again, from the file's last commit. A stop after the arm, before
+  `SERVICE_RUNNING`, is the node's clean stop, and the running report is
+  not made.
 - **A refused start** stops with `ERROR_SERVICE_SPECIFIC_ERROR`, the
   daemon's typed code as the service-specific exit code, and its words in
   the log file.
@@ -154,7 +161,8 @@ repairing) at each step:
    connected (checkpoint 0) is the manager's to end. A start that
    does not reach running undoes the install, as any failure after the
    registration does: a service left registered would restart on failure
-   and again at every boot. A directory the node wrote its log into stays,
+   and again at every boot. The undo takes the service down as `remove`
+   does. A directory the node wrote its log into stays,
    with exactly the installer's descriptor, so the log says why.
 7. **Enrolls the installing person** (D4) as the administrator, over the
    console pipe, with the `wallet` preset. A fingerprint the node already
@@ -163,8 +171,13 @@ repairing) at each step:
    enrollment leaves the service running, exits with its own install code
    (never plain success), and prints the enrollment command.
 
-`remove` stops and deletes the service and deletes its network's registry
-subkey. It keeps the data home and its keys unless `--data` is given
+`remove` takes the service down and deletes its network's registry
+subkey. It marks the service for deletion first, so neither a failure
+action nor a boot starts it again, then stops it and waits up to 120 s. A
+node that takes no stop in that time (a hung one, or one that accepts no
+stop) has its process ended, as systemd ends a unit whose stop runs past
+its bound, and the removal says so: kept data is repaired by the next node
+to open it. It keeps the data home and its keys unless `--data` is given
 (ruled 2026-12-10): chain data and keys are never deleted as a side
 effect.
 

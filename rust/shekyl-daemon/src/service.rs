@@ -14,7 +14,12 @@
 //! "running" means a client can find the node, and `SERVICE_STOP_PENDING`
 //! through the teardown. The service manager's stop and pre-shutdown
 //! controls are the stops, through `shekyl-process`'s one stop path; no
-//! console event is taken.
+//! console event is taken. They are accepted while the start is pending,
+//! which lasts as long as the open of a store the last stop did not
+//! close. One that arrives before the node has armed its stops, which it
+//! does once its store is open, ends the process at once, as a Unix stop
+//! before the handlers are installed does, and the next open repairs the
+//! store.
 
 use shekyl_daemon_config::Platform;
 use shekyl_process::stop::Inherited;
@@ -236,11 +241,15 @@ pub(crate) fn serve(args: &[std::ffi::OsString], platform: &Platform) -> i32 {
             &Starter::service_manager(status),
         )
     };
+    // A stop before the node armed its stops (they are armed once its
+    // store is open) is taken by nothing, and the dispatcher ends the
+    // process: a stop during a store's repair ends it, and the next open
+    // repairs the store again.
     let on_control = |control: Control| {
         shekyl_process::stop::service_control(match control {
             Control::Stop => shekyl_process::stop::ServiceControl::Stop,
             Control::Preshutdown => shekyl_process::stop::ServiceControl::Preshutdown,
-        });
+        })
     };
     match dispatch(body, on_control, START_STEP_HINT, STOP_STEP_HINT) {
         Ok(status) => status,

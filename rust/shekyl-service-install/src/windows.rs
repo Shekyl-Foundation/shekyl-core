@@ -20,10 +20,10 @@ use shekyl_win_sec::service::{
 };
 
 use crate::{
-    aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait,
-    with_status_for_all, Failed, Goal, Judged, Pending, Plan, Refusal, Report, ServiceState,
-    FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
-    STOP_WITHIN,
+    aside, network_dir_sddl, network_key_sddl, os, parent_key_sddl, release, root_sddl, wait,
+    with_status_for_all, Controls, Failed, Goal, Judged, Pending, Plan, Refusal, Released, Report,
+    ServiceState, StopAnswer, FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT,
+    PRIVILEGES, RESTART_DELAYS,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -401,10 +401,9 @@ fn undo(made: Vec<Made>) -> Vec<String> {
     left
 }
 
-/// Stop `name`, wait until it has stopped, and mark it for deletion so it
-/// cannot start again. A service that does not stop, or that cannot be
-/// deleted, is named in `left`. Deletion is still requested when the stop
-/// does not finish: a service left registered would start at the next boot.
+/// Take `name` down for good ([`release`]). A service that is not taken
+/// down is named in `left`; it is marked for deletion all the same, so it
+/// does not start at the next boot.
 fn release_service(name: &str, left: &mut Vec<String>) {
     let Ok(manager) = Manager::to_install() else {
         left.push(format!("the service {name}"));
@@ -418,19 +417,29 @@ fn release_service(name: &str, left: &mut Vec<String>) {
             return;
         }
     };
-    let stopped = service.stop().is_ok()
-        && wait(
-            || service.state().map(neutral),
-            std::thread::sleep,
-            POLL,
-            Goal::Stopped {
-                within: STOP_WITHIN,
-            },
-        )
-        .is_ok();
-    let deleted = service.delete().is_ok();
-    if !stopped || !deleted {
+    if release(&service, std::thread::sleep, POLL).is_err() {
         left.push(format!("the service {name}"));
+    }
+}
+
+impl Controls for Service {
+    fn state(&self) -> std::io::Result<ServiceState> {
+        Service::state(self).map(neutral)
+    }
+
+    fn stop(&self) -> std::io::Result<StopAnswer> {
+        Service::stop(self).map(|answer| match answer {
+            scm::StopAnswer::Sent => StopAnswer::Sent,
+            scm::StopAnswer::NotNow => StopAnswer::NotNow,
+        })
+    }
+
+    fn delete(&self) -> std::io::Result<()> {
+        Service::delete(self)
+    }
+
+    fn end_process(&self, within: Duration) -> std::io::Result<()> {
+        Service::end_process(self, within).map(drop)
     }
 }
 
@@ -453,14 +462,16 @@ fn start(plan: &Plan) -> Result<(), Refusal> {
     )
 }
 
-/// Stop and delete the service and its rendezvous subkey; with `data`, its
-/// network's data directory too. The data home's root stays.
+/// Take the service down for good ([`release`]) and delete its rendezvous
+/// subkey; with `data`, its network's data directory too. The data home's
+/// root stays. Returns how the service was taken down, or `None` when no
+/// service was registered.
 ///
 /// # Errors
 ///
 /// [`Refusal::NotInstalled`] when nothing of it is left, or the step that
 /// failed.
-pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
+pub fn remove(plan: &Plan, data: bool) -> Result<Option<Released>, Refusal> {
     require_elevated()?;
     let manager = Manager::to_install().map_err(os("opening the service manager"))?;
     let service = manager
@@ -470,18 +481,10 @@ pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
     if service.is_none() && !key && !(data && plan.data_dir.exists()) {
         return Err(Refusal::NotInstalled(plan.name.clone()));
     }
-    if let Some(service) = service {
-        service.stop().map_err(os("stopping the service"))?;
-        wait(
-            || service.state().map(neutral),
-            std::thread::sleep,
-            POLL,
-            Goal::Stopped {
-                within: STOP_WITHIN,
-            },
-        )?;
-        service.delete().map_err(os("deleting the service"))?;
-    }
+    let released = match service {
+        Some(service) => Some(release(&service, std::thread::sleep, POLL)?),
+        None => None,
+    };
     delete_key(&plan.network_key()).map_err(os("deleting the service's registry key"))?;
     if data {
         match std::fs::remove_dir_all(&plan.data_dir) {
@@ -490,7 +493,7 @@ pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
             Err(error) => return Err(os("deleting the service's data")(error)),
         }
     }
-    Ok(())
+    Ok(released)
 }
 
 fn neutral(state: State) -> ServiceState {
@@ -548,14 +551,6 @@ fn check_install_path(plan: &Plan) -> Result<(), Refusal> {
         }
     }
     Ok(())
-}
-
-/// A step's OS failure as its refusal.
-fn os<E: std::fmt::Display>(step: &'static str) -> impl Fn(E) -> Refusal {
-    move |error| Refusal::Os {
-        step,
-        error: error.to_string(),
-    }
 }
 
 #[cfg(test)]

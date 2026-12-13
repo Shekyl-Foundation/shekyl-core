@@ -396,22 +396,29 @@ async fn wait_for_first(slot: &mut watch::Receiver<Option<Trigger>>) -> FirstSto
 
 /// A trigger, from the owner's thread: the first stop of the current arm,
 /// or a second stop, which exits at once. A `SIGHUP` after the first stop
-/// is not a second stop: it is dropped.
-fn deliver(trigger: Trigger) {
+/// is not a second stop: it is dropped. Returns whether an arm took it:
+/// before the first [`Stops::arm`] nothing does.
+fn deliver(trigger: Trigger) -> bool {
     let arm = CURRENT
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
+    deliver_to(arm, trigger)
+}
+
+/// [`deliver`], to `arm`.
+fn deliver_to(arm: Option<Arm>, trigger: Trigger) -> bool {
     let Some(arm) = arm else {
-        return;
+        return false;
     };
     if arm.borrow().is_some() {
         if trigger.counts_as_a_second_stop() {
             exit_at_once();
         }
-        return;
+        return true;
     }
     arm.send_replace(Some(trigger));
+    true
 }
 
 /// A stop the Windows service manager sent. These are the only stops a
@@ -430,13 +437,17 @@ pub enum ServiceControl {
 /// A control the service manager sent this process, delivered as every
 /// other trigger is. Called on the dispatcher's thread by the program's
 /// control handler, which must return at once: this only stores the stop.
+/// Returns whether the program took it. Before the program armed its stops
+/// it does not, and the dispatcher ends the process, as a Unix stop that
+/// arrives before the handlers are installed does.
 #[cfg(windows)]
-pub fn service_control(control: ServiceControl) {
+#[must_use]
+pub fn service_control(control: ServiceControl) -> bool {
     let trigger = match control {
         ServiceControl::Stop => Trigger::ServiceStop,
         ServiceControl::Preshutdown => Trigger::Preshutdown,
     };
-    deliver(trigger);
+    deliver(trigger)
 }
 
 /// Ends this process now, with [`EXIT_SECOND_STOP`], running nothing: no
@@ -722,7 +733,7 @@ mod tests {
             .expect("a runtime");
         runtime.block_on(async {
             let mut stops = Stops::arm(Inherited::under_service_manager()).expect("the arm");
-            service_control(ServiceControl::Stop);
+            assert!(service_control(ServiceControl::Stop), "the arm took it");
             let delivered =
                 tokio::time::timeout(std::time::Duration::from_secs(2), stops.first()).await;
             assert_eq!(
@@ -731,6 +742,23 @@ mod tests {
                 "the service stop did not arrive"
             );
         });
+    }
+
+    /// A stop before any arm is taken by none, and the caller hears so: the
+    /// Windows dispatcher then ends the process, as a Unix stop before the
+    /// handlers are installed does. An arm takes the first stop, and a
+    /// repeat that is not a second stop. Red edit: answer `true` with no
+    /// arm, and a service stop during the node's store open is lost.
+    #[test]
+    fn a_stop_before_any_arm_is_taken_by_none() {
+        let trigger = one_trigger();
+        assert!(!deliver_to(None, trigger));
+        let (sender, _held) = watch::channel(None::<Trigger>);
+        let arm: Arm = Arc::new(sender);
+        assert!(deliver_to(Some(arm.clone()), trigger));
+        assert_eq!(*arm.borrow(), Some(trigger));
+        #[cfg(unix)]
+        assert!(deliver_to(Some(arm), Trigger::Hangup));
     }
 
     /// A live arm delivers the stop it holds. A replaced arm ends, and a
