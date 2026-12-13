@@ -551,7 +551,7 @@ Legend as §5: **R** rename or fold, **K** kept, **X** REJECTED row, **–** rem
 | `proxy` | `daemon-socks` | endpoint | unset | both | | R; SOCKS5, names resolved by the proxy |
 | `daemon-ca-cert` | — | | | | | X (RT-O8: the `https://` arm is deleted in RT-W12; the channel replaces TLS) |
 | `debug` | `debug` | switch | off | both | | K; prints the machine detail (`error.data`) of a failure |
-| `password-file` | `wallet-password-file` | path, or `stdin` | unset | both | | R (IG-5): one option; `stdin` reads the password from standard input; a file another account can read refuses with a typed code, as the config file does; required when stdin is not a terminal. `stdin` is refused at a terminal, which would show the password, and when standard input carries the commands |
+| `password-file` | `wallet-password-file` | path, or `stdin` | unset | both | | R (IG-5): one option; `stdin` reads the password from standard input; a file another account owns or can read refuses with a typed code, as the config file does; required when stdin is not a terminal. `stdin` is refused at a terminal, which would show the password, and when standard input carries the commands |
 | `json` | `json` | switch | off | CLI | | K |
 | `script` | `script-file` | path | unset | CLI | | R |
 | — | `log-file`, `log-level`, `log-category`, `log-size-max` | as §5 | `log-file` unset: **no file**; the others as §5 | both | | N; the daemon's rows apply; `log-category` takes this binary's own subsystems (§5), `wallet` among them. A wallet's log can say which wallet ran and when, so none is written unless one is named (Rick, 2026-11-23) |
@@ -562,7 +562,7 @@ Legend as §5: **R** rename or fold, **K** kept, **X** REJECTED row, **–** rem
 | Today | New | Kind | Surface | Notes |
 |---|---|---|---|---|
 | `create --seed-out` | `wallet create --mnemonic-file` | path | CLI | R (IG-Q24): the recovery words are written to a new `0600` file |
-| `restore --seed-file` | `wallet restore --mnemonic-file` | path | CLI | R (IG-Q24): a group- or world-readable file refuses with a typed code |
+| `restore --seed-file` | `wallet restore --mnemonic-file` | path | CLI | R (IG-Q24): a file another account owns, or a group- or world-readable one, refuses with a typed code |
 | `create`, `restore`: `--password-file`, `--password-stdin` | `--wallet-password-file` | path, or `stdin` | CLI | R (IG-5): one option (§12.1) |
 | `restore --restore-height` | `--wallet-restore-height` | integer | CLI | R |
 
