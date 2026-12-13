@@ -353,3 +353,85 @@ async fn serving_liveness_leg_stops_a_stopped_personas_host_without_the_stake_en
 
     handle.shutdown().await;
 }
+
+/// **A saved stop the stake engine never heard is taken off the serving
+/// slot** (SV-Q5). `unstake` saves the stop, then asks the stake engine to
+/// end the persona; if that ask fails, the slot still names the stopped
+/// persona, and the next due stake would wait on it for good. The leg reads
+/// the saved stop, shuts the host down, and ends the persona on the slot.
+///
+/// Red edit: drop the `end_serving` from the stopped arm of
+/// `start_serving_if_staker`, and the slot still names persona 3.
+#[tokio::test(flavor = "multi_thread")]
+async fn serving_liveness_leg_ends_a_stopped_persona_still_on_the_slot() {
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 29).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
+    let stake = engine.stake_handle().expect("staker has a StakeEngine");
+    let arc = Arc::new(RwLock::new(engine));
+
+    let slot = ServingSlot::default();
+    let alarms = Arc::new(OperatorAlarms::new());
+    let legs = production_legs(
+        Arc::downgrade(&arc),
+        &crate::TorFile::discover(),
+        &slot,
+        &alarms,
+        &crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let (tick, rx) = tokio::sync::mpsc::unbounded_channel();
+    let heights = std::sync::atomic::AtomicU64::new(0);
+    let handle = spawn_cadence_loop(
+        StepSchedule(rx),
+        move || {
+            let h = heights.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            std::future::ready(TipPoll::Height(h))
+        },
+        legs,
+        alarms,
+        CHAIN_STALL_HORIZON,
+        Arc::clone(&slot),
+        crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+
+    tick.send(()).expect("loop alive");
+    eventually(
+        || {
+            slot.lock()
+                .expect("slot")
+                .as_ref()
+                .is_some_and(ServingHandle::is_live)
+        },
+        "leg 2 to start the serving persona's host",
+    )
+    .await;
+
+    // The stop is saved; the stake engine is not told, as when unstake's
+    // `end_serving` fails.
+    arc.read()
+        .await
+        .persist_stop(shekyl_types::PSlot::from_raw(3))
+        .expect("the stop is saved");
+    tick.send(()).expect("loop alive");
+    let lane = arc.read().await.open_slots.serving.clone();
+    eventually(
+        || slot.lock().expect("slot").is_none() && !lane.is_claimed(),
+        "leg 2 to stop the stopped persona's host and release the lane",
+    )
+    .await;
+    let mut ended = false;
+    for _ in 0..500 {
+        if stake
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none()
+        {
+            ended = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(ended, "the stopped persona is still on the serving slot");
+
+    handle.shutdown().await;
+}

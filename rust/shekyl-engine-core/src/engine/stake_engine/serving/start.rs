@@ -166,7 +166,11 @@ where
             return Ok(None);
         };
         // A saved stop is final (SV-Q5): a persona the ledger holds stopped
-        // is not served, whatever the serving slot still says.
+        // is not served, whatever the serving slot still says. The slot
+        // still naming it means the stop's own `end_serving` did not reach
+        // the stake engine; it is ended here, or the next due stake would
+        // wait on it for good. The serving leg runs this on every chain
+        // advance, so a refusal now is retried.
         if self_arc
             .read()
             .await
@@ -174,6 +178,13 @@ where
             .stopped_slots()
             .contains(&active.p_slot.index())
         {
+            if let Err(error) = stake.end_serving(active.p_slot).await {
+                tracing::warn!(
+                    %error,
+                    "staking: a stopped persona is still on the serving slot and could not be \
+                     taken off it; the serving leg tries again at the next block"
+                );
+            }
             return Ok(None);
         }
 
