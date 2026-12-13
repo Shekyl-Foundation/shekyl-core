@@ -6,9 +6,11 @@ on 2026-12-12 as the discharge of `StakeError::NoShardsAvailable`
 (`-29505`). Target alpha.14; alpha.13 does not wait for it. No code is
 built for it.
 
-**Ground:** `shekyl-core` `dev` at `d91f996066` (the #1790 merge). Every
-`file:line` below was read at that commit. Paths under `engine/` are in
-`rust/shekyl-engine-core/src/engine/`.
+**Ground:** `shekyl-core` `dev` at `d91f996066` (the #1790 merge). §3.1…§3.10
+and §3.13…§3.14 were read on the single stake entry's branch before it
+merged, and every symbol they name was found again at that commit;
+§3.11, §3.12, §3.15 and §3.16 were read at it. Paths under `engine/` are
+in `rust/shekyl-engine-core/src/engine/`.
 
 **Identifier family:** `SL-D`, the shard selection list's
 ([`ARCHIVAL_SHARD_SELECTION_LIST.md`](ARCHIVAL_SHARD_SELECTION_LIST.md),
@@ -30,7 +32,7 @@ Today `stake { amount, posture }` posts one posture, the complete tree. A
 complete tree is outside the reward market and its epoch claim pays
 nothing. The market posture is refused before anything is read:
 `StakePosture::planned` returns `NoShardsAvailable` for `Market`
-(`engine/bond_orchestrator.rs:497`). So no wallet can earn from serving,
+(`engine/bond_orchestrator.rs`). So no wallet can earn from serving,
 and the one walk that shows a paid claim builds its market bond by
 composing engine functions inside the test process
 (`FixtureStake::MarketBond`, `engine/regtest_e2e.rs`).
@@ -233,8 +235,10 @@ fill reads a shard only if the store lost its body after the gather.
   whole mint on the debit side, and
   [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5 requires
   the vin's rewards to equal the public reward outputs' sum
-  (`rust/shekyl-archival-retention/src/emission_verify.rs`). Under those
-  two, a claim cannot pay its fee out of the mint.
+  (`rust/shekyl-archival-retention/src/emission_verify.rs`). The shape
+  with no fee spends is admitted (`CEN-J26`); whether such a claim
+  balances with a fee above zero was not established for this record,
+  and no wallet path builds one.
 - **The release** (`engine/stake_engine/release.rs`) carries the bond
   vin and at least one ordinary funding spend. `CEN-H21` refuses a bond
   post of any kind with no spends (`rules/tx.rs`).
@@ -602,25 +606,24 @@ Each is retired at the build and its number is never reused.
 
 ## 5. Rejected alternatives
 
-One line each, with the reason the ruling gave. Where the ruling gave
-none, the line says so.
+One line each. A reason is given only where the ruling gave one;
+otherwise the line says none was recorded.
 
 | Ruling | REJECTED alternative | Reason |
 |---|---|---|
 | SL-D9 | The strict top of the list as the default pick | Every wallet in the same window would pick the same rows, and a bond's set would reveal when it was chosen |
-| SL-D9 | A wallet that edits or refuses a list the user names on its merits | The wallet does not protect users from their own choices |
 | SL-D10 | Funding the whole amount, with the part no shard uses carried as a remainder | Reason not recorded with the ruling |
 | SL-D10 | An average-pay bar on the pick | Reason not recorded with the ruling |
-| SL-D11 | A named maximum for the gather | Reason not recorded with the ruling; nothing is funded while a plan gathers |
+| SL-D11 | A named maximum for the gather | Reason not recorded with the ruling |
 | SL-D12 | A `PostureMismatch` error | No reachable site (rule 23) |
-| SL-D12 | The in-flight refusal carrying the live plan's posture and shard set | Nothing that names a bond's shard set is logged, and a refusal is logged |
+| SL-D12 | The in-flight refusal carrying the live plan's posture and shard set | Reason not recorded with the ruling |
 | SL-D13 | A drain the user times while the persona serves | Repeated drains form a cluster |
-| SL-D13 | A working-capital or exit-fee reserve held by the persona | The claim pays its fee from the mint and the release from the bond, so nothing needs one |
+| SL-D13 | A working-capital or exit-fee reserve held by the persona | Reason not recorded with the ruling |
 | SL-D14 | A defence against the user's own daemon lying about the list | The user's own daemon is trusted by definition |
-| SL-D16 | Accepting a stake with no shards and picking when one appears | It funds a persona for a bond the user has not seen, and it puts the pick after the approval (SL-D11) |
-| SL-D16 | Reusing `-29505` for the new refusal | A different failure with a different remedy takes its own code |
-| SL-D17 | Posting on the first admissible block itself | The post's timing would say the persona was waiting on a shard priced by that pass |
-| SL-D17 | Anchoring the fresh draw to SV-Q7 | SV-Q7 is not ruled; BD-Q2's window is |
+| SL-D16 | Accepting a stake with no shards and picking when one appears | Reason not recorded with the ruling |
+| SL-D16 | Reusing `-29505` for the new refusal | Reason not recorded with the ruling |
+| SL-D17 | Posting on the first admissible block itself | Reason not recorded with the ruling |
+| SL-D17 | Anchoring the fresh draw to SV-Q7 | Reason not recorded with the ruling |
 
 ## 6. Scope
 
@@ -631,8 +634,11 @@ none, the line says so.
   takes its fee, and the fixed shapes. They are the round's only
   consensus changes.
 - **The alpha.13 chain carries into alpha.14** (§1). Nothing here
-  changes a persisted chain format, and the consensus changes bind no
-  transaction the alpha.13 chain holds (SL-D13).
+  changes a persisted chain format. The claim's and the release's
+  changes bind nothing that chain holds, because it has no claims and no
+  releases. The bond post's fixed shape does bind the seeds' posts: they
+  pass because today's post already issues two outputs (§3.11), and the
+  chain replay at the build is what proves it.
 - **No shards added to a live bond.** A bond is immutable for its life
   ([`V3_STAKER_ARCHIVAL.md`](../V3_STAKER_ARCHIVAL.md)).
 - **The GUI wallet** passes its picker's selection to `stake`, shows the
