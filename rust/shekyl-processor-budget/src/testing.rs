@@ -3,7 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Test support: a permit held on a thread of its own.
+//! Test support: the floor device's budget, and a permit held on a thread
+//! of its own.
 //!
 //! A thread holds at most one permit (crate docs, *One permit per thread*),
 //! so a test that needs the budget full, or several classes holding at
@@ -11,10 +12,25 @@
 //! feature, which only dev-dependency edges enable
 //! (`scripts/ci/check_test_only_features.py`).
 
+use std::num::NonZeroUsize;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use crate::{Budget, Class};
+
+/// The floor device's permits: its four cores (rule 176). A test that holds
+/// work on the budget sizes it here, never from the host it runs on, so a
+/// two-core runner grants what the floor device grants.
+pub const FLOOR_PERMITS: NonZeroUsize = match NonZeroUsize::new(4) {
+    Some(permits) => permits,
+    None => panic!("four is not zero"),
+};
+
+/// A budget of [`FLOOR_PERMITS`].
+#[must_use]
+pub fn floor_budget() -> Budget {
+    Budget::new(FLOOR_PERMITS)
+}
 
 /// A permit of one class, held on a thread of its own until this is
 /// dropped. Dropping it gives the permit back and joins the thread.

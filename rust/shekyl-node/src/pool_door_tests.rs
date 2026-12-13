@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
-use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread, PROOF_WORKERS};
+use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread};
 use shekyl_mempool::Pool;
 use shekyl_relay::owner::{Admit, Arrival, SessionPool};
 use shekyl_types::UnixSeconds;
@@ -384,6 +384,7 @@ impl HeldBehind {
             let snap = store.begin_read().expect("read");
             Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK_ID).expect("an empty pool")
         };
+        let permits = shekyl_processor_budget::testing::floor_budget();
         let owner = spawn(OwnerParts {
             pool,
             store,
@@ -392,7 +393,8 @@ impl HeldBehind {
             wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
             events: Arc::new(|_| {}),
             source_budget: budget,
-            workers: Capacity::new(PROOF_WORKERS).expect("PROOF_WORKERS is at least two"),
+            workers: Capacity::for_budget(&permits),
+            budget: permits,
         })
         .expect("the owner starts");
         owner.node().set_behind(true);

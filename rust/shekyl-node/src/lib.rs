@@ -57,6 +57,14 @@
 //! thread. The ranker reads its snapshot on one more blocking task,
 //! briefly, and is not counted: it waits for nothing.
 //!
+//! Threads are not busy cores. The work that keeps a core busy holds one
+//! of the budget's permits, the pool's proofs included, so at most the
+//! permits run at once. The connector is the exception: it is the serial
+//! stage every form drains through, one message at a time, and it checks bundle
+//! witness signatures and receipts as it connects without a permit
+//! (`OWNERSHIP_ROUND.md` `OW-R7`). So a sync runs up to the permits plus
+//! one busy threads.
+//!
 //! # The board
 //!
 //! The tip follower posts the node's one template on the board
@@ -128,7 +136,7 @@ use shekyl_daemon_config::sections::{DaemonConfig, Dev};
 use shekyl_daemon_rpc::handles::Handles;
 use shekyl_daemon_rpc::store_facts::{NodeIdentity, RulesAt, StoreFacts};
 use shekyl_hasher::Hasher;
-use shekyl_mempool::owner::{Capacity, OwnerParts, OwnerThread, PoolEvent, PROOF_WORKERS};
+use shekyl_mempool::owner::{Capacity, OwnerParts, OwnerThread, PoolEvent};
 use shekyl_mempool::Pool;
 use shekyl_miner::{JobBoard, MiningAddress};
 use shekyl_processor_budget::Budget;
@@ -368,7 +376,7 @@ impl Node {
         // follower waits on for parked bodies, and the one the bundle
         // queue's admission fires (the service hands it to the connector).
         let shown = Arc::new(Notify::new());
-        let pool_owner = start_pool_owner(&store, rules, &departures, &shown)?;
+        let pool_owner = start_pool_owner(&store, rules, &departures, &shown, &budget)?;
         let pool_doors = pool_owner.doors();
         let pool_slot: facts::PoolSlot = Arc::new(Mutex::new(Some(pool_doors.operator())));
         let pool_door: Arc<dyn shekyl_relay::owner::PoolDoor> =
@@ -1125,6 +1133,7 @@ fn start_pool_owner(
     rules: ChainRules,
     departures: &Arc<Departures>,
     shown: &Arc<Notify>,
+    budget: &Budget,
 ) -> Result<OwnerThread, OpenError> {
     let pool = {
         let snap = store.begin_read()?;
@@ -1150,7 +1159,8 @@ fn start_pool_owner(
         events,
         source_budget: usize::try_from(shekyl_levin::CAP_NEW_TRANSACTIONS)
             .expect("one message's cap fits a usize"),
-        workers: Capacity::new(PROOF_WORKERS).expect("the proof workers are at least two"),
+        workers: Capacity::for_budget(budget),
+        budget: budget.clone(),
     })
     .map_err(OpenError::PoolThread)
 }

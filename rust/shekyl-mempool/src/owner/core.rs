@@ -22,8 +22,7 @@
 //! tries to catch one.
 
 use std::collections::{HashMap, VecDeque};
-#[cfg(feature = "owner-test-seams")]
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 #[cfg(feature = "owner-test-seams")]
 use std::sync::PoisonError;
@@ -33,6 +32,7 @@ use std::thread::{self, JoinHandle};
 use crossbeam_channel::{never, select_biased, Receiver, RecvError, TryRecvError};
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, Tip};
 use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
+use shekyl_processor_budget::Budget;
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::Transaction;
 
@@ -41,7 +41,7 @@ use super::doors::{
     DoorMaker, NodeDoor, NodeMsg, Offer, OperatorDoor, OutsideDoor, OutsideMsg, ReadAsk,
 };
 use super::lanes::{Capacity, RelayedLane, Source, SourceBound, WorkClass};
-use super::proof::{Job, Judge, ProofDone};
+use super::proof::{Job, Judge, ProofDone, Worker};
 use super::reading::{
     Answer, CarriedAnswer, EventSink, EvictAnswer, PoolEvent, PoolRead, PoolRow, RulesAt,
     ShownAnswer, TipDone, Wall,
@@ -186,8 +186,11 @@ pub struct OwnerParts {
     pub source_budget: usize,
     /// The proof workers. At least two. The owner starts
     /// [`Capacity::workers`] threads, so the scheduler and the threads
-    /// cannot disagree.
+    /// cannot disagree. [`Capacity::for_budget`] in production.
     pub workers: Capacity,
+    /// The processor budget each proof takes its permit from: the node's
+    /// one budget (`OWNERSHIP_ROUND.md` `OW-R7`).
+    pub budget: Budget,
 }
 
 pub(super) struct Owner {
@@ -490,9 +493,13 @@ impl Owner {
     pub(super) fn dispatch(&mut self, holder: Holder, tx: Arc<Transaction>) {
         let id = self.next_job;
         self.next_job += 1;
+        let lane = match holder {
+            Holder::Relayed(_) => WorkClass::Relayed,
+            Holder::Reconcile(_) | Holder::Carried { .. } => WorkClass::Chain,
+        };
         self.holders.insert(id, holder);
         // The workers end only after the owner drops this sender.
-        let _sent = self.jobs.send(Job { id, tx });
+        let _sent = self.jobs.send(Job { id, tx, lane });
     }
 
     fn proof_done(&mut self, done: ProofDone) {
@@ -678,21 +685,26 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
     let job_queue = Arc::new(Mutex::new(job_queue));
     let network = *parts.pool.network();
     let worker_count = parts.workers.workers();
+    let stopping = Arc::new(AtomicBool::new(false));
     let mut workers = Vec::with_capacity(worker_count);
     for index in 0..worker_count {
         let queue = Arc::clone(&job_queue);
-        let done = node.clone();
-        let store = Arc::clone(&parts.store);
-        let rules = Arc::clone(&parts.rules);
-        let judge = Arc::clone(judge);
+        let worker = Worker {
+            done: node.clone(),
+            store: Arc::clone(&parts.store),
+            rules: Arc::clone(&parts.rules),
+            network,
+            judge: Arc::clone(judge),
+            budget: parts.budget.clone(),
+            stopping: Arc::clone(&stopping),
+        };
         workers.push(
             thread::Builder::new()
                 .name(format!("pool-proof-{index}"))
-                .spawn(move || {
-                    super::proof::work(&queue, &done, &store, &rules, &network, &judge)
-                })?,
+                .spawn(move || super::proof::work(&queue, &worker))?,
         );
     }
+    let budget = parts.budget;
     let owner = Owner {
         pool: parts.pool,
         store: parts.store,
@@ -722,6 +734,10 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
         .name("pool-owner".to_string())
         .spawn(move || {
             owner.run(Inboxes::new(node_inbox, outside_inbox));
+            // A worker waiting for a permit would hold the join until one
+            // freed: it stops waiting instead.
+            stopping.store(true, Ordering::Release);
+            budget.wake();
             for worker in workers {
                 let _ended = worker.join();
             }

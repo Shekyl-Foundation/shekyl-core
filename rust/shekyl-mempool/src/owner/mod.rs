@@ -28,8 +28,8 @@ pub use core::{spawn, OwnerParts, OwnerThread, OFFERS_PER_SERVE};
 pub use core::{spawn_counting, ProofProbe};
 pub use doors::{DoorMaker, NodeDoor, OperatorDoor, OutsideDoor, Reserved};
 pub use lanes::{
-    Capacity, Charge, Outside, RelayedLane, Source, SourceBound, WorkClass,
-    PARSED_HELD_PER_CHARGED_BYTE, PROOF_WORKERS,
+    proof_workers, Capacity, Charge, Outside, RelayedLane, Source, SourceBound, WorkClass,
+    PARSED_HELD_PER_CHARGED_BYTE,
 };
 pub use reading::{
     Answer, Carriage, CarriedAnswer, EventSink, EvictAnswer, Facts, FirstReading, KeyedChain,

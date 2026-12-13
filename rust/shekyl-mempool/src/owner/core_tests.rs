@@ -33,7 +33,7 @@ use super::super::reading::{
     OfferReply, PoolEvent, PoolRead,
 };
 use super::{spawn_judged, Closed, Inbound, Inboxes, OwnerParts, OwnerThread, MESSAGES_PER_SERVE};
-use crate::owner::lanes::{Capacity, Outside, Source, PROOF_WORKERS};
+use crate::owner::lanes::{Capacity, Outside, Source};
 use crate::pool::Pool;
 use crate::pool::ReadScope;
 use crate::test_paths::{tmp, TestPath};
@@ -132,6 +132,7 @@ fn rig_told(
     for (tx, record) in planted {
         let _txid = pool.plant(tx, record);
     }
+    let budget = shekyl_processor_budget::testing::floor_budget();
     let owner = spawn_judged(
         OwnerParts {
             pool,
@@ -141,7 +142,8 @@ fn rig_told(
             wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
             events,
             source_budget,
-            workers: Capacity::new(PROOF_WORKERS).expect("PROOF_WORKERS is at least two"),
+            workers: Capacity::for_budget(&budget),
+            budget,
         },
         judge,
     )
