@@ -483,6 +483,14 @@ impl std::fmt::Display for CapNotRead {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Open(err) => write!(f, "the store did not open a read: {err}"),
+            Self::LocalChain(CapsFault::TooLarge) => write!(
+                f,
+                "the local chain's sizes give a cap past u64: a defect in the bound's arithmetic, not the store"
+            ),
+            Self::BranchSizes(CapsFault::TooLarge) => write!(
+                f,
+                "the branch's sizes give a cap past u64: a defect in the bound's arithmetic, not the store"
+            ),
             Self::LocalChain(fault) => write!(f, "the local chain's sizes did not read: {fault:?}"),
             Self::Claims(fault) => write!(f, "the branch's claims did not read: {fault:?}"),
             Self::BranchSizes(fault) => {
@@ -496,6 +504,17 @@ impl std::fmt::Display for CapNotRead {
 }
 
 impl CapNotRead {
+    /// A cap past `u64`. The main chain's sizes cannot reach it, and the
+    /// clamp keeps a branch's near 8 GB, so it is a defect in the bound's
+    /// arithmetic: logged as an error that names itself, never as a store
+    /// that did not read.
+    const fn past_u64(&self) -> bool {
+        matches!(
+            self,
+            Self::LocalChain(CapsFault::TooLarge) | Self::BranchSizes(CapsFault::TooLarge)
+        )
+    }
+
     /// What the model is told. A read of the local chain's own state that
     /// fails is this node's store; a branch's claims and sizes are the
     /// branch's, and wait for it to move.
@@ -1776,13 +1795,20 @@ where
             }
             Err(err) => Err(CapNotRead::Open(err)),
         };
-        if let Err(fault) = &read {
-            tracing::warn!(
+        match &read {
+            Err(fault) if fault.past_u64() => tracing::error!(
+                %session,
+                ?on,
+                %fault,
+                "a body request's answer cap is past u64: not sent"
+            ),
+            Err(fault) => tracing::warn!(
                 %session,
                 ?on,
                 %fault,
                 "a body request's answer cap did not read: not sent"
-            );
+            ),
+            Ok(_) => {}
         }
         read
     }

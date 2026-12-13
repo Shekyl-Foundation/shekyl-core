@@ -496,3 +496,34 @@ fn a_stall_names_the_branch_whose_cap_does_not_read() {
         "no session's chain serves what the node still needs"
     );
 }
+
+/// A cap past `u64` names itself: the store and the branch read, and the
+/// bound's arithmetic did not. The log must not send an operator to the
+/// disk. The model's classing is unchanged: the local chain's is the
+/// store's cause and stops body planning; a branch's waits on the branch.
+///
+/// Red edit: drop the `TooLarge` arms from `CapNotRead`'s `Display`; both
+/// then read as sizes that did not read.
+#[test]
+fn a_cap_past_u64_names_itself_not_the_store() {
+    use super::CapNotRead;
+    use crate::caps::CapsFault;
+
+    for fault in [
+        CapNotRead::LocalChain(CapsFault::TooLarge),
+        CapNotRead::BranchSizes(CapsFault::TooLarge),
+    ] {
+        let line = fault.to_string();
+        assert!(
+            line.contains("past u64")
+                && line.contains("not the store")
+                && !line.contains("did not read"),
+            "{line}"
+        );
+        assert!(fault.past_u64());
+    }
+    let unread = CapNotRead::Claims(crate::caps::BranchClaimsFault::NoBodies(
+        BlockHash::from_bytes([3; 32]),
+    ));
+    assert!(!unread.past_u64());
+}
