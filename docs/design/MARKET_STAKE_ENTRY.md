@@ -236,9 +236,9 @@ fill reads a shard only if the store lost its body after the gather.
   [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5 requires
   the vin's rewards to equal the public reward outputs' sum
   (`rust/shekyl-archival-retention/src/emission_verify.rs`). The shape
-  with no fee spends is admitted (`CEN-J26`); whether such a claim
-  balances with a fee above zero was not established for this record,
-  and no wallet path builds one.
+  with no fee spends is admitted (`CEN-J26`), and no wallet path builds
+  one. Under these rules such a claim could pay a fee only by stating a
+  public amount that is not true (SL-D13).
 - **The release** (`engine/stake_engine/release.rs`) carries the bond
   vin and at least one ordinary funding spend. `CEN-H21` refuses a bond
   post of any kind with no spends (`rules/tx.rs`).
@@ -461,16 +461,24 @@ the bond it returns.** Consensus changes:
 - [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5: the
   rewards equal the sum of the public reward outputs plus the fee;
 - `CEN-H22`: the claim's balance, with the fee coming from the mint;
-- `CEN-H21`: a release with no spends;
-- the binding between a public amount and its commitment. A claim that
-  pays its fee from the mint balances only through the public reward
-  output's commitment, and the reading for this record found no rule
-  that ties a public output's commitment to the amount it states
-  (§3.11). The build reads that at source, and the rule that ties them
-  is in this round's consensus scope.
+- `CEN-H21`: a release with no spends.
 
-The first three are wipe-free, because the alpha.13 chain has no claims
-and no releases.
+All three are wipe-free, because the alpha.13 chain has no claims and no
+releases.
+
+**A claim's public reward amounts are bound to the mint in sum, not each
+one.** This is the invariant that holds, and no rule is added for it:
+
+- `CEN-H22` mints exactly the stated sum;
+- step 5 ties that sum to the recomputed reward;
+- range proofs keep every output non-negative.
+
+So value is conserved, and only the split between the persona's own
+outputs is unchecked. Nothing in consensus depends on an individual
+public amount being true, and no later work may build on the assumption
+that each public amount is guaranteed. The step 5 change stands on its
+own: without it, an honest wallet could take its fee from the mint only
+by misstating an amount.
 
 **Fixed shapes, enforced by consensus:**
 
@@ -551,8 +559,7 @@ hand:
 - a fully slashed persona exits with no release.
 
 **Consensus tests:** the step 5, `CEN-H22` and `CEN-H21` changes, the
-shape enforcement, the public amount's binding to its commitment, and
-the same-coin check.
+shape enforcement, and the same-coin check.
 
 **The testnet run** is in two parts, because SL-D13 changes consensus
 and alpha.13 nodes refuse the new claim and release shapes.
@@ -662,6 +669,7 @@ otherwise the line says none was recorded.
 | SL-D16 | Reusing `-29505` for the new refusal | Reason not recorded with the ruling |
 | SL-D17 | Posting at the first admissible block with no fresh draw | Posts bunch at that block and reveal which shard was waited on |
 | SL-D17 | Anchoring the fresh draw to SV-Q7 | Reason not recorded with the ruling |
+| SL-D13 | A consensus rule binding each public amount to its commitment | It protects nothing: value is conserved in sum, and only the split between the persona's own outputs is unchecked |
 | SL-D17 | A boolean `priced` flag beside `served_count` | It would still carry "no row" as `0` (rule 43) |
 | SL-D18 | Paging the handoff's reply | The daemon would have to hold the shard between pages, against WSS-Q9 |
 
@@ -671,8 +679,8 @@ otherwise the line says none was recorded.
   stored coverage table (SL-D1, SL-D3, SL-D8). The nullable
   `served_count` of SL-D17 and the method of SL-D18 are reads.
 - **The claim's and the release's rules do change** (SL-D13): where each
-  takes its fee, the fixed shapes, and the public amount's binding to
-  its commitment. They are the round's only consensus changes.
+  takes its fee, and the fixed shapes. They are the round's only
+  consensus changes.
 - **The alpha.13 chain carries into alpha.14** (§1). Nothing here
   changes a persisted chain format. The claim's and the release's
   changes bind nothing that chain holds, because it has no claims and no
