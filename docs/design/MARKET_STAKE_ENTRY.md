@@ -1,7 +1,7 @@
 # Market stake entry: users pick their own shards and `stake` bonds them
 
-**Status:** OPEN — SL-D9…SL-D19 **RULED** (Rick, 2026-12-12 and
-2026-12-13); the build has not started. The maintainer opened this round
+**Status:** OPEN — SL-D9 **RULED** 2026-12-12 and SL-D10…SL-D19
+**RULED** 2026-12-13 (Rick); the build has not started. The maintainer opened this round
 on 2026-12-12 as the discharge of `StakeError::NoShardsAvailable`
 (`-29505`). Target alpha.14; alpha.13 does not wait for it. No code is
 built for it.
@@ -173,7 +173,7 @@ schedule (`first_admissible_compact_join`,
 the written epoch, and a shard with no row reads `0`
 (`rust/shekyl-daemon-rpc/src/store_read_facts.rs`). An unpriced shard and
 a priced shard nobody served are the same reply. That is an absence
-carried as a value (rule 43).
+carried as a value (rule 43; SL-D17 makes the field nullable).
 
 Whether the node still holds a shard's bodies is not in the reply and
 does not need to be: the fill asks the node, and an `archived` answer
@@ -245,7 +245,13 @@ fill reads a shard only if the store lost its body after the gather.
 - **The bond post issues two outputs today**, both change to the
   persona's base address (`engine/stake_engine/bond_post_assemble.rs`;
   `MIN_NON_COINBASE_OUTPUTS`, `rust/shekyl-wire/src/transaction.rs`).
-  `CEN-H21` does not read the output count.
+  `CEN-H21` does not read the output count. `CEN-I1` requires at least
+  two outputs of every transaction that is not a coinbase
+  (`rust/shekyl-chain-rules/src/rules/tx_inputs.rs`), a release included.
+- **A fully slashed bond has no release.** `release_pre_cooldown_guards`
+  refuses `NothingToRelease` when the bonded total is zero
+  (`rust/shekyl-archival-retention/src/bond_post.rs`), and `CEN-J16` runs
+  it.
 - **The drain.** `get_drain_balance` and `drain` move a persona's balance
   to the principal on the user's request (`docs/api/wallet_rpc.yaml`).
   `drain` resolves the serving persona (`engine/drain_facade.rs`), so a
@@ -339,10 +345,10 @@ from a Chain L snapshot.
 
 ## 4. The rulings
 
-Each is ruled (Rick, 2026-12-12 and 2026-12-13). What each ruling turned
-down is in §5.
+SL-D9 was ruled on 2026-12-12 and SL-D10…SL-D19 on 2026-12-13 (Rick).
+What each ruling turned down is in §5.
 
-### SL-D9 — RULED — who picks the shards
+### SL-D9 — RULED 2026-12-12 — who picks the shards
 
 - **A list the user names is used as given.** The wallet does not
   protect users from their own choices. The list is checked before
@@ -358,7 +364,7 @@ down is in §5.
 - **Not a residual:** distrusting your own daemon is not designed for
   (SL-D14).
 
-### SL-D10 — RULED — what the user commits to
+### SL-D10 — RULED 2026-12-13 — what the user commits to
 
 The bond is collateral, and the pay is for archiving.
 
@@ -394,7 +400,7 @@ all three ways in:
 
 Bandwidth is added to the disclosure once it has been measured.
 
-### SL-D11 — RULED — when the set is chosen and fetched
+### SL-D11 — RULED 2026-12-13 — when the set is chosen and fetched
 
 - **The set is chosen at the request,** saved in the plan, and never
   swapped out.
@@ -423,7 +429,7 @@ Bandwidth is added to the disclosure once it has been measured.
   One persona serves at a time and carries one bond. Two personas coexist
   only during a handover.
 
-### SL-D12 — RULED — the posture mismatch (AF-1)
+### SL-D12 — RULED 2026-12-13 — the posture mismatch (AF-1)
 
 - **No error is created:** there is no reachable site (§3.9, rule 23).
   AF-1 closes as "no reachable site", to reopen if a path ever offers a
@@ -434,7 +440,7 @@ Bandwidth is added to the disclosure once it has been measured.
 - **Nothing that names a bond's shard set is ever logged,** neither
   refusals nor `staking_info` responses.
 
-### SL-D13 — RULED — the claim, the release and the drain
+### SL-D13 — RULED 2026-12-13 — the claim, the release and the drain
 
 **One funding and one drain per persona.** The only drain is the
 automatic one at exit, because repeated drains form a cluster. The build
@@ -444,8 +450,8 @@ deletes:
 - the drain facade's path for the serving persona;
 - DS-4's check ([`ARCHIVAL_DRAIN_SEND_FD2.md`](ARCHIVAL_DRAIN_SEND_FD2.md))
   and `EXIT_FEE_RESERVE_ATOMIC`;
-- errors `-29509`, `-29510` and `-29511`, which are retired and never
-  reused;
+- errors `-29507`, `-29508`, `-29509`, `-29510` and `-29511`, which
+  serve only the user drain, are retired and are never reused;
 - F-D2's "the drain amount is the user's intent";
 - any drain control in the GUI wallet.
 
@@ -455,10 +461,16 @@ the bond it returns.** Consensus changes:
 - [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5: the
   rewards equal the sum of the public reward outputs plus the fee;
 - `CEN-H22`: the claim's balance, with the fee coming from the mint;
-- `CEN-H21`: a release with no spends.
+- `CEN-H21`: a release with no spends;
+- the binding between a public amount and its commitment. A claim that
+  pays its fee from the mint balances only through the public reward
+  output's commitment, and the reading for this record found no rule
+  that ties a public output's commitment to the amount it states
+  (§3.11). The build reads that at source, and the rule that ties them
+  is in this round's consensus scope.
 
-All three are wipe-free, because the alpha.13 chain has no claims and no
-releases.
+The first three are wipe-free, because the alpha.13 chain has no claims
+and no releases.
 
 **Fixed shapes, enforced by consensus:**
 
@@ -467,18 +479,23 @@ releases.
   and one change.
 - **Bond post:** issues two outputs, so the first claim sees the same
   pair as every later one. Today's post already does (§3.11).
-- **Release:** no spends. A fully slashed bond's release is the one named
-  exception.
+- **Release:** no spends, without exception. It returns the bond in two
+  outputs, because `CEN-I1` requires at least two and no exception is
+  made to it: a one-output transaction would be a class of its own.
 - Any other claim or release shape is refused.
+
+**A fully slashed persona exits with no release** (§3.11). It stops its
+service and then makes the exit drain. Slashes are public, so an exit
+without a release reveals nothing new.
 
 **Backing and spending the same coin in one claim** (Q11,
 [`REWARD_EMISSION_E3_GATING_ROUND.md`](../completed/REWARD_EMISSION_E3_GATING_ROUND.md)
 §2.2) becomes the case for every claim. Its analysis is re-run as a
 soundness check.
 
-**The exit drain spends three inputs** (the change, the last reward and
-the returned bond), with no gap before it. It reveals nothing about the
-Principal.
+**The exit drain spends four inputs:** the change, the last reward and
+the two release outputs. A fully slashed exit spends two, the change and
+the last reward. There is no gap before the drain.
 
 **No working-capital reserve.** A claim is only sent when its reward
 covers its fee, so it never leaves the persona worse off.
@@ -486,12 +503,12 @@ covers its fee, so it never leaves the persona worse off.
 **`staking_info` shows** the bonded shards (retrieved explicitly, never
 logged), the amount claimed and the persona's accumulated balance.
 
-### SL-D14 — RULED — the list's trust (SL-D7)
+### SL-D14 — RULED 2026-12-13 — the list's trust (SL-D7)
 
 No mechanism, and no residual stated: the user's own daemon is trusted by
 definition.
 
-### SL-D15 — RULED — the test
+### SL-D15 — RULED 2026-12-13 — the test
 
 **Where it runs.** It starts from a Chain L snapshot after
 `settled-on-discarded`, on the settled schedule (§3.16). Production epoch
@@ -516,8 +533,8 @@ hand:
 4. `unstake` after the funding and before the post;
 5. serving, the fetched shard included;
 6. a `Served` settlement, then paid claims of the fixed shape;
-7. `unstake`, the cooldown, the release with no spends, and the exit
-   drain of three inputs;
+7. `unstake`, the cooldown, the release with no spends and two outputs,
+   and the exit drain of four inputs;
 8. at the end, the log files are checked for any shard set.
 
 **Red edits in the walk:**
@@ -531,26 +548,39 @@ hand:
 
 - a non-final shard at the due (§3.10);
 - `cancel` racing the funding;
-- the fully slashed release.
+- a fully slashed persona exits with no release.
 
 **Consensus tests:** the step 5, `CEN-H22` and `CEN-H21` changes, the
-shape enforcement, and the same-coin check.
+shape enforcement, the public amount's binding to its commitment, and
+the same-coin check.
 
-**The testnet run.** A development build joins the alpha.13 testnet. The
-fetch from the seeds can only be exercised there once that chain is two
-epochs old.
+**The testnet run** is in two parts, because SL-D13 changes consensus
+and alpha.13 nodes refuse the new claim and release shapes.
+
+- **Before the cut, on the alpha.13 chain,** a development build runs
+  the list, the gather, the funding, the post, serving and settlement.
+  The fetch from the seeds can only be exercised there once that chain is
+  two epochs old.
+- **After the alpha.14 cut,** which upgrades every node with no wipe
+  because the alpha.13 chain has no claims or releases: paid claims of
+  the fixed shape, the release and the exit drain.
 
 **Cleanup.** `FixtureStake::MarketBond` is deleted once the real path
 serves its claim (rule 15).
 
-### SL-D16 — RULED — no shard can be bonded
+### SL-D16 — RULED 2026-12-13 — no shard can be bonded
 
-`stake` refuses with a new code. The reply says either "no shard has
-closed yet" or the height at which a closed shard becomes final. `-29505`
+`stake` refuses with a new code. The reply says one of three things:
+
+- "no shard has closed yet";
+- the height at which a closed shard becomes final;
+- "shards are final but not yet priced", naming the first admissible
+  height. This is the default draw finding no row to take (SL-D17).
+ `-29505`
 is retired and never reused. The wallet-RPC contract is bumped once,
 together with SL-D13's retired codes.
 
-### SL-D17 — RULED — when the market plan posts
+### SL-D17 — RULED 2026-12-13 — when the market plan posts
 
 - The plan posts at whichever comes later: its due, or the first block at
   which its join is admissible (§3.5).
@@ -560,10 +590,12 @@ together with SL-D13's retired codes.
 - Waiting for admissibility is a temporary reason with a known end, and
   does not count toward the plan's maximum.
 - The first-admissible calculation moves to `shekyl-archival-retention`.
-- `shard_coverage` gains a `priced` flag (a daemon RPC contract change,
-  §3.6), and the default draw takes only priced rows.
+- `shard_coverage`'s `served_count` becomes required and nullable (a
+  daemon RPC contract change, §3.6, rule 43): null for an unpriced
+  shard, `0` for a priced shard nobody serves. The default draw takes
+  only rows where it is not null.
 
-### SL-D18 — RULED — the handoff
+### SL-D18 — RULED 2026-12-13 — the handoff
 
 - **The method.** One daemon method in the shard view's access class,
   naming only a shard id. The daemon picks the serving persona.
@@ -577,7 +609,7 @@ together with SL-D13's retired codes.
   FOLLOWUPS row about a complete tree that joins late, at the build.
 - **Failures** mean what SL-D11 says. `-29539` is retired.
 
-### SL-D19 — RULED — who sends the funding
+### SL-D19 — RULED 2026-12-13 — who sends the funding
 
 - The approving session sends it if it is still open, after rechecking
   the balance.
@@ -599,6 +631,8 @@ Each is retired at the build and its number is never reused.
 | Code | Name | Ruling |
 |---|---|---|
 | `-29505` | `STAKE_NO_SHARDS_AVAILABLE` | SL-D16 |
+| `-29507` | `DRAIN_NOT_STAKER` | SL-D13 |
+| `-29508` | `DRAIN_NO_ACTIVE_PERSONA` | SL-D13 |
 | `-29509` | `DRAIN_RESERVE_BREACHED` | SL-D13 |
 | `-29510` | `DRAIN_UNANCHORABLE` | SL-D13 |
 | `-29511` | `DRAIN_IN_FLIGHT` | SL-D13 |
@@ -612,27 +646,33 @@ otherwise the line says none was recorded.
 | Ruling | REJECTED alternative | Reason |
 |---|---|---|
 | SL-D9 | The strict top of the list as the default pick | Every wallet in the same window would pick the same rows, and a bond's set would reveal when it was chosen |
-| SL-D10 | Funding the whole amount, with the part no shard uses carried as a remainder | Reason not recorded with the ruling |
-| SL-D10 | An average-pay bar on the pick | Reason not recorded with the ruling |
-| SL-D11 | A named maximum for the gather | Reason not recorded with the ruling |
+| SL-D9 | The losing-row stop: the default pick ending at the first row whose pay is below its fee share | It compared one epoch's pay against a one-time fee share, so it stopped almost nothing, and any longer horizon would be a constant someone picks |
+| SL-D10 | Funding the whole amount, with the part no shard uses carried as a remainder | The bond is collateral, not capital, and the cover already makes the funding unprovable as a bond ([`ARCHIVAL_COVER_DRAW.md`](../completed/ARCHIVAL_COVER_DRAW.md) §2.3) |
+| SL-D10 | An average-pay bar on the pick | It existed only to stop an amount being forced onto crowded shards. Storage or an amount as the input, plus the scarcity draw, remove that need. Pricing crowding is the bond-sizing round's job |
+| SL-D11 | A named maximum for the gather | Nothing is funded, so there is nothing to bound, and it would be a number someone picks |
+| SL-D11 | Signing the funding at the request | It goes stale against its reference block, it locks coins, and a stored signed transaction is close to a stored key |
 | SL-D12 | A `PostureMismatch` error | No reachable site (rule 23) |
 | SL-D12 | The in-flight refusal carrying the live plan's posture and shard set | Reason not recorded with the ruling |
 | SL-D13 | A drain the user times while the persona serves | Repeated drains form a cluster |
-| SL-D13 | A working-capital or exit-fee reserve held by the persona | Reason not recorded with the ruling |
+| SL-D13 | Claims paying their fee from the persona's coins | The number of fee inputs varies with the persona's coins, which fingerprints it within the claim class. The "destitute corner" would split claims by balance |
+| SL-D13 | A working-capital or exit-fee reserve held by the persona | A claim is only sent when its reward covers its fee, so it never leaves the persona worse off. The release pays from the bond it returns |
+| SL-D13 | A gap before the exit drain | It hides nothing about the Principal and delays the user's money |
 | SL-D14 | A defence against the user's own daemon lying about the list | The user's own daemon is trusted by definition |
-| SL-D16 | Accepting a stake with no shards and picking when one appears | Reason not recorded with the ruling |
+| SL-D16 | A waiting plan when no shard exists: accept the stake and pick when one appears | It would draw after the approval, against SL-D11, and hold the wallet's stake for a case that only exists at launch |
 | SL-D16 | Reusing `-29505` for the new refusal | Reason not recorded with the ruling |
-| SL-D17 | Posting on the first admissible block itself | Reason not recorded with the ruling |
+| SL-D17 | Posting at the first admissible block with no fresh draw | Posts bunch at that block and reveal which shard was waited on |
 | SL-D17 | Anchoring the fresh draw to SV-Q7 | Reason not recorded with the ruling |
+| SL-D17 | A boolean `priced` flag beside `served_count` | It would still carry "no row" as `0` (rule 43) |
+| SL-D18 | Paging the handoff's reply | The daemon would have to hold the shard between pages, against WSS-Q9 |
 
 ## 6. Scope
 
 - **Admission does not change.** No admission rule, no eligible set, no
-  stored coverage table (SL-D1, SL-D3, SL-D8). The `priced` flag of
-  SL-D17 and the method of SL-D18 are reads.
+  stored coverage table (SL-D1, SL-D3, SL-D8). The nullable
+  `served_count` of SL-D17 and the method of SL-D18 are reads.
 - **The claim's and the release's rules do change** (SL-D13): where each
-  takes its fee, and the fixed shapes. They are the round's only
-  consensus changes.
+  takes its fee, the fixed shapes, and the public amount's binding to
+  its commitment. They are the round's only consensus changes.
 - **The alpha.13 chain carries into alpha.14** (§1). Nothing here
   changes a persisted chain format. The claim's and the release's
   changes bind nothing that chain holds, because it has no claims and no

@@ -77,7 +77,7 @@ already does; the due is BD-Q2's, from the funding, unchanged.
 
 This order, fill then fund inside the request, is alpha.13's. For
 alpha.14 `SL-D11` ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4,
-ruled 2026-12-12 and 2026-12-13) amends it for both postures: the request
+ruled 2026-12-13) amends it for both postures: the request
 saves a plan with nothing funded, the shards are gathered, and the
 funding is sent once every shard is held.
 
