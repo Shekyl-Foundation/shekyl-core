@@ -2405,7 +2405,7 @@ stale_through = [
 [[constant]]
 name = "pool_owner_proof_workers"
 defined_in = "rust/shekyl-mempool/src/owner/lanes.rs"
-needle = "let below = permits.get().saturating_sub(1);"
+needle = "pub const PROOF_WORKERS: usize = 3;"
 measured_by = ["BA-T48"]
 status = "stale"
 compiler_built = true

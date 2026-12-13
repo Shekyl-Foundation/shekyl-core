@@ -7,10 +7,10 @@
 //!
 //! Two lanes. **The chain's** is served first and holds the one worker
 //! nothing else may take, so a flood can never make a tip wait a whole proof.
-//! Each proof also holds a permit of the processor budget, the chain lane's
-//! at a class above the relayed lane's, and the relayed lane never takes
-//! the budget's last permit ([`WorkClass::permit_class`];
-//! `OWNERSHIP_ROUND.md` `OW-R7`).
+//! Each proof also holds a permit of the processor budget: the chain lane's
+//! at the budget's highest class, the relayed lane's below every class of
+//! the chain's own, and the relayed lane never takes the budget's last
+//! permit ([`WorkClass::permit_class`]; `OWNERSHIP_ROUND.md` `OW-R7`).
 //! **The relayed lane** is everything that will be relayed: a peer session,
 //! an RPC connection and the operator are each one [`Source`], and none has
 //! priority. The operator's own transaction waits its turn like anyone's: a
@@ -43,31 +43,39 @@ use std::sync::Arc;
 
 use shekyl_processor_budget::{Budget, Class};
 
-/// The proof workers the owner starts on a budget of `permits`: one fewer
-/// than the permits, and at least two (`OWNERSHIP_ROUND.md` `OW-R7`).
+/// The proof workers the owner feeds, one of them the chain's alone (Rick,
+/// 2026-12-01, from the floor session `BA-T48`,
+/// `docs/benchmarks/pool_owner_floor_pi4_20261130.md`). At the design load
+/// three halve the relayed lane's wait against two (2.6 s against 5.2 s on
+/// the floor device); a fourth buys 0.7 s more.
 ///
-/// On the floor device's four permits that is three, one of them the
-/// chain's alone: the count the pool round ruled from the floor session
-/// `BA-T48` (Rick, 2026-12-01,
-/// `docs/benchmarks/pool_owner_floor_pi4_20261130.md`), where at the design
-/// load three halve the relayed lane's wait against two (2.6 s against
-/// 5.2 s). So the embargo's derivation from that wait (`RV-Q1`) holds on
-/// the floor device, and a machine with more permits waits less. One
-/// permit is left to the chain's own classes. Two is the least
-/// [`Capacity`] keeps its guarantee with.
+/// A constant, never scaled by the cores: the embargo is derived from the
+/// relayed lane's wait on the floor device (`RV-Q1`), and a count that grew
+/// with the machine would leave that derivation true on the floor device
+/// alone. Each proof takes a permit of the processor budget all the same,
+/// so the permits still limit what runs ([`proof_workers`];
+/// `OWNERSHIP_ROUND.md` `OW-R7`).
+pub const PROOF_WORKERS: usize = 3;
+
+/// The fewest workers [`Capacity`] keeps its guarantee with: the chain's
+/// one, and one for the relayed lane.
+pub const FEWEST_PROOF_WORKERS: usize = 2;
+
+/// The proof workers the owner starts on a budget of `permits` (Rick,
+/// 2026-12-13): [`PROOF_WORKERS`], or [`FEWEST_PROOF_WORKERS`] on a budget
+/// of fewer than four permits. Below four the relayed lane, which never
+/// takes a budget's last permit, cannot run two proofs beside the chain
+/// lane's, so a third worker would only wait.
 ///
-/// The threads only bound what can run: each proof takes a permit from the
-/// processor budget, the chain lane's at [`WorkClass::Chain`]'s class and
-/// the relayed lane's at [`WorkClass::Relayed`]'s. On two permits the
-/// relayed lane checks one proof at a time, and only while nothing else
-/// holds a permit.
+/// The threads bound what can run, and the permits limit it: each proof
+/// takes a permit, the chain lane's at [`WorkClass::Chain`]'s class and the
+/// relayed lane's at [`WorkClass::Relayed`]'s.
 #[must_use]
 pub const fn proof_workers(permits: NonZeroUsize) -> usize {
-    let below = permits.get().saturating_sub(1);
-    if below < 2 {
-        2
+    if permits.get() > PROOF_WORKERS {
+        PROOF_WORKERS
     } else {
-        below
+        FEWEST_PROOF_WORKERS
     }
 }
 
@@ -307,11 +315,12 @@ pub struct Capacity {
 }
 
 impl Capacity {
-    /// `total` workers, or `None` for fewer than two: with one, the worker
-    /// reserved for the chain would leave the relayed lane nothing.
+    /// `total` workers, or `None` for fewer than [`FEWEST_PROOF_WORKERS`]:
+    /// with one, the worker reserved for the chain would leave the relayed
+    /// lane nothing.
     #[must_use]
     pub const fn new(total: usize) -> Option<Self> {
-        if total < 2 {
+        if total < FEWEST_PROOF_WORKERS {
             return None;
         }
         Some(Self {
@@ -517,11 +526,12 @@ mod tests {
     fn fewer_than_two_workers_is_refused() {
         assert!(Capacity::new(0).is_none());
         assert!(Capacity::new(1).is_none());
-        assert!(Capacity::new(2).is_some());
+        assert!(Capacity::new(FEWEST_PROOF_WORKERS).is_some());
+        assert!(Capacity::new(PROOF_WORKERS).is_some());
     }
 
-    /// One worker fewer than the permits, never fewer than two: three on
-    /// the floor device, as the pool round ruled.
+    /// Three workers, as the pool round ruled, or two on a budget of fewer
+    /// than four permits.
     #[test]
     fn the_workers_follow_the_budget() {
         let workers = |permits: usize| {
@@ -530,7 +540,7 @@ mod tests {
         };
         assert_eq!(
             [1, 2, 3, 4, 8].map(workers),
-            [2, 2, 2, 3, 7],
+            [2, 2, 2, 3, 3],
             "permits 1, 2, 3, 4, 8"
         );
         assert_eq!(
