@@ -8,6 +8,7 @@
 //! Each test names the edit that turns it red (rule 50).
 
 use shekyl_chain_rules::{CappedEpoch, SettlementEpochBlocks};
+use shekyl_types::BlockCount;
 
 use super::*;
 
@@ -22,13 +23,15 @@ fn hundred_block_epochs() -> RuleSet {
     RuleSet::GENESIS.with_levers(None, schedule)
 }
 
-/// A block's 2008 reaches a peer whose claimed tip is in its parent's
-/// epoch or later, however far behind inside that epoch. A claim is the
-/// count the peer last advertised, so it lags blocks mined in a row; the
-/// peer's cap holds every epoch its tip has opened. Red edit: gate the
-/// block on the peer holding its parent (`has_block(parent)`); the peer
-/// whose claim is ten blocks stale then misses every block but the first
-/// of a run, and a transaction spending from them is not admitted.
+/// A block's 2008 reaches a peer whose tip window still holds every epoch
+/// the block's section names, however far behind inside that window. A
+/// claim is the count the peer last advertised, so it lags blocks mined
+/// in a row. The window is the reorg cap plus the response window: here
+/// 50 + 5, so a tip through 253 still names epoch 1, which block 150's
+/// section names. Red edit: gate the block on the peer holding its parent
+/// (`has_block(parent)`); the peer whose claim is ten blocks stale then
+/// misses every block but the first of a run, and a transaction spending
+/// from them is not admitted.
 #[test]
 fn a_block_reaches_a_peer_behind_inside_its_parents_epoch() {
     let rules = hundred_block_epochs();
@@ -37,10 +40,32 @@ fn a_block_reaches_a_peer_behind_inside_its_parents_epoch() {
         (count(150), "tip 149, the parent"),
         (count(140), "tip 139, ten behind"),
         (count(101), "tip 100, the opening"),
-        (count(300), "tip 299, ahead"),
+        (
+            count(254),
+            "tip 253, ahead, and epoch 1 is still in the window",
+        ),
     ] {
         assert!(Relayed::Block(h).reaches(Some(claimed), &rules), "{why}");
     }
+}
+
+/// A block or bundle whose section names an epoch the peer's tip window
+/// has dropped is withheld. Sizes can fall at the rollover, and a tip past
+/// the window (here tip 254: its oldest named height is 200, epoch 2) no
+/// longer holds epoch 1. Sharing the epoch is not enough. Red edit: compare
+/// epoch numbers alone; tip 254 then receives block 150.
+#[test]
+fn a_relay_is_withheld_once_the_peers_window_drops_its_epoch() {
+    let rules = hundred_block_epochs();
+    let dropped = Some(count(255));
+    assert!(
+        !Relayed::Block(BlockHeight::from_raw(150)).reaches(dropped, &rules),
+        "block 150 names epoch 1; tip 254's window starts at epoch 2"
+    );
+    assert!(
+        !Relayed::Bundle(BlockHeight::from_raw(150)).reaches(dropped, &rules),
+        "the bundle is drawn in epoch 1, which tip 254 has dropped"
+    );
 }
 
 /// A block whose section names an epoch the peer's claimed tip has not
@@ -79,7 +104,9 @@ fn a_bundle_reaches_a_peer_in_its_blocks_epoch() {
 }
 
 /// A session with no claim yet, or a claim of no blocks, is sent nothing:
-/// its tip is unknown or empty. Red edit: treat no claim as reaching.
+/// its tip is unknown or empty. The genesis block names no epoch, so a
+/// peer that has claimed a tip is sent it. Red edit: treat no claim as
+/// reaching, or withhold genesis from a claimed tip.
 #[test]
 fn a_session_with_no_claim_is_not_relayed_to() {
     let rules = hundred_block_epochs();
@@ -87,4 +114,5 @@ fn a_session_with_no_claim_is_not_relayed_to() {
     assert!(!Relayed::Block(h).reaches(None, &rules));
     assert!(!Relayed::Bundle(h).reaches(None, &rules));
     assert!(!Relayed::Block(h).reaches(Some(count(0)), &rules));
+    assert!(Relayed::Block(BlockHeight::ZERO).reaches(Some(count(1)), &rules));
 }
