@@ -2245,19 +2245,28 @@ transactions for JoinMarket posts. No table or consensus rule is added.
 memo)` in `shekyl-chain-rules` (`archival/branch.rs`) takes the claims of
 the branch blocks from `f + 1`, `branch[i]` for `f + 1 + i`. An epoch that
 opened at or below `f` is read as `span_section_sizes` reads it; one that
-opens above `f` is `P(f) + J` and `T(f) + K`, with the journals' floors the
-store keeps at its tip. Claims that stop below an opening the span names are
-`BranchSizesFault::Unheld`, never sizes that leave a block's joins out. The
-store and the rules share no code, so the caller composes the claims:
-`AltChain::build` from `held`, each entry's `alt_block_bodies`, and
-`ClaimedJoins::of_block` over its transactions. `MAX_BLOCK_TXS` moved to
-`shekyl-wire` beside `MIN_TX_WEIGHT`, and `shekyl-levin` re-exports it.
+opens above `f` is `P(f) + J` and `T(f) + K`. Both reads use the snapshot's
+next block as their horizon, not the span's last block: a span that ends at
+a later opening still rebuilds an epoch the tip retains. The journals'
+floors are the ones that next block would read. Claims that stop below an
+opening the span names are `BranchSizesFault::Unheld`, never sizes that
+leave a block's joins out. `ClaimedJoins` is one block, clamped at
+`of_block`; the sum across blocks is not that type and is not clamped to
+one block. The store and the rules share no code, so the caller composes
+the claims: `AltChain::build` from `held`, each entry's `alt_block_bodies`,
+and `ClaimedJoins::of_block` over its transactions. `MAX_BLOCK_TXS` moved to
+`shekyl-wire` beside `MIN_TX_WEIGHT`, and `shekyl-levin` re-exports it. The
+epoch range `[first − W₂, last)` is `section_epochs`, the one range both
+size reads fold.
 
-### 18.5 The framing layer
+### 18.5 The framing layer — the clip, the size reads and the sender's gate are BUILT; the reader caps are NOT BUILT
 
 Four commands carry a section term, and each cap moves with chain state:
 2008 and 2015 follow the tip; 2014 and 2017 follow the request in flight.
-The caps reach the session reader in two ways:
+**NOT BUILT:** the caps reach the session reader in two ways, and neither
+path below is in the tree yet. `SECTION_ENVELOPE` is still the cap of 2014,
+2015 and 2017. The paragraphs that follow are the design of that reader,
+except where a sentence says **Built.**
 
 - **The tip caps (2008, 2015) ride the advertised tip.** The watch that
   carries the sync data a session advertises, at the handshake and at each
@@ -2274,13 +2283,14 @@ The caps reach the session reader in two ways:
   flight, the handshake cap applies, so an unsolicited 2014 or 2017 closes
   at its header instead of being buffered and refused afterwards.
 
-`SECTION_ENVELOPE` is deleted, with its assertion. The largest admitted
-payload and the receive buffer become per-reader figures. Decode takes the
-cap in force through the reader. Encode checks only the fixed caps. A
-section command's size is bounded by what it carries (a connected block,
-an admitted bundle, held bodies) and by the sender's gate, and the cap that
-judges it is the receiver's, set from the receiver's own tip, not the
-sender's.
+**NOT BUILT:** `SECTION_ENVELOPE` is deleted, with its assertion, when the
+reader takes the cap. The largest admitted payload and the receive buffer
+become per-reader figures. Decode takes the cap in force through the reader.
+Encode checks only the fixed caps. A section command's size is bounded by
+what it carries (a connected block, an admitted bundle, held bodies) and by
+the sender's gate, and the cap that judges it is the receiver's, set from
+the receiver's own tip, not the sender's. Until that reader lands, the
+three commands keep `SECTION_ENVELOPE`.
 
 - **Which sizes set the 2008 and 2015 caps.** At tip `t`, the next block
   names only connected blocks. Peers still relay blocks this node already
@@ -2298,23 +2308,28 @@ sender's.
   It is a pure function of the tip, recomputed when the tip moves. 2008
   takes the references-only term plus the weight ceiling; 2015 takes
   `bundle_byte_bound`.
-- **The sender gates 2008 and 2015 by the peer's epoch.** A peer's caps
-  hold every epoch its tip has opened. A node sends a block's 2008 to a
-  peer whose claimed tip is in the epoch of the block's parent or later,
-  and a bundle's 2015 to a peer whose claimed tip is in the epoch of the
-  bundle's block or later (`relay.rs`, `Relayed::reaches`, over the model's
-  claimed count). A session with no claim yet is sent neither. The claim
-  is the count the peer last advertised, at the handshake or a timed sync,
-  so it lags the peer's tip. A gate on the peer holding the parent would
-  withhold every block but the first of a run mined faster than timed
-  syncs, and a peer kept that far behind cannot admit a transaction that
-  spends from those blocks. The epoch gate withholds a relay only across a
-  rollover the claim has not reached, where the relay would be over the
-  peer's cap. Without any gate, `fan_out` sends every new block to every
+- **Built: the sender gates 2008 and 2015 by the peer's tip window.** The
+  window is the one `tip_section_sizes` reads. A node sends a relay when
+  `tip_covers_section` says that window holds every epoch the section names
+  (`relay.rs`, `Relayed::reaches`, over the model's claimed count). A block's
+  section names the epochs of the blocks below it; a bundle names its
+  block's epoch. A session with no claim yet is sent neither. The claim is
+  the count the peer last advertised, at the handshake or a timed sync, so
+  it lags the peer's tip. A peer behind inside the window still holds those
+  epochs, so blocks mined in a row reach it. A gate on the peer holding the
+  parent would withhold every block but the first of such a run, and a peer
+  kept that far behind cannot admit a transaction that spends from those
+  blocks. A peer whose tip has moved past the window has dropped an epoch
+  the section still names. Sizes can fall at that rollover, and the relay
+  would exceed the cap the peer sets, so it is withheld. Sharing the epoch
+  number is not enough: two tips in one epoch can sit on opposite sides of
+  the window. Without any gate, `fan_out` sends every new block to every
   session, and a node an epoch behind would close every session at each
-  block. A peer that overstates its height loses only its own relays. The
-  receiver cannot gate for itself, because it reads the height only after
-  it admits the payload.
+  block. A peer that overstates its height loses only its own relays. Two
+  forks at the same heights can still hold different drawable sizes; the
+  sender cannot see that until the peer's own cap is advertised, which is
+  the reader work marked **NOT BUILT** above. The receiver cannot gate for
+  itself, because it reads the height only after it admits the payload.
 - **Over the cap: close, never skip.** Skipping needs a drain state in the
   reader. It would also spend the bandwidth the cap exists to bound, on a
   declared length the peer chose. With the sender's gate, an unsolicited
@@ -2347,7 +2362,7 @@ sender's.
   whatever its value today, so `K` stays 5 and does not move with chain
   state. The cover lane writes the WSZ-6 text with the caps.
 
-**Where the sizes are read.** The store persists only each epoch's drawable
+**Built: where the sizes are read.** The store persists only each epoch's drawable
 digest. The set itself, and so `D` and the roster, is rebuilt by the rules
 from the chain and checked against that digest, as the block template does
 (`remember_window_epochs`). So the reads are chain-rules functions over a
