@@ -30,7 +30,16 @@
 #
 # Budget: the whole set took 44 minutes in release on a 16-core workstation
 # under heavy load (the two RandomX switch measurements dominate); the job
-# allows 240 minutes for a 4-vCPU runner.
+# allows 240 minutes for a 4-vCPU runner. On 2026-12-13 it took 55 minutes
+# on a 16-core build VM, the slowest test 54 of them.
+#
+# Each subject prints its own time as it ends (`chain-ingest-ignored time:
+# <test> <seconds> s`, test_support.rs's `lane_time!`): the set runs in one
+# libtest process, which reports none. After the run the timed names must
+# be exactly the subjects, both ways, or the lane fails by name; the times
+# are printed slowest first, and into the job summary. A migration that
+# moves one of these tests states its minutes from them (CHAIN_FORGE.md,
+# CF-5).
 #
 # Helpers, never run here: the block-path bench fixtures' writer
 # (`bench_fixture_tests::regenerate_block_path_fixtures`). It WRITES

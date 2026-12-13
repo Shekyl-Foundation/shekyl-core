@@ -1,9 +1,11 @@
 name: nightly/live-daemon-slow-gates
 
 # The GATE_LANE=slow half of scripts/ci/run_live_daemon_gates.sh: the
-# consensus e2e gates too heavy for the per-PR lane in build.yml (depth-3
-# FCMP++ spend ~13 min + emission claim ~19 min, measured 2026-09-08 local
-# Release; the two slice-7 pool-overfill gates ~5 min each, debug,
+# consensus e2e gates too heavy for the per-PR lane in build.yml (emission
+# claim ~19 min, measured 2026-09-08 local Release; the depth-3 FCMP++
+# spend about 1 min on Chain L's body-fill-complete-tree snapshot, which it
+# mined itself in 12.3 min until 2026-12-13, CHAIN_FORGE.md CF-5; the two
+# slice-7 pool-overfill gates ~5 min each, debug,
 # 2026-09-28 — the ARMED_SLOW list in the script is the roster). They are
 # armed gates, not optional smoke — a red here is a consensus regression
 # and blocks release the same as a per-PR red.
