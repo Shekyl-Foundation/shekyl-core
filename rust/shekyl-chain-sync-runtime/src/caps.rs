@@ -26,7 +26,8 @@ use shekyl_archival_retention::{archival_params, BundleRef};
 use shekyl_chain_ingest::ChainRules;
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_rules::{
-    span_section_sizes, tip_section_sizes, ChainView, DrawableMemo, RuleSet, ViewRead,
+    span_section_sizes, tip_section_sizes, ChainView, DrawableMemo, IncludingBlocks, RuleSet,
+    ViewRead,
 };
 use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
 use shekyl_levin::CoreSyncData;
@@ -121,12 +122,11 @@ pub fn tip_caps<'id, V: ChainView<'id>>(
 /// [`CapsFault`]: the sizes did not read, or the cap does not fit `u64`.
 pub fn bodies_answer_cap<'id, V: ChainView<'id>>(
     view: &V,
-    first: BlockHeight,
-    last: BlockHeight,
+    blocks: IncludingBlocks,
     rule_set: &RuleSet,
     memo: &mut DrawableMemo,
 ) -> Result<u64, CapsFault<V::Fault>> {
-    let sizes = span_section_sizes(view, first, last, rule_set, memo)?;
+    let sizes = span_section_sizes(view, blocks, rule_set, memo)?;
     let (section, _) = bounds(sizes, rule_set)?;
     Ok(response_bodies_cap(section)?)
 }

@@ -883,8 +883,7 @@ fn a_span_extending_the_local_chain_stops_at_the_next_epoch_opening() {
         assert_eq!(
             on,
             crate::SpanOn::LocalChain {
-                first: BlockHeight::from_raw(21),
-                last: BlockHeight::from_raw(21),
+                blocks: shekyl_chain_rules::IncludingBlocks::one(BlockHeight::from_raw(21)),
             }
         );
     });

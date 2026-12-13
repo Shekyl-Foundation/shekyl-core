@@ -29,7 +29,7 @@ use shekyl_bundle_producer::WitnessRing;
 use shekyl_chain_ingest::follower::{JobSeat, MinerFeed, NoJob, Posting};
 use shekyl_chain_ingest::service::Follow;
 use shekyl_chain_ingest::Metrics;
-use shekyl_chain_rules::DrawableMemo;
+use shekyl_chain_rules::{DrawableMemo, IncludingBlocks};
 use shekyl_chain_sync::SyncState;
 use shekyl_chain_sync_runtime::caps::advertised_tip;
 use shekyl_chain_sync_runtime::executor::Executor;
@@ -638,7 +638,9 @@ fn far_answer_cap(
                     (Some(&first), Some(&last)) => {
                         let view = SnapshotView::new(&snap);
                         let mut memo = memo.lock().expect("the memo");
-                        bodies_answer_cap(&view, first, last, &rules.in_force(last), &mut memo)
+                        let blocks = IncludingBlocks::new(first, last)
+                            .expect("the lowest is not above the highest");
+                        bodies_answer_cap(&view, blocks, &rules.in_force(last), &mut memo)
                             .expect("the span's cap reads")
                     }
                     _ => response_bodies_cap(SectionBound::EMPTY).expect("an empty section fits"),

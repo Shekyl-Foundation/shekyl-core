@@ -112,6 +112,7 @@
 
 mod admission;
 mod arm;
+mod branch;
 mod bundle;
 mod close;
 mod count;
@@ -124,6 +125,7 @@ mod support_seats;
 
 pub use admission::{admission_plan, AdmissionPlan, AdmissionPlanFault, EpochIssues, SupportIssue};
 pub(crate) use arm::BondArm;
+pub use branch::{branch_span_section_sizes, BranchSizesFault, ClaimedJoins};
 pub use bundle::{
     check_section, check_section_stateless, draw_targets, fill_section, judge_bundles, open_body,
     open_reference, seats_with_carry, support_step, verify_bundle, AdmissionFault, Admitted,
@@ -137,7 +139,7 @@ pub use close::{
 };
 pub(crate) use count::CountMemo;
 pub(crate) use count::L17;
-pub use count::{remember_window_epochs, span_section_sizes, tip_section_sizes};
+pub use count::{remember_window_epochs, span_section_sizes, tip_section_sizes, IncludingBlocks};
 pub use delta::{
     Accrual, ArchivalDelta, DrawableDigestWrite, EpochClose, EpochGather, RecordWrite,
     RecordWriteKind, ReleasePreImage, Settlement, Slash, SupportSettlement,

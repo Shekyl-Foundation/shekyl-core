@@ -5182,6 +5182,7 @@ dependencies = [
  "shekyl-curve-generators",
  "shekyl-curve-io",
  "shekyl-curve-tree",
+ "shekyl-economics",
  "shekyl-fcmp",
  "shekyl-fcmp-proofs",
  "shekyl-network",

@@ -1642,28 +1642,26 @@ where
     /// when it cannot be read: nothing is then sent, and the request's
     /// deadline returns the span to the model to be planned again.
     ///
-    /// A span on a branch below the local tip has no size source: the
-    /// epochs the branch opened are not this node's (§18.4). Its request is
-    /// not sent (the `SO-D12u` blocker on §18.4 item 1).
+    /// A span on a branch below the local tip has no size source here yet:
+    /// its request is not sent.
     fn bodies_cap(&mut self, session: Session, on: SpanOn) -> Option<u64> {
-        let (first, last) = match on {
-            SpanOn::LocalChain { first, last } => (first, last),
-            SpanOn::Branch { fork, first, last } => {
+        let blocks = match on {
+            SpanOn::LocalChain { blocks } => blocks,
+            SpanOn::Branch { fork, blocks, .. } => {
                 tracing::debug!(
                     %session,
                     ?fork,
-                    ?first,
-                    ?last,
+                    ?blocks,
                     "a body request on a branch has no answer cap: not sent"
                 );
                 return None;
             }
         };
-        let rule_set = self.rules.in_force(last);
+        let rule_set = self.rules.in_force(blocks.last());
         let read = match self.store.begin_read() {
             Ok(snap) => {
                 let view = SnapshotView::new(&snap);
-                crate::caps::bodies_answer_cap(&view, first, last, &rule_set, &mut self.memo)
+                crate::caps::bodies_answer_cap(&view, blocks, &rule_set, &mut self.memo)
                     .map_err(|fault| format!("{fault:?}"))
             }
             Err(err) => Err(err.to_string()),
@@ -1673,8 +1671,7 @@ where
             Err(fault) => {
                 tracing::error!(
                     %session,
-                    ?first,
-                    ?last,
+                    ?blocks,
                     %fault,
                     "a body request's answer cap did not read: not sent"
                 );

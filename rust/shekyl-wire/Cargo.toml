@@ -27,6 +27,11 @@ shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 # pitfall `RAW_TYPE_NEWTYPE_MIGRATION.md` §6 exists to close. `TxHash` for
 # `hash()` itself is that plan's PR C.
 shekyl-types = { path = "../shekyl-types" }
+# The maximum block weight `MAX_BLOCK_TXS` divides by `MIN_TX_WEIGHT`: the
+# most transactions a block lists is a weight fact, kept beside the weight
+# model so the framing crate and the rules read one constant (`SO-D12u`).
+# shekyl-economics depends only on shekyl-units, so there is no edge back.
+shekyl-economics = { path = "../shekyl-economics" }
 # `BpPlus::to_bulletproof`: the one wire-to-verifier reassembly of a Bp+, read
 # by every Shekyl verifier (CEN-H19's fold in shekyl-chain-rules, the submit
 # engine's N8 leg). Moved here from shekyl-daemon-rpc so a third verifier

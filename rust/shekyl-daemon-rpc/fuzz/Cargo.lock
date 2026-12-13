@@ -1736,15 +1736,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "shekyl-processor-budget"
-version = "3.1.0"
-
-[[package]]
 name = "shekyl-hasher"
 version = "3.1.0"
 dependencies = [
- "shekyl-processor-budget",
  "shekyl-pow-randomx",
+ "shekyl-processor-budget",
  "shekyl-thread-ledger",
  "tokio",
 ]
@@ -1919,6 +1915,10 @@ dependencies = [
  "argon2",
  "blake2",
 ]
+
+[[package]]
+name = "shekyl-processor-budget"
+version = "3.1.0"
 
 [[package]]
 name = "shekyl-relay-privacy"
@@ -2129,6 +2129,7 @@ dependencies = [
  "shekyl-crypto-hash",
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
+ "shekyl-economics",
  "shekyl-fcmp-proofs",
  "shekyl-network",
  "shekyl-types",
