@@ -676,7 +676,7 @@ fn a_form_takes_the_permit_the_miner_left_free() {
         std::thread::yield_now();
     }
     let asked = Instant::now();
-    let permit = budget.acquire(Class::Chain);
+    let permit = shekyl_processor_budget::testing::HeldElsewhere::acquire(&budget, Class::Chain);
     assert!(
         asked.elapsed() < Duration::from_millis(500),
         "the permit the miner left free is taken at once: {:?}",

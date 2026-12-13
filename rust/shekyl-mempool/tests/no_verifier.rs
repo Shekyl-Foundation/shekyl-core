@@ -18,7 +18,9 @@
 //!   timestamp rule stay with the validator. `crossbeam-channel` carries
 //!   the owner's two inboxes, the node's and the outside one, so a node
 //!   message is read first (POOL_OWNER_ROUND.md §5h); it moves messages
-//!   and verifies nothing.
+//!   and verifies nothing. `shekyl-processor-budget` is the permit each
+//!   proof worker holds while it checks (OWNERSHIP_ROUND.md OW-R7): a
+//!   counter with no dependencies, which verifies nothing.
 //! - **Through the validator's side doors.** The validator exports things
 //!   that verify besides the door's three calls — the H19 batch over a
 //!   candidate (`ListedProofs`), the bundle verifier — so this crate's
@@ -60,6 +62,9 @@ fn the_crate_depends_on_no_verifier() {
         // The network id the door judges signatures under (NI-Q4): a leaf
         // data crate, no verifier.
         "shekyl-network",
+        // The permit a proof worker holds while it checks (OW-R7): a
+        // counter with no dependencies, no verifier.
+        "shekyl-processor-budget",
         "shekyl-types",
         "shekyl-units",
         "shekyl-wire",

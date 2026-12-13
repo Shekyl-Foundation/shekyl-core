@@ -225,7 +225,9 @@ fn a_pow_hash_in_flight_does_not_hold_the_facts_lock() {
     // of hashing, which is the wait a chain read must not share. The loan
     // itself takes no permit.
     let held: Vec<_> = (0..budget.permits())
-        .map_while(|_| budget.try_acquire(Class::Chain))
+        .map_while(|_| {
+            shekyl_processor_budget::testing::HeldElsewhere::try_acquire(&budget, Class::Chain)
+        })
         .collect();
     assert!(
         budget.try_acquire(Class::CalcPow).is_none(),

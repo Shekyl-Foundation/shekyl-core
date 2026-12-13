@@ -19,5 +19,11 @@ publish = false
 # calc_pow — and the RandomX verifier crate, the one thing they share, is
 # held to isolation invariants a scheduler has no business under.
 
+[features]
+# A permit held on a thread of its own (`testing::HeldElsewhere`), for tests
+# that hold several at once. Test-only: dev-dependency edges alone enable it
+# (`scripts/ci/check_test_only_features.py`).
+test-support = []
+
 [lints]
 workspace = true

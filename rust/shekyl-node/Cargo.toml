@@ -70,6 +70,9 @@ tracing = "0.1"
 tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 
 [dev-dependencies]
+# A permit held on a thread of its own, for tests that hold one while the
+# code under test asks (`testing::HeldElsewhere`).
+shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }
 # The Tor status a node test hands `daemon_status`, as the daemon's supervisor
 # would answer it.
 shekyl-tor-status = { path = "../shekyl-tor-status" }

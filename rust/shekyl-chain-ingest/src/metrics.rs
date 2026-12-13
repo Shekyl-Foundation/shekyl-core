@@ -46,13 +46,14 @@ use serde::Serialize;
 /// responses, and the door's seat wait per body span; `v5` reads the
 /// derives from the hasher and replaces the wait for another thread's
 /// derive with each job's wait for its lease; `v6` added the hasher's
-/// waiting jobs, as of the reading and at most.
+/// waiting jobs, as of the reading and at most; `v7` added the judged
+/// forms running, as of the snapshot and at most (`OW-F15`).
 ///
 /// Totals only, no derived rate: a per-response minimum rate would be
 /// dominated by tiny tip replies. The model's deadline is `transit +
 /// bytes / SYNC_RATE_FLOOR`, so the floor is throughput after the round
 /// trip, which only the owner's per-response debug lines can separate.
-pub const METRICS_SCHEMA: &str = "shekyl_e2_metrics_v6";
+pub const METRICS_SCHEMA: &str = "shekyl_e2_metrics_v7";
 
 /// How many workers shared the host while the numbers were taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -94,6 +95,8 @@ pub struct Metrics {
     lease_wait_ns: AtomicU64,
     blocks_formed: AtomicU64,
     form_ns: AtomicU64,
+    judged_forming: AtomicU64,
+    judged_forming_max: AtomicU64,
     applies: AtomicU64,
     applied_blocks: AtomicU64,
     apply_ns: AtomicU64,
@@ -143,6 +146,8 @@ impl Metrics {
             lease_wait_ns: AtomicU64::new(0),
             blocks_formed: AtomicU64::new(0),
             form_ns: AtomicU64::new(0),
+            judged_forming: AtomicU64::new(0),
+            judged_forming_max: AtomicU64::new(0),
             applies: AtomicU64::new(0),
             applied_blocks: AtomicU64::new(0),
             apply_ns: AtomicU64::new(0),
@@ -186,6 +191,17 @@ impl Metrics {
     /// One block's stateless stage took `d` end to end.
     pub fn block_formed(&self, d: Duration) {
         observe(&self.blocks_formed, &self.form_ns, d);
+    }
+
+    /// One judged form (`form_judged`) starts; it is counted as running
+    /// until the returned guard drops. The most running at once is the
+    /// figure `OW-R7`'s floor measurement reads before and after judged
+    /// forms take a permit.
+    #[must_use = "the form counts as running until the guard drops"]
+    pub fn judged_form(&self) -> JudgedForming<'_> {
+        let now = self.judged_forming.fetch_add(1, Ordering::Relaxed) + 1;
+        self.judged_forming_max.fetch_max(now, Ordering::Relaxed);
+        JudgedForming { metrics: self }
     }
 
     /// The connector applied a run of `blocks` blocks (its connect and
@@ -256,6 +272,8 @@ impl Metrics {
         let lease_wait_ns = self.lease_wait_ns.load(Ordering::Relaxed);
         let blocks = self.blocks_formed.load(Ordering::Relaxed);
         let form_ns = self.form_ns.load(Ordering::Relaxed);
+        let judged_forming = self.judged_forming.load(Ordering::Relaxed);
+        let judged_forming_max = self.judged_forming_max.load(Ordering::Relaxed);
         let applies = self.applies.load(Ordering::Relaxed);
         let applied_blocks = self.applied_blocks.load(Ordering::Relaxed);
         let apply_ns = self.apply_ns.load(Ordering::Relaxed);
@@ -293,6 +311,8 @@ impl Metrics {
             blocks_formed: blocks,
             form_ns_total: form_ns,
             form_ns_mean: mean(form_ns, blocks),
+            judged_forming,
+            judged_forming_max,
             applies,
             applied_blocks,
             apply_ns_total: apply_ns,
@@ -316,6 +336,19 @@ impl Metrics {
             entry_ns_total: entry_ns,
             entry_ns_mean: mean(entry_ns, entries),
         }
+    }
+}
+
+/// One judged form counted as running ([`Metrics::judged_form`]); the
+/// count falls when this drops, however the form ends.
+#[derive(Debug)]
+pub struct JudgedForming<'a> {
+    metrics: &'a Metrics,
+}
+
+impl Drop for JudgedForming<'_> {
+    fn drop(&mut self) {
+        self.metrics.judged_forming.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -390,6 +423,11 @@ pub struct MetricsArtifact {
     pub form_ns_total: u64,
     /// Per block.
     pub form_ns_mean: Option<u64>,
+    /// Judged forms (`form_judged`) running when the artifact was taken.
+    pub judged_forming: u64,
+    /// The most judged forms running at once since the sink was made: the
+    /// figure that shows whether a span paces them (`OW-F15`).
+    pub judged_forming_max: u64,
     /// Runs the connector applied for the live service.
     pub applies: u64,
     /// Blocks in those runs.
@@ -510,6 +548,18 @@ mod tests {
             (1, 1_000_000, Some(1_000_000))
         );
         assert_eq!((s.blocks_formed, s.form_ns_mean), (1, Some(1_000)));
+        // Judged forms: counted while their guard lives, the peak kept.
+        assert_eq!((empty.judged_forming, empty.judged_forming_max), (0, 0));
+        {
+            let _one = m.judged_form();
+            let _two = m.judged_form();
+            let running = m.snapshot(HasherReading::default());
+            assert_eq!((running.judged_forming, running.judged_forming_max), (2, 2));
+        }
+        let three = m.judged_form();
+        let after = m.snapshot(HasherReading::default());
+        assert_eq!((after.judged_forming, after.judged_forming_max), (1, 2));
+        drop(three);
         assert_eq!(s.schema_version, METRICS_SCHEMA);
         assert!(s.to_json().expect("json").contains(METRICS_SCHEMA));
         assert_eq!(s.concurrency, None, "no pipeline configured the sink");
