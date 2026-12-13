@@ -88,6 +88,7 @@ const STRADDLE_AGAIN_TX_KEY: [u8; 32] = [0x73; 32];
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills a shard with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
 async fn a_claim_chain_pops_and_reconnects_at_every_block_from_the_joins_on() {
+    let _lane = crate::test_support::lane_time!();
     // The settled schedule: admitted draws give a pair its counted draws
     // only on it (`settled_epoch_blocks`).
     // The shard is closed by the forged shard-fill chain (`forged_fill`):
@@ -190,6 +191,7 @@ async fn a_claim_chain_pops_and_reconnects_at_every_block_from_the_joins_on() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills two shards with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
 async fn a_slash_and_reinstate_chain_pops_and_reconnects_at_every_block_from_the_join_on() {
+    let _lane = crate::test_support::lane_time!();
     let run = run_slash_chain(ConnectMode::RoundTrip).await;
     assert!(run.trips > 0, "blocks were round-tripped");
     assert!(run.boundaries > 0, "a pruning boundary was round-tripped");
@@ -319,6 +321,7 @@ async fn claim_of(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills a shard with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
 async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_is_refused() {
+    let _lane = crate::test_support::lane_time!();
     let schedule = settled_schedule();
     let window = MAX_CLAIM_AGE_W;
     let (mut scenario, mut mined, rules, filled) =

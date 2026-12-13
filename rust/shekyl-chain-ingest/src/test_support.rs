@@ -848,3 +848,88 @@ pub fn unranked_hasher() -> shekyl_hasher::Hasher {
     static IDLE: std::sync::OnceLock<OwnHasher> = std::sync::OnceLock::new();
     IDLE.get_or_init(own_hasher).hasher.clone()
 }
+
+/// The line the chain-ingest ignored lane prints for each of its tests,
+/// ahead of the test's name and its time
+/// (`scripts/ci/ignored_set_chain_ingest.sh` reads it and holds it to the
+/// lane's set, by name).
+#[cfg(test)]
+pub(crate) const LANE_TIME: &str = "chain-ingest-ignored time:";
+
+/// How long one test of the ignored lane took, printed when the test ends
+/// (passed or panicked). Taken with [`lane_time`] as the test's first
+/// statement, so the time is the test's own, and its name is the one
+/// libtest gives it: the lane's cost is read per test, not only whole.
+#[cfg(test)]
+pub(crate) struct LaneTime {
+    test: String,
+    started: std::time::Instant,
+}
+
+#[cfg(test)]
+impl LaneTime {
+    /// The timer for the test whose path `here` is: the type name of a
+    /// function item [`lane_time`] declares in the test's body. The
+    /// crate's name, an async body's `{{closure}}` and the item's own name
+    /// are dropped, which leaves libtest's name for the test.
+    pub(crate) fn of(here: &'static str) -> Self {
+        let mut segments: Vec<&str> = here
+            .split("::")
+            .skip(1)
+            .filter(|segment| *segment != "{{closure}}")
+            .collect();
+        assert_eq!(
+            segments.pop(),
+            Some("here"),
+            "lane_time! names its own item `here`: {here}"
+        );
+        Self {
+            test: segments.join("::"),
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for LaneTime {
+    fn drop(&mut self) {
+        eprintln!(
+            "{LANE_TIME} {} {:.1} s",
+            self.test,
+            self.started.elapsed().as_secs_f64()
+        );
+    }
+}
+
+/// A [`LaneTime`] for the test it is written in. The first statement of
+/// every test `scripts/ci/ignored_set_chain_ingest.sh` runs.
+#[cfg(test)]
+macro_rules! lane_time {
+    () => {{
+        fn here() {}
+        $crate::test_support::LaneTime::of(::std::any::type_name_of_val(&here))
+    }};
+}
+#[cfg(test)]
+pub(crate) use lane_time;
+
+#[cfg(test)]
+mod lane_time_tests {
+    #[test]
+    fn a_sync_test_is_named_as_libtest_names_it() {
+        let lane = crate::test_support::lane_time!();
+        assert_eq!(
+            lane.test,
+            "test_support::lane_time_tests::a_sync_test_is_named_as_libtest_names_it"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_async_test_is_named_as_libtest_names_it() {
+        let lane = crate::test_support::lane_time!();
+        assert_eq!(
+            lane.test,
+            "test_support::lane_time_tests::an_async_test_is_named_as_libtest_names_it"
+        );
+    }
+}

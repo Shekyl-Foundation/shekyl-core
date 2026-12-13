@@ -357,6 +357,7 @@ fn arrival(tag: u64, candidate: &Candidate) -> Arrival {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "chain-ingest-ignored: Chain L replayed from genesis through the ingest service, two pools reconciled at every block"]
 async fn over_chain_l_a_reconcile_by_lookup_leaves_the_pool_the_door_does() {
+    let _lane = crate::test_support::lane_time!();
     let at = forged_event(CHAIN_L, EVENT);
     let rules = at.rules();
     let dir = tempfile::tempdir().expect("a directory for the store");

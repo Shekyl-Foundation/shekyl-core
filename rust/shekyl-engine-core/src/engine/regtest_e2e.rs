@@ -2025,6 +2025,16 @@ impl RegtestDaemon {
             .expect("curve_show")
     }
 
+    /// The curve tree after the block at `height` (`curve_show`).
+    pub(super) async fn curve_at(&self, height: u64) -> wire::chain::Curve {
+        self.rpc
+            .call::<wire::CurveShow>(wire::chain::CurveSelect(Selector::Height(
+                shekyl_rpc_types::kinds::Height(height),
+            )))
+            .await
+            .expect("curve_show at a height")
+    }
+
     /// `shard_coverage`: the shards a compact join can hold as of the next
     /// connecting height — `ClosedUniverse::final_before` under the in-force
     /// reorg cap, the predicate CEN-J15 applies at the admitting block's
@@ -3387,75 +3397,46 @@ fn create_wallet(
     (wallet, tmp)
 }
 
-/// Depth-3+ FCMP++ verify (CT-5 / #162 reopening trigger). The partial-branch-chunk
-/// fix and CT-2 Tier-A both cover only **depth-2** (a single Helios branch). This
-/// grows the curve tree past depth-2 — to a real **Selene** branch layer — and
-/// proves a wallet-built spend over it is accepted by the daemon's consensus verify.
+/// A spend over the tree as the daemon holds it, confirmed: what
+/// [`spend_over_the_tree`] reports.
+struct TreeSpend {
+    /// The accepted spend, confirmed in a block.
+    accepted: TxHash,
+    /// The depth the spend's membership proof is over, read from the built
+    /// transaction (`fcmp_layers − 1`, as the daemon's `curve_show`
+    /// reports it).
+    proof_depth: u64,
+    /// The curve tree at the spend's reference block: the block named by
+    /// the spend's `reference_block`, read by its height.
+    at_reference: wire::chain::Curve,
+}
+
+/// Blocks [`spend_over_the_tree`] mines at a time while the wallet's
+/// reference cannot yet see a matured output (C2).
+const TREE_SPEND_MINE_BATCH_BLOCKS: u64 = 20;
+/// How many such batches [`spend_over_the_tree`] mines before it fails.
+const TREE_SPEND_MAX_BATCHES: usize = 60;
+
+/// Refresh `wallet`, then build a small self-send to `address` over the
+/// curve tree the daemon holds, submit it and wait for its block. While
+/// the reference cannot yet see a matured output (C2), a batch is mined
+/// and the wallet refreshed again; the batches are counted in the log.
 ///
-/// Drives by the daemon's **observed tree depth** (`curve_show.layers`,
-/// which is `fcmp_layers - 1`, so depth-3 = daemon depth 2), not a hardcoded
-/// height: depth-3 needs `SELENE_CHUNK_WIDTH × HELIOS_CHUNK_WIDTH = 38 × 18`… in
-/// practice ~684–701 drained leaves (~750 blocks, several minutes — a slow gate).
-///
-/// **Validates the depth-3 boundary (the #162 reopening trigger).** A daemon whose
-/// incremental upper-layer deepening drops the pre-existing sibling when it creates
-/// the first layer-2 Selene root serves a header root that diverges from the
-/// wallet's narrow `build_layers`, and the wallet `refresh` at depth-3 dies with
-/// `CurveTreeIngest: curve-tree root mismatch vs header`. The daemon's grow equals
-/// the rebuild (`shekyl-chain-rules`'s `tree_growth`), so the refresh succeeds and a
-/// spend over the depth-3 tree is daemon-accepted. (Confirmed
-/// 2026-06-27 against a locally-built fixed `shekyld`: daemon depth 2 / 701 leaves,
-/// refresh OK, spend accepted.)
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "Track-2 regtest: requires SHEKYLD_BIN; slow (~750 blocks, several min)"]
-async fn e2e_fcmp_spend_over_depth3_tree() {
+/// The tree's outputs are small coinbases, so a large self-send would
+/// select more inputs than `FCMP_MAX_INPUTS` (8): the spend is a 500th of
+/// the spendable balance. The amount is not what is checked; the tree the
+/// proof is over is.
+async fn spend_over_the_tree(
+    daemon: &RegtestDaemon,
+    wallet: super::Engine<super::SoloSigner>,
+    address: &str,
+) -> TreeSpend {
     use super::pending::{FeePriority, TxDestination, TxRecipient, TxRequest};
     use super::refresh::RefreshOptions;
     use super::Engine;
     use shekyl_scanner::WalletLedgerExt;
     use shekyl_units::AtomicUnits;
 
-    // The daemon's `get_curve_tree_depth` reports `fcmp_layers − 1`
-    // (`blockchain.cpp`: `fcmp_layers = depth + 1`). A 3-layer tree — leaf Selene +
-    // Helios branch + a real **Selene** branch (the #162 "depth-3+" target) — is
-    // therefore daemon depth **2**, reached only at
-    // `SELENE_CHUNK_WIDTH × HELIOS_CHUNK_WIDTH = 38 × 18 = 684` drained leaves
-    // (~684 + COINBASE_LOCK blocks). This is intentionally a **slow** gate
-    // (~750 blocks, several minutes); in-process depth-3 is already covered by
-    // `shekyl-wire`'s `fcmp_spend_e2e` (a 700-output depth-3 tree). Daemon depth 1
-    // (one Helios branch, the #162 "depth-2") is exercised by the keystone.
-    const TARGET_DAEMON_DEPTH: u8 = 2; // = fcmp_layers 3 (a Selene branch layer)
-    const MINE_BATCH_BLOCKS: u64 = 20;
-    const MAX_MINE_BATCHES: usize = 60; // up to 1200 blocks (684 leaves ≈ 745)
-
-    let daemon =
-        RegtestDaemon::start_for_seed(&[0x44u8; shekyl_crypto_pq::account::SEED_BYTES]).await;
-    let (wallet, _tmp, address) = mainnet_wallet(daemon.wallet_rpc(), 0x44);
-
-    // Mine (no refresh needed — depth is the daemon's, not the wallet's) until the
-    // tree reaches the target depth, then one more batch so the REFERENCE block
-    // (tip − REF_ANCHOR_AGE) the spend selects against is also past the transition.
-    let mut tree_depth = 0u8;
-    for _ in 0..MAX_MINE_BATCHES {
-        daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
-        let info = daemon.curve().await;
-        tree_depth = u8::try_from(info.layers.0).unwrap_or(u8::MAX);
-        if tree_depth >= TARGET_DAEMON_DEPTH {
-            eprintln!(
-                "curve tree reached daemon depth {tree_depth} (= {} layers): {info:?}",
-                tree_depth + 1
-            );
-            break;
-        }
-    }
-    assert!(
-        tree_depth >= TARGET_DAEMON_DEPTH,
-        "curve tree must reach daemon depth >= {TARGET_DAEMON_DEPTH} ({} layers); got {tree_depth}",
-        TARGET_DAEMON_DEPTH + 1
-    );
-    daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
-
-    // Refresh so the wallet's local tree matches the daemon's depth-3 tree.
     let arc = Arc::new(RwLock::new(wallet));
     Engine::start_refresh(arc.clone(), RefreshOptions::default())
         .await
@@ -3470,36 +3451,29 @@ async fn e2e_fcmp_spend_over_depth3_tree() {
     };
     assert!(
         unlocked > AtomicUnits::ZERO,
-        "a matured coinbase must be spendable over the depth-3 tree; got {unlocked:?}"
+        "a matured coinbase must be spendable over the tree; got {unlocked:?}"
     );
-    eprintln!("spendable balance over depth-{tree_depth} tree: {unlocked:?}");
+    eprintln!("spendable balance: {unlocked:?}");
 
-    // Build + submit an FCMP++ spend over the depth-3 tree (retry until the C2
-    // reference-spendability gate clears). A depth-3 tree here holds ~700 small
-    // coinbase outputs, so a large self-send would select more inputs than
-    // FCMP_MAX_INPUTS (8). Spend a small amount so the input count stays bounded —
-    // the spend AMOUNT is irrelevant to what this gate validates (a daemon-accepted
-    // spend over a depth-3 tree); the depth is.
-    // `unlocked` is far above the fee/dust floor (a depth-2+ tree means ~700 matured
-    // coinbase outputs), so /500 is non-zero in practice; assert it so a degenerate
-    // 0-amount request can never silently fail for a reason unrelated to the depth-3
-    // gate. (Clamping to 1 au instead, as suggested, would build an invalid sub-fee
-    // spend.)
+    // Non-zero for any balance a tree of matured coinbases holds; asserted
+    // so a 0-amount request cannot fail for a reason the tree has no part
+    // in. (Clamping to 1 au would build an invalid sub-fee spend.)
     let spend_amount = unlocked.to_raw() / 500;
     assert!(
         spend_amount > 0,
-        "depth-3 tree must yield a non-trivial spendable balance; got unlocked={unlocked:?}"
+        "the tree must yield a non-trivial spendable balance; got unlocked={unlocked:?}"
     );
     let request = TxRequest {
         recipients: vec![TxRecipient {
-            destination: TxDestination::Address(address.clone()),
+            destination: TxDestination::Address(address.to_owned()),
             amount_atomic_units: AtomicUnits::from_raw(spend_amount),
             rid: None,
         }],
         priority: FeePriority::Standard,
     };
     let mut pending = None;
-    for _ in 0..MAX_MINE_BATCHES {
+    let mut batches = 0usize;
+    for _ in 0..TREE_SPEND_MAX_BATCHES {
         let attempt = {
             let g = arc.read().await;
             g.build_pending_tx(&request).await
@@ -3510,7 +3484,8 @@ async fn e2e_fcmp_spend_over_depth3_tree() {
                 break;
             }
             Err(super::error::SendError::OutputNotYetSpendable { .. }) => {
-                daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
+                batches += 1;
+                daemon.generate_blocks(TREE_SPEND_MINE_BATCH_BLOCKS).await;
                 Engine::start_refresh(arc.clone(), RefreshOptions::default())
                     .await
                     .expect("start_refresh")
@@ -3518,12 +3493,33 @@ async fn e2e_fcmp_spend_over_depth3_tree() {
                     .await
                     .expect("refresh joins");
             }
-            Err(e) => panic!("build pending FCMP++ spend over depth-3 tree: {e:?}"),
+            Err(e) => panic!("build the FCMP++ spend over the tree: {e:?}"),
         }
     }
-    let pending = pending.expect("FCMP++ spend must build over the depth-3 tree");
+    let pending = pending.expect("an FCMP++ spend must build over the tree");
+    let tx = shekyl_wire::Transaction::from_bytes(&pending.tx_bytes).expect("a built spend parses");
+    let shekyl_wire::Ct::Fcmp {
+        reference_block,
+        prunable: Some(prunable),
+        ..
+    } = &tx.ct
+    else {
+        panic!(
+            "the built spend is an FCMP++ spend with its proof: {:?}",
+            tx.ct
+        )
+    };
+    let proof_depth = prunable.tree_depth;
+    let reference_height = daemon
+        .block_by_hash(&HashHex::from_bytes(*reference_block.as_bytes()).to_string())
+        .await
+        .header
+        .height
+        .0;
+    let at_reference = daemon.curve_at(reference_height).await;
     eprintln!(
-        "built depth-{tree_depth} spend: fee={:?}, tx_bytes={} B",
+        "built a spend over depth {proof_depth} at reference {at_reference:?} after {batches} \
+         mined batch(es) of {TREE_SPEND_MINE_BATCH_BLOCKS}: fee={:?}, tx_bytes={} B",
         pending.fee_atomic_units,
         pending.tx_bytes.len()
     );
@@ -3532,18 +3528,151 @@ async fn e2e_fcmp_spend_over_depth3_tree() {
         let g = arc.read().await;
         g.submit_pending_tx(pending.id, pending.content_gen)
             .await
-            .expect("daemon must accept the FCMP++ spend over a depth-3 tree (consensus verify)")
+            .expect("the daemon must accept the FCMP++ spend over the tree (consensus verify)")
     };
-    let accepted = require_fresh_accept(outcome, "the FCMP++ spend over a depth-3 tree");
-    eprintln!("daemon accepted depth-{tree_depth} spend: {accepted}");
-    assert_tx_confirmed(&daemon, accepted).await;
+    let accepted = require_fresh_accept(outcome, "the FCMP++ spend over the tree");
+    eprintln!("daemon accepted the spend over depth {proof_depth}: {accepted}");
+    assert_tx_confirmed(daemon, accepted).await;
+    TreeSpend {
+        accepted,
+        proof_depth,
+        at_reference,
+    }
+}
+
+/// The depth of a three-layer curve tree — leaf Selene, a Helios branch and
+/// a real **Selene** branch, the #162 "depth-3+" target — as the daemon's
+/// `curve_show` and the proof both report it: `fcmp_layers − 1`.
+const DEPTH_OF_THREE_LAYERS: u64 = 2;
+
+/// The `spend-depth3` corpus's generator (`maybe_capture_chain_vector`, the
+/// generator its manifest names), and nothing else: the depth-3 gate is
+/// [`e2e_fcmp_spend_over_depth3_tree_on_chain_l`]. It mines its own chain
+/// from genesis under a regtest wallet, until the tree reaches three layers
+/// (`SELENE_CHUNK_WIDTH × HELIOS_CHUNK_WIDTH = 38 × 18`, about 685 drained
+/// leaves, about 750 blocks), then spends over it. Run only to re-capture
+/// the corpus. It goes when `spend-depth3`'s readers have moved to Chain L
+/// (`CHAIN_FORGE.md` §12.2, the corpus replay row), whose `tree-depth-3`
+/// event is that corpus's replacement (`CF-E6`).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "decided dark (run_live_daemon_gates.sh DECIDED_DARK): the spend-depth3 capture's generator, run only with SHEKYL_CAPTURE_CHAIN_VECTORS; the gate is e2e_fcmp_spend_over_depth3_tree_on_chain_l"]
+async fn e2e_fcmp_spend_over_depth3_tree() {
+    const MAX_MINE_BATCHES: usize = 60; // up to 1200 blocks (685 leaves ≈ 745)
+
+    let daemon =
+        RegtestDaemon::start_for_seed(&[0x44u8; shekyl_crypto_pq::account::SEED_BYTES]).await;
+    let (wallet, _tmp, address) = mainnet_wallet(daemon.wallet_rpc(), 0x44);
+
+    // Mine (no refresh needed — depth is the daemon's, not the wallet's) until the
+    // tree reaches the target depth, then one more batch so the REFERENCE block
+    // (tip − REF_ANCHOR_AGE) the spend selects against is also past the transition.
+    let mut tree_depth = 0u64;
+    for _ in 0..MAX_MINE_BATCHES {
+        daemon.generate_blocks(TREE_SPEND_MINE_BATCH_BLOCKS).await;
+        let info = daemon.curve().await;
+        tree_depth = info.layers.0;
+        if tree_depth >= DEPTH_OF_THREE_LAYERS {
+            eprintln!("curve tree reached daemon depth {tree_depth}: {info:?}");
+            break;
+        }
+    }
+    assert!(
+        tree_depth >= DEPTH_OF_THREE_LAYERS,
+        "curve tree must reach daemon depth >= {DEPTH_OF_THREE_LAYERS}; got {tree_depth}"
+    );
+    daemon.generate_blocks(TREE_SPEND_MINE_BATCH_BLOCKS).await;
+
+    let spend = spend_over_the_tree(&daemon, wallet, &address).await;
     maybe_capture_chain_vector(
         &daemon,
         "spend-depth3",
         "e2e_fcmp_spend_over_depth3_tree",
-        Some(accepted),
+        Some(spend.accepted),
     )
     .await;
+}
+
+/// Depth-3 FCMP++ verify on a live daemon (CT-5 / #162 reopening trigger),
+/// from Chain L (`CHAIN_FORGE.md` `CF-5`, `CF-E6`). The partial-branch-chunk
+/// fix and CT-2 Tier-A cover only a single Helios branch; this is the first
+/// real **Selene** branch layer.
+///
+/// The daemon starts on L's `body-fill-complete-tree` snapshot, where the
+/// harness wallet holds a matured, unspent coinbase (the forge's cut
+/// check) and the tree already has three layers: it gained the third at
+/// 685 drained leaves, inside L's prefix, connected by the production
+/// replay that built the snapshot and held to the pinned trace. The test
+/// finds that height on the daemon (`curve_show` by height). The next block
+/// on L, its `tree-depth-3` event, is the first to carry a spend over three
+/// layers; this test's spend is that event on its own chain.
+///
+/// The wallet refreshes from genesis, so it crosses the height where the
+/// tree deepened: a daemon whose upper-layer deepening dropped the
+/// pre-existing sibling when it created the first layer-2 Selene root would
+/// serve a header root there that diverges from the wallet's
+/// `build_layers`, and the refresh would die with `CurveTreeIngest:
+/// curve-tree root mismatch vs header`. The spend's proof, the tree at its
+/// reference, and the daemon's acceptance are each held.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN and the fetched chain-l; refreshes across the height where Chain L's tree gains its third layer and spends over it"]
+async fn e2e_fcmp_spend_over_depth3_tree_on_chain_l() {
+    let (daemon, at) = chain_l::start_at("body-fill-complete-tree").await;
+    let cut = at.height().to_raw();
+    assert_eq!(
+        at.main("tree-depth-3").height,
+        at.height() + BlockCount::ONE,
+        "L's first spend over three layers is the block after the cut"
+    );
+    let at_cut = daemon.curve().await;
+    assert_eq!(
+        (at_cut.height.0, at_cut.layers.0),
+        (cut, DEPTH_OF_THREE_LAYERS),
+        "the tree has three layers at the cut: {at_cut:?}"
+    );
+
+    // The first height whose tree has three layers: the tree's depth never
+    // falls along one chain, so the heights below it read fewer.
+    let layers_at = |height: u64| {
+        let daemon = &daemon;
+        async move { daemon.curve_at(height).await.layers.0 }
+    };
+    let (mut below, mut deepened) = (0u64, cut);
+    assert!(
+        layers_at(below).await < DEPTH_OF_THREE_LAYERS,
+        "genesis's tree has fewer than three layers"
+    );
+    while deepened - below > 1 {
+        let mid = below + (deepened - below) / 2;
+        if layers_at(mid).await >= DEPTH_OF_THREE_LAYERS {
+            deepened = mid;
+        } else {
+            below = mid;
+        }
+    }
+    assert_eq!(
+        layers_at(deepened - 1).await,
+        DEPTH_OF_THREE_LAYERS - 1,
+        "the tree has two layers just below the height it deepens at"
+    );
+    let first_three = daemon.curve_at(deepened).await;
+    eprintln!("L's tree first has three layers at height {deepened}: {first_three:?}");
+
+    let (wallet, _tmp) = create_wallet(
+        daemon.wallet_rpc(),
+        &shekyl_harness_wallet::HARNESS_SEED,
+        b"track2",
+    );
+    let address = wallet.primary_address().encode().expect("encode address");
+    let spend = spend_over_the_tree(&daemon, wallet, &address).await;
+    assert_eq!(
+        spend.proof_depth, DEPTH_OF_THREE_LAYERS,
+        "the spend's proof is over three layers"
+    );
+    assert_eq!(
+        spend.at_reference.layers.0, DEPTH_OF_THREE_LAYERS,
+        "the tree at the spend's reference has three layers: {:?}",
+        spend.at_reference
+    );
 }
 
 /// What [`overfill_pool`] left: the C++'s `(M, 2·M)` in force and the
