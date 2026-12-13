@@ -13,7 +13,16 @@ Five checks over an enumerated set of files:
    a `shekyl-daemon-config` test holds equal to the table). A command-line
    row is fine there; a file-only row is not. A unit that restarts
    `shekyld` counts exit 130 clean (`SuccessExitStatus=130`): a second
-   stop is the operator's, never restarted (Rick, 2026-11-21).
+   stop is the operator's, never restarted (Rick, 2026-11-21). `Restart`
+   and `SuccessExitStatus` are read from `[Service]`; an assignment in
+   another section does not change them. A unit that restarts also carries
+   the start limit in `[Unit]` and in no other section
+   (`StartLimitBurst=3`, `StartLimitIntervalSec=600`; SWR-Q4, Rick,
+   2026-12-13). systemd allows those three starts in the 600 seconds that
+   begin at the first and refuses the next start until that window has
+   passed. A long run does not open a new window. systemd's own limit,
+   five starts in ten seconds, is never reached at a `RestartSec` of
+   seconds. The tunnel's unit is held to the same limit (check 6).
 2. No launcher (a unit, the rc.d script, the launchd job) passes
    `--data-dir`: a node's data directory is the daemon's default, the
    network's name under its root (Rick, 2026-12-11). A unit that names
@@ -60,7 +69,9 @@ Five checks over an enumerated set of files:
    directory, `/var/lib/<StateDirectory>` at mode 0700 (`/var/db/...` made
    0700 by the rc.d prestart), and its log in its own log directory; and
    pass `--listen`, if they pass it, as a loopback address. The unit is
-   `Restart=on-failure` with `SuccessExitStatus=130`, and the rc.d script's restart loop and clean-exit
+   `Restart=on-failure` with `SuccessExitStatus=130`, both read from
+   `[Service]`, and check 1's start limit in `[Unit]`. The rc.d script's
+   restart loop and clean-exit
    rule are the daemon script's, at the tunnel unit's `RestartSec`. The
    unit carries the hardening set (Rick, 2026-11-16), each directive at its
    ruled value (`TUNNEL_HARDENING`).
@@ -134,6 +145,20 @@ Five checks over an enumerated set of files:
    A record it created is reported removed only when the directory says
    it is gone (`eDSRecordNotFound`).
 
+10. The wallet server's per-user unit, `shekyl-wallet-rpc@.service`
+   (STAKING_WALLET_RESTART.md SWR-Q1, SWR-Q4; Rick, 2026-12-13), is a
+   template, one instance per network: its one `ExecStart` runs
+   `shekyl-wallet-rpc` with `--network %i` and only command-line rows of
+   the server's table (`rust/shekyl-wallet-rpc/src/table.rs`), and its one
+   `ExecStartPre` is that command line plus `--config-verify`; nothing else
+   runs. It names no wallet: `wallet-file` and `wallet-password-file` are
+   the account's, in its configuration file. It sets no `User=` or
+   `Group=`, because a user unit runs as the account that enables it and
+   the wallet is never a system service (SWR-F3). It restarts as the
+   daemon's unit does (`Restart=on-failure`, a `RestartSec`,
+   `SuccessExitStatus=130`, check 1's start limit), and it is wanted by
+   the account's `default.target`.
+
 Exit 0 when every check holds; 1 naming each failure; 2 on a subject that
 could not be read (rule 47: a gate asserts its own subject).
 """
@@ -146,6 +171,7 @@ import re
 import shlex
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 TABLE_FRAGMENT = "docs/generated/shekyld_options.md"
@@ -214,6 +240,17 @@ TUNNEL_ACCOUNT = "shekyl-tunnel"
 # already holds as a shell reports it.
 SECOND_STOP_STATUS = "130"
 
+# The wallet server's per-user unit (check 10).
+WALLET_TABLE_RS = "rust/shekyl-wallet-rpc/src/table.rs"
+WALLET_UNIT = "contrib/packaging/linux/shekyl-wallet-rpc@.service"
+WALLET_BINARY = "/usr/local/bin/shekyl-wallet-rpc"
+# The rows that name the account's wallet and its password: the account's
+# configuration file sets them, never the shipped unit.
+WALLET_OWN_ROWS = ("wallet-file", "wallet-password-file", "wallet-dir")
+# A user unit's target: the account's session, started at boot when the
+# account lingers.
+USER_UNIT_TARGET = "default.target"
+
 # The package's account and directory declarations (check 8).
 SYSUSERS = "contrib/packaging/linux/shekyl.sysusers"
 TMPFILES = "contrib/packaging/linux/shekyl.tmpfiles"
@@ -276,20 +313,93 @@ def tunnel_rows(table_rs: str) -> dict[str, str]:
 # Settings systemd adds to on each line, as a list of words; an empty
 # assignment clears the list. Every other setting is the last line's value.
 LIST_SETTINGS = ("SuccessExitStatus",)
+# The sections systemd reads. A setting in another section is not the setting.
+UNIT_SECTION = "Unit"
+SERVICE_SECTION = "Service"
+# A restarting unit's start limit (check 1; SWR-Q4, Rick, 2026-12-13).
+# The window begins at the first counted start and lasts
+# START_LIMIT_INTERVAL_SEC. systemd allows START_LIMIT_BURST_COUNT starts
+# in that window and refuses the next one. A long run does not open a new
+# window. systemd reads the two settings from [Unit].
+START_LIMIT_INTERVAL_KEY = "StartLimitIntervalSec"
+START_LIMIT_BURST_KEY = "StartLimitBurst"
+START_LIMIT_INTERVAL_SEC = "600"
+START_LIMIT_BURST_COUNT = "3"
+START_LIMIT = {
+    START_LIMIT_INTERVAL_KEY: START_LIMIT_INTERVAL_SEC,
+    START_LIMIT_BURST_KEY: START_LIMIT_BURST_COUNT,
+}
 
 
-def unit_fields(text: str) -> dict[str, str]:
-    fields: dict[str, str] = {}
+@dataclass(frozen=True)
+class ParsedUnit:
+    """One unit file, read once, with each assignment under the `[section]` systemd reads.
+
+    A later assignment in another section cannot stand in for this one.
+    Restart policy is `[Service]`. The start limit is `[Unit]`.
+    """
+
+    sections: dict[str, dict[str, str]]
+
+    def section(self, name: str) -> dict[str, str]:
+        """The assignments under `[name]`, or an empty map when the section is absent."""
+        return self.sections.get(name, {})
+
+
+def assign_setting(fields: dict[str, str], key: str, value: str) -> None:
+    """Record one assignment. A list setting appends words; an empty assignment clears it; anything else is last-wins."""
+    if key in LIST_SETTINGS and value and fields.get(key):
+        value = f"{fields[key]} {value}"
+    fields[key] = value
+
+
+def parse_unit(text: str) -> ParsedUnit:
+    """Read a unit file once. Each assignment stays in the section that contains it."""
+    sections: dict[str, dict[str, str]] = {}
+    current: dict[str, str] | None = None
     for line in text.splitlines():
         line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = sections.setdefault(line[1:-1].strip(), {})
+            continue
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
         key, value = key.strip(), value.strip()
-        if key in LIST_SETTINGS and value and fields.get(key):
-            value = f"{fields[key]} {value}"
-        fields[key] = value
-    return fields
+        if current is None:
+            current = sections.setdefault("", {})
+        assign_setting(current, key, value)
+    return ParsedUnit(sections)
+
+
+def _placed(section: str) -> str:
+    """Where a setting sits, for an error. A blank section is the lines before the first header."""
+    return f"[{section}]" if section else "the lines before a section"
+
+
+def start_limit(rel: str, parsed: ParsedUnit) -> list[str]:
+    """A restarting unit carries the start limit in [Unit] and in no other section."""
+    errors: list[str] = []
+    for section, fields in parsed.sections.items():
+        if section == UNIT_SECTION:
+            continue
+        for key in START_LIMIT:
+            if key in fields:
+                errors.append(f"{rel}: {key} is in {_placed(section)}; the start limit is a [{UNIT_SECTION}] setting")
+    unit = parsed.section(UNIT_SECTION)
+    for key, value in START_LIMIT.items():
+        if unit.get(key) != value:
+            errors.append(
+                f"{rel}: [{UNIT_SECTION}] {key}={unit.get(key)}, not {value}; a restarting unit allows "
+                f"{START_LIMIT_BURST_COUNT} starts in {START_LIMIT_INTERVAL_SEC} seconds from the first, "
+                "and the next start in that window shows it failed (SWR-Q4)"
+            )
+    return errors
+
+
+def service_restarts(service: dict[str, str]) -> bool:
+    """`[Service] Restart=` asks systemd to start the process again. `no`, and an absent setting, do not."""
+    return service.get("Restart") not in (None, "no")
 
 
 def second_stop_is_clean(fields: dict[str, str]) -> bool:
@@ -335,33 +445,36 @@ def no_data_dir(rel: str, where: str, values: dict[str, str]) -> list[str]:
     return []
 
 
-def check_unit(rel: str, text: str, live: dict[str, str], service_home: str) -> list[str]:
+def check_unit(rel: str, parsed: ParsedUnit, live: dict[str, str], service_home: str) -> list[str]:
     errors: list[str] = []
-    fields = unit_fields(text)
-    exec_start = fields.get("ExecStart")
+    # systemd runs [Service]. A later assignment in [Install] is not the process it starts.
+    service = parsed.section(SERVICE_SECTION)
+    exec_start = service.get("ExecStart")
     if not exec_start or "shekyld" not in exec_start:
         return [f"{rel}: no ExecStart that runs shekyld"]
     flags, values = exec_flags(exec_start)
     errors.extend(command_line_rows(rel, "ExecStart", flags, live))
-    restart = fields.get("Restart")
-    if restart not in (None, "no") and not second_stop_is_clean(fields):
+    restart = service.get("Restart")
+    if service_restarts(service) and not second_stop_is_clean(service):
         errors.append(
             f"{rel}: Restart={restart} without SuccessExitStatus={SECOND_STOP_STATUS}; a second stop's "
             "exit is the operator's and must not restart shekyld"
         )
-    state = fields.get("StateDirectory")
-    logs = fields.get("LogsDirectory")
+    if service_restarts(service):
+        errors.extend(start_limit(rel, parsed))
+    state = service.get("StateDirectory")
+    logs = service.get("LogsDirectory")
     errors.extend(no_data_dir(rel, "ExecStart", values))
     if "log-file" in values:
         if not logs:
             errors.append(f"{rel}: ExecStart names --log-file but the unit has no LogsDirectory")
         elif str(Path(values["log-file"]).parent) != f"/var/log/{logs}":
             errors.append(f"{rel}: --log-file {values['log-file']} is not under /var/log/{logs} (LogsDirectory)")
-    runtime = fields.get("RuntimeDirectory")
+    runtime = service.get("RuntimeDirectory")
     if "service" in flags:
         if "rpc-socket-dir" in values:
             errors.append(f"{rel}: ExecStart names --service and --rpc-socket-dir; a service is given no socket directory")
-        if runtime != "shekyl" or fields.get("RuntimeDirectoryMode") != "0755":
+        if runtime != "shekyl" or service.get("RuntimeDirectoryMode") != "0755":
             errors.append(f"{rel}: a --service unit needs the service's rendezvous directory: RuntimeDirectory=shekyl with RuntimeDirectoryMode=0755")
         data_dir = f"{service_home}/{values.get('network', 'mainnet')}"
         if state and f"/var/lib/{state}" != data_dir:
@@ -371,7 +484,7 @@ def check_unit(rel: str, text: str, live: dict[str, str], service_home: str) -> 
             )
         if not state:
             errors.append(f"{rel}: a --service unit has no StateDirectory for its data directory")
-        elif fields.get("StateDirectoryMode") != DATA_HOME_MODE:
+        elif service.get("StateDirectoryMode") != DATA_HOME_MODE:
             errors.append(
                 f"{rel}: the service's data directory /var/lib/{state} is not StateDirectoryMode={DATA_HOME_MODE}"
             )
@@ -381,7 +494,7 @@ def check_unit(rel: str, text: str, live: dict[str, str], service_home: str) -> 
         errors.append(f"{rel}: ExecStart names --rpc-socket-dir but the unit has no RuntimeDirectory")
     elif values["rpc-socket-dir"] != f"/run/{runtime}":
         errors.append(f"{rel}: --rpc-socket-dir {values['rpc-socket-dir']} is not /run/{runtime} (RuntimeDirectory)")
-    elif fields.get("RuntimeDirectoryMode") != "0700":
+    elif service.get("RuntimeDirectoryMode") != "0700":
         errors.append(f"{rel}: the socket directory /run/{runtime} is not RuntimeDirectoryMode=0700")
     return errors
 
@@ -855,46 +968,100 @@ def loopback_listen(rel: str, values: dict[str, str]) -> list[str]:
     return [f"{rel}: --listen {values['listen']} is not a loopback address; the tunnel serves its consumers on this host only"]
 
 
-def check_tunnel_unit(rel: str, text: str, rows: dict[str, str]) -> list[str]:
+def check_wallet_unit(rel: str, text: str, rows: dict[str, str]) -> list[str]:
+    """Check 10: the wallet server's per-user unit."""
     errors: list[str] = []
-    fields = unit_fields(text)
-    exec_start = fields.get("ExecStart")
+    if not Path(rel).name.endswith("@.service"):
+        errors.append(f"{rel}: the wallet's unit is not a template, shekyl-wallet-rpc@<network>.service")
+    parsed = parse_unit(text)
+    service = parsed.section(SERVICE_SECTION)
+    lines = exec_lines(text)
+    others = [key for key, cmd in lines if WALLET_BINARY not in cmd]
+    if others:
+        errors.append(f"{rel}: {', '.join(others)} runs something other than {WALLET_BINARY}")
+    stray = [key for key, cmd in lines if WALLET_BINARY in cmd and key not in ("ExecStart", "ExecStartPre")]
+    if stray:
+        errors.append(f"{rel}: {', '.join(stray)} runs the wallet server; only ExecStart and its ExecStartPre check may")
+    starts = [cmd for key, cmd in lines if key == "ExecStart" and WALLET_BINARY in cmd]
+    checks = [cmd for key, cmd in lines if key == "ExecStartPre" and WALLET_BINARY in cmd]
+    if len(starts) != 1:
+        return errors + [f"{rel}: {len(starts)} ExecStart lines that run {WALLET_BINARY}; the unit has exactly one"]
+    flags, values = exec_flags(starts[0])
+    errors.extend(command_line_rows(rel, "ExecStart", flags, rows, "the wallet server's table"))
+    if values.get("network") != "%i":
+        errors.append(f"{rel}: ExecStart does not pass --network %i; the instance name is the network")
+    named = [f"--{flag}" for flag in flags if flag in WALLET_OWN_ROWS]
+    if named:
+        errors.append(
+            f"{rel}: ExecStart passes {', '.join(named)}; the unit names no wallet, the account's "
+            "configuration file does"
+        )
+    if len(checks) != 1:
+        errors.append(f"{rel}: {len(checks)} ExecStartPre checks; the unit has exactly one, its start plus --config-verify")
+    elif shlex.split(checks[0]) != shlex.split(starts[0]) + ["--config-verify"]:
+        errors.append(f"{rel}: ExecStartPre is not ExecStart's command line plus --config-verify")
+    for key in ("User", "Group"):
+        if key in service:
+            errors.append(
+                f"{rel}: {key}={service[key]}; a user unit runs as the account that enables it, and the "
+                "wallet is never a system service (SWR-F3)"
+            )
+    if (
+        service.get("Restart") != "on-failure"
+        or not service.get("RestartSec")
+        or not second_stop_is_clean(service)
+    ):
+        errors.append(
+            f"{rel}: the wallet's unit is not Restart=on-failure with RestartSec "
+            f"and SuccessExitStatus={SECOND_STOP_STATUS}"
+        )
+    errors.extend(start_limit(rel, parsed))
+    if parsed.section("Install").get("WantedBy") != USER_UNIT_TARGET:
+        errors.append(f"{rel}: [Install] WantedBy is not {USER_UNIT_TARGET}, the account's own target")
+    return errors
+
+
+def check_tunnel_unit(rel: str, parsed: ParsedUnit, rows: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    service = parsed.section(SERVICE_SECTION)
+    exec_start = service.get("ExecStart")
     if not exec_start or TUNNEL_BINARY not in exec_start:
         return [f"{rel}: no ExecStart that runs {TUNNEL_BINARY}"]
     flags, values = exec_flags(exec_start)
     errors.extend(command_line_rows(rel, "ExecStart", flags, rows, "the tunnel's table"))
     for key in ("User", "Group"):
-        if fields.get(key) != TUNNEL_ACCOUNT:
-            errors.append(f"{rel}: {key}={fields.get(key)}; the tunnel runs as its own account {TUNNEL_ACCOUNT}, never {SERVICE_ACCOUNT} and never root")
+        if service.get(key) != TUNNEL_ACCOUNT:
+            errors.append(f"{rel}: {key}={service.get(key)}; the tunnel runs as its own account {TUNNEL_ACCOUNT}, never {SERVICE_ACCOUNT} and never root")
     if "config-file" not in values:
         errors.append(f"{rel}: ExecStart names no --config-file; the tunnel's node, bundle and listener live there")
-    state = fields.get("StateDirectory")
+    state = service.get("StateDirectory")
     if not state:
         errors.append(f"{rel}: no StateDirectory for the tunnel's key")
     else:
-        if fields.get("StateDirectoryMode") != DATA_HOME_MODE:
+        if service.get("StateDirectoryMode") != DATA_HOME_MODE:
             errors.append(f"{rel}: the tunnel's state directory /var/lib/{state} is not StateDirectoryMode={DATA_HOME_MODE}")
         key = values.get("rpc-key-file")
         if key is None:
             errors.append(f"{rel}: ExecStart names no --rpc-key-file in the state directory")
         elif str(Path(key).parent) != f"/var/lib/{state}":
             errors.append(f"{rel}: --rpc-key-file {key} is not in /var/lib/{state} (StateDirectory)")
-    logs = fields.get("LogsDirectory")
+    logs = service.get("LogsDirectory")
     if "log-file" in values and (not logs or str(Path(values["log-file"]).parent) != f"/var/log/{logs}"):
         errors.append(f"{rel}: --log-file {values['log-file']} is not under /var/log/<LogsDirectory>")
     errors.extend(loopback_listen(rel, values))
     if (
-        fields.get("Restart") != "on-failure"
-        or not fields.get("RestartSec")
-        or not second_stop_is_clean(fields)
+        service.get("Restart") != "on-failure"
+        or not service.get("RestartSec")
+        or not second_stop_is_clean(service)
     ):
         errors.append(
             f"{rel}: the tunnel's unit is not Restart=on-failure with RestartSec "
             f"and SuccessExitStatus={SECOND_STOP_STATUS}"
         )
+    errors.extend(start_limit(rel, parsed))
     for key, value in TUNNEL_HARDENING.items():
-        if fields.get(key) != value:
-            errors.append(f"{rel}: {key}={fields.get(key)}; the hardening set is {key}={value}")
+        if service.get(key) != value:
+            errors.append(f"{rel}: {key}={service.get(key)}; the hardening set is {key}={value}")
     return errors
 
 
@@ -1089,6 +1256,7 @@ def check(
     tunnel: tuple[str, str, str, str] | None = None,
     template: str | None = None,
     macos: tuple[str, str, str] | None = None,
+    wallet: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
     try:
@@ -1126,8 +1294,10 @@ def check(
         except OSError as e:
             errors.append(f"cannot read {rel}: {e}")
             continue
-        unit_texts[rel] = unit_fields(text)
-        errors.extend(check_unit(rel, text, live, linux_home))
+        parsed = parse_unit(text)
+        # The other launchers agree with the process systemd runs, which is [Service].
+        unit_texts[rel] = parsed.section(SERVICE_SECTION)
+        errors.extend(check_unit(rel, parsed, live, linux_home))
         if rel == template:
             errors.extend(check_template(rel, text, live))
     if template is not None and template not in unit_texts:
@@ -1169,9 +1339,10 @@ def check(
             tmpfiles_text = (repo / tmpfiles_rel).read_text(encoding="utf-8")
         except OSError as e:
             return errors + [f"cannot read the tunnel's launchers or the package's declarations: {e}"]
-        errors.extend(check_tunnel_unit(unit_rel, unit_text, tunnel_live))
-        errors.extend(check_tunnel_rc(rc_rel, rc_text, tunnel_live, unit_fields(unit_text)))
-        exec_start = unit_fields(unit_text).get("ExecStart") or ""
+        tunnel_unit = parse_unit(unit_text)
+        errors.extend(check_tunnel_unit(unit_rel, tunnel_unit, tunnel_live))
+        errors.extend(check_tunnel_rc(rc_rel, rc_text, tunnel_live, tunnel_unit.section(SERVICE_SECTION)))
+        exec_start = tunnel_unit.section(SERVICE_SECTION).get("ExecStart") or ""
         _, unit_values = exec_flags(exec_start)
         errors.extend(
             check_tunnel_packaging(sysusers_rel, sysusers_text, tmpfiles_rel, tmpfiles_text, unit_rel, unit_values)
@@ -1192,7 +1363,16 @@ def check(
                 macos, macos_texts, live, constants[MACOS_RENDEZVOUS_CONST], macos_home, macos_shipped  # type: ignore[arg-type]
             )
         )
-    if not units and not generators and not scripts and tunnel is None and macos is None:
+    if wallet is not None:
+        try:
+            wallet_live = tunnel_rows((repo / WALLET_TABLE_RS).read_text(encoding="utf-8"))
+            wallet_text = (repo / wallet).read_text(encoding="utf-8")
+        except OSError as e:
+            return errors + [f"cannot read the wallet server's table or its unit: {e}"]
+        if len(wallet_live) < 10:
+            return errors + [f"{WALLET_TABLE_RS} names {len(wallet_live)} rows — the table or the pattern is wrong"]
+        errors.extend(check_wallet_unit(wallet, wallet_text, wallet_live))
+    if not units and not generators and not scripts and tunnel is None and macos is None and wallet is None:
         errors.append("no unit, rc.d script, or generator is listed — the gate has no subject")
     return errors
 
@@ -1217,11 +1397,13 @@ def selftest() -> int:
         "<!-- development rows, live on the named networks only and not in --help: dev-difficulty (regtest) -->\n"
     )
     unit_ok = (
+        "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n"
         "[Service]\nExecStart=/usr/local/bin/shekyld --service --log-file /var/log/shekyl/shekyld.log\n"
         "RuntimeDirectory=shekyl\nRuntimeDirectoryMode=0755\nStateDirectory=shekyl/mainnet\nStateDirectoryMode=0700\nLogsDirectory=shekyl\n"
         "Restart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n"
     )
     fleet_ok = (
+        "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n"
         "[Service]\nExecStart=/usr/local/bin/shekyld --network stagenet --config-file /etc/f/node-%i.toml --rpc-socket-dir /run/f/%i\n"
         "RuntimeDirectory=f/%i\nRuntimeDirectoryMode=0700\nStateDirectory=f/%i\nLogsDirectory=f\n"
     )
@@ -1244,6 +1426,15 @@ def selftest() -> int:
         ("a fleet unit listing 130 among other statuses passes", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=129 130 SIGUSR1\n", gen_ok, []),
         ("a fleet unit adding 130 on a second line passes", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=129\nSuccessExitStatus=130\n", gen_ok, []),
         ("a fleet unit whose empty assignment clears 130 is named", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\nSuccessExitStatus=\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),
+        ("a shipped unit without the start limit is named", unit_ok.replace("StartLimitBurst=3\n", ""), fleet_ok, gen_ok, ["u/shipped.service: [Unit] StartLimitBurst=None, not 3"]),
+        ("a shipped unit with another start limit is named", unit_ok.replace("StartLimitIntervalSec=600", "StartLimitIntervalSec=10"), fleet_ok, gen_ok, ["[Unit] StartLimitIntervalSec=10, not 600"]),
+        ("a start limit in [Service] is named", unit_ok.replace("StartLimitBurst=3\n", "") + "StartLimitBurst=3\n", fleet_ok, gen_ok, ["StartLimitBurst is in [Service]", "[Unit] StartLimitBurst=None, not 3"]),
+        ("a start limit copied into [Service] is named", unit_ok + "StartLimitBurst=3\n", fleet_ok, gen_ok, ["u/shipped.service: StartLimitBurst is in [Service]"]),
+        ("a start limit copied into [Install] is named", unit_ok + "[Install]\nStartLimitIntervalSec=600\n", fleet_ok, gen_ok, ["StartLimitIntervalSec is in [Install]"]),
+        ("a Restart=no outside [Service] does not hide a restarting unit", unit_ok, fleet_ok.replace("[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n", "") + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\n[Install]\nRestart=no\n", gen_ok, ["u/fleet@.service: [Unit] StartLimitIntervalSec=None", "u/fleet@.service: [Unit] StartLimitBurst=None"]),
+        ("a SuccessExitStatus outside [Service] does not count a second stop clean", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\n[Install]\nSuccessExitStatus=130\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),
+        ("a fleet unit that restarts without the start limit is named", unit_ok, fleet_ok.replace("[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n", "") + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\n", gen_ok, ["u/fleet@.service: [Unit] StartLimitIntervalSec=None", "u/fleet@.service: [Unit] StartLimitBurst=None"]),
+        ("a unit that never restarts needs no start limit", unit_ok.replace("[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n", "").replace("Restart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n", "Restart=no\n"), fleet_ok, gen_ok, []),
         ("a fleet unit with 1300 is named", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=1300\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),
         ("a dead key written by a generator is named", unit_ok, fleet_ok, gen_ok.replace('"tor = ', '"no-igd = '), ["`no-igd = …`, which is not a row"]),
         ("a command-line row written into a file is named", unit_ok, fleet_ok, gen_ok.replace('"tor = ', '"network = '), ["`network = …`, a command-line-only row"]),
@@ -1465,6 +1656,7 @@ def selftest() -> int:
             )
         )
         t_unit = (
+            "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n"
             "[Service]\nExecStart=/usr/local/bin/shekyl-rpc-tunnel --config-file /etc/shekyl-tunnel/t.toml"
             " --rpc-key-file /var/lib/shekyl-tunnel/k.key --log-file /var/log/shekyl-tunnel/t.log\n"
             "User=shekyl-tunnel\nGroup=shekyl-tunnel\nStateDirectory=shekyl-tunnel\nStateDirectoryMode=0700\n"
@@ -1489,6 +1681,7 @@ def selftest() -> int:
         tunnel_cases = [
             ("agreeing tunnel launchers pass", t_unit, t_rc, []),
             ("a tunnel unit run as the daemon's account is named", t_unit.replace("User=shekyl-tunnel", "User=shekyl"), t_rc, ["User=shekyl; the tunnel runs as its own account"]),
+            ("a tunnel unit without the start limit is named", t_unit.replace("StartLimitIntervalSec=600\n", ""), t_rc, ["[Unit] StartLimitIntervalSec=None, not 600"]),
             ("a tunnel unit run as root is named", t_unit.replace("Group=shekyl-tunnel", "Group=root"), t_rc, ["Group=root"]),
             ("a tunnel key outside the state directory is named", t_unit.replace("/var/lib/shekyl-tunnel/k.key", "/etc/k.key"), t_rc, ["is not in /var/lib/shekyl-tunnel (StateDirectory)"]),
             ("a tunnel state directory not 0700 is named", t_unit.replace("StateDirectoryMode=0700", "StateDirectoryMode=0755"), t_rc, ["is not StateDirectoryMode=0700"]),
@@ -1571,6 +1764,36 @@ def selftest() -> int:
             ok = (not errors) if not expect else len(errors) == len(expect) and all(any(e in err for err in errors) for e in expect)
             print(f"{'ok' if ok else 'FAIL'}: {title}" + ("" if ok else f" — got {errors}"))
             failures += 0 if ok else 1
+        w_rows = {"network": "command line", "config-verify": "command line", "config-file": "command line",
+                  "wallet-file": "both", "wallet-password-file": "both", "wallet-dir": "both",
+                  "log-level": "both", "rpc-password": "file"}
+        w_cmd = "/usr/local/bin/shekyl-wallet-rpc --network %i"
+        w_unit = (
+            "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n"
+            f"[Service]\nExecStartPre={w_cmd} --config-verify\nExecStart={w_cmd}\n"
+            "Restart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n"
+            "[Install]\nWantedBy=default.target\n"
+        )
+        w_name = "u/shekyl-wallet-rpc@.service"
+        wallet_cases = [
+            ("the wallet's user unit passes", w_name, w_unit, []),
+            ("a wallet unit that is not a template is named", "u/shekyl-wallet-rpc.service", w_unit, ["is not a template"]),
+            ("a wallet unit with a User= is named", w_name, w_unit.replace("[Service]\n", "[Service]\nUser=shekyl\n"), ["User=shekyl; a user unit runs as the account"]),
+            ("a wallet unit that names the wallet is named", w_name, w_unit.replace(f"ExecStartPre={w_cmd} --config-verify\nExecStart={w_cmd}\n", f"ExecStartPre={w_cmd} --wallet-file /h/w.wallet --config-verify\nExecStart={w_cmd} --wallet-file /h/w.wallet\n"), ["passes --wallet-file; the unit names no wallet"]),
+            ("a file-only row on the wallet unit is named", w_name, w_unit.replace(f"ExecStart={w_cmd}\n", f"ExecStart={w_cmd} --rpc-password x\n"), ["`--rpc-password`, a file-only row", "ExecStartPre is not ExecStart's command line"]),
+            ("a dead flag on the wallet unit is named", w_name, w_unit.replace("--network %i\n", "--network %i --detach\n").replace("--network %i --config-verify", "--network %i --detach --config-verify"), ["`--detach`, which is not a row of the wallet server's table"]),
+            ("a wallet unit without --network %i is named", w_name, w_unit.replace("--network %i", "--network testnet"), ["does not pass --network %i"]),
+            ("a wallet unit with no check is named", w_name, w_unit.replace(f"ExecStartPre={w_cmd} --config-verify\n", ""), ["0 ExecStartPre checks"]),
+            ("another command in the wallet unit is named", w_name, w_unit.replace("[Service]\n", "[Service]\nExecStartPost=/bin/true\n"), ["runs something other than /usr/local/bin/shekyl-wallet-rpc"]),
+            ("a wallet unit that restarts exit 130 is named", w_name, w_unit.replace("SuccessExitStatus=130\n", ""), ["SuccessExitStatus=130"]),
+            ("a wallet unit without the start limit is named", w_name, w_unit.replace("StartLimitBurst=3\n", ""), ["StartLimitBurst"]),
+            ("a wallet unit wanted by a system target is named", w_name, w_unit.replace("WantedBy=default.target", "WantedBy=multi-user.target"), ["WantedBy is not default.target"]),
+        ]
+        for title, name, unit, expect in wallet_cases:
+            errors = check_wallet_unit(name, unit, w_rows)
+            ok = (not errors) if not expect else len(errors) == len(expect) and all(any(e in err for err in errors) for e in expect)
+            print(f"{'ok' if ok else 'FAIL'}: {title}" + ("" if ok else f" — got {errors}"))
+            failures += 0 if ok else 1
         errors = check(repo, [], {})
         ok = bool(errors) and any("no subject" in e for e in errors)
         print(f"{'ok' if ok else 'FAIL'}: an empty subject is refused" + ("" if ok else f" — got {errors}"))
@@ -1583,7 +1806,8 @@ def main(argv: list[str]) -> int:
         return selftest()
     repo = Path(__file__).resolve().parents[2]
     errors = check(
-        repo, UNITS, GENERATORS, RC_SCRIPTS, SHIPPED_UNIT, (TUNNEL_UNIT, TUNNEL_RC, SYSUSERS, TMPFILES), SHIPPED_UNIT, MACOS
+        repo, UNITS, GENERATORS, RC_SCRIPTS, SHIPPED_UNIT, (TUNNEL_UNIT, TUNNEL_RC, SYSUSERS, TMPFILES), SHIPPED_UNIT, MACOS,
+        WALLET_UNIT,
     )
     if errors:
         for e in errors:
@@ -1592,7 +1816,8 @@ def main(argv: list[str]) -> int:
     print(
         f"launch recipes: {len(UNITS)} unit(s), {len(RC_SCRIPTS)} rc.d script(s), the macOS launchd service "
         f"and {len(GENERATORS)} generator(s) "
-        "say only what the daemon's table says; the tunnel's unit and rc.d script only what its table says"
+        "say only what the daemon's table says; the tunnel's unit and rc.d script only what its table says; "
+        "the wallet server's user unit only what its table says"
     )
     return 0
 
