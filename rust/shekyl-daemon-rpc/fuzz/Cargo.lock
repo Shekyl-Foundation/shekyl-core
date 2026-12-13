@@ -1511,6 +1511,7 @@ dependencies = [
  "shekyl-rpc-rendezvous",
  "shekyl-win-sec",
  "toml",
+ "zeroize",
 ]
 
 [[package]]
