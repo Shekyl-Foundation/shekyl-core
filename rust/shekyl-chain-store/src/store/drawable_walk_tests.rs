@@ -923,3 +923,160 @@ fn the_tip_section_sizes_include_the_block_above_an_opening() {
         "the opening's own section does not name the epoch it opens"
     );
 }
+
+/// Connect the block at the chain's next height, listing `listed`, and
+/// return what its JoinMarket posts claim (`SO-D12u` §18.4).
+fn connect_claiming(
+    chain: &mut SlashedChain,
+    listed: &[Listed],
+) -> shekyl_chain_rules::ClaimedJoins {
+    let txs = chain.grown.realise(listed);
+    let claimed = shekyl_chain_rules::ClaimedJoins::of_block(&txs);
+    let grown = &mut chain.grown;
+    let out: Result<(), TestErr> = chain.store.write(|batch| {
+        let view = batch.chain_view();
+        let judged = grown.judge_listing(&view, &RULES, &txs)?;
+        batch.connect(judged, RULES)?;
+        Ok(())
+    });
+    out.expect("the block connects");
+    claimed
+}
+
+/// **A branch's sections are bounded from the fork** (`SO-D12u`,
+/// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.4). Two chains share every block
+/// through the fork `f`, three below `h_open(shifted(2))`. The local one
+/// releases a complete tree above `f`. The branch joins a compact bond
+/// and two complete trees below the open, then crosses it. A section of
+/// the branch's block above the open names epoch 2 as the branch opened
+/// it. The local node's estimate, from its records rewound to `f` and the
+/// branch blocks' claims, holds the branch's own sizes; without the claims
+/// it falls short, so they are what carries the branch's joins.
+///
+/// Red edits: skip the rewind in `held_at_fork` (the released tree is not
+/// counted), or drop the claims from the estimate: either one falls short.
+#[test]
+fn a_branch_section_estimate_holds_the_branch_sizes() {
+    use shekyl_archival_retention::DrawableSizes;
+    use shekyl_chain_rules::{
+        branch_span_section_sizes, span_section_sizes, ClaimedJoins, DrawableMemo, IncludingBlocks,
+    };
+
+    let open = h_open(shifted(2));
+    let fork = open - 3;
+    let above = BlockHeight::from_raw(open + 1);
+    assert!(horizon_holds(above, shifted(1)) && horizon_holds(above, shifted(2)));
+
+    let mut local = SlashedChain::build_with("branch-local", WITNESS_PERSONAS, fork, no_draws);
+    connect(
+        &mut local,
+        &[Listed::Release {
+            slot: FIRST,
+            bonded_total: BONDED,
+        }],
+    );
+    connect(&mut local, &[]);
+
+    let mut branch = SlashedChain::build_with("branch-heavier", WITNESS_PERSONAS, fork, no_draws);
+    let claims = vec![
+        connect_claiming(
+            &mut branch,
+            &[
+                Listed::JoinShards {
+                    slot: COMPACT,
+                    shards: vec![0],
+                },
+                Listed::Join { slot: 20 },
+            ],
+        ),
+        connect_claiming(&mut branch, &[Listed::Join { slot: 21 }]),
+    ];
+    assert_eq!(
+        claims
+            .iter()
+            .fold((0, 0), |(s, t), c| (s + c.shards, t + c.trees)),
+        (1, 2),
+        "the claims read the branch's posts"
+    );
+    for _ in open..=above.to_raw() {
+        connect(&mut branch, &[]);
+    }
+
+    let blocks = IncludingBlocks::one(above);
+    let branch_snap = branch.store.begin_read().expect("read");
+    let truth = span_section_sizes(
+        &SnapshotView::new(&branch_snap),
+        blocks,
+        &RULES,
+        &mut DrawableMemo::new(),
+    )
+    .expect("the branch's own sizes");
+
+    let local_snap = local.store.begin_read().expect("read");
+    let view = SnapshotView::new(&local_snap);
+    let estimate = |claims: &[ClaimedJoins]| {
+        branch_span_section_sizes(
+            &view,
+            BlockHeight::from_raw(fork),
+            claims,
+            blocks,
+            &RULES,
+            &mut DrawableMemo::new(),
+        )
+        .expect("the fork's state and the claims read")
+    };
+    let bounded = estimate(&claims);
+    assert!(
+        bounded.pairs >= truth.pairs && bounded.support_members >= truth.support_members,
+        "the estimate {bounded:?} holds the branch's {truth:?}"
+    );
+    let unclaimed = estimate(&[ClaimedJoins::default(); 2]);
+    assert!(
+        unclaimed.pairs < truth.pairs && unclaimed.support_members < truth.support_members,
+        "without the claims {unclaimed:?} falls short of {truth:?}"
+    );
+    assert_ne!(
+        truth,
+        DrawableSizes {
+            pairs: 0,
+            support_members: 0
+        }
+    );
+}
+
+/// **A branch estimate refuses claims that stop below the opening**
+/// (`SO-D12u` §18.4). The span names epoch 2, which the branch opens
+/// above the fork; the caller holds a claim for one of the two blocks
+/// below that open. The answer is a fault naming the open, never sizes
+/// that leave the missing block's joins out.
+///
+/// Red edit: sum whatever claims are held in `claimed_below`.
+#[test]
+fn a_branch_estimate_without_every_block_below_the_open_is_refused() {
+    use shekyl_chain_rules::{
+        branch_span_section_sizes, BranchSizesFault, ClaimedJoins, DrawableMemo, IncludingBlocks,
+    };
+
+    let open = h_open(shifted(2));
+    let fork = open - 3;
+    let local = SlashedChain::build_with("branch-unheld", WITNESS_PERSONAS, fork, no_draws);
+    let snap = local.store.begin_read().expect("read");
+    let refused = branch_span_section_sizes(
+        &SnapshotView::new(&snap),
+        BlockHeight::from_raw(fork),
+        &[ClaimedJoins::default()],
+        IncludingBlocks::one(BlockHeight::from_raw(open + 1)),
+        &RULES,
+        &mut DrawableMemo::new(),
+    )
+    .expect_err("one claim of two");
+    assert!(
+        matches!(
+            refused,
+            BranchSizesFault::Unheld { opens, held_through }
+                if opens == BlockHeight::from_raw(open)
+                    && held_through == BlockHeight::from_raw(fork + 1)
+        ),
+        "{refused:?}"
+    );
+}

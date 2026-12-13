@@ -298,7 +298,7 @@ impl super::Transition {
     /// hit is read as held. A miss rebuilds, keeps the rebuild only when it
     /// matches the recorded digest, and reads the rebuild. The caller
     /// evicts; this function does not.
-    fn remember_epoch<'id, V: ChainView<'id>, R>(
+    pub(super) fn remember_epoch<'id, V: ChainView<'id>, R>(
         &self,
         view: &V,
         epoch: SettlementEpoch,
@@ -478,28 +478,25 @@ pub fn span_section_sizes<'id, V: ChainView<'id>>(
         .saturating_sub_count(BlockCount::from_raw(window.get()));
     let transition = super::Transition::new(blocks.last, schedule, rule_set.reorg_cap());
     for epoch in schedule.epoch_at(oldest).to_raw()..=schedule.epoch_at(newest).to_raw() {
-        let (pairs, members) = transition.remember_epoch(
-            view,
-            SettlementEpoch::from_raw(epoch),
-            memo,
-            |drawable| {
-                let members = drawable
-                    .support_roster()
-                    .map_or(0, |roster| roster.members().len());
-                // The roster is keys this process holds. Its length fits
-                // `u64` on every target the workspace builds; it is not a
-                // size we invent.
-                (
-                    drawable.len(),
-                    u64::try_from(members)
-                        .expect("a support roster held in memory has a length that fits u64"),
-                )
-            },
-        )?;
+        let (pairs, members) =
+            transition.remember_epoch(view, SettlementEpoch::from_raw(epoch), memo, epoch_sizes)?;
         sizes.pairs = sizes.pairs.max(pairs);
         sizes.support_members = sizes.support_members.max(members);
     }
     Ok(sizes)
+}
+
+/// `D` and the support roster's length of one epoch's drawable set.
+pub(super) fn epoch_sizes(drawable: &DrawableEpoch) -> (u64, u64) {
+    let members = drawable
+        .support_roster()
+        .map_or(0, |roster| roster.members().len());
+    // The roster is keys this process holds. Its length fits `u64` on every
+    // target the workspace builds; it is not a size we invent.
+    (
+        drawable.len(),
+        u64::try_from(members).expect("a support roster held in memory has a length that fits u64"),
+    )
 }
 
 /// The drawable sizes every section a block relayed to a node at `tip` can

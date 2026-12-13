@@ -2049,6 +2049,13 @@ two-part section limit under `SO-D12`. No ceiling on `D`. Before building,
 state the branch rule (§18.4), the framing rule (§18.5) and the function
 (§18.3).
 
+**Ruling on the branch rule (Rick, 2026-12-12).** Build it, with two changes:
+clamp each fork block's claimed additions at 303 transactions × 4,096
+shards, so the estimate never depends on whether an arrival check caught an
+overweight block; and state the cost of an inflated bound as what it is,
+not as majority work (§18.4). The alternative, a limit from block weight
+alone, is about 8 GB a block, which is no limit for a Pi.
+
 ### 18.1 The gap
 
 A block's bundle section is outside block weight (`SCS-P21`). At connect it
@@ -2150,9 +2157,16 @@ the span lies (`SpanOn`): on the local chain, or on a branch below the tip.
 Either way the blocks asked for are one `IncludingBlocks`, lowest through
 highest, which is what `span_section_sizes` takes. A branch's fork is the
 header tree's placement of the span, and that placement is height 0 when
-the branch's base is genesis; those bodies are still asked for. The local
-chain is all the cap needs today; the branch waits on the branch rule
-below.
+the branch's base is genesis; those bodies are still asked for.
+
+On a branch the clip is the same rule over what the node holds of the
+branch. An epoch the branch opens at `o` above the fork is estimated from
+the branch blocks below `o` (below), so it is held once the entry has taken
+them, whether or not it has taken `o`. A branch span therefore stops at the
+first opening above the first branch block the entry has not taken
+(`branch_taken`). `SpanOn::Branch` names the highest block of that taken
+run, `held`, from which the session reader reads the branch back to the
+fork.
 
 **Where `E′`'s sizes come from before `o` connects.** `D(E′)` is the pairs
 held after `o` connects, counting only bonds that joined before `E′` (pin 1,
@@ -2162,7 +2176,7 @@ node holds:
 1. a bond's join epoch is the epoch of the block that connects it
    (`Transition.epoch`, `epoch_at_height(connecting)`);
 2. after a join nothing adds a pair to a bond: a slash removes shards, a
-   Release empties the record, a Reinstate needs the same shard set, and
+   Release empties the record, a Reinstate changes no holdings, and
    `HoldingsUpdate` is refused (`drawable.rs`);
 3. the slash log and the Release journal are kept at least `D_max` deep
    (`reorg.rs`, SCW-7).
@@ -2176,40 +2190,68 @@ M(E′) ≤ T(f) + K(f+1 .. o−1)
 ```
 
 where `P(f)` and `T(f)` are the pairs and complete trees held at `f`: those
-held at the tip, plus those the journals show removed above `f`. `J` and
-`K` are the shard counts, and the complete-tree joins, of the JoinMarket
-posts in that chain's bodies from `f + 1` to `o − 1`. Block `o`'s own joins
-belong to `E′ + 1`. The overcount is the main chain's own joins above `f`.
+held at the tip, plus those the journals show removed above `f`. They take
+no join-epoch filter and no closed-and-final filter: each filter only lowers
+the true figure. `J` and `K` are the shard counts, and the complete-tree
+joins, of the JoinMarket posts in that chain's bodies from `f + 1` to
+`o − 1`. Block `o`'s own joins belong to `E′ + 1`. The overcount is the main
+chain's own joins above `f`.
+
+**The clamp.** Each branch block's claim is held to what a valid block can
+carry: `MAX_BLOCK_TXS` (303) transactions, one bond post each, of at most
+`MAX_HOLDINGS_SHARDS` (4,096) shards, so at most 1,241,088 shards and 303
+complete trees a block (`ClaimedJoins`). The posts are read before the
+branch is verified, and the clamp keeps the estimate from depending on
+whether an arrival check caught an overweight block.
 
 - **The main chain needs no estimate.** A span stops at `o`, and the tip
   caps name only epochs the tip has opened (§18.5). The bound above is
   needed only for a branch.
-- **A branch below the tip** (awaiting Rick's ruling on item 1). `plan_bodies` starts at the fork's child, and
+- **A branch below the tip.** `plan_bodies` starts at the fork's child, and
   the branch's blocks are stored as alt rows with their bundle bodies as
-  they arrive (`hold_alt_bodies`). The switch promotes a branch at the first
-  block whose cumulative difficulty is strictly greater than the recorded
-  tip's (K6, `fork_choice`), within the 720-block reorg cap. The bodies below
-  `o` need only `E_f`'s sizes, which the node holds, so they arrive. Once
-  `o − 1` is stored, the bound for `E′` is computed from its alt rows, and
-  the walk continues past `o`. Nothing waits on promotion, so the branch is
-  neither stranded nor unbounded.
-- **Unverified joins.** `J` and `K` read posts that are not yet verified. A
-  branch whose headers carry more work than the recorded chain can inflate
-  its own bound with joins that fail at promotion. That needs a branch of
-  majority work, and the inflated bound applies only to that branch's
+  they arrive (`hold_alt_bodies`; a block-body reply carries both). The
+  switch promotes a branch at the first block whose cumulative difficulty is
+  strictly greater than the recorded tip's (K6, `fork_choice`), within the
+  reorg cap. The bodies up to `o` need only epochs opened at or below `f`,
+  which the node holds, so they arrive. Once `f + 1 .. o − 1` are taken, the
+  bound for `E′` is computed from their alt rows, and the walk continues
+  past `o`. Nothing waits on promotion, so the branch is neither stranded
+  nor unbounded. The reorg cap is below an epoch (SPR-9), so a branch within
+  it crosses at most one opening above `f` before promotion; the estimate
+  takes any opening above `f` all the same.
+- **What an inflated bound costs.** `J` and `K` read posts that are not yet
+  verified, so a branch can inflate its own bound with joins that fail at
+  promotion. That costs work, not a majority. The model asks for a branch's
+  bodies only once its proved headers outweigh the recorded chain from `f`
+  (the recorded blocks above `f`, and one more), within the reorg cap
+  (`tree.rs`, `select`). Every block whose claims count is a block of proved
+  work, and each inflates `D` by at most 1,241,088 pairs and `M` by at most
+  303 trees (the clamp). The inflated bound applies only to that branch's
   spans.
 
 **Why not a bound from weight alone.** A block holds at most
-`MAX_BLOCK_TXS` (302) transactions, one bond post each, of at most
-`MAX_HOLDINGS_SHARDS` (4,096) shards: 1,236,992 pairs a block. Over the
-720-block reorg cap that is 890,634,240 pairs. The section budget at that
-`D` is 1,603,142 draws, about 2.24 GB of records a block, and the support
-term for 217,440 more trees is about 6.1 GB. It is a bound, but no floor
-device holds it.
+`MAX_BLOCK_TXS` (303) transactions, one bond post each, of at most
+`MAX_HOLDINGS_SHARDS` (4,096) shards: 1,241,088 pairs a block. Over the
+720-block reorg cap that is 893,583,360 pairs. The section budget at that
+`D` is 1,608,452 draws, about 2.25 GB of records a block, and the support
+term for 218,160 more trees is about 6.1 GB: about 8.3 GB a block. It is a
+bound, but no floor device holds it.
 
 **Two new reads, no new rule.** `P(f)` walks the journals back to `f`,
 where today's walk-back stops at an epoch's open. `J` and `K` scan alt-row
 transactions for JoinMarket posts. No table or consensus rule is added.
+
+**Built.** `branch_span_section_sizes(view, fork, branch, blocks, rule_set,
+memo)` in `shekyl-chain-rules` (`archival/branch.rs`) takes the claims of
+the branch blocks from `f + 1`, `branch[i]` for `f + 1 + i`. An epoch that
+opened at or below `f` is read as `span_section_sizes` reads it; one that
+opens above `f` is `P(f) + J` and `T(f) + K`, with the journals' floors the
+store keeps at its tip. Claims that stop below an opening the span names are
+`BranchSizesFault::Unheld`, never sizes that leave a block's joins out. The
+store and the rules share no code, so the caller composes the claims:
+`AltChain::build` from `held`, each entry's `alt_block_bodies`, and
+`ClaimedJoins::of_block` over its transactions. `MAX_BLOCK_TXS` moved to
+`shekyl-wire` beside `MIN_TX_WEIGHT`, and `shekyl-levin` re-exports it.
 
 ### 18.5 The framing layer
 
@@ -2310,12 +2352,15 @@ view, with a memo the caller keeps:
   advertised-tip publisher from the same snapshot it reads the tip from;
 - `span_section_sizes(view, blocks, rule_set, memo)`, read for a
   local-chain span. `blocks` is an `IncludingBlocks`; an inverted pair is
-  not one.
+  not one;
+- `branch_span_section_sizes(view, fork, branch, blocks, rule_set, memo)`,
+  read for a branch span (§18.4).
 
 A hit costs a header read. A cold memo after a restart rebuilds once. A
 miss is an error and never zero sizes, because a cap from zero sizes would
 close every honest peer. Only an empty chain, with no tip, has zero sizes.
-A span on a branch takes the branch bound of §18.4.
+A branch span whose claims do not read (an alt row missing under `held`,
+or claims that stop below an opening) has no cap, and is not sent.
 
 ### 18.6 The floor (rule 176)
 

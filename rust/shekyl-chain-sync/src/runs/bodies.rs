@@ -144,7 +144,23 @@ where
             .as_ref()
             .and_then(|local| local.height)
             .map_or(BlockHeight::ZERO, |tip| tip + BlockCount::ONE);
-        let clip = (base == local_next).then(|| self.section_clip(local_next));
+        // A span stops where the sizes its cap is set from run out (§18.4).
+        // Extending the local tip, an epoch is held once its opening block
+        // has connected, so the span stops at the first opening above the
+        // tip. On a branch, an epoch the branch opens at `o` is estimated
+        // from the joins of the branch blocks below `o`, so it is held once
+        // the entry has taken them, `o` itself or not: the span stops at
+        // the first opening above the first block not taken.
+        let extends = base == local_next;
+        let (clip, held) = if extends {
+            (self.section_clip(local_next), None)
+        } else {
+            let (next, held) = self.branch_taken(base, star_height);
+            (
+                self.section_clip(next.saturating_add(BlockCount::ONE)),
+                held,
+            )
+        };
         let mut hashes = Vec::new();
         let mut first = None;
         let mut last = None;
@@ -154,7 +170,7 @@ where
             if self.past_dispute(height) {
                 break;
             }
-            if clip.is_some_and(|opening| height > opening) {
+            if height > clip {
                 break;
             }
             let Some(hash) = self.tree.ancestor_at(self.star.hash, height) else {
@@ -179,7 +195,7 @@ where
         // The walk emits heights upward, so the ends are ordered.
         let blocks = IncludingBlocks::new(first, last).expect("a span walks heights upward");
         let end = *hashes.last().expect("the span names a hash");
-        let on = if clip.is_some() {
+        let on = if extends {
             SpanOn::LocalChain { blocks }
         } else {
             // The tree's placement is the one fork, including a branch
@@ -191,6 +207,7 @@ where
                 .expect("a hash the span walked is in the header tree");
             SpanOn::Branch {
                 fork: placed.fork,
+                held,
                 blocks,
             }
         };
@@ -219,13 +236,39 @@ where
         });
     }
 
-    /// The highest block a span extending the local chain asks for, when
-    /// the next block is `next` (`SO-D12u` §18.4): the first epoch opening
-    /// above the local tip. A block's section names the blocks of the
-    /// `W₂` below it, so every block up to that opening names only epochs
-    /// the local chain has opened, and the answer's cap is set from sizes
-    /// this node holds. The opening itself is asked for; once it connects,
-    /// its epoch is held and the next span runs on to the opening after.
+    /// The run of `H*`'s branch blocks the entry has taken, from `base`
+    /// (the fork's child) upward (`SO-D12u` §18.4): the first height of
+    /// the branch it has not taken, and the hash of the highest it has,
+    /// `None` when it has taken none. A taken branch block is stored
+    /// beside the incumbent, or connected by a switch; the session reader
+    /// reads the run back from that hash to the fork.
+    fn branch_taken(
+        &self,
+        base: BlockHeight,
+        star_height: BlockHeight,
+    ) -> (BlockHeight, Option<BlockHash>) {
+        let mut next = base;
+        let mut held = None;
+        while next <= star_height {
+            let Some(hash) = self.tree.ancestor_at(self.star.hash, next) else {
+                break;
+            };
+            if !self.accepted.contains(&hash) {
+                break;
+            }
+            held = Some(hash);
+            next = next + BlockCount::ONE;
+        }
+        (next, held)
+    }
+
+    /// The highest block a span asks for when every epoch that opens
+    /// below `next` is held (`SO-D12u` §18.4): the first epoch opening at
+    /// or above `next`. A block's section names the blocks of the `W₂`
+    /// below it, so every block up to that opening names only epochs that
+    /// opened below `next`, and the answer's cap is set from sizes this
+    /// node holds or estimates. The opening itself is asked for; once its
+    /// epoch is held, the next span runs on to the opening after.
     fn section_clip(&self, next: BlockHeight) -> BlockHeight {
         let schedule = (self.rules)(next).settlement_schedule();
         let opens = next.checked_sub_count(BlockCount::ONE).map_or(0, |tip| {

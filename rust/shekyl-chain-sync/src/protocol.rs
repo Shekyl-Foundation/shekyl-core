@@ -177,12 +177,21 @@ pub enum SpanOn {
         blocks: IncludingBlocks,
     },
     /// On a branch that diverges below the local tip. The epochs the
-    /// branch opened above `fork` are not the local chain's (§18.4).
-    /// `fork` is the header tree's placement of the span: height zero when
-    /// the branch's base is genesis.
+    /// branch opened above `fork` are not the local chain's (§18.4): their
+    /// sizes are estimated from the local state at `fork` and the joins
+    /// the branch blocks from the fork's child to `held` claim. `fork` is
+    /// the header tree's placement of the span: height zero when the
+    /// branch's base is genesis. The span stops at the first opening above
+    /// the block after `held` (after `fork` when `held` is `None`), so
+    /// every opening its sections name above `fork` has every branch block
+    /// below it at or below `held`.
     Branch {
         /// The highest height the branch shares with the local chain.
         fork: BlockHeight,
+        /// The highest branch block the entry has taken, from the fork's
+        /// child up without a gap; `None` when it has taken none. The
+        /// session reader reads the branch's stored blocks back from it.
+        held: Option<BlockHash>,
         /// The blocks asked for, lowest through highest.
         blocks: IncludingBlocks,
     },
