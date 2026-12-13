@@ -514,6 +514,13 @@ where
             .map(|claim| claim.count)
     }
 
+    /// The rule set in force at `height`, as the model reads it. The relay
+    /// gate takes its epoch schedule (`SO-D12u` §18.5).
+    #[must_use]
+    pub fn rules_at(&self, height: BlockHeight) -> RuleSet {
+        (self.rules)(height)
+    }
+
     /// Apply one event. `main` is the chain as of `now`.
     ///
     /// # Errors

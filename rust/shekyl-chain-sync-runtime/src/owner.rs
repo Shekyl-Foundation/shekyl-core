@@ -1286,13 +1286,17 @@ where
     /// Relay a bundle this node filed (2015) to every established session.
     fn relay_filed(&mut self, filed: &FiledBundle) {
         match encode(&relay_message(&filed.reference, &filed.body)) {
-            Ok(encoded) => relay::fan_out(
-                self.sessions.iter(),
-                None,
-                &encoded,
-                relay::Relayed::Bundle(filed.reference.h()),
-                |session| self.sync.claimed_count(session),
-            ),
+            Ok(encoded) => {
+                let h = filed.reference.h();
+                relay::fan_out(
+                    self.sessions.iter(),
+                    None,
+                    &encoded,
+                    relay::Relayed::Bundle(h),
+                    &self.sync.rules_at(h),
+                    |session| self.sync.claimed_count(session),
+                );
+            }
             Err(err) => tracing::error!(%err, "a filed bundle did not encode"),
         }
     }
@@ -1393,6 +1397,7 @@ where
                             Some(session),
                             &encoded,
                             relay::Relayed::Bundle(h),
+                            &self.sync.rules_at(h),
                             |session| self.sync.claimed_count(session),
                         );
                     }
@@ -1489,6 +1494,7 @@ where
             from,
             &encoded,
             relay::Relayed::Block(height),
+            &self.sync.rules_at(height),
             |session| self.sync.claimed_count(session),
         );
     }

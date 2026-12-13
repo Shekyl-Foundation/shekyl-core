@@ -2298,18 +2298,23 @@ sender's.
   It is a pure function of the tip, recomputed when the tip moves. 2008
   takes the references-only term plus the weight ceiling; 2015 takes
   `bundle_byte_bound`.
-- **The sender gates 2008 and 2015 by the peer's height.** A node relays a
-  block's 2008 only to a peer whose claimed tip is at most one block behind
-  it, and a bundle's 2015 only to a peer whose claimed tip holds the
-  bundle's block (`relay.rs`, `Relayed::reaches`, over the model's claimed
-  count). A session with no claim yet is sent neither. Without the gate,
-  `fan_out` sends every new block to every session. A node far behind would
-  then receive tip sections larger than its tip's sizes allow, and close
-  every session at each block. A bundle is filed well after its block, and
-  a node without the block could not judge it, so the 2015 gate costs
-  nothing. A peer that overstates its height loses only its own relays.
-  The receiver cannot gate for itself, because it reads the height only
-  after it admits the payload.
+- **The sender gates 2008 and 2015 by the peer's epoch.** A peer's caps
+  hold every epoch its tip has opened. A node sends a block's 2008 to a
+  peer whose claimed tip is in the epoch of the block's parent or later,
+  and a bundle's 2015 to a peer whose claimed tip is in the epoch of the
+  bundle's block or later (`relay.rs`, `Relayed::reaches`, over the model's
+  claimed count). A session with no claim yet is sent neither. The claim
+  is the count the peer last advertised, at the handshake or a timed sync,
+  so it lags the peer's tip. A gate on the peer holding the parent would
+  withhold every block but the first of a run mined faster than timed
+  syncs, and a peer kept that far behind cannot admit a transaction that
+  spends from those blocks. The epoch gate withholds a relay only across a
+  rollover the claim has not reached, where the relay would be over the
+  peer's cap. Without any gate, `fan_out` sends every new block to every
+  session, and a node an epoch behind would close every session at each
+  block. A peer that overstates its height loses only its own relays. The
+  receiver cannot gate for itself, because it reads the height only after
+  it admits the payload.
 - **Over the cap: close, never skip.** Skipping needs a drain state in the
   reader. It would also spend the bandwidth the cap exists to bound, on a
   declared length the peer chose. With the sender's gate, an unsolicited

@@ -7,55 +7,84 @@
 //!
 //! Each test names the edit that turns it red (rule 50).
 
+use shekyl_chain_rules::{CappedEpoch, SettlementEpochBlocks};
+
 use super::*;
 
 fn count(blocks: u64) -> ChainCount {
     ChainCount::from_raw(blocks)
 }
 
-/// A block's 2008 reaches a peer whose tip is its parent or above: a
-/// count of `h` blocks holds heights `0..h`. One block further behind, its
-/// section could name an epoch the peer has not opened. Red edit: gate the
-/// block on the peer holding the block itself (`has_block(height)`); the
-/// peer one behind then misses every new block.
+/// A hundred-block epoch: 100 and 200 open epochs.
+fn hundred_block_epochs() -> RuleSet {
+    let epoch = SettlementEpochBlocks::new(100).expect("100");
+    let schedule = CappedEpoch::new(epoch, BlockCount::from_raw(50)).expect("cap inside the epoch");
+    RuleSet::GENESIS.with_levers(None, schedule)
+}
+
+/// A block's 2008 reaches a peer whose claimed tip is in its parent's
+/// epoch or later, however far behind inside that epoch. A claim is the
+/// count the peer last advertised, so it lags blocks mined in a row; the
+/// peer's cap holds every epoch its tip has opened. Red edit: gate the
+/// block on the peer holding its parent (`has_block(parent)`); the peer
+/// whose claim is ten blocks stale then misses every block but the first
+/// of a run, and a transaction spending from them is not admitted.
 #[test]
-fn a_block_reaches_a_peer_at_most_one_block_behind() {
-    let h = BlockHeight::from_raw(100);
+fn a_block_reaches_a_peer_behind_inside_its_parents_epoch() {
+    let rules = hundred_block_epochs();
+    let h = BlockHeight::from_raw(150);
+    for (claimed, why) in [
+        (count(150), "tip 149, the parent"),
+        (count(140), "tip 139, ten behind"),
+        (count(101), "tip 100, the opening"),
+        (count(300), "tip 299, ahead"),
+    ] {
+        assert!(Relayed::Block(h).reaches(Some(claimed), &rules), "{why}");
+    }
+}
+
+/// A block whose section names an epoch the peer's claimed tip has not
+/// opened is withheld: the peer's cap has no sizes for it. The opening
+/// block itself names only the epoch before, and reaches a peer still in
+/// that epoch. Red edit: drop the epoch comparison (send to every peer
+/// with a claim); the block above the opening then reaches tip 99.
+#[test]
+fn a_block_is_withheld_from_a_peer_before_the_epoch_it_names() {
+    let rules = hundred_block_epochs();
     assert!(
-        Relayed::Block(h).reaches(Some(count(100))),
-        "tip 99, the parent"
+        !Relayed::Block(BlockHeight::from_raw(101)).reaches(Some(count(100)), &rules),
+        "101 names 100, which opens epoch 1; tip 99 is in epoch 0"
     );
     assert!(
-        Relayed::Block(h).reaches(Some(count(101))),
-        "tip 100, a holder"
-    );
-    assert!(
-        !Relayed::Block(h).reaches(Some(count(99))),
-        "tip 98, two behind"
+        Relayed::Block(BlockHeight::from_raw(100)).reaches(Some(count(51)), &rules),
+        "the opening names only epoch 0, which tip 50 holds"
     );
 }
 
-/// A bundle's 2015 reaches only a peer that holds its block. Red edit:
-/// gate it as a block; the peer whose tip is the block's parent then
-/// receives a bundle whose epoch it may not have opened.
+/// A bundle's 2015 is sized from its block's epoch, so it reaches a peer
+/// whose claimed tip is in that epoch or later, and not one before it.
+/// Red edit: gate it on the parent's epoch, as a block; the bundle for
+/// the opening then reaches tip 99, which has not opened its epoch.
 #[test]
-fn a_bundle_reaches_only_a_peer_holding_its_block() {
-    let h = BlockHeight::from_raw(100);
+fn a_bundle_reaches_a_peer_in_its_blocks_epoch() {
+    let rules = hundred_block_epochs();
     assert!(
-        Relayed::Bundle(h).reaches(Some(count(101))),
-        "tip 100, the block"
+        Relayed::Bundle(BlockHeight::from_raw(150)).reaches(Some(count(121)), &rules),
+        "tip 120, the block's epoch"
     );
     assert!(
-        !Relayed::Bundle(h).reaches(Some(count(100))),
-        "tip 99, the parent"
+        !Relayed::Bundle(BlockHeight::from_raw(100)).reaches(Some(count(100)), &rules),
+        "tip 99, before the epoch the opening's bundle names"
     );
 }
 
-/// A session with no claim yet is sent nothing: its tip is unknown. Red
-/// edit: treat no claim as reaching.
+/// A session with no claim yet, or a claim of no blocks, is sent nothing:
+/// its tip is unknown or empty. Red edit: treat no claim as reaching.
 #[test]
 fn a_session_with_no_claim_is_not_relayed_to() {
+    let rules = hundred_block_epochs();
     let h = BlockHeight::from_raw(1);
-    assert!(!Relayed::Block(h).reaches(None));
-    assert!(!Relayed::Bundle(h).reaches(None));
+    assert!(!Relayed::Block(h).reaches(None, &rules));
+    assert!(!Relayed::Bundle(h).reaches(None, &rules));
+    assert!(!Relayed::Block(h).reaches(Some(count(0)), &rules));
 }

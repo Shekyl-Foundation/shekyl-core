@@ -12,7 +12,7 @@
 //! has already decided that the block is relayed. A bundle goes by the same
 //! fan-out once the queue has admitted it.
 
-use shekyl_chain_rules::AtHeight;
+use shekyl_chain_rules::{AtHeight, RuleSet};
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock};
 use shekyl_p2p_session::{Encoded, Established};
@@ -62,51 +62,65 @@ pub(crate) fn announcement(
 
 /// What a relay carries, by the block it is for (`SO-D12u`,
 /// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). Each session's cap for it is the
-/// section bound at the sizes its own tip holds; the gate sends it only to
-/// a peer whose claimed tip covers every epoch its section can name.
+/// section bound at the sizes of every epoch opened at or below the peer's
+/// own tip; the gate withholds it only from a peer whose claimed tip is in
+/// an earlier epoch than one the relay's section can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Relayed {
-    /// A block's 2008. Its section names the blocks below it, so a peer
-    /// at most one block behind holds them.
+    /// A block's 2008. Its section names the blocks below it, the newest
+    /// its parent.
     Block(BlockHeight),
     /// A bundle's 2015, for the block whose producer drew. Its sizes are
-    /// that block's epoch, so a peer holding the block holds them; one that
-    /// does not could not judge the bundle anyway.
+    /// that block's epoch.
     Bundle(BlockHeight),
 }
 
 impl Relayed {
-    /// Whether a peer that claimed `claimed` blocks is sent this relay. A
-    /// peer with no claim yet is not: its tip is unknown, and a relay its
-    /// tip cannot cover is over its cap and closes the session. A peer
-    /// that overstates its count loses only its own relays, closing on
-    /// them without penalty.
-    pub(crate) fn reaches(self, claimed: Option<ChainCount>) -> bool {
-        let Some(count) = claimed else {
+    /// Whether a peer that claimed `claimed` blocks is sent this relay,
+    /// under `rules`, the rule set in force at the relayed block.
+    ///
+    /// The peer's claim is the count it last advertised, at the handshake
+    /// or a timed sync, so it lags the peer's tip. The gate therefore asks
+    /// only what the cap needs: that the newest epoch the relay names is
+    /// one the claimed tip has opened. A peer behind inside that epoch is
+    /// sent the relay, as every peer was before the gate, so blocks mined
+    /// in a row reach it. A peer whose claim is in an earlier epoch is not:
+    /// its cap has no sizes for the new epoch, and the relay would close
+    /// the session. Its own header sync, or the next timed sync, catches it
+    /// up. A peer with no claim, or a claim of no blocks, is sent nothing.
+    /// A peer that overstates its count loses only its own relays, closing
+    /// on them without penalty.
+    pub(crate) fn reaches(self, claimed: Option<ChainCount>, rules: &RuleSet) -> bool {
+        let Some(tip) = claimed.and_then(ChainCount::tip) else {
             return false;
         };
-        match self {
-            Self::Block(height) => height
-                .checked_sub_count(BlockCount::ONE)
-                .is_none_or(|parent| count.has_block(parent)),
-            Self::Bundle(height) => count.has_block(height),
-        }
+        let newest = match self {
+            Self::Block(height) => match height.checked_sub_count(BlockCount::ONE) {
+                Some(parent) => parent,
+                None => return true,
+            },
+            Self::Bundle(height) => height,
+        };
+        let schedule = rules.settlement_schedule();
+        schedule.epoch_at(newest) <= schedule.epoch_at(tip)
     }
 }
 
 /// Send `encoded`, which carries `relayed`, to every established session
 /// but `from` that the gate lets it reach ([`Relayed::reaches`] over the
-/// session's `claimed` count). With no `from` it goes to every such
-/// session. A refused send is the session layer's close, not sync's.
+/// session's `claimed` count, under `rules`). With no `from` it goes to
+/// every such session. A refused send is the session layer's close, not
+/// sync's.
 pub(crate) fn fan_out<'a>(
     sessions: impl IntoIterator<Item = (&'a Session, &'a Established)>,
     from: Option<Session>,
     encoded: &Encoded,
     relayed: Relayed,
+    rules: &RuleSet,
     claimed: impl Fn(Session) -> Option<ChainCount>,
 ) {
     for (session, handle) in sessions {
-        if Some(*session) != from && relayed.reaches(claimed(*session)) {
+        if Some(*session) != from && relayed.reaches(claimed(*session), rules) {
             let _sent = handle.send_encoded(encoded);
         }
     }
