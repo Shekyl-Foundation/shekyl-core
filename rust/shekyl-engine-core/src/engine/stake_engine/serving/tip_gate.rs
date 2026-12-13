@@ -10,7 +10,7 @@
 //! # Why a start waits
 //!
 //! The anchor gate centres on the daemon's tip
-//! ([`DaemonTipCache`](shekyl_p_host::DaemonTipCache)). A host that
+//! ([`DaemonTipCache`]). A host that
 //! published its onion with no tip would answer every check of its stake
 //! with a refusal, and a check that completes with a refusal is final: the
 //! challenger does not read again. A check that finds no onion is read
