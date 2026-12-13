@@ -25,10 +25,14 @@
 //!   none; [`Status::stopping`] advances the checkpoint through the
 //!   program's teardown. A stop the program does not take, because it has
 //!   not yet armed its stops (the node arms them once its store is open),
-//!   ends the process at once, as a Unix stop that arrives before a
-//!   program installs its handlers does: the handler reports the service
-//!   stopped, cleanly, so the service manager does not read the end as a
-//!   failure and start it again, and then ends the process. Every Shekyl
+//!   ends the process, as a Unix stop that arrives before a program
+//!   installs its handlers does: the handler reports the service stopped,
+//!   cleanly, so the service manager does not read the end as a failure
+//!   and start it again, and answers the control; the dispatcher, which
+//!   returns once the service is stopped, then ends the process. Ended
+//!   inside the handler, the process would break the pipe the control
+//!   came on, and the caller would read the stop as failed
+//!   (`ERROR_BROKEN_PIPE`, measured on a Windows host). Every Shekyl
 //!   program is safe to kill; its next start repairs what a kill left.
 //! - **Stopped:** when the body returns, with its exit status: `NO_ERROR`
 //!   for 0, otherwise `ERROR_SERVICE_SPECIFIC_ERROR` with the status as the
@@ -120,6 +124,9 @@ struct Dispatch {
     exit: Option<i32>,
     /// Why the handler could not be registered, when it could not.
     unregistered: Option<u32>,
+    /// A stop the program did not take came: the process ends once the
+    /// dispatcher returns.
+    end: bool,
 }
 
 /// Set once per process by [`dispatch`]: a process enters the dispatcher
@@ -146,9 +153,9 @@ fn dispatch_state() -> std::sync::MutexGuard<'static, Option<Dispatch>> {
 /// dispatcher's thread for each stop or pre-shutdown control, after the
 /// handler reported `SERVICE_STOP_PENDING` with `stop_hint` as its wait
 /// hint, and must return at once: whether the program took the stop. One
-/// it did not take, made before the program armed its stops, ends the
-/// process once the service is reported stopped. A process enters this
-/// once.
+/// it did not take, made before the program armed its stops, is reported
+/// stopped and answered, and the process ends when the dispatcher returns;
+/// this does not return then. A process enters this once.
 ///
 /// # Errors
 ///
@@ -169,6 +176,7 @@ pub fn dispatch(
         stop_hint,
         exit: None,
         unregistered: None,
+        end: false,
     });
     // The one entry's name is ignored for an own-process service, but it
     // may not be null.
@@ -189,6 +197,11 @@ pub fn dispatch(
     let connected = unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) };
     let code = (connected == 0).then(last_error);
     let ended = dispatch_state().take();
+    // The service is stopped and the control answered; the body may still
+    // be opening the store, and nothing of it runs on.
+    if ended.as_ref().is_some_and(|state| state.end) {
+        end_now();
+    }
     if let Some(code) = code {
         return Err(if code == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT {
             DispatchFault::NotUnderManager
@@ -258,9 +271,18 @@ unsafe extern "system" fn handler(
     _event_data: *mut c_void,
     _context: *mut c_void,
 ) -> u32 {
-    let (code, end) = handle_control(control);
-    if end == Then::End {
-        end_now();
+    answer(control)
+}
+
+/// The handler's answer to one control. A stop the program did not take
+/// marks the process to end once the dispatcher returns, which it does
+/// once the service is reported stopped and this answer is given.
+fn answer(control: u32) -> u32 {
+    let (code, then) = handle_control(control);
+    if then == Then::End {
+        if let Some(state) = dispatch_state().as_mut() {
+            state.end = true;
+        }
     }
     code
 }
@@ -270,14 +292,15 @@ unsafe extern "system" fn handler(
 enum Then {
     /// Returns: the program has the stop, or there was none.
     Return,
-    /// Ends the process: the program could not take the stop, and the
-    /// service is reported stopped.
+    /// Returns, and the process ends when the dispatcher does: the program
+    /// could not take the stop, and the service is reported stopped.
     End,
 }
 
 /// What [`handler`] does with one control code. Stop and pre-shutdown are
 /// handed to the program after the status says stopping; one the program
-/// does not take is reported stopped and ends the process. An interrogate
+/// does not take is reported stopped and ends the process after the
+/// handler answered it. An interrogate
 /// is acknowledged; anything else is refused.
 fn handle_control(control: u32) -> (u32, Then) {
     let stop = match control {
@@ -308,7 +331,7 @@ fn handle_control(control: u32) -> (u32, Then) {
 }
 
 /// End this process at once, running nothing; the service is reported
-/// stopped.
+/// stopped and its last control answered.
 #[allow(unsafe_code)]
 fn end_now() -> ! {
     // SAFETY: the pseudo-handle of this process, which needs no close; the
@@ -480,6 +503,12 @@ mod tests {
         false
     }
 
+    fn ended() -> bool {
+        super::dispatch_state()
+            .as_ref()
+            .is_some_and(|state| state.end)
+    }
+
     fn handed_to(on_control: fn(Control) -> bool) {
         *super::dispatch_state() = Some(Dispatch {
             body: None,
@@ -488,18 +517,21 @@ mod tests {
             stop_hint: std::time::Duration::from_secs(60),
             exit: None,
             unregistered: None,
+            end: false,
         });
     }
 
     /// Stop and pre-shutdown are handed to the program. An interrogate is
     /// acknowledged and not handed on. Any other control is refused. A stop
     /// the program does not take, made before it armed its stops, ends the
-    /// process. One test, because each case sets the process's dispatcher
-    /// state. Red edits: drop the `on_control` call, and nothing is
-    /// recorded; hand an interrogate on, and the record is not the stops;
-    /// or return without ending on a stop the program did not take, and a
-    /// stop during the open of a store is lost while the service reports
-    /// that it is stopping.
+    /// process once the dispatcher returns: the handler answers first, and
+    /// marks the end. One test, because each case sets the process's
+    /// dispatcher state. Red edits: drop the `on_control` call, and nothing
+    /// is recorded; hand an interrogate on, and the record is not the
+    /// stops; return without ending on a stop the program did not take, and
+    /// a stop during the open of a store is lost while the service reports
+    /// that it is stopping; or drop the mark, and the dispatcher returns to
+    /// a process that runs on.
     #[test]
     fn a_stop_and_a_preshutdown_are_handed_to_the_program() {
         *super::dispatch_state() = Some(Dispatch {
@@ -509,6 +541,7 @@ mod tests {
             stop_hint: std::time::Duration::from_secs(60),
             exit: None,
             unregistered: None,
+            end: false,
         });
         struct Clear;
         impl Drop for Clear {
@@ -524,7 +557,8 @@ mod tests {
 
         let answered = (NO_ERROR, Then::Return);
         assert_eq!(handle_control(SERVICE_CONTROL_INTERROGATE), answered);
-        assert_eq!(handle_control(SERVICE_CONTROL_STOP), answered);
+        assert_eq!(super::answer(SERVICE_CONTROL_STOP), NO_ERROR);
+        assert!(!ended(), "a stop the program took ends nothing");
         assert_eq!(handle_control(SERVICE_CONTROL_PRESHUTDOWN), answered);
         assert_eq!(
             handle_control(0),
@@ -532,7 +566,8 @@ mod tests {
         );
 
         handed_to(not_armed);
-        assert_eq!(handle_control(SERVICE_CONTROL_STOP), (NO_ERROR, Then::End));
+        assert_eq!(super::answer(SERVICE_CONTROL_STOP), NO_ERROR);
+        assert!(ended(), "the dispatcher's return ends the process");
         assert_eq!(
             handle_control(SERVICE_CONTROL_PRESHUTDOWN),
             (NO_ERROR, Then::End)
