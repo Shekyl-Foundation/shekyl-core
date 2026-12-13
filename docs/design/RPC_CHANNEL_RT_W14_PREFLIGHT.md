@@ -276,9 +276,9 @@ pre-shutdown timeout, and on the floor device the Linux unit's
   control), so the install sets 90 s: the stop the Linux unit (systemd's
   default `TimeoutStopSec`) and the macOS plist (`ExitTimeOut`) give.
 - **The floor device** (`Raspberry Pi 4 Model B, 4 GB`, the testnet
-  service on the release before step 2, a synced chain, read from the
-  unit's journal): 0.1 to 5.4 s over five stops, inside the unit's 90 s,
-  which it keeps.
+  service on the release before step 2, read from the unit's journal; its
+  sync state at each stop was not read): 0.1 to 5.4 s over five stops,
+  inside the unit's 90 s, which it keeps.
 
 A stop under load, on the build that ships step 2, is measured in step 5's
 run.
