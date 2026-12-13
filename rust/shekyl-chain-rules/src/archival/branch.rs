@@ -59,12 +59,17 @@ use super::memo::DrawableMemo;
 /// What one block's JoinMarket posts claim to add to the drawable sizes:
 /// the shards their compact holdings name and the complete trees they
 /// join, clamped to [`ClaimedJoins::CEILING`].
+///
+/// The fields are private and every value comes from [`Self::of_block`]
+/// or [`Default`]. A sum of blocks is [`ClaimedTotal`], which is not
+/// clamped to one block: clamping the sum would drop joins and the cap
+/// would close an honest branch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClaimedJoins {
     /// Shards the block's compact joins name: pairs they can add to `D`.
-    pub shards: u64,
+    shards: u64,
     /// Complete trees the block joins: members they can add to the roster.
-    pub trees: u64,
+    trees: u64,
 }
 
 impl ClaimedJoins {
@@ -81,6 +86,18 @@ impl ClaimedJoins {
             trees: txs,
         }
     };
+
+    /// Shards the posts name, at most [`Self::CEILING`].
+    #[must_use]
+    pub const fn shards(self) -> u64 {
+        self.shards
+    }
+
+    /// Complete trees the posts join, at most [`Self::CEILING`].
+    #[must_use]
+    pub const fn trees(self) -> u64 {
+        self.trees
+    }
 
     /// The claim of a block listing `transactions`, clamped to
     /// [`Self::CEILING`] whatever the list holds.
@@ -109,10 +126,39 @@ impl ClaimedJoins {
                     claimed.shards = claimed.shards.saturating_add(named);
                 }
             }
+            if claimed.shards >= Self::CEILING.shards && claimed.trees >= Self::CEILING.trees {
+                break;
+            }
         }
         Self {
             shards: claimed.shards.min(Self::CEILING.shards),
             trees: claimed.trees.min(Self::CEILING.trees),
+        }
+    }
+}
+
+/// The shards and complete trees several blocks claim. A sum is not one
+/// block, so it is not held to [`ClaimedJoins::CEILING`].
+#[derive(Clone, Copy, Debug, Default)]
+struct ClaimedTotal {
+    shards: u64,
+    trees: u64,
+}
+
+impl ClaimedTotal {
+    /// `held` plus what these blocks claim. The sums saturate: a total
+    /// that does not fit `u64` is past any cap the byte bound will accept.
+    fn above(self, held: DrawableSizes) -> DrawableSizes {
+        DrawableSizes {
+            pairs: held.pairs.saturating_add(self.shards),
+            support_members: held.support_members.saturating_add(self.trees),
+        }
+    }
+
+    fn add(self, block: ClaimedJoins) -> Self {
+        Self {
+            shards: self.shards.saturating_add(block.shards()),
+            trees: self.trees.saturating_add(block.trees()),
         }
     }
 }
@@ -188,26 +234,18 @@ pub fn branch_span_section_sizes<'id, V: ChainView<'id>>(
     rule_set: &crate::rule_set::RuleSet,
     memo: &mut DrawableMemo,
 ) -> Result<DrawableSizes, BranchSizesFault<V::Fault>> {
-    let mut sizes = DrawableSizes {
-        pairs: 0,
-        support_members: 0,
-    };
     let schedule = rule_set.settlement_schedule();
-    let Some(window) = schedule.challenge_response_blocks() else {
-        return Ok(sizes);
+    let Some(epochs) = super::count::section_epochs(blocks, schedule) else {
+        return Ok(DrawableSizes::ZERO);
     };
-    let Some(newest) = blocks.last().checked_sub_count(BlockCount::ONE) else {
-        return Ok(sizes);
-    };
-    let oldest = blocks
-        .first()
-        .saturating_sub_count(BlockCount::from_raw(window.get()));
-    let transition = super::Transition::new(blocks.last(), schedule, rule_set.reorg_cap());
+    // The recorded epochs rebuild at the snapshot's next block, as
+    // `span_section_sizes` does. The span's own end can be a later opening.
+    let transition = super::count::snapshot_transition(view, rule_set)?;
+    let mut sizes = DrawableSizes::ZERO;
     let mut at_fork = None;
-    for epoch in schedule.epoch_at(oldest).to_raw()..=schedule.epoch_at(newest).to_raw() {
-        let epoch = SettlementEpoch::from_raw(epoch);
+    for epoch in epochs.each() {
         let opens = BlockHeight::from_raw(schedule.open_height(epoch.to_raw()));
-        let (pairs, members) = if opens <= fork {
+        let epoch_sizes = if opens <= fork {
             transition.remember_epoch(view, epoch, memo, super::count::epoch_sizes)?
         } else {
             let claimed = claimed_below(fork, branch, opens)?;
@@ -215,13 +253,9 @@ pub fn branch_span_section_sizes<'id, V: ChainView<'id>>(
                 Some(held) => held,
                 None => *at_fork.insert(held_at_fork(view, fork, epoch, rule_set)?),
             };
-            (
-                held.pairs.saturating_add(claimed.shards),
-                held.support_members.saturating_add(claimed.trees),
-            )
+            claimed.above(held)
         };
-        sizes.pairs = sizes.pairs.max(pairs);
-        sizes.support_members = sizes.support_members.max(members);
+        sizes = sizes.covering(epoch_sizes);
     }
     Ok(sizes)
 }
@@ -232,7 +266,7 @@ fn claimed_below<F>(
     fork: BlockHeight,
     branch: &[ClaimedJoins],
     opens: BlockHeight,
-) -> Result<ClaimedJoins, BranchSizesFault<F>> {
+) -> Result<ClaimedTotal, BranchSizesFault<F>> {
     // `opens` is above `fork`, so the count is at least zero.
     let needed = opens.to_raw() - fork.to_raw() - 1;
     let held = u64::try_from(branch.len()).unwrap_or(u64::MAX);
@@ -244,10 +278,8 @@ fn claimed_below<F>(
     };
     Ok(blocks
         .iter()
-        .fold(ClaimedJoins::default(), |sum, block| ClaimedJoins {
-            shards: sum.shards.saturating_add(block.shards),
-            trees: sum.trees.saturating_add(block.trees),
-        }))
+        .copied()
+        .fold(ClaimedTotal::default(), ClaimedTotal::add))
 }
 
 /// `P(fork)` and `T(fork)`: every pair and every complete tree held after

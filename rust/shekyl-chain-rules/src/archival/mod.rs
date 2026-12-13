@@ -139,7 +139,10 @@ pub use close::{
 };
 pub(crate) use count::CountMemo;
 pub(crate) use count::L17;
-pub use count::{remember_window_epochs, span_section_sizes, tip_section_sizes, IncludingBlocks};
+pub use count::{
+    remember_window_epochs, span_section_sizes, tip_covers_section, tip_section_sizes,
+    IncludingBlocks, SectionOf,
+};
 pub use delta::{
     Accrual, ArchivalDelta, DrawableDigestWrite, EpochClose, EpochGather, RecordWrite,
     RecordWriteKind, ReleasePreImage, Settlement, Slash, SupportSettlement,
