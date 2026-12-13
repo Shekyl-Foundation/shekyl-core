@@ -393,9 +393,6 @@ pub(crate) fn build(
     config_file: Option<&Path>,
 ) -> Result<DaemonConfig, Vec<Diagnostic>> {
     let mut faults = materialize::fill(resolved, network, run_mode, platform);
-    if cfg!(windows) && run_mode == RunMode::Service {
-        faults.push(windows_service_not_yet(resolved));
-    }
     let mut r = Reader::new(resolved);
     let data_dir = taken_path(&mut r, "data-dir");
     // A service's data directory is never given: its clients find its
@@ -457,21 +454,6 @@ pub(crate) fn build(
         dev,
         session,
     })
-}
-
-/// `service` on Windows: the switch also answers the service manager, and
-/// that dispatcher is RT-W14's (IG-Q105), so until it is built a Windows
-/// start refuses the switch, naming RT-W14.
-fn windows_service_not_yet(resolved: &Resolved) -> Diagnostic {
-    Diagnostic::new(
-        Code::ServicePlatform,
-        resolved.source("service").cloned().unwrap_or(Source::Cli),
-    )
-    .option("service")
-    .param(
-        "reason",
-        "on Windows the service run mode answers the service manager (RPC_CHANNEL.md RT-16), and RT-W14 builds that dispatcher",
-    )
 }
 
 /// The path [`materialize`] wrote, or the path the operator gave. Absence

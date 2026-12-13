@@ -18,6 +18,9 @@ publish = false
 [dependencies]
 # The network a service runs, and its name in the service's.
 shekyl-network = { path = "../shekyl-network" }
+# The rendezvous key and its per-network subkey: the one composition the
+# daemon publishes in and every client reads (RT-W14 D3).
+shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 
 [target.'cfg(windows)'.dependencies]
 # The service manager, the elevation check, the descriptors and the

@@ -4745,6 +4745,7 @@ name = "shekyl-service-install"
 version = "3.1.0"
 dependencies = [
  "shekyl-network",
+ "shekyl-rpc-rendezvous",
  "shekyl-win-sec",
 ]
 

@@ -8,8 +8,11 @@
 //! (`DAEMON_CONFIG_CUTOVER.md` §2.2 step 9; Rick, 2026-11-20).
 //!
 //! - **Unix:** `SIGTERM`, `SIGINT` and `SIGHUP`. **Windows:** every console
-//!   event (Ctrl-C, Ctrl-Break, the window's close, logoff and shutdown).
-//!   The first is a clean stop: the program closes what it holds and exits.
+//!   event (Ctrl-C, Ctrl-Break, the window's close, logoff and shutdown),
+//!   or, for a program the service manager started, its stop and
+//!   pre-shutdown controls alone ([`Inherited::under_service_manager`],
+//!   [`service_control`]). The first is a clean stop: the program closes
+//!   what it holds and exits.
 //! - **A second stop exits at once** with [`EXIT_SECOND_STOP`] and no
 //!   cleanup (Rick, 2026-10-14, restated 2026-11-20): `SIGINT`, `SIGTERM`
 //!   or any Windows console event after the first stop. **A `SIGHUP` never
@@ -69,6 +72,14 @@ pub enum Trigger {
     /// The system is shutting down.
     #[cfg(windows)]
     Shutdown,
+    /// The service manager's stop control (`SERVICE_CONTROL_STOP`).
+    #[cfg(windows)]
+    ServiceStop,
+    /// The service manager's pre-shutdown control
+    /// (`SERVICE_CONTROL_PRESHUTDOWN`): the system is about to shut down,
+    /// and waits for the service's stop.
+    #[cfg(windows)]
+    Preshutdown,
 }
 
 impl Trigger {
@@ -92,13 +103,19 @@ impl Trigger {
             Self::Logoff => "logoff",
             #[cfg(windows)]
             Self::Shutdown => "shutdown",
+            #[cfg(windows)]
+            Self::ServiceStop => "the service stop",
+            #[cfg(windows)]
+            Self::Preshutdown => "the system's shutdown",
         }
     }
 }
 
 impl Trigger {
     /// Whether this trigger, arriving after the first stop, exits at once.
-    /// Every trigger but `SIGHUP` does (Rick, 2026-11-21).
+    /// Every trigger but `SIGHUP` does (Rick, 2026-11-21). A service
+    /// control never arrives second: the dispatcher accepts no control once
+    /// the service is stopping.
     #[must_use]
     pub fn counts_as_a_second_stop(self) -> bool {
         match self {
@@ -107,9 +124,13 @@ impl Trigger {
             #[cfg(unix)]
             Self::Interrupt | Self::Terminate => true,
             #[cfg(windows)]
-            Self::CtrlC | Self::CtrlBreak | Self::WindowClose | Self::Logoff | Self::Shutdown => {
-                true
-            }
+            Self::CtrlC
+            | Self::CtrlBreak
+            | Self::WindowClose
+            | Self::Logoff
+            | Self::Shutdown
+            | Self::ServiceStop
+            | Self::Preshutdown => true,
         }
     }
 }
@@ -127,7 +148,9 @@ impl fmt::Display for Trigger {
 /// background list (`sh -c 'p &'`) and `trap "" INT` ignore `SIGINT`;
 /// `nohup` ignores `SIGHUP`. An interactive `&` sets neither. On Windows
 /// the request is the inherited ignore-Ctrl-C attribute, which has no
-/// documented read; `start /b` does not set it.
+/// documented read; `start /b` does not set it. A Windows program the
+/// service manager started takes no console event at all
+/// ([`Self::under_service_manager`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inherited {
     /// `SIGINT` was `SIG_IGN`: it is not taken, and the start says so.
@@ -136,6 +159,14 @@ pub struct Inherited {
     /// `SIGHUP` was `SIG_IGN`: it is not taken, and nothing is said.
     #[cfg(unix)]
     hangup_ignored: bool,
+    /// The service manager started this process: its stop and pre-shutdown
+    /// controls are the stops, and no console event is taken. The system
+    /// sends every service process the console's logoff event whenever any
+    /// account logs off, and its shutdown event after the pre-shutdown
+    /// control, so a service that took them would stop at someone else's
+    /// logoff and read the shutdown as a second stop.
+    #[cfg(windows)]
+    service_manager: bool,
 }
 
 impl Inherited {
@@ -151,7 +182,20 @@ impl Inherited {
         }
         #[cfg(windows)]
         {
-            Self {}
+            Self {
+                service_manager: false,
+            }
+        }
+    }
+
+    /// A process the service manager started (`StartServiceCtrlDispatcherW`
+    /// connected): its stops are the controls [`service_control`] delivers,
+    /// and no console event is taken.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn under_service_manager() -> Self {
+        Self {
+            service_manager: true,
         }
     }
 
@@ -168,14 +212,17 @@ impl Inherited {
         }
         #[cfg(windows)]
         {
-            Self {}
+            Self {
+                service_manager: false,
+            }
         }
     }
 
     /// Whether this process takes `trigger`: `false` only for a stop its
     /// start inherited an ignore of, which a child it spawns inherits too.
     /// `SIGTERM` is always taken. Windows cannot read its one request, so
-    /// every trigger reads as taken there.
+    /// every console event reads as taken there, except by a process the
+    /// service manager started, which takes the service controls alone.
     #[must_use]
     pub fn takes(self, trigger: Trigger) -> bool {
         match trigger {
@@ -190,14 +237,18 @@ impl Inherited {
             | Trigger::CtrlBreak
             | Trigger::WindowClose
             | Trigger::Logoff
-            | Trigger::Shutdown => true,
+            | Trigger::Shutdown => !self.service_manager,
+            #[cfg(windows)]
+            Trigger::ServiceStop | Trigger::Preshutdown => self.service_manager,
         }
     }
 
     /// The IG-14 line this start owes, naming `program`, if it owes one.
     ///
     /// Unix owes a line only when `SIGINT` was ignored. Windows owes its
-    /// line on every start, because the attribute cannot be read.
+    /// line on every start, because the attribute cannot be read, except
+    /// under the service manager, which has no console and stops the
+    /// service its own way.
     #[must_use]
     pub fn line(self, program: &str) -> Option<String> {
         #[cfg(unix)]
@@ -206,11 +257,13 @@ impl Inherited {
         }
         #[cfg(windows)]
         {
-            Some(format!(
-                "Stop {program} with Ctrl-Break or by closing its window. Ctrl-C stops it \
+            (!self.service_manager).then(|| {
+                format!(
+                    "Stop {program} with Ctrl-Break or by closing its window. Ctrl-C stops it \
                  too, unless the program that started it asked for Ctrl-C to be ignored, \
                  which Windows does not let {program} read."
-            ))
+                )
+            })
         }
     }
 
@@ -354,6 +407,19 @@ fn deliver(trigger: Trigger) {
     arm.send_replace(Some(trigger));
 }
 
+/// A control the service manager sent this process: its stop
+/// ([`Trigger::ServiceStop`]) or its pre-shutdown ([`Trigger::Preshutdown`]),
+/// delivered as every other trigger is. Called on the dispatcher's thread
+/// by the program's control handler, which must return at once: this only
+/// stores the stop. A console event passed here is dropped: it is never a
+/// service control.
+#[cfg(windows)]
+pub fn service_control(trigger: Trigger) {
+    if matches!(trigger, Trigger::ServiceStop | Trigger::Preshutdown) {
+        deliver(trigger);
+    }
+}
+
 /// Ends this process now, with [`EXIT_SECOND_STOP`], running nothing: no
 /// destructor, no exit handler, no flush. Every program is safe to kill.
 #[allow(unsafe_code)]
@@ -451,25 +517,34 @@ async fn fired(stream: Option<&mut tokio::signal::unix::Signal>) -> Option<()> {
     stream?.recv().await
 }
 
-/// Every console event. Opening `ctrl_c` does not clear the inherited
-/// ignore-Ctrl-C attribute, and Windows withholds Ctrl-C while it is set.
-/// The window's close, logoff and shutdown end the process when the handler
-/// returns; tokio parks the handler's thread instead, so the program's
-/// clean stop runs inside the system's grace period.
+/// Every console event, or none under the service manager, whose controls
+/// arrive through [`service_control`] instead: opening a stream installs
+/// the process's console handler, and a service must not have one. Opening
+/// `ctrl_c` does not clear the inherited ignore-Ctrl-C attribute, and
+/// Windows withholds Ctrl-C while it is set. The window's close, logoff and
+/// shutdown end the process when the handler returns; tokio parks the
+/// handler's thread instead, so the program's clean stop runs inside the
+/// system's grace period.
 #[cfg(windows)]
-struct Streams {
-    ctrl_c: tokio::signal::windows::CtrlC,
-    ctrl_break: tokio::signal::windows::CtrlBreak,
-    close: tokio::signal::windows::CtrlClose,
-    logoff: tokio::signal::windows::CtrlLogoff,
-    shutdown: tokio::signal::windows::CtrlShutdown,
+enum Streams {
+    Console {
+        ctrl_c: tokio::signal::windows::CtrlC,
+        ctrl_break: tokio::signal::windows::CtrlBreak,
+        close: tokio::signal::windows::CtrlClose,
+        logoff: tokio::signal::windows::CtrlLogoff,
+        shutdown: tokio::signal::windows::CtrlShutdown,
+    },
+    ServiceManager,
 }
 
 #[cfg(windows)]
 impl Streams {
-    fn open(_inherited: Inherited) -> io::Result<Self> {
+    fn open(inherited: Inherited) -> io::Result<Self> {
         use tokio::signal::windows;
-        Ok(Self {
+        if inherited.service_manager {
+            return Ok(Self::ServiceManager);
+        }
+        Ok(Self::Console {
             ctrl_c: windows::ctrl_c()?,
             ctrl_break: windows::ctrl_break()?,
             close: windows::ctrl_close()?,
@@ -479,12 +554,21 @@ impl Streams {
     }
 
     async fn next(&mut self) -> Trigger {
-        tokio::select! {
-            _ = self.ctrl_c.recv() => Trigger::CtrlC,
-            _ = self.ctrl_break.recv() => Trigger::CtrlBreak,
-            _ = self.close.recv() => Trigger::WindowClose,
-            _ = self.logoff.recv() => Trigger::Logoff,
-            _ = self.shutdown.recv() => Trigger::Shutdown,
+        match self {
+            Self::Console {
+                ctrl_c,
+                ctrl_break,
+                close,
+                logoff,
+                shutdown,
+            } => tokio::select! {
+                _ = ctrl_c.recv() => Trigger::CtrlC,
+                _ = ctrl_break.recv() => Trigger::CtrlBreak,
+                _ = close.recv() => Trigger::WindowClose,
+                _ = logoff.recv() => Trigger::Logoff,
+                _ = shutdown.recv() => Trigger::Shutdown,
+            },
+            Self::ServiceManager => std::future::pending().await,
         }
     }
 }
@@ -496,11 +580,15 @@ mod tests {
     /// What a start says about an interrupt. On Unix only an ignored
     /// `SIGINT` is said, naming the program and the stop that works; an
     /// ignored `SIGHUP` alone says nothing, and an ignored trigger is not
-    /// taken while `SIGTERM` always is. On Windows every start names the
-    /// stops that always work, except where the operator's own console is
-    /// the program's, and every trigger is taken. Red edits: say the Unix
-    /// line when `SIGINT` is taken, say a line for `nohup`, drop the
-    /// program's name, take an ignored trigger, or refuse a Windows one.
+    /// taken while `SIGTERM` always is. On Windows every console start names
+    /// the stops that always work, except where the operator's own console
+    /// is the program's, and every console event is taken; a start under the
+    /// service manager says nothing and takes the service controls alone,
+    /// never a console event (another account's logoff reaches every
+    /// service). Red edits: say the Unix line when `SIGINT` is taken, say a
+    /// line for `nohup`, drop the program's name, take an ignored trigger,
+    /// refuse a Windows console event at a console, or take a logoff under
+    /// the service manager.
     #[test]
     fn the_start_names_the_program_and_the_stops_that_work() {
         assert_eq!(Inherited::none().observed_line("shekyld"), None);
@@ -542,16 +630,29 @@ mod tests {
                 ) && line.ends_with("which Windows does not let shekyl-rpc-tunnel read."),
                 "{line}"
             );
+            let console = [
+                Trigger::CtrlC,
+                Trigger::CtrlBreak,
+                Trigger::WindowClose,
+                Trigger::Logoff,
+                Trigger::Shutdown,
+            ];
+            let service = [Trigger::ServiceStop, Trigger::Preshutdown];
             for start in [Inherited::none(), Inherited::at_start()] {
-                for trigger in [
-                    Trigger::CtrlC,
-                    Trigger::CtrlBreak,
-                    Trigger::WindowClose,
-                    Trigger::Logoff,
-                    Trigger::Shutdown,
-                ] {
-                    assert!(start.takes(trigger), "Windows takes {trigger}");
+                for trigger in console {
+                    assert!(start.takes(trigger), "a console start takes {trigger}");
                 }
+                for trigger in service {
+                    assert!(!start.takes(trigger), "a console start has no {trigger}");
+                }
+            }
+            let served = Inherited::under_service_manager();
+            assert_eq!(served.line("shekyld"), None, "a service has no console");
+            for trigger in console {
+                assert!(!served.takes(trigger), "a service takes no {trigger}");
+            }
+            for trigger in service {
+                assert!(served.takes(trigger), "a service takes {trigger}");
             }
         }
     }
@@ -572,6 +673,8 @@ mod tests {
             (Trigger::WindowClose, "window close"),
             (Trigger::Logoff, "logoff"),
             (Trigger::Shutdown, "shutdown"),
+            (Trigger::ServiceStop, "the service stop"),
+            (Trigger::Preshutdown, "the system's shutdown"),
         ];
         for (trigger, name) in all {
             assert_eq!(trigger.to_string(), name);

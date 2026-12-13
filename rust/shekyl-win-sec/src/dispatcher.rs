@@ -1,0 +1,367 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A program's side of the service manager (RT-W14,
+//! `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D1): the dispatcher a service process
+//! enters at its start, the control handler, and the states it reports.
+//!
+//! [`dispatch`] connects this process to the service manager
+//! (`StartServiceCtrlDispatcherW`), which runs the program's body on a
+//! thread of its own with a [`Status`] to report on. Started outside the
+//! service manager, the connect fails at once and nothing runs
+//! ([`DispatchFault::NotUnderManager`]).
+//!
+//! - **Starting:** `SERVICE_START_PENDING`, a checkpoint per
+//!   [`Status::starting`], accepting no control.
+//! - **Running:** [`Status::running`], once the program can be reached; it
+//!   accepts the stop and pre-shutdown controls.
+//! - **Stopping:** the handler reports `SERVICE_STOP_PENDING` itself, before
+//!   it hands the control on, so a second stop finds a service that accepts
+//!   none; [`Status::stopping`] advances the checkpoint through the
+//!   program's teardown.
+//! - **Stopped:** when the body returns, with its exit status: `NO_ERROR`
+//!   for 0, otherwise `ERROR_SERVICE_SPECIFIC_ERROR` with the status as the
+//!   service-specific code. Nothing runs after it but the dispatcher's
+//!   return.
+//!
+//! The service is registered `SERVICE_WIN32_OWN_PROCESS`, so the table's
+//! one entry needs no name, and the handler is registered under whatever
+//! name the service manager passes the service's main function.
+
+#![cfg(windows)]
+
+use std::ffi::c_void;
+use std::io;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+use windows_sys::core::PWSTR;
+use windows_sys::Win32::Foundation::{
+    ERROR_CALL_NOT_IMPLEMENTED, ERROR_FAILED_SERVICE_CONTROLLER_CONNECT,
+    ERROR_SERVICE_SPECIFIC_ERROR, NO_ERROR,
+};
+use windows_sys::Win32::System::Services::{
+    RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW,
+    SERVICE_ACCEPT_PRESHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_INTERROGATE,
+    SERVICE_CONTROL_PRESHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_RUNNING, SERVICE_START_PENDING,
+    SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STOPPED, SERVICE_STOP_PENDING,
+    SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+};
+
+use crate::sid::last_error;
+
+/// A control the service manager sent, which the program takes as a stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// `SERVICE_CONTROL_STOP`.
+    Stop,
+    /// `SERVICE_CONTROL_PRESHUTDOWN`: the system shuts down once the
+    /// service stops, or once the service's pre-shutdown timeout passes.
+    Preshutdown,
+}
+
+/// Why [`dispatch`] ran nothing.
+#[derive(Debug)]
+pub enum DispatchFault {
+    /// The service manager did not start this process
+    /// (`ERROR_FAILED_SERVICE_CONTROLLER_CONNECT`): it runs at a console.
+    NotUnderManager,
+    /// The service manager refused, with the OS error.
+    Os(io::Error),
+}
+
+impl std::fmt::Display for DispatchFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotUnderManager => f.write_str("the service manager did not start this process"),
+            Self::Os(error) => write!(f, "the service manager refused: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for DispatchFault {}
+
+/// The program's body: it runs on the service manager's thread, reports on
+/// `Status`, and returns the process's exit status.
+type Body = Box<dyn FnOnce(&'static Status) -> i32 + Send>;
+
+/// What [`dispatch`] hands the service's main function and its handler.
+struct Dispatch {
+    body: Option<Body>,
+    on_control: fn(Control),
+    stop_hint: Duration,
+    /// The body's exit status, once it returned.
+    exit: Option<i32>,
+    /// Why the handler could not be registered, when it could not.
+    unregistered: Option<u32>,
+}
+
+/// Set once per process by [`dispatch`]: a process enters the dispatcher
+/// once.
+static DISPATCH: Mutex<Option<Dispatch>> = Mutex::new(None);
+
+/// An empty name, for a service's main function the service manager passed
+/// none.
+static NO_NAME: [u16; 1] = [0];
+
+/// The status handle, once the service's main function registered its
+/// handler.
+static STATUS: OnceLock<Status> = OnceLock::new();
+
+fn dispatch_state() -> std::sync::MutexGuard<'static, Option<Dispatch>> {
+    DISPATCH.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Run `body` as this process's service, under the service manager. Blocks
+/// until the body has returned and its stop is reported; returns the body's
+/// exit status. `on_control` is called on the dispatcher's thread for each
+/// stop or pre-shutdown control, after the handler reported
+/// `SERVICE_STOP_PENDING` with `stop_hint` as its wait hint, and must
+/// return at once. A process enters this once.
+///
+/// # Errors
+///
+/// [`DispatchFault::NotUnderManager`] when the service manager did not
+/// start this process, or [`DispatchFault::Os`] when it refused the connect
+/// or the handler's registration. Either way the body has not run.
+#[allow(unsafe_code)]
+pub fn dispatch(
+    body: impl FnOnce(&'static Status) -> i32 + Send + 'static,
+    on_control: fn(Control),
+    stop_hint: Duration,
+) -> Result<i32, DispatchFault> {
+    *dispatch_state() = Some(Dispatch {
+        body: Some(Box::new(body)),
+        on_control,
+        stop_hint,
+        exit: None,
+        unregistered: None,
+    });
+    // The one entry's name is ignored for an own-process service, but it
+    // may not be null.
+    let mut no_name: [u16; 1] = [0];
+    let table = [
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: no_name.as_mut_ptr(),
+            lpServiceProc: Some(service_main),
+        },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: std::ptr::null_mut(),
+            lpServiceProc: None,
+        },
+    ];
+    // SAFETY: `table` ends with the null entry the call requires, and it
+    // and the name it points at live until the call returns, which is
+    // after every service in the process has stopped.
+    let connected = unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) };
+    let code = (connected == 0).then(last_error);
+    let ended = dispatch_state().take();
+    if let Some(code) = code {
+        return Err(if code == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT {
+            DispatchFault::NotUnderManager
+        } else {
+            DispatchFault::Os(os_error(code))
+        });
+    }
+    match ended {
+        Some(Dispatch {
+            exit: Some(exit), ..
+        }) => Ok(exit),
+        Some(Dispatch {
+            unregistered: Some(code),
+            ..
+        }) => Err(DispatchFault::Os(os_error(code))),
+        _ => Err(DispatchFault::Os(io::Error::other(
+            "the service manager returned without running the service",
+        ))),
+    }
+}
+
+/// The service's main function: register the handler, run the body, report
+/// its stop.
+#[allow(unsafe_code)]
+unsafe extern "system" fn service_main(argc: u32, argv: *mut PWSTR) {
+    // The service's name, as the service manager passes it first; an
+    // own-process service's handler accepts any.
+    let name: *const u16 = if argc > 0 && !argv.is_null() {
+        // SAFETY: the service manager passes `argc` valid string pointers.
+        unsafe { *argv }
+    } else {
+        NO_NAME.as_ptr()
+    };
+    // SAFETY: `name` is a null-terminated string the service manager owns
+    // for the call; the handler is a `'static` function and takes no
+    // context.
+    let handle = unsafe { RegisterServiceCtrlHandlerExW(name, Some(handler), std::ptr::null()) };
+    if handle.is_null() {
+        let code = last_error();
+        if let Some(state) = dispatch_state().as_mut() {
+            state.unregistered = Some(code);
+        }
+        return;
+    }
+    let status = STATUS.get_or_init(|| Status::new(handle));
+    let body = dispatch_state()
+        .as_mut()
+        .and_then(|state| state.body.take());
+    let Some(body) = body else {
+        return;
+    };
+    let exit = body(status);
+    if let Some(state) = dispatch_state().as_mut() {
+        state.exit = Some(exit);
+    }
+    // Last: the service manager may end the process once it reads this.
+    drop(status.stopped(exit));
+}
+
+/// The control handler, on the dispatcher's thread.
+#[allow(unsafe_code)]
+unsafe extern "system" fn handler(
+    control: u32,
+    _event_type: u32,
+    _event_data: *mut c_void,
+    _context: *mut c_void,
+) -> u32 {
+    let taken = match control {
+        SERVICE_CONTROL_STOP => Control::Stop,
+        SERVICE_CONTROL_PRESHUTDOWN => Control::Preshutdown,
+        SERVICE_CONTROL_INTERROGATE => return NO_ERROR,
+        _ => return ERROR_CALL_NOT_IMPLEMENTED,
+    };
+    let (on_control, hint) = match dispatch_state().as_ref() {
+        Some(state) => (state.on_control, state.stop_hint),
+        None => return NO_ERROR,
+    };
+    // Stopping before the program hears it: a second control finds a
+    // service that accepts none.
+    if let Some(status) = STATUS.get() {
+        drop(status.stopping(hint));
+    }
+    on_control(taken);
+    NO_ERROR
+}
+
+/// What the service reports to the service manager, from any thread.
+pub struct Status {
+    handle: SERVICE_STATUS_HANDLE,
+    /// The state last reported and its checkpoint.
+    reported: Mutex<(u32, u32)>,
+}
+
+// SAFETY: a status handle is not a pointer this process dereferences: it is
+// the service manager's token for `SetServiceStatus`, which may be called on
+// any thread, and every report is serialized by `reported`'s lock.
+#[allow(unsafe_code)]
+unsafe impl Send for Status {}
+// SAFETY: as above; `&Status` only reaches `SetServiceStatus` under the lock.
+#[allow(unsafe_code)]
+unsafe impl Sync for Status {}
+
+impl Status {
+    fn new(handle: SERVICE_STATUS_HANDLE) -> Self {
+        Self {
+            handle,
+            reported: Mutex::new((SERVICE_START_PENDING, 0)),
+        }
+    }
+
+    /// `SERVICE_START_PENDING`, the next checkpoint, and `hint`: how long
+    /// the service manager may wait for the next report.
+    ///
+    /// # Errors
+    ///
+    /// The OS error.
+    pub fn starting(&self, hint: Duration) -> io::Result<()> {
+        self.pending(SERVICE_START_PENDING, hint)
+    }
+
+    /// `SERVICE_RUNNING`, accepting the stop and pre-shutdown controls.
+    ///
+    /// # Errors
+    ///
+    /// The OS error.
+    pub fn running(&self) -> io::Result<()> {
+        let mut reported = self.lock();
+        *reported = (SERVICE_RUNNING, 0);
+        self.report(
+            SERVICE_RUNNING,
+            SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_PRESHUTDOWN,
+            NO_ERROR,
+            0,
+            0,
+            Duration::ZERO,
+        )
+    }
+
+    /// `SERVICE_STOP_PENDING`, the next checkpoint, and `hint`.
+    ///
+    /// # Errors
+    ///
+    /// The OS error.
+    pub fn stopping(&self, hint: Duration) -> io::Result<()> {
+        self.pending(SERVICE_STOP_PENDING, hint)
+    }
+
+    fn pending(&self, state: u32, hint: Duration) -> io::Result<()> {
+        let mut reported = self.lock();
+        let checkpoint = if reported.0 == state {
+            reported.1.saturating_add(1)
+        } else {
+            1
+        };
+        *reported = (state, checkpoint);
+        self.report(state, 0, NO_ERROR, 0, checkpoint, hint)
+    }
+
+    /// `SERVICE_STOPPED`, with `exit` as the process's exit status.
+    fn stopped(&self, exit: i32) -> io::Result<()> {
+        let mut reported = self.lock();
+        *reported = (SERVICE_STOPPED, 0);
+        let (win32, specific) = if exit == 0 {
+            (NO_ERROR, 0)
+        } else {
+            // A Windows exit status is a `DWORD`: the bits are the code.
+            (ERROR_SERVICE_SPECIFIC_ERROR, exit.cast_unsigned())
+        };
+        self.report(SERVICE_STOPPED, 0, win32, specific, 0, Duration::ZERO)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, (u32, u32)> {
+        self.reported.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[allow(unsafe_code)]
+    fn report(
+        &self,
+        state: u32,
+        accepted: u32,
+        win32: u32,
+        specific: u32,
+        checkpoint: u32,
+        hint: Duration,
+    ) -> io::Result<()> {
+        let status = SERVICE_STATUS {
+            dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+            dwCurrentState: state,
+            dwControlsAccepted: accepted,
+            dwWin32ExitCode: win32,
+            dwServiceSpecificExitCode: specific,
+            dwCheckPoint: checkpoint,
+            dwWaitHint: u32::try_from(hint.as_millis()).unwrap_or(u32::MAX),
+        };
+        // SAFETY: the handle is the one `RegisterServiceCtrlHandlerExW`
+        // returned, valid for the process's life; `status` is a local.
+        let ok = unsafe { SetServiceStatus(self.handle, &raw const status) };
+        if ok == 0 {
+            return Err(os_error(last_error()));
+        }
+        Ok(())
+    }
+}
+
+fn os_error(code: u32) -> io::Error {
+    io::Error::from_raw_os_error(code.cast_signed())
+}

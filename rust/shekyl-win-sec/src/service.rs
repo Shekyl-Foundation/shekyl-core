@@ -30,13 +30,14 @@ use windows_sys::Win32::System::Services::{
     QUERY_SERVICE_CONFIGW, SC_ACTION, SC_ACTION_NONE, SC_ACTION_RESTART, SC_HANDLE,
     SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_AUTO_START,
     SERVICE_CHANGE_CONFIG, SERVICE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
-    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO,
+    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
+    SERVICE_CONFIG_PRESHUTDOWN_INFO, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO,
     SERVICE_CONFIG_SERVICE_SID_INFO, SERVICE_CONTINUE_PENDING, SERVICE_CONTROL_STOP,
     SERVICE_DELAYED_AUTO_START_INFO, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
-    SERVICE_PAUSED, SERVICE_PAUSE_PENDING, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
-    SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING, SERVICE_SID_INFO, SERVICE_START,
-    SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOPPED,
-    SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
+    SERVICE_FAILURE_ACTIONS_FLAG, SERVICE_PAUSED, SERVICE_PAUSE_PENDING, SERVICE_PRESHUTDOWN_INFO,
+    SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING,
+    SERVICE_SID_INFO, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
+    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
 };
 
 use crate::sddl::{sddl_of, OwnerOnlyDescriptor};
@@ -207,6 +208,11 @@ pub struct Settings {
     pub failure_reset: Duration,
     /// Each failure action, in order.
     pub failure_actions: Vec<FailureAction>,
+    /// Whether a stop the service reports with an error counts as a
+    /// failure, as a process that ends without reporting its stop does.
+    pub failure_on_error_stop: bool,
+    /// How long the system waits for the service's stop at shutdown.
+    pub preshutdown_timeout: Duration,
 }
 
 impl std::fmt::Display for StartMode {
@@ -476,6 +482,37 @@ impl Service {
         self.change(SERVICE_CONFIG_FAILURE_ACTIONS, (&raw const info).cast())
     }
 
+    /// Whether a stop the service reports with a nonzero exit code counts
+    /// as a failure, so the failure actions run for it too; otherwise they
+    /// run only for a process that ends without reporting its stop.
+    ///
+    /// # Errors
+    ///
+    /// The OS error.
+    pub fn set_failure_on_error_stop(&self, on: bool) -> io::Result<()> {
+        let info = SERVICE_FAILURE_ACTIONS_FLAG {
+            fFailureActionsOnNonCrashFailures: i32::from(on),
+        };
+        self.change(
+            SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
+            (&raw const info).cast(),
+        )
+    }
+
+    /// How long the system waits for the service's stop once it has sent
+    /// the pre-shutdown control.
+    ///
+    /// # Errors
+    ///
+    /// The OS error; [`io::ErrorKind::InvalidInput`] for a timeout beyond
+    /// what the service manager stores.
+    pub fn set_preshutdown_timeout(&self, timeout: Duration) -> io::Result<()> {
+        let info = SERVICE_PRESHUTDOWN_INFO {
+            dwPreshutdownTimeout: u32::try_from(timeout.as_millis()).map_err(|_| too_long())?,
+        };
+        self.change(SERVICE_CONFIG_PRESHUTDOWN_INFO, (&raw const info).cast())
+    }
+
     /// Delay the service's automatic start past the boot's own.
     ///
     /// # Errors
@@ -566,6 +603,19 @@ impl Service {
             .into_iter()
             .map(|(kind, delay)| failure_action(kind, delay))
             .collect();
+        let failure_on_error_stop =
+            self.query_config2(SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, |b| {
+                // SAFETY: as above.
+                unsafe {
+                    (*b.cast::<SERVICE_FAILURE_ACTIONS_FLAG>()).fFailureActionsOnNonCrashFailures
+                        != 0
+                }
+            })?;
+        let preshutdown_timeout = self.query_config2(SERVICE_CONFIG_PRESHUTDOWN_INFO, |b| {
+            // SAFETY: as above.
+            let millis = unsafe { (*b.cast::<SERVICE_PRESHUTDOWN_INFO>()).dwPreshutdownTimeout };
+            Duration::from_millis(u64::from(millis))
+        })?;
         Ok(Settings {
             command_line,
             account,
@@ -575,6 +625,8 @@ impl Service {
             privileges,
             failure_reset,
             failure_actions,
+            failure_on_error_stop,
+            preshutdown_timeout,
         })
     }
 

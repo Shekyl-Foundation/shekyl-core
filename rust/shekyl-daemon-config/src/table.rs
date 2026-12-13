@@ -218,10 +218,10 @@ const ROWS: &[Row] = &[
         runtime: false,
         grant: Grant::Config,
         // IG-Q105: one row on every platform. On Windows the switch also
-        // answers the service manager, and that dispatcher is RT-W14's, so
-        // a Windows start refuses it until then (`sections::build`).
+        // answers the service manager: a start enters its dispatcher
+        // (RT-W14 D1, `shekyl-daemon`'s `service`).
         visibility: Visibility::Public,
-        help: "Run as this machine's service instance, started by the service manager under the daemon's own account. Serves no owner socket. On Windows it arrives with the service-manager dispatcher (RT-W14).",
+        help: "Run as this machine's service instance, started by the service manager under the daemon's own account. Serves no owner socket. On Windows only the service manager starts it: the installed service's command line carries it.",
     },
     // IG-Q106: the end of a connected pair the starting process handed this
     // one. The number names a descriptor of this process start only, so the

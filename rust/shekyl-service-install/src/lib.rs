@@ -58,8 +58,17 @@ pub const PRIVILEGES: &[&str] = &["SeChangeNotifyPrivilege"];
 /// in turn. A failure after the last restart is given no action, so a
 /// service that keeps failing ends stopped: the service manager owns the
 /// retries and the giving up, and the daemon's exit code and log name the
-/// cause (Rick, 2026-12-11).
+/// cause (Rick, 2026-12-11). A failure is a process that ends without
+/// reporting its stop, or a stop the daemon reports with its exit code (a
+/// refused start, a node or Tor that ended on its own): the daemon reports
+/// every stop, so without the second only a crash would restart
+/// ([`FAILURE_ON_ERROR_STOP`]).
 pub const RESTART_DELAYS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
+
+/// A stop reported with a nonzero exit code is a failure
+/// (`SERVICE_CONFIG_FAILURE_ACTIONS_FLAG`); a clean stop, an operator's, is
+/// not.
+pub const FAILURE_ON_ERROR_STOP: bool = true;
 
 /// A day without a failure counts the failures afresh.
 pub const FAILURE_RESET: Duration = Duration::from_secs(24 * 60 * 60);
@@ -76,9 +85,6 @@ pub const POLL: Duration = Duration::from_millis(500);
 
 /// `HKLM\SOFTWARE\Shekyl`, the installer's key.
 pub const SHEKYL_KEY: &str = r"SOFTWARE\Shekyl";
-
-/// `HKLM\SOFTWARE\Shekyl\Rendezvous`, which holds one subkey per network.
-pub const RENDEZVOUS_KEY: &str = r"SOFTWARE\Shekyl\Rendezvous";
 
 /// `NT SERVICE\ALL SERVICES`: every service SID's group.
 const ALL_SERVICES: &str = "S-1-5-80-0";
@@ -124,12 +130,6 @@ pub fn network_key_sddl(service_sid: &str) -> String {
     format!(
         "O:BAG:BAD:P(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;{RECORD_WRITER};;;{service_sid})(A;CI;KR;;;BU)"
     )
-}
-
-/// The subkey of `rendezvous_key` that holds `network`'s record.
-#[must_use]
-pub fn network_key(rendezvous_key: &str, network: Network) -> String {
-    format!(r"{rendezvous_key}\{}", network.name())
 }
 
 /// A service's DACL with Authenticated Users granted `SERVICE_QUERY_STATUS`
@@ -212,7 +212,7 @@ impl Plan {
             tor,
             root,
             data_dir,
-            rendezvous_key: RENDEZVOUS_KEY.to_owned(),
+            rendezvous_key: shekyl_rpc_rendezvous::RENDEZVOUS_KEY.to_owned(),
             shekyl_key: SHEKYL_KEY.to_owned(),
         }
     }
@@ -249,7 +249,7 @@ impl Plan {
     /// The network's rendezvous subkey.
     #[must_use]
     pub fn network_key(&self) -> String {
-        network_key(&self.rendezvous_key, self.network)
+        shekyl_rpc_rendezvous::network_key(&self.rendezvous_key, self.network)
     }
 
     /// Each path the service runs from, with what is judged on it: the

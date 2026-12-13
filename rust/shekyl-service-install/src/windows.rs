@@ -21,8 +21,9 @@ use shekyl_win_sec::service::{
 
 use crate::{
     aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait,
-    with_status_for_all, Failed, Goal, Judged, Plan, Refusal, Report, ServiceState, FAILURE_RESET,
-    POLL, PRIVILEGES, RESTART_DELAYS, START_WITHIN, STOP_WITHIN,
+    with_status_for_all, Failed, Goal, Judged, Plan, Refusal, Report, ServiceState,
+    FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRIVILEGES, RESTART_DELAYS, START_WITHIN,
+    STOP_WITHIN,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -137,6 +138,9 @@ fn configure(service: &Service) -> Result<(), Refusal> {
         .set_failure_actions(&failure_actions(), FAILURE_RESET)
         .map_err(os("setting the service's failure actions"))?;
     service
+        .set_failure_on_error_stop(FAILURE_ON_ERROR_STOP)
+        .map_err(os("counting an error stop as a failure"))?;
+    service
         .set_delayed_start(true)
         .map_err(os("delaying the service's start"))
 }
@@ -184,6 +188,11 @@ fn check_settings(service: &Service, command_line: &str, account: &str) -> Resul
             &action_words(&settings.failure_actions),
         ));
     }
+    same(
+        "failure on an error stop",
+        &FAILURE_ON_ERROR_STOP,
+        &settings.failure_on_error_stop,
+    )?;
     Ok(())
 }
 

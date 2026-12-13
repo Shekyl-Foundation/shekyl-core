@@ -1,0 +1,225 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Who started the daemon, and what it is told as the start and the stop go
+//! (RT-W14, `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D1).
+//!
+//! A console, a wallet, systemd or launchd starts the daemon and is told
+//! nothing beyond its output and its exit. On Windows, `service` answers the
+//! service manager: the start enters its dispatcher ([`serve`]), reports
+//! `SERVICE_START_PENDING` with a checkpoint per step, `SERVICE_RUNNING`
+//! once the rendezvous record is published, so "running" means a client can
+//! find the node, and `SERVICE_STOP_PENDING` through the teardown. The
+//! service manager's stop and pre-shutdown controls are the stops, through
+//! `shekyl-process`'s one stop path; no console event is taken.
+
+use shekyl_daemon_config::Platform;
+use shekyl_process::stop::Inherited;
+
+/// How long the service manager may wait between two checkpoints of the
+/// start. A hint, not a deadline: the install's wait for `SERVICE_RUNNING`
+/// is its own. The longest step is the node's open, its store included.
+#[cfg(windows)]
+pub(crate) const START_STEP_HINT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long the service manager may wait between two checkpoints of the
+/// stop: the RPC's drain, the node's close and the managed Tor's teardown
+/// are each one step.
+#[cfg(windows)]
+pub(crate) const STOP_STEP_HINT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Who started this daemon.
+pub(crate) enum Starter {
+    /// Nothing to report to: a console, a wallet, a Unix service manager.
+    /// `inherited` was read before any handler was installed.
+    Console { inherited: Inherited },
+    /// The Windows service manager, through its dispatcher's status.
+    #[cfg(windows)]
+    ServiceManager(&'static shekyl_win_sec::dispatcher::Status),
+}
+
+impl Starter {
+    /// A console start, reading the inherited ignores now: call it before
+    /// anything in the process installs a handler.
+    pub(crate) fn console() -> Self {
+        Self::Console {
+            inherited: Inherited::at_start(),
+        }
+    }
+
+    /// The stops this start takes.
+    pub(crate) fn inherited(&self) -> Inherited {
+        match self {
+            Self::Console { inherited } => *inherited,
+            #[cfg(windows)]
+            Self::ServiceManager(_) => Inherited::under_service_manager(),
+        }
+    }
+
+    /// Where a refusal made before the configuration names a log file is
+    /// written: a Windows service has no standard error anyone reads, so
+    /// its default log file, `<root>/<network>/shekyld-<network>.log`, the
+    /// installer's directory. `None` for a console start.
+    #[cfg_attr(
+        not(windows),
+        allow(
+            clippy::unused_self,
+            clippy::unnecessary_wraps,
+            reason = "only a Windows service has no standard error"
+        )
+    )]
+    pub(crate) fn early_log(
+        &self,
+        cli: &shekyl_options::Cli,
+        platform: &Platform,
+    ) -> Option<std::path::PathBuf> {
+        match self {
+            Self::Console { .. } => {
+                let _ = (cli, platform);
+                None
+            }
+            #[cfg(windows)]
+            Self::ServiceManager(_) => {
+                use shekyl_daemon_config::{paths, resolve::chosen_network, RunMode};
+                paths::root(platform, RunMode::Service, "service")
+                    .ok()
+                    .map(|root| paths::log_file_default(&root, chosen_network(cli)))
+            }
+        }
+    }
+
+    /// One step of the start is done.
+    pub(crate) fn step(&self) {
+        match self {
+            Self::Console { .. } => {}
+            #[cfg(windows)]
+            Self::ServiceManager(status) => {
+                if let Err(e) = status.starting(START_STEP_HINT) {
+                    tracing::debug!(target: "daemon", "the service manager was not told of a start step: {e}");
+                }
+            }
+        }
+    }
+
+    /// The node can be found: its rendezvous record is published.
+    pub(crate) fn running(&self) {
+        match self {
+            Self::Console { .. } => {}
+            #[cfg(windows)]
+            Self::ServiceManager(status) => {
+                if let Err(e) = status.running() {
+                    tracing::warn!(target: "daemon", "the service manager was not told the node runs: {e}");
+                }
+            }
+        }
+    }
+
+    /// One step of the stop is done, or begins.
+    pub(crate) fn stopping(&self) {
+        match self {
+            Self::Console { .. } => {}
+            #[cfg(windows)]
+            Self::ServiceManager(status) => {
+                if let Err(e) = status.stopping(STOP_STEP_HINT) {
+                    tracing::debug!(target: "daemon", "the service manager was not told of a stop step: {e}");
+                }
+            }
+        }
+    }
+}
+
+/// Whether a start with this command line answers the service manager:
+/// `service` on a real start. `--help`, `--version`, `--config-verify` and
+/// `--rpc-console-key-reset` run at an administrator's console with
+/// `service` too, and print or check without starting a service.
+#[cfg(any(windows, test))]
+fn serves_the_service_manager(cli: &shekyl_options::Cli) -> bool {
+    let given = |name: &str| cli.given.iter().any(|g| g.row.name == name);
+    given("service")
+        && !["help", "version", "config-verify", "rpc-console-key-reset"]
+            .into_iter()
+            .any(given)
+}
+
+/// [`serves_the_service_manager`] for the process's argument vector. A
+/// command line that does not parse is refused at the console: the
+/// service's is the installer's, read back at install.
+#[cfg(windows)]
+pub(crate) fn answers_the_service_manager(args: &[std::ffi::OsString]) -> bool {
+    let rest = args.get(1..).unwrap_or_default();
+    shekyl_options::read_cli(&shekyl_daemon_config::TABLE, rest.iter().cloned())
+        .is_ok_and(|cli| serves_the_service_manager(&cli))
+}
+
+/// The start, under the service manager's dispatcher: the whole sequence
+/// runs on the dispatcher's thread, reporting on its status, and the
+/// process exits with the sequence's status once `SERVICE_STOPPED` is
+/// reported. Started at a console, the dispatcher's connect fails and the
+/// start is refused (`config.service.no-manager`).
+#[cfg(windows)]
+pub(crate) fn serve(args: &[std::ffi::OsString], platform: &Platform) -> i32 {
+    use shekyl_options::{Code, Diagnostic, Source};
+    use shekyl_win_sec::dispatcher::{dispatch, Control, DispatchFault};
+
+    let owned_args = args.to_vec();
+    let owned_platform = platform.clone();
+    let body = move |status: &'static shekyl_win_sec::dispatcher::Status| {
+        crate::run::sequence(
+            &owned_args,
+            &owned_platform,
+            shekyl_daemon_config::load,
+            &Starter::ServiceManager(status),
+        )
+    };
+    let on_control = |control: Control| {
+        shekyl_process::stop::service_control(match control {
+            Control::Stop => shekyl_process::stop::Trigger::ServiceStop,
+            Control::Preshutdown => shekyl_process::stop::Trigger::Preshutdown,
+        });
+    };
+    match dispatch(body, on_control, STOP_STEP_HINT) {
+        Ok(status) => status,
+        Err(DispatchFault::NotUnderManager) => crate::run::StartEnd::Stderr
+            .refuse(&[Diagnostic::new(Code::ServiceNoManager, Source::Cli).option("service")]),
+        Err(DispatchFault::Os(e)) => crate::run::StartEnd::Stderr
+            .fail(format!("the service manager did not run the node: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serves_the_service_manager;
+
+    fn serves(args: &[&str]) -> bool {
+        let cli = shekyl_options::read_cli(
+            &shekyl_daemon_config::TABLE,
+            args.iter().map(std::ffi::OsString::from),
+        )
+        .expect("the command line parses");
+        serves_the_service_manager(&cli)
+    }
+
+    /// Only a real start with `service` enters the service manager's
+    /// dispatcher: the installed service's command line does, and an
+    /// administrator's check, recovery, help or version with `service` runs
+    /// at the console. Red edits: enter on `service` whatever else is
+    /// given, or drop any one of the four console words.
+    #[test]
+    fn only_a_real_service_start_answers_the_service_manager() {
+        assert!(serves(&["--service", "--network", "testnet"]));
+        assert!(!serves(&["--network", "testnet"]));
+        for console in [
+            "--help",
+            "--version",
+            "--config-verify",
+            "--rpc-console-key-reset",
+        ] {
+            assert!(
+                !serves(&["--service", "--network", "testnet", console]),
+                "{console} runs at the console"
+            );
+        }
+    }
+}
