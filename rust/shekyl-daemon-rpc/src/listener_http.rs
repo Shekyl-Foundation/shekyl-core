@@ -34,11 +34,9 @@ use tokio::sync::watch;
 use tokio::time::{sleep, Sleep};
 
 use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
+use shekyl_rpc_stream::WRITE_STALL;
 
 use crate::conn_limit::LimitedListener;
-
-/// A response write that makes no progress for this long is closed.
-pub(crate) const WRITE_STALL: Duration = Duration::from_secs(4);
 
 /// Serve `app` on `listener` until `signal` completes. Every connection
 /// carries one request: it reads its headers within [`MESSAGE1_DEADLINE`],

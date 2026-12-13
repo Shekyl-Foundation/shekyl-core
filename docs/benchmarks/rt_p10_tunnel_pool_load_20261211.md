@@ -59,7 +59,7 @@ entered here. 2026-12-11, after the run at `31270a1f6f`: the forwarder sets
 run's arm L measured the forwarder's Nagle hold, not the tunnel.
 2026-12-12, after the run at `d5dcc8923a`, from review of the instrument:
 - the forwarder stamps a client write at its first read, and a read within
-  `READ_STALL` of the client's last continues it;
+  `MESSAGE1_DEADLINE` of the client's last continues it;
 - the forwarder stamps each read under its connection's lock, so the two
   directions note their reads in order;
 - a request's last byte is its last read;
@@ -138,8 +138,8 @@ Four more measure:
   tunnel's close record and the node's answering one, and neither is the
   session's use. A write is stamped at its first read. TCP can split a
   record across reads, and a read that follows the tunnel's own byte by
-  less than the stream's `READ_STALL` (4 s, past which the stream closes a
-  stalled record) continues the write. A read of the node's bytes ends
+  less than `MESSAGE1_DEADLINE` (4 s, the read stall both ends give a
+  channel stream, past which it closes a stalled record) continues the write. A read of the node's bytes ends
   it: the node writes only in answer to a whole record, or to close the
   session, so none of its bytes fall inside a tunnel's record. A silence inside a connection of at least `EXTRA_SESSION_IDLE`
   that the tunnel's next write ends is an `idle` row, with its first and

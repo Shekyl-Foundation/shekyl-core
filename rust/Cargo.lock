@@ -4596,6 +4596,7 @@ dependencies = [
  "hyper-util",
  "serde_json",
  "shekyl-noise",
+ "shekyl-rpc-channel",
  "shekyl-rpc-types",
  "shekyl-wire",
  "tokio",

@@ -25,6 +25,11 @@
 #     `#[ignore]`d live tests: two boots publishing two different onion
 #     addresses with real reaps, and (Linux) the death watcher telling a
 #     killed tor from a stopped one.
+#  4. a persona beside a daemon (TSR-W3) — `shekyl-engine-core`'s
+#     `#[ignore]`d two-process test on the Unix entries: a `shekyld` built
+#     from this tree and a persona's serving task, each on its own Tor; a
+#     kill of either leaves the other alone, and the persona's endpoint
+#     outlives its Tor.
 #
 # The live tests bootstrap against the real Tor network, which times out now
 # and then from a runner. scripts/ci/run_live_tor_tests.sh retries a step once
@@ -66,7 +71,11 @@
 # Every step runs in bash, Git for Windows' on the Windows runner, so one
 # script serves both.
 #
-# Dispatch after every pin bump, and freely otherwise — it is read-only.
+# Dispatch after every pin bump, at each release's frozen SHA
+# (RELEASE_PROMOTION.md §4), and for any pull request that touches the
+# persona's Tor code (`shekyl-p-host`'s `tor/`, the serving task's Tor
+# configuration) before it is labelled merge-ready (Rick, 2026-12-12). Not
+# on every pull request. Freely otherwise: it is read-only.
 
 name: tor-pin-verify
 
@@ -82,8 +91,10 @@ jobs:
     runs-on: ${{ matrix.target.runner }}
     # p90 11.3 min (the slowest leg, macos-aarch64, 6 runs) before the
     # isolation and durable-directory tests, which add up to about 15 min of
-    # bootstraps (three instances in child processes, then two starts).
-    timeout-minutes: 45
+    # bootstraps (three instances in child processes, then two starts). The
+    # persona step adds a debug `shekyld` and `shekyl-engine-core`'s test
+    # build, and a run of 340 to 730 s on a build VM (four bootstraps).
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -367,3 +378,26 @@ jobs:
           # Same no-orphan guarantee as the wallet step: a failed daemon start
           # tears its incarnation down before returning, and shutdown reaps.
           ../scripts/ci/check_no_orphan_tor.sh "$TOR_DIR/$TOR_EXE"
+
+      - name: a persona and a daemon, each on its own Tor (shekyl-engine-core, Unix)
+        # TOR_PERSONA_HOST_ROUND.md §7 (Rick, 2026-12-12): a `shekyld` built
+        # from this tree with its managed Tor and onion, and a persona's
+        # serving task with its own, in two processes. Both onions are
+        # confirmed by their own probes; killing either Tor leaves the
+        # other's row and Tor alone; the persona's endpoint keeps its port
+        # and is confirmed again through its next Tor. The test names a Tor
+        # by its command line, so it is `cfg(unix)` and Windows has no
+        # entry here. Named, so a rename cannot drop it silently.
+        if: runner.os != 'Windows'
+        run: |
+          set -o pipefail
+          cd rust
+          cargo build --locked -p shekyld --bin shekyld
+          SHEKYLD_BIN="$PWD/target/debug/shekyld" \
+          SHEKYL_TEST_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
+            ../scripts/ci/run_live_tor_tests.sh shekyl-engine-core ignored-persona.out \
+              --exact "$PERSONA_LIVE_TEST"
+          ../scripts/ci/require_live_tests.sh ignored-persona.out "$PERSONA_LIVE_TEST"
+          ../scripts/ci/check_no_orphan_tor.sh "$TOR_DIR/$TOR_EXE"
+        env:
+          PERSONA_LIVE_TEST: engine::stake_engine::serving::task::lifecycle_tests::live_tor::a_persona_and_a_daemon_each_keep_their_own_tor

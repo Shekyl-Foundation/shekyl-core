@@ -16,6 +16,7 @@ use hyper::body::Incoming;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use shekyl_noise::{SplitRole, SymmetricState};
+use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 use super::*;
@@ -49,8 +50,8 @@ fn pair(capacity: usize) -> (RecordStream<DuplexStream>, RecordStream<DuplexStre
     let ((c_send, c_recv), (d_send, d_recv)) = directions();
     let (a, b) = duplex(capacity);
     (
-        RecordStream::new(a, c_send, c_recv),
-        RecordStream::new(b, d_send, d_recv),
+        RecordStream::new(a, c_send, c_recv, MESSAGE1_DEADLINE),
+        RecordStream::new(b, d_send, d_recv, MESSAGE1_DEADLINE),
     )
 }
 
@@ -165,7 +166,7 @@ async fn half_close_ends_one_direction_and_leaves_the_other() {
 async fn wire_of(message: &[u8]) -> Vec<u8> {
     let ((c_send, c_recv), _) = directions();
     let (a, mut raw) = duplex(1 << 20);
-    let mut client = RecordStream::new(a, c_send, c_recv);
+    let mut client = RecordStream::new(a, c_send, c_recv, MESSAGE1_DEADLINE);
     client.write_all(message).await.unwrap();
     client.shutdown().await.unwrap();
     drop(client);
@@ -179,7 +180,7 @@ async fn wire_of(message: &[u8]) -> Vec<u8> {
 async fn daemon_reading(wire: &[u8]) -> io::Result<Vec<u8>> {
     let (_, (d_send, d_recv)) = directions();
     let (mut feed, x) = duplex(1 << 20);
-    let mut daemon = RecordStream::new(x, d_send, d_recv);
+    let mut daemon = RecordStream::new(x, d_send, d_recv, MESSAGE1_DEADLINE);
     feed.write_all(wire).await.unwrap();
     drop(feed);
     let mut got = Vec::new();
@@ -424,8 +425,14 @@ async fn the_opened_first_record_is_read_before_the_transport() {
     let mut unread = second;
     unread.push(third[0]);
     let (mut peer, daemon_io) = duplex(RECORD_DOES_NOT_FIT);
-    let mut daemon =
-        RecordStream::after_first_record(daemon_io, d_send, d_recv, opened.payload, unread);
+    let mut daemon = RecordStream::after_first_record(
+        daemon_io,
+        d_send,
+        d_recv,
+        opened.payload,
+        unread,
+        MESSAGE1_DEADLINE,
+    );
     let rest = third[1..].to_vec();
     let write = async move {
         peer.write_all(&rest).await.unwrap();
@@ -447,7 +454,7 @@ async fn the_opened_first_record_is_read_before_the_transport() {
 async fn a_submission_in_the_first_record_is_still_a_submission() {
     let ((c_send, c_recv), (d_send, d_recv)) = directions();
     let (a, mut raw) = duplex(1 << 20);
-    let mut client = RecordStream::new(a, c_send, c_recv);
+    let mut client = RecordStream::new(a, c_send, c_recv, MESSAGE1_DEADLINE);
     client.submission_mark().arm();
     client.write_all(&bytes(1_000)).await.unwrap();
     client.flush().await.unwrap();
@@ -460,7 +467,9 @@ async fn a_submission_in_the_first_record_is_still_a_submission() {
     let rest = wire[first.consumed..].to_vec();
     let d_recv = opener.into_direction();
     let (_, x) = duplex(1 << 20);
-    let mut daemon = RecordStream::after_first_opened(x, d_send, d_recv, first, rest).unwrap();
+    let mut daemon =
+        RecordStream::after_first_opened(x, d_send, d_recv, first, rest, MESSAGE1_DEADLINE)
+            .unwrap();
     let shape = daemon.inbound_shape();
     let mut got = vec![0u8; 1_000];
     daemon.read_exact(&mut got).await.unwrap();
@@ -667,7 +676,7 @@ fn sealer_and_reader() -> (ClassedSealer, RecordStream<DuplexStream>, DuplexStre
     let (feed, x) = duplex(1 << 20);
     (
         ClassedSealer::new(c_send, class_table()),
-        RecordStream::new(x, d_send, d_recv),
+        RecordStream::new(x, d_send, d_recv, MESSAGE1_DEADLINE),
         feed,
     )
 }
@@ -875,7 +884,7 @@ fn a_run_of_padding_yields() {
     let ((c_send, _), (d_send, d_recv)) = directions();
     let mut sealer = ClassedSealer::new(c_send, class_table());
     let (mut feed, x) = duplex(1 << 20);
-    let mut daemon = RecordStream::new(x, d_send, d_recv);
+    let mut daemon = RecordStream::new(x, d_send, d_recv, MESSAGE1_DEADLINE);
     let waker = std::task::Waker::noop();
     let mut cx = Context::from_waker(waker);
     let mut wire = Vec::new();
@@ -925,7 +934,7 @@ async fn a_refused_record_poisons_both_sides() {
     wire[0] ^= 0x80;
     let (_, (d_send, d_recv)) = directions();
     let (mut feed, x) = duplex(1 << 20);
-    let mut daemon = RecordStream::new(x, d_send, d_recv);
+    let mut daemon = RecordStream::new(x, d_send, d_recv, MESSAGE1_DEADLINE);
     feed.write_all(&wire).await.unwrap();
     let mut got = vec![0u8; 7];
     let first = daemon.read_exact(&mut got).await.unwrap_err();

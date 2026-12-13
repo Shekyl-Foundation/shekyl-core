@@ -7,8 +7,10 @@
 //! takes, a runtime that has gone, the tunnel's kept session, a place held
 //! until the node has closed, and a revocation that stops the dial.
 //!
-//! The handshake, the console leg and submission padding stay in the parent
-//! module. `Served`, `pool_to` and `connect` live there.
+//! A silent connection and a plaintext request closed during the handshake
+//! are in `handshake_close`. The rest of the handshake, the console leg and
+//! submission padding stay in the parent module. `Served`, `pool_to` and
+//! `connect` live there.
 
 use std::net::SocketAddr;
 use std::sync::Arc;

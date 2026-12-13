@@ -76,12 +76,9 @@ use message::{EndPlan, Message, MessageKind, SealPlan, WritePlan};
 pub use frame::InboundShape;
 pub use message::{class_table, CLASS_LENGTHS, MAX_PAYLOAD, SUBMISSION_CAP, SUBMISSION_RECORDS};
 
-/// A read that has started and then makes no progress for this long is
-/// closed. The plaintext listeners' header-read bound, the message-1
-/// deadline.
-pub const READ_STALL: Duration = Duration::from_secs(4);
-
-/// A response write that makes no progress for this long is closed.
+/// A response write that makes no progress for this long is closed, on
+/// every listener: the channel's record stream, the daemon's plaintext
+/// listeners and the tunnel's local listener (`RPC_CHANNEL.md` §6.3).
 pub const WRITE_STALL: Duration = Duration::from_secs(4);
 
 /// Idle between records when the caller has not set one: the daemon's
@@ -254,6 +251,10 @@ pub struct RecordStream<T> {
     peer_closed: bool,
     eof: bool,
     idle: Duration,
+    /// How long a record already started may go without a byte: the
+    /// caller's, which is the handshake's message-1 deadline. The adapter
+    /// does not depend on the handshake (RT-O19), so the caller names it.
+    read_stall: Duration,
     read_wait: Option<Pin<Box<Sleep>>>,
     read_wait_for: Duration,
     write_wait: Option<Pin<Box<Sleep>>>,
@@ -263,10 +264,11 @@ pub struct RecordStream<T> {
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
-    /// A stream over `io`, sealing with `send` and opening with `recv`.
+    /// A stream over `io`, sealing with `send` and opening with `recv`. A
+    /// record already started fails after `read_stall` without a byte.
     #[must_use]
-    pub fn new(io: T, send: SendDirection, recv: RecvDirection) -> Self {
-        Self::after_first_record(io, send, recv, Vec::new(), Vec::new())
+    pub fn new(io: T, send: SendDirection, recv: RecvDirection, read_stall: Duration) -> Self {
+        Self::after_first_record(io, send, recv, Vec::new(), Vec::new(), read_stall)
     }
 
     /// A stream whose first record the handshake already opened.
@@ -291,6 +293,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         recv: RecvDirection,
         first_payload: Vec<u8>,
         unread_wire: Vec<u8>,
+        read_stall: Duration,
     ) -> Self {
         Self {
             io,
@@ -315,6 +318,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             peer_closed: false,
             eof: false,
             idle: RECORD_IDLE,
+            read_stall,
             read_wait: None,
             read_wait_for: RECORD_IDLE,
             write_wait: None,
@@ -342,10 +346,12 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         recv: RecvDirection,
         first: shekyl_noise::Opened,
         unread_wire: Vec<u8>,
+        read_stall: Duration,
     ) -> io::Result<Self> {
         let class = first.class;
         let payload_len = first.payload.len();
-        let mut stream = Self::after_first_record(io, send, recv, first.payload, unread_wire);
+        let mut stream =
+            Self::after_first_record(io, send, recv, first.payload, unread_wire, read_stall);
         if stream.admit_shape(class, payload_len)? {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -358,7 +364,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     /// An idle other than [`RECORD_IDLE`]: a client pool's extra sessions
     /// close after a short one. A session waits this long with no record in
     /// progress before it is closed. A record already started still fails
-    /// at [`READ_STALL`].
+    /// at the read stall the stream was given.
     pub fn set_idle(&mut self, idle: Duration) {
         self.idle = idle;
     }
@@ -774,7 +780,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
 
     fn read_limit(&self) -> Duration {
         if self.wire_len > 0 || self.next_len.is_some() {
-            READ_STALL
+            self.read_stall
         } else {
             self.idle
         }

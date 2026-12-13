@@ -181,6 +181,12 @@ then tag** (avoids the "tag not on the default branch" trap that
          Tor bundle inside each unpacked package, and stops before
          publishing. Without that input the package job is skipped on a
          dispatch, and packaging is first exercised by the real tag.
+   - [ ] **Live Tor at the frozen SHA** (Rick, 2026-12-12): dispatch
+         `tor-pin-verify.yml` from a ref at the frozen SHA (`dev` before it
+         moves, or the release branch once cut) and confirm every entry
+         green. It is the only lane that runs the managed Tor's live tests,
+         and the only one that runs a persona beside a daemon, each on its
+         own Tor (Linux and macOS entries).
    - [ ] **Commit statuses for every dispatched run.** A dispatched run is
          attached to no pull request, so the promotion pull request shows only
          its own checks and looks green while the dry run is still building.

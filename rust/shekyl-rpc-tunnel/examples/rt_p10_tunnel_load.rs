@@ -45,9 +45,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shekyl_daemon_config::Network;
+use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
 use shekyl_rpc_channel::handshake::MESSAGE1_WIRE_LEN;
 use shekyl_rpc_rendezvous::Instance;
-use shekyl_rpc_stream::READ_STALL;
 use shekyl_rpc_transport::channel::{bundle_text, ChannelFault, EXTRA_SESSION_IDLE};
 use shekyl_rpc_transport::local::LocalTarget;
 use shekyl_rpc_types::hash::HashHex;
@@ -459,17 +459,18 @@ impl Carried {
     }
 
     /// Note a read of `side`'s bytes at `at`. A client read that follows
-    /// the client's own byte by less than [`READ_STALL`] continues the
-    /// write in progress: TCP can split a record across reads, and the
-    /// stream closes a record that stalls that long, so a write is stamped
-    /// at its first read. A node read ends the client's write: the node
-    /// writes only in answer to a whole record it has read, or to close the
-    /// session, so no node byte falls inside a client record. A client read
-    /// that starts a write returns the pending silence it shows was not the
-    /// close, for an `idle` row.
+    /// the client's own byte by less than [`MESSAGE1_DEADLINE`] continues
+    /// the write in progress: TCP can split a record across reads, and both
+    /// ends of a channel give their stream that read stall, closing a record
+    /// that stalls that long, so a write is stamped at its first read. A
+    /// node read ends the client's write: the node writes only in answer to
+    /// a whole record it has read, or to close the session, so no node byte
+    /// falls inside a client record. A client read that starts a write
+    /// returns the pending silence it shows was not the close, for an `idle`
+    /// row.
     fn note(&mut self, side: Side, at: Instant) -> Option<(Instant, Instant)> {
         let before = self.latest;
-        let continues = self.latest_client && at.duration_since(before) < READ_STALL;
+        let continues = self.latest_client && at.duration_since(before) < MESSAGE1_DEADLINE;
         self.latest = at;
         self.latest_client = side == Side::Client;
         if side == Side::Node || continues {
@@ -1023,7 +1024,8 @@ mod tests {
 
     /// A silence of [`EXTRA_SESSION_IDLE`] that a request ends is written
     /// as an `idle` row when the client's next write starts, and a write
-    /// [`READ_STALL`] after the client's own byte is a write of its own.
+    /// [`MESSAGE1_DEADLINE`] after the client's own byte is a write of its
+    /// own.
     #[test]
     fn a_request_after_a_long_silence_is_an_idle_row() {
         let opened = Instant::now();
@@ -1031,7 +1033,7 @@ mod tests {
         let first = opened + Duration::from_millis(10);
         let answer = first + Duration::from_millis(5);
         let second = answer + EXTRA_SESSION_IDLE + Duration::from_secs(1);
-        let third = second + READ_STALL;
+        let third = second + MESSAGE1_DEADLINE;
         assert_eq!(carried.note(Side::Client, first), None);
         assert_eq!(carried.note(Side::Node, answer), None);
         assert_eq!(carried.note(Side::Client, second), None);
