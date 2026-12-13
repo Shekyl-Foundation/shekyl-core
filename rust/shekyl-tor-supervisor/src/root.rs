@@ -10,8 +10,10 @@
 //! ([`ClaimedRoot`]), before its first spawn, beside the space check, and
 //! nothing is written in it until then (§0.3 item 8). A claim that cannot
 //! make or open the directory holds Tor and is tried again at the cap;
-//! one that finds the root held, or writable by another account, ends the
-//! instance.
+//! one that finds the root held, or on Unix writable by another account,
+//! ends the instance. On Windows the root takes the access list its parent
+//! passes down, so a service home stays writable by Administrators and
+//! SYSTEM.
 //!
 //! Tor's per-boot directories, their kept logs and tombstones, the public
 //! directory cache and a persistent onion's guard state all resolve inside
@@ -212,10 +214,15 @@ impl InstanceRoot {
         self.claim()
     }
 
-    /// Claim this root: create it private (0700), or refuse one that exists
-    /// and another account can write; then take its lock without waiting.
-    /// This is the only way to have a [`ClaimedRoot`], and only the driver
-    /// claims, at its first launch.
+    /// Claim this root, then take its lock without waiting. On Unix, create
+    /// it private (0700), or refuse one that exists and another account can
+    /// write. On Windows there are no mode bits: the directory takes the
+    /// access list its parent passes down, which for [`Self::in_service_home`]
+    /// is the service home's (Administrators, SYSTEM and the service). An
+    /// owner-only list on that root would keep an administrator's
+    /// `service daemon remove --data` from deleting it. This is the only way
+    /// to have a [`ClaimedRoot`], and only the driver claims, at its first
+    /// launch.
     ///
     /// # Errors
     /// [`RootRefused`], one variant per remedy.
