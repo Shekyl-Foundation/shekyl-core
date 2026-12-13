@@ -37,11 +37,14 @@ through `scripts/ci/windows_probe.ps1`. P-10, the end-to-end CLI to wallet-RPC
 probe, is two tests in the crates it spans, which the Windows job's wallet step
 runs: `shekyl-cli/tests/rpc_session_e2e.rs` and
 `shekyl-wallet-rpc/tests/http_get_version.rs`. A probe's test is named
-`p<N>_…` wherever it lives.
+`p<N>_…` wherever it lives. A probe that spans crates is declared in `SPANNING`
+with every file that holds a half of it, and each half is checked on its own:
+one half keeping the name cannot stand in for the other.
 
 WHAT IT ASSERTS
 ---------------
-  * every §1 (CI-durable) probe has a test function;
+  * every §1 (CI-durable) probe has a test function, and a probe that spans
+    crates has one in each file `SPANNING` names for it;
   * every test function is registered in §1;
   * §2 (deferred) and §3 (laptop-only) probes have NO test, because claiming
     coverage that does not exist is the failure this file is written against.
@@ -58,11 +61,15 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SHEET = REPO / 'docs/design/WINDOWS_WALLET_PROBE_SHEET.md'
-SUITE = (
-    REPO / 'rust/shekyl-win-sec/tests/probes.rs',
-    REPO / 'rust/shekyl-cli/tests/rpc_session_e2e.rs',
-    REPO / 'rust/shekyl-wallet-rpc/tests/http_get_version.rs',
-)
+SUITE = REPO / 'rust/shekyl-win-sec/tests/probes.rs'
+# A probe that spans crates: its id, and the file in each crate that holds a
+# half of it. Every half carries the probe's name.
+SPANNING = {
+    10: (
+        REPO / 'rust/shekyl-cli/tests/rpc_session_e2e.rs',
+        REPO / 'rust/shekyl-wallet-rpc/tests/http_get_version.rs',
+    ),
+}
 
 # A registry row: `| P-7 | …`. Anchored at line start so prose mentions of a
 # probe id (§4's results discussion is full of them) cannot be mistaken for
@@ -89,16 +96,13 @@ def sheet_sections() -> dict[int, set[int]]:
     return out
 
 
-def implemented() -> set[int]:
-    return {
-        int(n)
-        for path in SUITE
-        for n in TEST_FN.findall(io.open(path, encoding='utf-8').read())
-    }
+def probes_in(path: pathlib.Path) -> set[int]:
+    return {int(n) for n in TEST_FN.findall(io.open(path, encoding='utf-8').read())}
 
 
 def main() -> int:
-    for path in (SHEET, *SUITE):
+    halves = [half for files in SPANNING.values() for half in files]
+    for path in (SHEET, SUITE, *halves):
         if not path.is_file():
             print(f'FAIL: missing {path.relative_to(REPO)}')
             return 1
@@ -106,9 +110,21 @@ def main() -> int:
     sections = sheet_sections()
     ci_durable = sections.get(1, set())
     deferred = sections.get(2, set()) | sections.get(3, set())
-    have = implemented()
+    found = {path: probes_in(path) for path in (SUITE, *halves)}
+    have = set().union(*found.values())
 
     problems = []
+
+    for probe, files in sorted(SPANNING.items()):
+        lost = [path for path in files if probe not in found[path]]
+        if lost:
+            problems.append(
+                f'P-{probe} spans {len(files)} crates, and its half is NOT '
+                'implemented in: '
+                + ', '.join(str(path.relative_to(REPO)) for path in lost)
+                + '\n    The other half still carries the name, so without '
+                  'this check the probe would read as whole.'
+            )
 
     missing = sorted(ci_durable - have)
     if missing:
