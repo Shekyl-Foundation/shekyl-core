@@ -32,8 +32,11 @@ use shekyl_win_sec::service::{Manager, Service, ServiceSpec, State};
 const RESTART_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
 
 /// How long the cycle may take: every refused start and every delay, with
-/// room for a loaded runner.
-const CYCLE_WITHIN: Duration = Duration::from_secs(60);
+/// room for a loaded runner. The first start runs a freshly copied
+/// executable, which the platform may scan before it runs: on a Windows
+/// host the first refusal came 38 s after the start, and the two restarts
+/// about a second each after their delays.
+const CYCLE_WITHIN: Duration = Duration::from_secs(180);
 
 /// The service manager's event for a failure it answers with an action:
 /// "terminated unexpectedly ... the following corrective action will be

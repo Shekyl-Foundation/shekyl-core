@@ -603,7 +603,7 @@ jobs:
           # `--color never`: PowerShell's redirect stripped cargo's colour
           # codes, a raw handle keeps them, and "Running" followed by an
           # escape is not the "Running " the floors below look for.
-          cmd /c "cargo test --locked --color never -p shekyl-options -p shekyl-daemon-config -p shekyl-daemon -p shekyl-daemon-rpc -p shekyl-process -p shekyl-spawn -p shekyl-rpc-transport -p shekyl-os-account -p shekyl-chain-ingest -p shekyl-chain-store -p shekyl-curve-tree -p shekyl-mempool -p shekyl-node -p shekyl-store-codec -p shekyl-service-install --no-fail-fast > daemon-crates.out 2>&1"
+          cmd /c "cargo test --locked --color never -p shekyl-options -p shekyl-daemon-config -p shekyl-daemon -p shekyl-daemon-rpc -p shekyl-process -p shekyl-spawn -p shekyl-rpc-transport -p shekyl-os-account -p shekyl-chain-ingest -p shekyl-chain-store -p shekyl-curve-tree -p shekyl-mempool -p shekyl-node -p shekyl-store-codec -p shekyl-service-install -p shekyld --no-fail-fast > daemon-crates.out 2>&1"
           $rc = $LASTEXITCODE
           # shekyl-win-sec's library alone: its probes are the step below.
           # Appended the same way, so its "Running" line is in order too.
@@ -657,7 +657,11 @@ jobs:
           # four install tests against the real service manager, registry
           # and file system, under each test's own names, which need this
           # elevated runner (12).
-          $floors = @{ 'shekyl_options-' = 25; 'shekyl_daemon-' = 30; 'shekyl_daemon_config-' = 60; 'shekyl_daemon_rpc-' = 164; 'dc_q21_a_fault_ends_with_its_code-' = 4; 'shekyl_spawn-' = 3; 'shekyl_rpc_transport-' = 40; 'local_peer_check-' = 1; 'shekyl_os_account-' = 8; 'shekyl_win_sec-' = 7; 'shekyl_service_install-' = 12; 'shekyl_chain_ingest-' = 327; 'shekyl_chain_store-' = 504; 'shekyl_curve_tree-' = 220; 'store_kat-' = 3; 'shekyl_mempool-' = 28; 'shekyl_node-' = 58; 'shekyl_store_codec-' = 17 }
+          # shekyld's service_failure (RT-W14 step 2; Rick, 2026-12-12): a
+          # refused start under the real service manager, restarted once per
+          # delay of the install's failure policy and then left stopped with
+          # its exit code; elevated, its own service (1).
+          $floors = @{ 'shekyl_options-' = 25; 'shekyl_daemon-' = 30; 'shekyl_daemon_config-' = 60; 'shekyl_daemon_rpc-' = 164; 'dc_q21_a_fault_ends_with_its_code-' = 4; 'shekyl_spawn-' = 3; 'shekyl_rpc_transport-' = 40; 'local_peer_check-' = 1; 'shekyl_os_account-' = 8; 'shekyl_win_sec-' = 7; 'shekyl_service_install-' = 12; 'service_failure-' = 1; 'shekyl_chain_ingest-' = 327; 'shekyl_chain_store-' = 504; 'shekyl_curve_tree-' = 220; 'store_kat-' = 3; 'shekyl_mempool-' = 28; 'shekyl_node-' = 58; 'shekyl_store_codec-' = 17 }
           $lines = Get-Content daemon-crates.out
           foreach ($binary in $floors.Keys) {
             $at = ($lines | Select-String -Pattern ("Running .*\\deps\\" + [regex]::Escape($binary)) | Select-Object -First 1).LineNumber
