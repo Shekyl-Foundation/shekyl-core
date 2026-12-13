@@ -433,10 +433,14 @@ systemctl --user enable --now shekyl-wallet-rpc@testnet
 ```
 
 Before every start the unit checks the configuration with the same
-arguments. A wallet that cannot be opened (the file missing or readable
-by another account, a wrong password) ends the server with its own exit
-status, apart from a configuration refusal, and the reason is in
-`journalctl --user -u shekyl-wallet-rpc@testnet`. The unit restarts a
+arguments. A wallet that cannot be opened ends the server with status 4,
+apart from a configuration refusal's 2: the password file missing or
+readable by another account, the wallet's files missing or of another
+network, a wrong password, or the wallet held open by another program.
+The check finds the file faults before the start; a wrong password shows
+at the start. The reason is in
+`journalctl --user -u shekyl-wallet-rpc@testnet`. The wallet opens while
+the node is still down, so a reboot does not use up the restarts. The unit restarts a
 failed exit 30 seconds later, with the daemon unit's limit of three
 starts in 600 seconds, then shows as failed. Fix the cause, then clear it:
 

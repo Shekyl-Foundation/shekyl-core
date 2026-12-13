@@ -139,8 +139,16 @@ never was. A launch staked; it did not reopen the stake it had made.
   names, kinds and checks. A start that names a wallet opens it through
   the body the `open_wallet` method runs, so the stake engine's tasks
   start as they do on a client's open, before the server takes a request.
-  A wallet that cannot be opened ends the server with its own exit
-  status.
+  The open dials nothing, so it succeeds while the node is down. A wallet
+  or password file that is refused ends the server with status 4
+  (`EXIT_WALLET_REFUSED`, `shekyl_daemon_config::exit`): the password
+  file missing or readable by another account, the wallet's files
+  missing, damaged or of another network, a wrong password, or a lock
+  another process holds. `--config-verify` exits 4 for the faults it can
+  see without decrypting: the password file, and the wallet's files. A
+  fault in the options' shape (one set without the other, a `wallet-dir`
+  that disagrees with `wallet-file`'s folder) is a configuration
+  refusal, status 2.
 - **The unit.** `shekyl-wallet-rpc@<network>`, a systemd user template
   installed in `/usr/lib/systemd/user` and enabled by the wallet's own
   account (`systemctl --user enable --now shekyl-wallet-rpc@testnet`),

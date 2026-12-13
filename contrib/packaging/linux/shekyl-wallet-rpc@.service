@@ -18,10 +18,13 @@
 # ~/.shekyl/shekyl-wallet-rpc-<network>.toml, sets `wallet-file` (the
 # absolute path of the wallet's <name>.wallet) and `wallet-password-file`
 # (a file only this account can read, never the daemon's account's;
-# SWR-Q2). A wallet that cannot be opened at start (the file missing or
-# readable by another account, the password wrong, the wallet locked)
-# ends the server with its own exit status, so it is told apart from a
-# configuration refusal.
+# SWR-Q2). A wallet that cannot be opened at start (the password file
+# missing or readable by another account, the wallet's files missing or
+# of another network, the password wrong, the wallet held by another
+# process) ends the server with status 4 (EXIT_WALLET_REFUSED), told
+# apart from a configuration refusal's 2. --config-verify exits 4 for
+# the faults it sees without decrypting. The open dials nothing, so the
+# wallet opens while the node is down.
 [Unit]
 Description=Shekyl wallet RPC server (%i)
 # A failed start or exit is restarted 30 seconds later, at most three times
