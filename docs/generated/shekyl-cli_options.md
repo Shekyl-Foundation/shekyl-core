@@ -15,8 +15,6 @@
 | `daemon-socks` | IP endpoint (`address:port`) | — | both | no | A SOCKS5 proxy for the connections to another computer; the proxy resolves names. Required for an onion. |
 | `debug` | switch | — | both | no | Print the machine detail of a failure. |
 | `wallet-password-file` | absolute path, or `stdin` | — | both | no | The wallet password: a file only this account can read, or `stdin` for one line of standard input. Required when standard input is not a terminal. |
-| `archival-complete-tree` | switch | — | both | no | Post a Foundation CompleteTree bond before the first command: unbounded disk, no reward. Needs wallet-file. |
-| `archival-acknowledge` | `serve without reward` | — | command line | no | The exact phrase that accepts archival-complete-tree's terms when standard input is not a terminal. |
 | `json` | switch | — | command line | no | Print one JSON object per command. Seeds and passwords are never included. |
 | `script-file` | absolute path | — | command line | no | Run the commands in this file as one session. `#` starts a comment. The first failure stops the file. |
 | `log-file` | absolute path | — | both | no | A log file. Unset, logs go to standard error and no file is written. |

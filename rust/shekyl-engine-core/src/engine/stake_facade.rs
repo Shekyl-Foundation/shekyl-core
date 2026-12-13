@@ -8,14 +8,14 @@
 //! This type is the **ownership cut** for new staking / drain / claim
 //! behavior (`ENGINE_COMPOSITION_DECOMPOSITION.md`). Bodies of methods that
 //! already existed on [`Engine`] stay in those workflow modules
-//! (`principal_stake`, `bond_orchestrator`, `drain_*`, `pscan`, serving);
+//! (`bond_orchestrator`, `drain_*`, `pscan`, serving);
 //! this façade **forwards** to them so GUI/CLI keep compiling against the
 //! inherent names. New verbs land here first, not as a new inherent
 //! `Engine::` method.
 //!
 //! [`Engine::stake`] is always a view — including for non-stakers.
-//! Handle-gated verbs (`stake_in`) still fail closed inside the body
-//! (`StakeInError::NotStaking`). [`Engine::has_stake_engine`] is the
+//! Handle-gated verbs still fail closed inside their bodies.
+//! [`Engine::has_stake_engine`] is the
 //! predicate for a resident actor. The exit pair (`unstake` /
 //! `collect_unstaked`) landed here with PR-C
 //! ([`unstake_facade`](super::unstake_facade) — the freeze held).
@@ -26,11 +26,9 @@ use shekyl_engine_file::WalletFile;
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::bond_orchestrator::{FirstStakeError, FirstStakeOutcome, StakePosture};
+use super::bond_orchestrator::{StakeError, StakeOutcome, StakePosture};
 use super::drain_facade::{DrainOutcome, DrainToPrincipalError};
 use super::drain_read::DrainBalanceReadError;
-use super::pending::PendingTx;
-use super::principal_stake::StakeInError;
 use super::pscan::start::{PScanHandle, PScanStartError};
 use super::stake_engine::serving::{ServingHandle, ServingStartError};
 use super::staking_read::{StakingLedgerSnapshot, StakingReadError, StakingReadView};
@@ -90,23 +88,6 @@ where
 {
     fn clone(&self) -> Self {
         *self
-    }
-}
-
-#[allow(private_bounds)]
-impl<'a, S, D, L, E, R, P, F> StakeFacade<'a, S, D, L, E, R, P, F>
-where
-    S: EngineSignerKind,
-    D: DaemonEngine,
-    L: LedgerEngine,
-    E: EconomicsEngine,
-    R: RefreshEngine,
-    P: PendingTxEngine,
-    F: PersistenceEngine,
-{
-    /// Fund the active persona (`Engine::stake_in`).
-    pub async fn stake_in(&self, amount: AtomicUnits) -> Result<PendingTx, StakeInError> {
-        self.engine.stake_in(amount).await
     }
 }
 
@@ -191,15 +172,17 @@ where
     P: PendingTxEngine,
     Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>: Send + Sync,
 {
-    /// First-stake bond assemble (W2 resume / first call). The fill reads
-    /// the shards the bond owes from the wallet's own daemon before anything
-    /// is posted (`WSS-Q4`).
-    pub async fn first_stake(
+    /// Stake `amount` at the cursor persona: fund it and plan its bond
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q1). The fill reads the shards the bond
+    /// owes from the wallet's own daemon before anything is durable
+    /// (`WSS-Q4`).
+    pub async fn stake(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
         slot: u32,
+        amount: AtomicUnits,
         posture: StakePosture,
-    ) -> Result<FirstStakeOutcome, FirstStakeError> {
-        Engine::first_stake(engine, slot, posture).await
+    ) -> Result<StakeOutcome, StakeError> {
+        Engine::stake_entry(engine, slot, amount, posture).await
     }
 }
 
@@ -272,7 +255,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::engine::test_support::{non_staker_engine, staker_engine};
     use crate::engine::StakedBalance;
     use shekyl_units::AtomicUnits;
@@ -302,19 +284,6 @@ mod tests {
         assert!(via_facade.outputs.is_empty());
         assert!(via_facade.pscan_synced_height.is_none());
         assert!(!via_facade.recovery_pending_reopen);
-    }
-
-    /// This bites against a façade `stake_in` that skipped the handle check.
-    /// It does NOT cover the active-persona funding path.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn stake_in_via_facade_on_a_non_staker_is_not_staking() {
-        let (_tmp, engine) = non_staker_engine(SEED);
-        let err = engine
-            .stake()
-            .stake_in(AtomicUnits::from_raw(50_000))
-            .await
-            .expect_err("a non-staker cannot stake_in");
-        assert!(matches!(err, StakeInError::NotStaking), "got {err:?}");
     }
 
     /// This bites against `has_stake_engine` drifting from the resident

@@ -1068,6 +1068,15 @@ de-risking the multi-daemon reopen in advance.
   (`tx_resend`, which returns the send to this session and its automatic
   rung) or abandons (`abandon_tx`). A held row with no bytes alarms
   `HeldBytesMissing`.
+- **The one exception: a stake's funding (SV-Q2 W2, ruled 2026-12-09).**
+  A stake's funding saved in an earlier session and still able to land is
+  offered again by the wallet, once per session, without the user
+  (`SINGLE_STAKE_ENTRY.md` SV-Q2; `funding_fates_resending`,
+  `pscan/plan_tick.rs`). Its plan is sealed and waits on exactly those
+  bytes, the same txid, so the re-offer is rung 1 and a resend the user
+  would make anyway. Its verdict is recorded through the same
+  `resend_held` path `tx_resend` takes. A send that landed or can no
+  longer land is not offered.
 - **`P`-submitter (SP-T4a):** relies solely on daemon-owned relay; there is
   no relay field left to branch on. Confirmed against the SP-T4 broadcast
   design.

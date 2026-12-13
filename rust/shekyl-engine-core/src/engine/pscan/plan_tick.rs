@@ -12,9 +12,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use shekyl_engine_state::pending_post_block::{EndedPlan, PlanEnding};
-use shekyl_engine_state::{DrainedEndedPlan, PendingPostBlock, WaitingStake};
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_engine_state::pending_post_block::{EndedPlan, PlanEnding, PlanWait};
+use shekyl_engine_state::{DrainedEndedPlan, FundingFate, PendingPostBlock, WaitingStake};
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::dispatch::{DispatchError, PendingPostStore, PendingSealStore, TickEvidence};
@@ -47,18 +49,78 @@ pub(crate) trait BondPlanSigner: Send + Sync + 'static {
         persona: PCanonicalId,
     ) -> impl std::future::Future<Output = ()> + Send;
 
-    /// The persona at `p_slot` ended without a bond: it stops being the
-    /// active persona, so it never receives a second funding, and its
-    /// retirement is not held back as active. Called for every ended plan on
-    /// every tick. The actor call is idempotent, so a tick whose previous
-    /// call failed deactivates it on the next one.
+    /// The persona at `p_slot` ended without a bond: it stops serving, so it
+    /// never receives a second funding, and its retirement is not held back
+    /// as serving. Called for every ended plan on every tick. The actor call
+    /// is idempotent, so a tick whose previous call failed stops it on the
+    /// next one.
     fn persona_ended(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send;
+
+    /// The persona at `p_slot` has a signed post with no terminal verdict:
+    /// it serves (`SINGLE_STAKE_ENTRY.md` SV-Q4). Its due already began it;
+    /// this covers a reopen, which starts with only a matched bond serving.
+    /// Called for every such post on every tick, after the endings; the
+    /// actor call is idempotent, and a refusal (another persona serves) is
+    /// logged.
+    fn persona_serving(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send;
+
+    /// Whether the onion of the persona at `p_slot` is confirmed reachable
+    /// now (`SINGLE_STAKE_ENTRY.md` SV-Q4): its host mints an
+    /// `OnionConfirmed` for that slot at this call. Its bond post is sent
+    /// only then, so the post never names a persona nobody can reach. Asked
+    /// at selection, under the pending lock, so it does not wait; and again
+    /// immediately before the send, since a confirmation says nothing about
+    /// a later moment.
+    fn onion_confirmed(&self, p_slot: PSlot) -> bool;
 
     /// The ended persona at `p_slot` is durably retired (its retired record is
     /// in the scan's seal): its slot leaves the live staking record this
     /// session, as the open-time reconcile would, so staking again takes a
     /// new persona.
     fn slot_retired(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send;
+
+    /// What the send journal says about each funding send in `txs`
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q2). A send with no journal row is judged
+    /// only when no first stake is in its foreground: a foreground stake
+    /// seals its plan before its send's row exists.
+    fn funding_fates(
+        &self,
+        txs: BTreeSet<TxHash>,
+    ) -> impl std::future::Future<Output = BTreeMap<TxHash, FundingFate>> + Send;
+
+    /// Offer the saved bytes of the funding send `tx` to the daemon again
+    /// (SV-Q2's W2 window: saved, then the wallet stopped before the
+    /// daemon's answer). A refusal is logged; the send's fate still ends
+    /// the plan.
+    fn resend_funding(&self, tx: TxHash) -> impl std::future::Future<Output = ()> + Send;
+}
+
+/// The funding sends still awaited (`SINGLE_STAKE_ENTRY.md` SV-Q2), judged
+/// from the journal before the plan pass, with each one's fate.
+///
+/// A send saved in an earlier session that may still land is offered to the
+/// daemon again, once per session: its bytes are durable and nothing else
+/// re-offers a send this session did not dispatch (W2). A send that landed
+/// or can no longer land is not.
+pub(crate) async fn funding_fates_resending<S: PendingSealStore, G: BondPlanSigner>(
+    store: &PendingPostStore<S>,
+    signer: &G,
+    resent_this_session: &mut BTreeSet<TxHash>,
+) -> Result<BTreeMap<TxHash, FundingFate>, DispatchError> {
+    let awaiting = store
+        .read(PendingPostBlock::awaiting_funding_txs)
+        .await
+        .map_err(|e| DispatchError::Store(Box::new(e)))?;
+    if awaiting.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let fates = signer.funding_fates(awaiting).await;
+    for (tx, fate) in &fates {
+        if *fate == FundingFate::Pending && resent_this_session.insert(*tx) {
+            signer.resend_funding(*tx).await;
+        }
+    }
+    Ok(fates)
 }
 
 /// A post never sent whose reference is no longer the canonical one for
@@ -145,7 +207,7 @@ pub(super) fn end_spent_elsewhere(
 /// The sign phase (outside the pending lock): the engine assembles and seals
 /// the signed post itself, through the same gate; this records what blocked
 /// an attempt, and ends a plan that is unbondable, or still blocked for a
-/// limited reason past its maximum wait. An ended persona is deactivated at
+/// limited reason past its maximum wait. An ended persona stops serving at
 /// once.
 pub(super) async fn sign_due<S: PendingSealStore, G: BondPlanSigner>(
     store: &PendingPostStore<S>,
@@ -165,11 +227,35 @@ pub(super) async fn sign_due<S: PendingSealStore, G: BondPlanSigner>(
     };
     let ended = match attempt {
         PlanAttempt::Signed | PlanAttempt::Raced => None,
+        PlanAttempt::StopGap(gap) => {
+            let until = tip.saturating_add(gap);
+            store
+                .mutate(|block| {
+                    // It no longer waits on the other persona, only on its
+                    // own later due.
+                    let mut changed = block.start_entry_gap(&target.persona(), until);
+                    changed |= block.set_sign_wait(&target.persona(), None);
+                    (changed, ())
+                })
+                .await
+                .map_err(|e| DispatchError::Store(Box::new(e)))?;
+            tracing::info!(
+                gap = gap.to_raw(),
+                "staking: the persona that served has stopped; a due stake begins after \
+                 its gap"
+            );
+            None
+        }
         PlanAttempt::Wait(wait) => {
             let waited_out = wait.is_limited() && past_max_wait(target.due(), tip);
             let ended = store
                 .mutate(|block| {
                     let mut changed = block.set_sign_wait(&target.persona(), Some(wait));
+                    // A plan that waits on another persona's serving takes
+                    // the gap after its stop (SV-Q7).
+                    if wait == PlanWait::PredecessorServing {
+                        changed |= block.await_predecessor_stop(&target.persona());
+                    }
                     let ended = waited_out
                         .then(|| block.end_plan(&target.persona(), PlanEnding::WaitedOut, at))
                         .flatten();
@@ -227,6 +313,9 @@ pub(crate) struct TickOutcome {
 
 /// What the plan half of phase 1 decided, under the pending lock.
 pub(super) struct PlanPass {
+    /// Plans whose funding send can no longer land (SV-Q2): ended as
+    /// `unfunded`, with nothing to drain.
+    pub(super) unfunded: Vec<EndedPlan>,
     /// Plans (or posts never sent) whose reserved funding was spent by
     /// another transaction this tick: ended as `spent_elsewhere`.
     pub(super) spent_elsewhere: Vec<EndedPlan>,
@@ -240,33 +329,53 @@ pub(super) struct PlanPass {
     /// Slots of ended personas whose retirement is durable: their records
     /// were dropped this tick, and they leave the live staking record.
     pub(super) retired_slots: Vec<PSlot>,
-    /// Every ended plan's slot. Each tick deactivates these, so a failed
-    /// deactivation is retried while the row remains.
+    /// Every ended plan's slot. Each tick stops these serving, so a failed
+    /// stop is retried while the row remains.
     pub(super) ended_slots: Vec<PSlot>,
+    /// The slot of every signed post with no terminal verdict. Each tick
+    /// begins these serving, after the endings.
+    pub(super) serving_slots: Vec<PSlot>,
 }
 
-/// The plan half of phase 1: end what was spent elsewhere, drop ended plans
-/// whose persona the scan has durably retired, find the ended plans whose
-/// funding is drained (the task retires them) and the one drain owed, and,
-/// from a covered seal only, choose what to sign. Returns whether the block
-/// changed.
+/// The plan half of phase 1: take up the funding the scan found and end the
+/// plans whose funding send can no longer land (SV-Q1, SV-Q2), end what was
+/// spent elsewhere, drop ended plans whose persona the scan has durably
+/// retired, find the ended plans whose funding is drained (the task retires
+/// them) and the one drain owed, and, from a covered seal only, choose what
+/// to sign. Returns whether the block changed.
+#[allow(clippy::too_many_arguments)] // each is a distinct input of the one pass; a struct would only rename them.
 pub(super) fn plan_pass(
     block: &mut PendingPostBlock,
     evidence: &TickEvidence<'_>,
+    fates: &BTreeMap<TxHash, FundingFate>,
     covered: bool,
     reorg_depth: BlockCount,
     tip: ChainCount,
     at: BlockHeight,
 ) -> (bool, PlanPass) {
     let funded_slots: BTreeSet<PSlot> = evidence.funding.values().map(|f| f.p_slot).collect();
+    let mut landed: BTreeMap<PSlot, Vec<(GlobalOutputIndex, BlockHeight)>> = BTreeMap::new();
+    for (gindex, place) in evidence.funding {
+        landed
+            .entry(place.p_slot)
+            .or_default()
+            .push((*gindex, place.height));
+    }
+    let (funding_changed, unfunded) = block.resolve_funding(&landed, fates, at);
     let spent_elsewhere = end_spent_elsewhere(block, evidence, at);
     let dropped = block.drop_retired_plans(evidence.retired);
-    let changed = !spent_elsewhere.is_empty() || !dropped.is_empty();
+    let changed = funding_changed || !spent_elsewhere.is_empty() || !dropped.is_empty();
     let retired_slots = dropped.iter().map(|e| e.p_slot).collect();
     let ended_slots = block
         .ended_plans()
         .iter()
         .map(|ended| ended.p_slot)
+        .collect();
+    let serving_slots = block
+        .posts()
+        .iter()
+        .filter(|post| post.terminal.is_none())
+        .map(|post| post.p_slot)
         .collect();
     let drained: Vec<DrainedEndedPlan> = block
         .drained_plans(&funded_slots, evidence.scanned_through)
@@ -282,26 +391,39 @@ pub(super) fn plan_pass(
     (
         changed,
         PlanPass {
+            unfunded,
             spent_elsewhere,
             drained,
             sign,
             drain_owed,
             retired_slots,
             ended_slots,
+            serving_slots,
         },
     )
 }
 
 /// After the seal that decided them: each durably retired slot leaves the
-/// live staking record, and every ended plan's persona stops being the
-/// active one. The second call covers endings from earlier ticks whose
-/// deactivation did not land.
+/// live staking record, every ended plan's persona stops serving, and then
+/// every signed post's persona serves. The second call covers endings from
+/// earlier ticks whose stop did not land.
 pub(super) async fn report_plan_endings<G: BondPlanSigner>(signer: &G, pass: &PlanPass) {
     for slot in &pass.retired_slots {
         signer.slot_retired(*slot).await;
     }
     for slot in &pass.ended_slots {
         signer.persona_ended(*slot).await;
+    }
+    for slot in &pass.serving_slots {
+        signer.persona_serving(*slot).await;
+    }
+    if !pass.unfunded.is_empty() {
+        tracing::warn!(
+            count = pass.unfunded.len(),
+            "staking: the payment that would have started a stake did not go through; the \
+             stake was stopped, nothing was set aside, and the amount is still in this \
+             wallet's balance"
+        );
     }
     let ended = &pass.spent_elsewhere;
     if !ended.is_empty() {

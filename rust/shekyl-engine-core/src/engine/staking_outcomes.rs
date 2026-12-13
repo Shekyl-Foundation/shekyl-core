@@ -190,6 +190,10 @@ fn plan_wait(wait: PlanWait) -> &'static str {
              why). It is retried; if this lasts too long, the stake stops and its funds \
              come back to this wallet."
         }
+        PlanWait::PredecessorServing => {
+            "Your stake is due, but another of your stakes is still being served from this \
+             wallet. Only one is served at a time, so this one starts when that one stops."
+        }
     }
 }
 
@@ -298,6 +302,15 @@ impl ReportedOutcome {
                 ),
                 false,
             ),
+            OutcomeKind::Unfunded => (
+                format!(
+                    "The payment that would have started this {} did not go through, \
+                     so it was stopped. Nothing was set aside, and the amount is still \
+                     in this wallet's balance.",
+                    noun(self.kind)
+                ),
+                false,
+            ),
         };
         if linkable && self.sent {
             format!("{sentence} {LINKAGE_SENTENCE}")
@@ -307,10 +320,13 @@ impl ReportedOutcome {
     }
 
     /// Whether the ending returned funds: every ending but the zero-fee
-    /// claim's, which held none.
+    /// claim's and the unfunded stake's, which held none.
     #[must_use]
     pub fn returned_funds(&self) -> bool {
-        !matches!(self.outcome, OutcomeKind::EndedUnconfirmed(_))
+        !matches!(
+            self.outcome,
+            OutcomeKind::EndedUnconfirmed(_) | OutcomeKind::Unfunded
+        )
     }
 }
 

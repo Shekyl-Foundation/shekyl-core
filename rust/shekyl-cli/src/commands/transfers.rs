@@ -18,8 +18,8 @@ use super::{format_amount, format_amount_str, require_open};
 use crate::outcome::CommandResult;
 use crate::rpc_client::{RpcError, RpcSession};
 
-/// The handle fields of a `build_pending_tx`-shaped success (`transfer` and
-/// `stake_in` share this contract shape) that the confirm/submit flow needs.
+/// The handle fields of a `build_pending_tx`-shaped success (`transfer`'s
+/// contract shape) that the confirm/submit flow needs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BuiltPendingTx {
     pub id: String,
@@ -655,8 +655,8 @@ mod tests {
     /// CONTENT_GEN_MISMATCH on submit, leaving the reservation live), and
     /// the refusal MUST carry the reservation id so the abort path can
     /// release it — the `Discardable` arm is the type-level statement that
-    /// there is a live reservation to clean up. `transfer` and `stake_in`
-    /// both flow through this parse.
+    /// there is a live reservation to clean up. `transfer` flows through
+    /// this parse.
     #[test]
     fn missing_required_fields_refuse_with_the_discardable_id() {
         let missing_gen = json!({ "pending_tx_id": "42", "fee": "700" });

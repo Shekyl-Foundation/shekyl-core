@@ -241,7 +241,9 @@ stale summary would silently omit owed shards, is the one that earns its
 keep). A production enumeration authority would be a second representation of
 one fact, which is what D-1 rejected.
 
-**Q-5 — No serve-time off-switch: confirmed deliberate; the exit is Release.**
+**Q-5 — No serve-time off-switch: confirmed deliberate; the exit is Release.
+AMENDED 2026-12-10 by [`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) SV-Q5:
+a persisted stop ends serving before the bond's Release.**
 *(Ruled 2026-08-15, R3; verified at source.)* `verify_release_bond_post`
 (`bond_post.rs:571-586`) is holdings-kind-blind: a CompleteTree record releases
 under the same rules as any P. **Serving follows the bond**: bonded means
@@ -252,6 +254,22 @@ Named residue: the prune-disabled flag survives release (one-way), so a former
 foundation node's store retains everything after a clean exit —
 over-retention, conservative, harmless; the clear-path reopen criterion on the
 setter owns it.
+
+*Amendment, SV-Q5 (Rick, 2026-12-09; built 2026-12-10).* "Serving follows the
+bond" no longer holds to the Release. `unstake` persists a stop, then shuts the
+persona's host down; the wallet posts the Release itself once CEN-J16 admits it
+(`RELEASE_COOLDOWN_EPOCHS` past the last-served epoch, slashes settled through
+it), then drains. The unserved epochs between the stop and the Release are the
+ones `release_cooldown.rs`'s ratified guarantee already treats as exit-forgiven:
+unserved, earning nothing, with slashability ending at the Release's connect.
+The stop is not a serve-time off-switch in the sense ruled out above: the
+wallet carries it through to the Release, so an open wallet never leaves the
+persona bonded and unserving past the window. A wallet closed after `unstake`
+posts no Release until it reopens; until then the persona is bonded and
+unserving, exactly as for any closed staking wallet, and an unserved epoch
+past the window is slashed at its deadline. The stop adds no exposure a
+closed wallet does not already carry. The text above is kept as the ruling of
+2026-08-15.
 
 **AF-1 (slice-3 agent finding, ruled R5) — `PostureMismatch` omitted; the
 brief's oracle did not exist.** Nothing posture-shaped is durable wallet-side
@@ -398,7 +416,12 @@ corrected.
    holdings-kind-blind (`bond_post.rs:571-586`), so a CompleteTree record
    releases under exactly the rules every other P does. There is deliberately
    no way to stop serving while *remaining* bonded: that state is the silent
-   slash this round exists to make unreachable. **Residue, accepted and
+   slash this round exists to make unreachable. *(AMENDED 2026-12-10, SV-Q5:
+   `unstake`'s persisted stop ends serving and always leads to the Release,
+   which the wallet posts once CEN-J16 admits it; while the wallet is open the
+   unserved interval is the cooldown's exit-forgiven window. A wallet closed
+   after the stop is bonded and unserving like any closed staking wallet. See
+   the Q-5 amendment in §3.)* **Residue, accepted and
    named:** the prune-disabled flag survives the release, so a former
    foundation node's store keeps retaining everything after a clean exit. That
    is over-retention — it costs disk and nothing else — and it fails in the
@@ -410,7 +433,12 @@ corrected.
    serving host from it (fail-closed at open; see the F-3 retraction in §2 for
    the three call sites and why their asymmetry is correct). No local setting
    can create, change, or suppress the posture — only bond lifecycle events
-   can.
+   can. *(AMENDED 2026-12-10, SV-Q5: the persisted bond record and a persisted
+   stop together decide it. A bonded persona serves at open unless the record
+   holds its stop, and `unstake` writing that stop is a bond lifecycle event:
+   the first step of the exit, which the wallet carries through Release and
+   drain. Which one bonded persona serves at open is SV-Q4's rule,
+   `SINGLE_STAKE_ENTRY.md` §2.)*
 5. **The host still never chooses its own duty:** the prefix arm is reported
    by the pinner, same as the list arm — the `ServeSet` no-public-constructor
    rule is preserved.

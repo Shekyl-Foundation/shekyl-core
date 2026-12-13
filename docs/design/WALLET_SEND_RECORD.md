@@ -208,7 +208,7 @@ only, never the read path.
     addresses would leave the envelope (it projects amount, fee, height
     and state today, no address), and the contract permits a TCP
     listener (`shekyl-wallet-rpc/src/server.rs` `ListenAddr`), not only
-    the 0600-UDS spawn path. A `stake_in` row has no address to project:
+    the 0600-UDS spawn path. A stake's funding row (`stake`'s since 2026-12-09; `stake_in`'s before, now REJECTED) has no address to project:
     it records `SendDestination::OwnPersonaFunding`, and a projection of
     it names that kind, never a persona key. A payment to a multisig
     group records `SendDestination::Group`, the group address's
@@ -273,7 +273,7 @@ only, never the read path.
   knob.** The row records the send the wallet actually made:
   `recipients[{destination, amount, rid}]`, fee, change, heights,
   state. The destination is the address the user sent to, or for a
-  `stake_in` the kind `OwnPersonaFunding` (send-journal block version 5):
+  stake's funding (`stake_in`'s when ruled; `stake`'s since 2026-12-09) it is the kind `OwnPersonaFunding` (send-journal block version 5):
   a persona has no address, and the row never holds a persona's keys.
   For a multisig group (block version 7, R-37) it is the group address's
   fingerprint: a group's address is a file of four kilobytes and more,

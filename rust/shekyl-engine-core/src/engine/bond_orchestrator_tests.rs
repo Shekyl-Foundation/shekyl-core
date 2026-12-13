@@ -11,6 +11,52 @@
 //! counts the workflow file, not its test suite (the
 //! `transfer/transfer_pending_tx_tests.rs` pattern).
 
+/// The funding carries `amount + cover` with the cover strictly inside one
+/// rung (`ARCHIVAL_COVER_DRAW.md` §8): never the amount verbatim, never a
+/// full rung on top. The invariant, not a value: the draw is random. Red
+/// edit: return `Ok(amount)` from `funded_with_cover` and the first
+/// assertion fails.
+#[test]
+fn the_funding_carries_a_sub_rung_cover_on_top_of_the_amount() {
+    let rung = shekyl_archival_retention::archival_params().bond_floor_atomic;
+    let amount = AtomicUnits::from_raw(50_000);
+    for _ in 0..64 {
+        let funded = super::funded_with_cover(amount).expect("a live entropy source");
+        assert!(funded > amount, "{funded:?}: the cover must be positive");
+        assert!(
+            funded < AtomicUnits::from_raw(50_000 + rung),
+            "{funded:?}: the cover must stay under one rung"
+        );
+    }
+}
+
+/// The funding is one output to the persona being staked, carrying the
+/// funded amount, so its bond post spends one input from it (GF4b-2,
+/// `SINGLE_STAKE_ENTRY.md` SV-Q1). Red edit: push a second recipient in
+/// `stake_funding_request` and the count assertion fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_funding_is_one_output_to_the_persona_being_staked() {
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 7).await;
+    let stake = engine.stake_handle().expect("a staker");
+    let handle = stake.mint_handle(PSlot::from_raw(3)).await.expect("mint");
+    let destination = stake
+        .persona_payment_destination(handle)
+        .await
+        .expect("the persona's payment keys");
+    let funded = AtomicUnits::from_raw(50_123);
+
+    let request = super::stake_funding_request(destination.clone(), funded);
+
+    assert_eq!(request.recipients.len(), 1, "one funding output");
+    assert_eq!(
+        request.recipients[0].destination,
+        TxDestination::OwnPersona(destination),
+        "the output pays the persona's keys, not an address"
+    );
+    assert_eq!(request.recipients[0].amount_atomic_units, funded);
+    assert_eq!(request.recipients[0].rid, None);
+}
+
 /// The stake error surface never carries persona funding amounts or
 /// gindexes (the most-logged-surface discipline): every numeric-bearing
 /// arm is reduced to its name, on BOTH the preflight sanitizer and the
@@ -70,24 +116,6 @@ fn a_post_funding_limit() -> usize {
     .get()
 }
 
-/// The vin-headroom refusal takes its OWN first-stake arm — both standing
-/// buckets misdiagnose it (rule 82): `Funding`'s "-29500 fund and retry"
-/// makes fragmentation worse, and `State`'s corrupt-state diagnosis is
-/// false (the funding is intact). Routing it to either bucket turns this
-/// red.
-#[test]
-fn a_fragmented_pool_is_its_own_first_stake_refusal() {
-    let max = a_post_funding_limit();
-    let mapped = super::preflight_error(&super::BondAssemblyError::TooManyFundingInputs {
-        count: max + 5,
-        max,
-    });
-    assert!(
-        matches!(mapped, super::FirstStakeError::FundingFragmented { max: m } if m == max),
-        "got {mapped:?}"
-    );
-}
-
 use super::*;
 use shekyl_curve_tree::{should_reanchor, BlockHash, CurveTreeRoot, REF_ANCHOR_AGE};
 use shekyl_types::BlockHeight;
@@ -100,7 +128,7 @@ use shekyl_types::BlockHeight;
 fn market_posture_has_no_holdings_until_assignment_exists() {
     assert!(matches!(
         StakePosture::Market.planned(),
-        Err(FirstStakeError::NoShardsAvailable)
+        Err(StakeError::NoShardsAvailable)
     ));
 }
 
@@ -218,6 +246,10 @@ use tokio::sync::RwLock as TokioRwLock;
 
 use crate::engine::test_support::dummy_daemon;
 
+/// An amount for the guard tests: every one of them refuses before the
+/// amount is weighed.
+const AMOUNT: shekyl_units::AtomicUnits = shekyl_units::AtomicUnits::from_raw(1_000_000_000);
+
 /// This suite's deterministic seed (multiplier 3).
 fn fixed_seed() -> [u8; shekyl_crypto_pq::account::SEED_BYTES] {
     crate::engine::test_support::fixed_seed(3)
@@ -241,7 +273,7 @@ async fn first_stake_refuses_a_fresh_slot_off_the_cursor() {
         .await
         .expect("close");
 
-    let engine = Engine::<SoloSigner>::open_full_with_first_stake_intent(
+    let engine = Engine::<SoloSigner>::open_full_with_stake_intent(
         &base_path,
         &creds,
         network,
@@ -253,13 +285,13 @@ async fn first_stake_refuses_a_fresh_slot_off_the_cursor() {
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    let err = Engine::first_stake(arc, 7, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 7, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("off-cursor");
     assert!(
         matches!(
             err,
-            FirstStakeError::WrongSlot {
+            StakeError::WrongSlot {
                 requested: 7,
                 expected: 0
             }
@@ -295,7 +327,7 @@ async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
         .await
         .expect("close");
 
-    let engine = Engine::<SoloSigner>::open_full_with_first_stake_intent(
+    let engine = Engine::<SoloSigner>::open_full_with_stake_intent(
         &base_path,
         &creds,
         network,
@@ -307,13 +339,10 @@ async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    let err = Engine::first_stake(arc.clone(), 0, StakePosture::Market)
+    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::Market)
         .await
         .expect_err("market staking has no shard to bond over yet");
-    assert!(
-        matches!(err, FirstStakeError::NoShardsAvailable),
-        "got {err:?}"
-    );
+    assert!(matches!(err, StakeError::NoShardsAvailable), "got {err:?}");
 
     // W1-clean: the wallet is not a staker, no slot was recorded, and the
     // monotone cursor did not move. A refusal that had written any of
@@ -328,13 +357,12 @@ async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
     assert_eq!(staking.p_slot, 0, "the cursor must not burn a slot");
 }
 
-/// A staker wallet resumes only a recorded bonded slot — and once ANY
-/// bonded persona has a confirmed on-chain post, every slot refuses
-/// `AlreadyStaked` (the wallet-level SA-DQ-1 idempotency: pre-fix, a
-/// call naming a different slot slipped past the per-slot check and
-/// minted a durable second first-stake).
+/// A staker wallet stakes only at the cursor, past every bonded slot: a
+/// bonded slot is never funded again (the no-reuse invariant), and a
+/// persona with a confirmed post does not refuse the next stake
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q6: B may be staked while A serves).
 #[tokio::test(flavor = "multi_thread")]
-async fn staker_first_stake_refuses_wrong_slots_and_confirmed_wallets_at_any_slot() {
+async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
     use shekyl_engine_state::pscan_cursor::PScanCursor;
     use shekyl_engine_state::pscan_state::{BondPostRecord, PScanState};
 
@@ -352,8 +380,7 @@ async fn staker_first_stake_refuses_wrong_slots_and_confirmed_wallets_at_any_slo
         .expect("persist bond record");
     engine.close(&creds).await.expect("close");
 
-    // W2 shape (durable slot, no post anywhere): resume must target the
-    // recorded slot; slot 4 is the WrongSlot refusal, not a second mint.
+    // A recorded slot is never funded again: the cursor is past it.
     let opened = Engine::<SoloSigner>::open_full(
         &base_path,
         &creds,
@@ -370,15 +397,15 @@ async fn staker_first_stake_refuses_wrong_slots_and_confirmed_wallets_at_any_slo
         .await
         .expect("bonded persona id");
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::first_stake(arc.clone(), 4, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
         .await
-        .expect_err("unrecorded slot on a staker");
+        .expect_err("a bonded slot on a staker");
     assert!(
         matches!(
             err,
-            FirstStakeError::WrongSlot {
-                requested: 4,
-                expected: 3
+            StakeError::WrongSlot {
+                requested: 3,
+                expected: 4
             }
         ),
         "got {err:?}"
@@ -390,8 +417,8 @@ async fn staker_first_stake_refuses_wrong_slots_and_confirmed_wallets_at_any_slo
     }
 
     // Seal confirmed-on-chain evidence for the bonded persona, then
-    // reopen: EVERY slot — the bonded one and any other — must refuse
-    // AlreadyStaked (wallet-level, not per-slot).
+    // reopen: the bonded slot still refuses, and the cursor slot passes
+    // every guard and reaches the daemon (the dead port).
     {
         let (file, _outcome) = shekyl_engine_file::WalletFile::open(
             &base_path,
@@ -428,23 +455,33 @@ async fn staker_first_stake_refuses_wrong_slots_and_confirmed_wallets_at_any_slo
     .expect("reopen with evidence")
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(opened));
-    for slot in [3u32, 4u32] {
-        let err = Engine::first_stake(arc.clone(), slot, StakePosture::SupportCompleteTree)
-            .await
-            .expect_err("confirmed wallet refuses every slot");
-        assert!(
-            matches!(err, FirstStakeError::AlreadyStaked),
-            "slot {slot}: got {err:?}"
-        );
-    }
+    let err = Engine::stake_entry(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
+        .await
+        .expect_err("the serving persona's slot");
+    assert!(
+        matches!(
+            err,
+            StakeError::WrongSlot {
+                requested: 3,
+                expected: 4
+            }
+        ),
+        "got {err:?}"
+    );
+    let err = Engine::stake_entry(arc.clone(), 4, AMOUNT, StakePosture::SupportCompleteTree)
+        .await
+        .expect_err("the dummy daemon answers nothing");
+    assert!(
+        matches!(err, StakeError::FeeEstimate(_)),
+        "a confirmed persona must not refuse the next stake: got {err:?}"
+    );
 }
 
-/// A **probe-adopted** slot (bond-watch sighting, SA-R-6) refuses
-/// `first_stake` as `AlreadyStaked` even while the pscan seal still lags
-/// (no `bond_post_matches` row yet). Pre-fix, this shape read as the W2
-/// phantom — durable slot, no match — and the resume path would mint a
-/// DUPLICATE JoinMarket post for a persona whose bond the principal scan
-/// had already observed on-chain.
+/// A **probe-adopted** slot (bond-watch sighting, SA-R-6) is never
+/// funded again, even while the pscan seal still lags (no
+/// `bond_post_matches` row yet): the adoption moves the cursor past it,
+/// so naming it is `WrongSlot`. A stake there would fund a second bond
+/// for a persona whose bond the principal scan already saw on-chain.
 #[tokio::test(flavor = "multi_thread")]
 async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -487,10 +524,19 @@ async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
         "the sighting bridge survives the reopen (no seal to refute it)"
     );
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::first_stake(arc, 0, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
         .await
-        .expect_err("a sighted slot is already staked, never a W2 resume");
-    assert!(matches!(err, FirstStakeError::AlreadyStaked), "got {err:?}");
+        .expect_err("a sighted slot is never funded again");
+    assert!(
+        matches!(
+            err,
+            StakeError::WrongSlot {
+                requested: 0,
+                expected: 1
+            }
+        ),
+        "got {err:?}"
+    );
 }
 
 /// One-block `ScanResult` continuing a fresh wallet (height 0 → 1).
@@ -615,11 +661,11 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
     );
 
     let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    let err = Engine::first_stake(arc, 0, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
         .await
         .expect_err("no actor is resident this session");
     assert!(
-        matches!(err, FirstStakeError::RecoveredPendingReopen),
+        matches!(err, StakeError::RecoveredPendingReopen),
         "got {err:?}"
     );
 }
@@ -632,8 +678,7 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
 /// AbsentWithinCovered — and (b) a post that did not re-mine loses its
 /// row (its adopted slot stays for the open-time sweep, and a later
 /// re-mine is re-adopted), while (c) rows below the fork survive
-/// untouched. Also the in-session healing edge for the first-stake
-/// AlreadyStaked guard: the orphaned row no longer wedges it.
+/// untouched.
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -804,7 +849,7 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
 /// is `fee_policy::tests`).
 #[test]
 fn bond_fee_refuses_what_the_send_path_refuses() {
-    use super::{bond_fee_estimates, FirstStakeError};
+    use super::{bond_fee_estimates, StakeError};
     use crate::engine::fee_policy::{CeilingViolation, ValidatedFeeEstimates};
     use crate::engine::traits::FeeEstimates;
     use shekyl_rpc_client::FeeRate;
@@ -831,7 +876,7 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
     let cap = crate::engine::fee_policy::absolute_fee_rate_cap();
     let gouging = snapshot(cap + 1, cap + 1, cap + 1);
     match bond_fee_estimates(gouging) {
-        Err(FirstStakeError::FeeUnreasonable(CeilingViolation::AboveAbsoluteCap { rate })) => {
+        Err(StakeError::FeeUnreasonable(CeilingViolation::AboveAbsoluteCap { rate })) => {
             assert_eq!(rate, cap + 1);
         }
         other => panic!("a gouging economy tier must be refused by class, got: {other:?}"),
@@ -840,7 +885,7 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
     // An inverted band is refused here for the same reason it is on the
     // send path, even though only `economy` is read.
     match bond_fee_estimates(snapshot(50, 20, 100)) {
-        Err(FirstStakeError::FeeUnreasonable(CeilingViolation::NonMonotonic { .. })) => {}
+        Err(StakeError::FeeUnreasonable(CeilingViolation::NonMonotonic { .. })) => {}
         other => panic!("bond must not be more permissive than send: {other:?}"),
     }
 

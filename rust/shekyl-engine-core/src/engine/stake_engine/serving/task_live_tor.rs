@@ -8,7 +8,9 @@
 //! Two runs, both ignored: a daemon and a persona, each on its own Tor,
 //! which `tor-pin-verify` runs by its full name on its Unix entries; and
 //! the floor-device falsifier that prints the persona's reachability for an
-//! outside dialer. The serving task's in-process lifecycle stays
+//! outside dialer. A third, a Tor restart that leaves the tip alone, is a
+//! function here and a test in the regtest harness. The serving task's
+//! in-process lifecycle stays
 //! in the parent module, on an unpinnable binary.
 
 #![cfg(test)]
@@ -310,6 +312,127 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
         !kill_tor_named_by(&persona_root),
         "the persona's Tor outlived its host's shutdown"
     );
+}
+
+/// **A restart of the persona's Tor does nothing to the tip** (Rick,
+/// 2026-12-12). The tip is read over the wallet's own daemon channel,
+/// never through the persona's Tor, so that Tor being started again says
+/// nothing about the daemon or the chain.
+///
+/// A persona serves on a real Tor with a fresh stamp in its tip cache and
+/// a tip producer the test holds and never reads on. Its onion is
+/// confirmed, its Tor is killed from outside, the same serving task brings
+/// a new Tor up, and the onion is confirmed again. Across all of it the
+/// cache answers with the stamp it had and the producer is never asked to
+/// read the daemon.
+///
+/// The cache answering is the read's answer: a host whose cache has no
+/// tip answers 503 and one whose cache has a tip serves
+/// (`shekyl-p-host`'s composition tests hold that), so a stamp that stands
+/// is a persona that kept serving through the restart.
+///
+/// No producer answers here, so a cleared cache stays empty and an ask
+/// stays unread: either is seen at the end however long the new Tor took.
+///
+/// Red edit: give `TipWatch` the host's posture again and, in
+/// `run_tip_watch`, clear the cache and ask for a read when a Tor that had
+/// been ready reads starting. The stamp is gone and the producer was
+/// asked.
+///
+/// The test function is in the regtest harness
+/// (`regtest_e2e::tip_gate`), where the `tor` lane lists what it runs.
+#[cfg(unix)]
+pub(crate) async fn a_tor_restart_leaves_the_tip_alone(tor_binary: std::path::PathBuf) {
+    use crate::engine::stake_engine::serving::admission::Admission;
+    use crate::engine::stake_engine::serving::tip_gate::tip_channel;
+    use shekyl_tor_control_client::outside_kill::kill_tor_named_by;
+
+    /// How long an ask already made would take to be seen: it is kept as
+    /// a permit, so any wait finds it.
+    const ASK_SEEN: Duration = Duration::from_secs(1);
+
+    let dir = tempfile::tempdir().expect("tmp");
+    let wallet = dir.path().join("wallet");
+    let persona_root = dir.path().join("wallet.tor");
+    let tor_file =
+        crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(tor_binary))
+            .expect("the pinned Tor is a file");
+    let tor =
+        crate::engine::stake_engine::serving::tor_config::tor_service_config(&wallet, &tor_file)
+            .expect("a private directory");
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let (source, feed) = tip_channel();
+    let serving = serving_identity();
+    let tip = Arc::clone(&serving.tip);
+    let stamped = tip.height();
+    assert!(stamped.is_some(), "the fixture's cache holds a stamp");
+    let handle = spawn_serving_task(
+        tor,
+        serving,
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        super::site_fed(store_path(), Admission::for_test(), feed),
+        claim(),
+    );
+    assert!(
+        host_is_up(&alarms).await,
+        "the persona's host did not start"
+    );
+    await_onion_row(
+        &alarms,
+        true,
+        PERSONA_CONFIRM_LIMIT,
+        "the persona's onion was never confirmed",
+    )
+    .await;
+    // The subject before the kill (rule 47): a stamp, and nothing asked by
+    // the start itself.
+    assert_eq!(tip.height(), stamped);
+    assert!(
+        tokio::time::timeout(ASK_SEEN, source.asked())
+            .await
+            .is_err(),
+        "the start asked for a daemon read before any Tor was killed"
+    );
+
+    assert!(
+        kill_tor_named_by(&persona_root),
+        "the persona's Tor is found and killed"
+    );
+    await_onion_row(
+        &alarms,
+        false,
+        Duration::from_secs(120),
+        "the persona's row did not notice its Tor dying",
+    )
+    .await;
+    assert_eq!(
+        tip.height(),
+        stamped,
+        "the persona's Tor died and its tip went with it"
+    );
+    await_onion_row(
+        &alarms,
+        true,
+        PERSONA_CONFIRM_LIMIT,
+        "the persona's onion did not come back on its next Tor",
+    )
+    .await;
+
+    assert_eq!(
+        tip.height(),
+        stamped,
+        "a Tor restart cleared the tip: reads answer 503 until the daemon is read again"
+    );
+    assert!(
+        tokio::time::timeout(ASK_SEEN, source.asked())
+            .await
+            .is_err(),
+        "a Tor restart asked for a daemon read"
+    );
+    handle.shutdown().await;
 }
 
 /// The onion row in one word, for the timeline below.

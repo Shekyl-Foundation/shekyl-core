@@ -195,30 +195,29 @@ pub enum CapabilityInput<'a> {
     },
 }
 
-/// The **transient first-stake intent** (SA-R1-a,
-/// `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` §5.6/§5.7): "spawn the StakeEngine for
-/// this slot even though `staking_enabled` is still false, because a
-/// credentialed first-stake is about to run."
+/// The transient intent to stake a slot while `staking_enabled` is still
+/// false (SA-R1-a, `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` §5.6/§5.7): spawn the
+/// StakeEngine for this slot because a credentialed `stake` is about to run.
 ///
 /// A newtype rather than a bare `PSlot` because the **pin lives on the
 /// type**: the intent is a *call parameter and nothing more* — it is never
 /// persisted, never stored on the engine, and is set only by the
 /// credentialed `stake` entry's open-with-intent (a sticky intent would
 /// derive personas for a non-staker, the firewall hazard the pin names). Its
-/// only consumer is the spawn gate; an aborted first-stake leaves only
+/// only consumer is the spawn gate; an aborted `stake` leaves only
 /// transient derivation, dropped when the actor dies at close.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FirstStakeIntent {
+pub(crate) struct StakeIntent {
     slot: PSlot,
 }
 
-impl FirstStakeIntent {
+impl StakeIntent {
     /// The intent for `slot` — constructed only on the `stake` entry path.
     pub(crate) fn for_slot(slot: PSlot) -> Self {
         Self { slot }
     }
 
-    /// The slot the first stake targets.
+    /// The slot `stake` targets.
     pub(crate) fn slot(&self) -> PSlot {
         self.slot
     }

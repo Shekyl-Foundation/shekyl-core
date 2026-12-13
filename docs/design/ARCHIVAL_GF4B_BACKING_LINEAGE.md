@@ -65,6 +65,9 @@ constraints untouched).
 > this document's own §3.5 correction describes. Nothing here asserts the
 > verdict is wrong; it is *unsupported* until someone rules. The design
 > constraint §3.5 parks is discharged separately, there.
+>
+> **Moot 2026-12-09:** `stake_in` is REJECTED and deleted; `stake` funds its
+> persona itself ([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) SV-Q1).
 
 ## 2. Substrate (verified at source on `dev` = `c72d2ecdb`, 2026-07-08)
 
@@ -406,9 +409,20 @@ sweep + the funding-record set (the bond-post path's data plane; the
    that makes "consume everything" and "consume one input" the same
    statement in the common case.
 
+   > **UPDATE 2026-12-10 — the constraint moved with the funding, and still
+   > holds.** `stake_in` was REJECTED 2026-12-09 and `principal_stake.rs`
+   > deleted. The funding is `stake`'s: `stake_funding_request`
+   > (`rust/shekyl-engine-core/src/engine/bond_orchestrator.rs`) builds one
+   > output to the persona being staked, asserted by
+   > `the_funding_is_one_output_to_the_persona_being_staked`
+   > (`bond_orchestrator_tests.rs`). The genesis gate below is closed and its
+   > FOLLOWUPS row removed ([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) SV-Q1).
+   > The DISCHARGED note that follows records 2026-09-11.
+   >
    > **DISCHARGED 2026-09-11 — the constraint is satisfied and tested.**
-   > `stake_in` builds a single-recipient funding request, asserted at
-   > `rust/shekyl-engine-core/src/engine/principal_stake.rs:276` —
+   > `stake_in` builds a single-recipient funding request, asserted at line
+   > 276 of `rust/shekyl-engine-core/src/engine/principal_stake.rs` at
+   > `ad08c1157c` (deleted with `stake_in`, SV-Q1) —
    > `stake_in_request_is_a_single_output_to_the_active_persona`, whose
    > `assert_eq!(request.recipients.len(), 1, …)` carries the message
    > **"single-output funding (GF-4b)"**, citing this criterion by name.
@@ -429,7 +443,7 @@ sweep + the funding-record set (the bond-post path's data plane; the
    > verification could not yet be attempted.)*
 
    **Launch-window disposition (GF4b-2, priority-1 — answered, not
-   deferred).** Until `stake_in` lands, every bond post exposes the raw
+   deferred; the genesis gate CLOSED 2026-12-10, see the UPDATE above).** Until `stake_in` lands, every bond post exposes the raw
    funding-input count, and the count correlates to how the principal
    funded `P` (a principal→user-adjacent signal, same class as WI-4's V-2a
    amount prior). The disposition splits by window:
@@ -655,7 +669,7 @@ dispositioned in place:
 | Finding | Class | Disposition |
 | --- | --- | --- |
 | GF4b-1 — a miner-reward rung admitted without its own wargame | privacy, priority-1 | **Resolved by owner ruling, strongest form: the rung does not exist** (§3.3/§3.4). `P` is shard-serving only; mining stays under the principal (adding capability to `P` adds identification surface), and gate-6 rung 1 ("public *emission* history") never covered coinbase. Coinbase-to-`P` is an anomaly that classifies rung 3 structurally; the GF-7-reduction check (fails: identity-class vs timing-class) is recorded at §3.4 as the wargame any future readmission must answer |
-| GF4b-2 — sweep input-count leak live until `stake_in` | privacy, priority-1 | **Answered directly** (§3.5 residual 1): tolerable for the pre-genesis C-1 window (no principals exist), **not acceptable at genesis** — `stake_in` (or equivalent input-count discipline) gates genesis readiness; FOLLOWUPS V3.0 pre-genesis-queue item added |
+| GF4b-2 — sweep input-count leak live until `stake_in` | privacy, priority-1 | **Answered directly** (§3.5 residual 1): tolerable for the pre-genesis C-1 window (no principals exist), **not acceptable at genesis** — `stake_in` (or equivalent input-count discipline) gates genesis readiness; FOLLOWUPS V3.0 pre-genesis-queue item added. **Closed 2026-12-10:** `stake`'s funding is one output (`stake_funding_request`, tested), the row removed |
 | GF4b-3 — filter-not-fail-closed masks sweep regressions | correctness / silent-failure | **Accepted**: survivor check armed (§3.4) — `debug_assert!` that no rung-3 with `height ≤ last_sweep_height` reaches `BackingSet` construction; tranche case untouched |
 | GF4b-4 — reserved `EmissionReward` eligible before its classifier exists | privacy / firewall | **Accepted**: fail-toward-forbidden bound to the C-1 arm as a checkable acceptance criterion (§5 item 2) |
 | GF4b-5 — go-live gate was review-discipline against poison-severity | structural preference | **Accepted**: `SpentRecordsDurablyPruned` witness token, sole production constructor reserved to SP-R0 (§3.2); §5 item 4 becomes compiler-enforced |

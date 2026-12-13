@@ -98,6 +98,9 @@ pub mod disk;
 pub mod onion;
 pub mod serve_health;
 pub mod serve_set;
+pub mod serving_awake;
+pub mod serving_persona;
+pub mod serving_start;
 pub mod tor_posture;
 
 /// A condition the wallet watches on the operator's behalf.
@@ -201,6 +204,32 @@ pub enum AlarmCondition {
     /// key. Its own condition: every other staking row is about timeliness
     /// or a counterparty, and this one is about the key.
     PendingFundsIntegrity,
+    /// Whether the wallet knows which one persona serves
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4): the bonded persona with no matched
+    /// Release and no persisted stop.
+    ///
+    /// When the record names two, the wallet serves neither, because two
+    /// onions from one wallet link its personas, and says so here rather
+    /// than leaving a staked wallet silently idle.
+    ServingPersona,
+    /// Whether the serving host's start is going ahead.
+    ///
+    /// A host starts only once the wallet's daemon gives a tip to gate on
+    /// (`SINGLE_STAKE_ENTRY.md` §4.4): a persona that published its onion
+    /// with no tip would answer every check of its stake with a refusal.
+    /// While the start is held nothing serves, and every serving row reads
+    /// not-serving, which does not say why. This row does. Its own
+    /// condition because it is live exactly while the host is down, where
+    /// [`Self::ServeHealth`] is watched only while one is up.
+    ServingStart,
+    /// Whether this machine has stayed awake while its persona served.
+    ///
+    /// A sleeping machine answers no check of the stake, and the checks it
+    /// missed are not seen by anything else on this board: the host was not
+    /// running to count them. Its own condition because the alarm stands
+    /// until the epoch it happened in settles, through every healthy
+    /// reading of the rows beside it, and through the host stopping.
+    ServingAwake,
 }
 
 /// Who watches a row.
@@ -215,7 +244,8 @@ pub enum RowWatch {
     /// [`CadencePark::Loop`] is the driver's own chain-progress tick: no
     /// leg parks it, and the loop guard is what disarms it.
     Cadence(CadencePark),
-    /// The serving task's serve-set row.
+    /// The serving task: its serve-set row, whether its start is held, and
+    /// whether the machine slept under it.
     ServeSet,
     /// The disk probe.
     Disk,
@@ -223,6 +253,10 @@ pub enum RowWatch {
     Health,
     /// The persona's tor translator. Transport liveness and the guard set.
     Tor,
+    /// The wallet's open, which reads the sealed record once. No task runs
+    /// it, so no [`CheckGuard`] covers it, and a host going down does not
+    /// change which persona the record names.
+    Open,
     /// The onion producer: whether the checks of the stake can reach it.
     Onion,
 }
@@ -278,6 +312,9 @@ impl AlarmCondition {
         Self::EpochClaim,
         Self::ClaimForfeiture,
         Self::PendingFundsIntegrity,
+        Self::ServingPersona,
+        Self::ServingStart,
+        Self::ServingAwake,
     ];
 
     /// How many conditions there are: the length of [`Self::ALL`], and the
@@ -302,6 +339,9 @@ impl AlarmCondition {
             Self::EpochClaim => 7,
             Self::ClaimForfeiture => 8,
             Self::PendingFundsIntegrity => 9,
+            Self::ServingPersona => 10,
+            Self::ServingStart => 11,
+            Self::ServingAwake => 12,
         }
     }
 
@@ -314,15 +354,20 @@ impl AlarmCondition {
             Self::ChainProgress => Some(RowWatch::Cadence(CadencePark::Loop)),
             Self::EpochClaim | Self::ClaimForfeiture => Some(RowWatch::Cadence(CadencePark::Claim)),
             Self::PendingFundsIntegrity => Some(RowWatch::Cadence(CadencePark::Outcomes)),
-            Self::ServeSetIntegrity => Some(RowWatch::ServeSet),
+            // The serving task holds the start and hears the wake.
+            Self::ServeSetIntegrity | Self::ServingStart | Self::ServingAwake => {
+                Some(RowWatch::ServeSet)
+            }
             Self::ServingDiskHeadroom => Some(RowWatch::Disk),
             Self::ServeHealth => Some(RowWatch::Health),
             Self::TransportLiveness | Self::VanguardIntegrity => Some(RowWatch::Tor),
+            Self::ServingPersona => Some(RowWatch::Open),
             Self::OnionReachability => Some(RowWatch::Onion),
         }
     }
 
-    /// The guard that covers this row, or `None` when [`Self::watch`] is.
+    /// The guard that covers this row, or `None` when [`Self::watch`] is
+    /// `None` or [`RowWatch::Open`], which no task runs.
     #[must_use]
     pub const fn check_owner(self) -> Option<CheckOwner> {
         match self.watch() {
@@ -332,7 +377,7 @@ impl AlarmCondition {
             Some(RowWatch::Health) => Some(CheckOwner::Health),
             Some(RowWatch::Tor) => Some(CheckOwner::Tor),
             Some(RowWatch::Onion) => Some(CheckOwner::Onion),
-            None => None,
+            Some(RowWatch::Open) | None => None,
         }
     }
 
@@ -352,7 +397,7 @@ impl AlarmCondition {
                 | RowWatch::Tor
                 | RowWatch::Onion,
             ) => true,
-            Some(RowWatch::Cadence(_)) | None => false,
+            Some(RowWatch::Cadence(_) | RowWatch::Open) | None => false,
         }
     }
 }
@@ -818,6 +863,63 @@ pub enum OperatorAlarm {
         /// read it.
         age: u64,
     },
+    /// The wallet's record names more than one persona to serve: each is
+    /// bonded, none has a matched Release, and none has a persisted stop
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4). The wallet serves none of them. No
+    /// correct history reaches it: a second persona's post waits for the
+    /// first's onion to drop (SV-Q7), which follows the first's persisted
+    /// stop, so the record is defective and the operator reports it.
+    ServingPersonaAmbiguous {
+        /// How many personas the record names.
+        candidates: u64,
+    },
+    /// The serving host's start is held: the wallet's daemon gives no tip
+    /// to gate on, so the persona's onion stays down
+    /// (`SINGLE_STAKE_ENTRY.md` §4.4). Nothing is damaged by the hold; what
+    /// it costs is the checks of the stake that find no onion, which is
+    /// what an onion with no tip behind it would cost as well. Ends at the
+    /// first reading of a daemon that is following the chain.
+    ServingHeld {
+        /// What the daemon last said, or that it could not be read.
+        cause: HoldCause,
+    },
+    /// This machine slept while its persona was bonded and serving. Checks
+    /// of the stake during the sleep, and just after it, found nothing to
+    /// answer them, and missed checks can cost an epoch's reward.
+    ///
+    /// It stands until the epoch the machine woke in has settled: that
+    /// settlement is the one the missed checks are judged in, and after it
+    /// there is nothing left to tell. **Episode, and not
+    /// [`AlarmLifetime::LatchedRederived`]:** nothing re-detects a past
+    /// sleep at the next start, so a latch here would be the only record,
+    /// which that class forbids. A wallet restarted before the settlement
+    /// loses the alarm with the process.
+    SleptWhileServing {
+        /// The settlement epoch the machine woke in, by the first reading of
+        /// the daemon after the wake. `None` until that reading: the wallet
+        /// does not yet know where the chain is.
+        epoch: Option<u64>,
+    },
+}
+
+/// Why a serving host's start is held ([`OperatorAlarm::ServingHeld`]).
+///
+/// The daemon's own statements, one tag each, and the case in which it made
+/// none. Not collapsed: the operator's next step differs for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldCause {
+    /// The daemon runs with its network off.
+    Offline,
+    /// The daemon knows it is not on the heaviest chain it has seen, and
+    /// says its own remedy in its log.
+    Degraded,
+    /// The daemon has not caught up with the chain since it started.
+    Syncing,
+    /// The daemon has no peer to learn the chain from.
+    NoPeers,
+    /// The wallet could not read its daemon: it is not running, not
+    /// reachable, or its reply was not one this wallet reads.
+    Unread,
 }
 
 impl OperatorAlarm {
@@ -882,7 +984,17 @@ impl OperatorAlarm {
             | Self::ServeSigningRefused { .. }
             | Self::ServeLookupsFailing { .. }
             | Self::ServeListenerFailing { .. }
-            | Self::ServeCapacityFull { .. } => AlarmLifetime::Episode,
+            | Self::ServeCapacityFull { .. }
+            // Nothing was damaged: the wallet served neither persona. Each
+            // open re-derives it from the sealed record, and the reading
+            // after a stop is persisted clears it.
+            | Self::ServingPersonaAmbiguous { .. }
+            // Ends at the first reading of a daemon that follows the chain.
+            | Self::ServingHeld { .. }
+            // Ends when the epoch the machine woke in settles. Nothing
+            // re-detects a past sleep at a start, so it cannot latch (see
+            // the variant).
+            | Self::SleptWhileServing { .. } => AlarmLifetime::Episode,
             // Ends when a probe comes back through the onion with the
             // directories holding its descriptor, or on a disarm reason
             // (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 6): no route, the
@@ -915,6 +1027,9 @@ impl OperatorAlarm {
             | Self::ServeListenerFailing { .. }
             | Self::ServeCapacityFull { .. } => AlarmCondition::ServeHealth,
             Self::OnionUnreachable { .. } => AlarmCondition::OnionReachability,
+            Self::ServingPersonaAmbiguous { .. } => AlarmCondition::ServingPersona,
+            Self::ServingHeld { .. } => AlarmCondition::ServingStart,
+            Self::SleptWhileServing { .. } => AlarmCondition::ServingAwake,
         }
     }
 }
