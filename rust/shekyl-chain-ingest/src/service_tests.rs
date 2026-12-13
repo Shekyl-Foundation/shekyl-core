@@ -26,7 +26,7 @@ use shekyl_types::{BlockHash, BlockHeight, PowHash, Timestamp};
 
 use super::{Arrival, ArrivalTag, Origin, Refusal, Reply, Service, ServiceConfig, SessionId};
 use crate::connector::Rewind;
-use crate::pow::{LendJob, Pow, RunJob};
+use crate::pow::{Forms, FormsJob, LendJob, Pow, RunJob};
 use crate::scenario::{Mined, Scenario, CLOCK_START, RULES};
 use crate::test_support::{open_store, tmp, TestPath};
 use shekyl_hasher::{Class, Ranked, Resident};
@@ -143,6 +143,26 @@ impl Pow for Gated {
         Some(job(self))
     }
 
+    /// A forms job: recorded in [`Gated::jobs`], and each form under one
+    /// permit of the fixture's budget.
+    fn lend_forms<R>(
+        &self,
+        class: Class,
+        seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, Self::Fault>) -> R,
+    ) -> Option<R> {
+        self.jobs.lock().expect("jobs").push((class, seed));
+        if stop.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(job(&GatedForms {
+            gated: self,
+            class,
+            stop,
+        }))
+    }
+
     /// A judged form: one permit of the fixture's budget and no job, so it
     /// is not in [`Gated::jobs`].
     fn hold_permit<R>(
@@ -187,6 +207,27 @@ impl Pow for Gated {
 
     fn stopped(fault: &Self::Fault) -> bool {
         match *fault {}
+    }
+}
+
+/// A [`Gated`] forms job: each form under one permit of the fixture's
+/// budget, the gate itself its substrate.
+struct GatedForms<'a> {
+    gated: &'a Gated,
+    class: Class,
+    stop: &'a AtomicBool,
+}
+
+impl Forms for GatedForms<'_> {
+    type Fault = std::convert::Infallible;
+
+    fn held(&self, form: &mut dyn FnMut(&RunJob<'_, Self::Fault>)) -> bool {
+        let Some(permit) = self.gated.budget.acquire_unless(self.class, self.stop) else {
+            return false;
+        };
+        form(self.gated);
+        drop(permit);
+        true
     }
 }
 

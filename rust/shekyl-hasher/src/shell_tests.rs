@@ -723,6 +723,79 @@ fn a_held_permit_job_holds_one_permit_and_asks_for_nothing_more() {
     owner.stop();
 }
 
+/// `Owner::stop` with `hold_permit` jobs out: a job still waiting for its
+/// permit returns stopped, the stop waits for the job that holds one, and
+/// a job asked for after the stop is refused.
+///
+/// Red edits: wait with `acquire_unless` (not the closing flag) in
+/// `hold_permit`, and the waiting job is not stopped; drop `holds` from the
+/// stop's wait, and the stop returns while the job runs; drop the
+/// `core.closed()` check in `Hold::enter`, and the job after the stop runs.
+#[test]
+fn a_stop_ends_a_waiting_held_permit_job_and_waits_for_a_running_one() {
+    let _serial = serial();
+    let budget = budget(1);
+    let (hasher, owner) = started(Hasher::start(budget.clone()));
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let running = {
+        let hasher = hasher.clone();
+        std::thread::spawn(move || {
+            let stop = AtomicBool::new(false);
+            hasher.hold_permit(Class::Chain, &stop, || {
+                let _sent = started_tx.send(());
+                let _released = release_rx.recv();
+            })
+        })
+    };
+    started_rx
+        .recv_timeout(PATIENCE)
+        .expect("the first job runs");
+    let waiting = {
+        let hasher = hasher.clone();
+        std::thread::spawn(move || {
+            let stop = AtomicBool::new(false);
+            hasher.hold_permit(Class::Chain, &stop, || ())
+        })
+    };
+    let deadline = Instant::now() + PATIENCE;
+    while budget.waiting(Class::Chain) != 1 {
+        assert!(Instant::now() < deadline, "the second job never waited");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (stopped_tx, stopped) = mpsc::channel();
+    let stopper = std::thread::spawn(move || {
+        owner.stop();
+        let _sent = stopped_tx.send(());
+    });
+    let (waited_tx, waited) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _sent = waited_tx.send(waiting.join().expect("returns"));
+    });
+    assert_eq!(
+        waited
+            .recv_timeout(PATIENCE)
+            .expect("the waiting job returns"),
+        None,
+        "the waiting job is stopped"
+    );
+    assert!(
+        stopped.recv_timeout(QUIET).is_err(),
+        "the stop waits for the running job"
+    );
+    release_tx.send(()).expect("the running job listens");
+    assert_eq!(running.join().expect("returns"), Some(()), "it ran");
+    stopped.recv_timeout(PATIENCE).expect("the stop completes");
+    stopper.join().expect("joins");
+    let stop = AtomicBool::new(false);
+    assert_eq!(
+        hasher.hold_permit(Class::Chain, &stop, || ()),
+        None,
+        "refused after the stop"
+    );
+    assert_eq!(budget.held(Class::Chain), 0, "no permit left out");
+}
+
 /// §5.4 on a one-permit budget: a refill of the third waits for the permit
 /// at the third's class; a `Chain` job for that seed raises it, and the
 /// builder waits at `Chain` instead.
@@ -914,6 +987,57 @@ fn a_lend_job_hashes_from_scoped_threads_on_one_permit_and_on_four() {
         );
         owner.stop();
     }
+}
+
+/// `Loan::held` on a one-permit budget: one `lend` job on an unranked seed
+/// forms three times from a scoped thread, each form under one permit held
+/// for the whole form and hashing twice under it, and the cache is built
+/// once for the job.
+///
+/// Red edit: drop the permit in `Loan::held` before the job runs, and the
+/// held count inside a form is 0.
+#[test]
+fn a_loan_forms_under_one_permit_each_and_builds_its_cache_once() {
+    let _serial = serial();
+    let budget = budget(1);
+    let (hasher, owner) = started(Hasher::start(budget.clone()));
+    let job = {
+        let (hasher, budget) = (hasher.clone(), budget.clone());
+        std::thread::spawn(move || {
+            let stop = AtomicBool::new(false);
+            hasher.lend(Class::Chain, s(5), &stop, |loan| {
+                std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| {
+                            (0..3)
+                                .map(|_| {
+                                    loan.held(|lent| {
+                                        let held = budget.held(Class::Chain);
+                                        (held, lent.hash(b"a"), lent.hash(b"b"))
+                                    })
+                                    .expect("formed")
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .join()
+                        .expect("the form thread returns")
+                })
+            })
+        })
+    };
+    let forms = job.join().expect("returns").expect("lent");
+    assert_eq!(forms.len(), 3);
+    for (held, a, b) in &forms {
+        assert_eq!(*held, 1, "each form holds one Chain permit");
+        assert_ne!(a, b, "two hashes under the one permit");
+    }
+    assert_eq!(budget.held(Class::Chain), 0, "every permit is back");
+    assert_eq!(
+        hasher.resident().borrow().builds,
+        1,
+        "the cache is built once for the job"
+    );
+    owner.stop();
 }
 
 /// A job that asks for another job while it holds one panics, naming the

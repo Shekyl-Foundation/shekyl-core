@@ -24,7 +24,7 @@ use shekyl_wire::Transaction;
 use shekyl_hasher::{Class, Ranked, Resident};
 
 use crate::connector::RunFault;
-use crate::pow::{Fixture, LendJob, Pow, RunJob};
+use crate::pow::{Fixture, Forms, FormsJob, LendJob, Pow, RunJob};
 
 /// The seconds between the driver's blocks by default — the DAA target, so
 /// a scripted chain's timestamps look like a chain's.
@@ -109,6 +109,26 @@ impl<J: Substrate + ?Sized> Substrate for ClockedJob<'_, J> {
     }
 }
 
+/// A forms job under the driver's clock: each form's substrate is
+/// [`ClockedJob`] over the inner one.
+struct ClockedForms<'a, F: ?Sized> {
+    now: Timestamp,
+    forms: &'a F,
+}
+
+impl<F: Forms + ?Sized> Forms for ClockedForms<'_, F> {
+    type Fault = F::Fault;
+
+    fn held(&self, form: &mut dyn FnMut(&RunJob<'_, F::Fault>)) -> bool {
+        self.forms.held(&mut |inner| {
+            form(&ClockedJob {
+                now: self.now,
+                job: inner,
+            });
+        })
+    }
+}
+
 /// The inner boundary's jobs, each judged at the driver's clock. Every
 /// other call is the inner boundary's: a clock over a production pow asks
 /// its hasher, or a rank through the clock would rank nothing.
@@ -145,6 +165,21 @@ impl<P: Pow> Pow for Clocked<P> {
             job(&ClockedJob {
                 now: self.now(),
                 job: inner,
+            })
+        })
+    }
+
+    fn lend_forms<R>(
+        &self,
+        class: Class,
+        seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, P::Fault>) -> R,
+    ) -> Option<R> {
+        self.pow.lend_forms(class, seed, stop, |inner| {
+            job(&ClockedForms {
+                now: self.now(),
+                forms: inner,
             })
         })
     }
