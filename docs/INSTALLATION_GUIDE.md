@@ -420,9 +420,10 @@ wallet-file = "/home/alice/.shekyl/wallets/testnet/staking.wallet"
 wallet-password-file = "/home/alice/.shekyl/staking.password"
 ```
 
-The password file must be readable by that account alone (`chmod 600`),
-and it belongs to the wallet's account, never to the daemon's `shekyl`
-account. Anyone who can read it can open the wallet, so keep only the
+The configuration file must exist, or the start is refused rather than
+run with no wallet, and only its account may write it (`chmod 600`). The
+password file must be owned by that account and readable by it alone
+(`chmod 600`), never by the daemon's `shekyl` account. Anyone who can read it can open the wallet, so keep only the
 stake's bond and fees in a wallet opened this way. An administrator lets
 the account's services run while nobody is logged in, once; then the
 account enables the unit:
@@ -447,6 +448,18 @@ starts in 600 seconds, then shows as failed. Fix the cause, then clear it:
 ```bash
 systemctl --user reset-failed shekyl-wallet-rpc@testnet
 systemctl --user start shekyl-wallet-rpc@testnet
+```
+
+The server listens only on a socket only its account can reach,
+`$XDG_RUNTIME_DIR/shekyl-wallet-rpc-testnet/rpc.sock`, never on a TCP
+port: the wallet behind it is open, and a loopback port lets any account
+on the computer spend from it. Do not set `rpc-listen` in the file (beside
+the socket the start is refused). As the account:
+
+```bash
+curl --unix-socket "$XDG_RUNTIME_DIR/shekyl-wallet-rpc-testnet/rpc.sock" \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":0,"method":"get_version"}' http://localhost/json_rpc
 ```
 
 The wallet reaches this computer's node like any wallet does, so enroll

@@ -154,8 +154,17 @@ never was. A launch staked; it did not reopen the stake it had made.
   account (`systemctl --user enable --now shekyl-wallet-rpc@testnet`),
   with lingering turned on once by an administrator
   (`loginctl enable-linger <account>`). It names no wallet; the account's
-  `~/.shekyl/shekyl-wallet-rpc-<network>.toml` does. Before each start it
-  runs the same command line with `--config-verify`. It restarts a failed
+  `~/.shekyl/shekyl-wallet-rpc-<network>.toml` does, and the unit names
+  that file with `--config-file`, so a missing file is refused (status 2)
+  rather than read as the defaults, which would serve with no wallet
+  open. It listens only on `--rpc-socket-file
+  %t/shekyl-wallet-rpc-%i/rpc.sock`, in its `RuntimeDirectory` with mode
+  0700, never on a TCP port: a loopback port is open to every account on
+  the host, and the wallet behind it is open, so the socket is what keeps
+  other accounts from spending without the password. It also gives each
+  network's instance its own listener. An `rpc-listen` in the file beside
+  it is refused. Before each start it runs the same command line with
+  `--config-verify`. It restarts a failed
   exit 30 seconds later, at most three times in ten minutes
   (`StartLimitBurst=3`, `StartLimitIntervalSec=600`), and then shows as
   failed (SWR-Q4). The launch-recipe gate holds it (check 10).

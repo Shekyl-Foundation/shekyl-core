@@ -15,7 +15,9 @@
 # in, once: `loginctl enable-linger <account>`.
 #
 # The unit names no wallet. The account's configuration file,
-# ~/.shekyl/shekyl-wallet-rpc-<network>.toml, sets `wallet-file` (the
+# ~/.shekyl/shekyl-wallet-rpc-<network>.toml, which the unit names so that
+# a missing file is refused rather than read as the defaults, sets
+# `wallet-file` (the
 # absolute path of the wallet's <name>.wallet) and `wallet-password-file`
 # (a file only this account can read, never the daemon's account's;
 # SWR-Q2). A wallet that cannot be opened at start (the password file
@@ -25,6 +27,13 @@
 # apart from a configuration refusal's 2. --config-verify exits 4 for
 # the faults it sees without decrypting. The open dials nothing, so the
 # wallet opens while the node is down.
+#
+# The server listens only on a socket in the instance's own runtime
+# directory, $XDG_RUNTIME_DIR/shekyl-wallet-rpc-<network>/rpc.sock, which
+# only this account can enter. Never a TCP port: a loopback port is open to
+# every account on the host, and the wallet behind it is open, so anyone
+# who reaches it spends without the password. The configuration file sets
+# no `rpc-listen` (beside the socket file, it is refused).
 [Unit]
 Description=Shekyl wallet RPC server (%i)
 # A failed start or exit is restarted 30 seconds later, at most three times
@@ -42,8 +51,12 @@ Type=simple
 # the start share one environment, and a refused configuration is refused
 # before the server binds or opens anything. The recipe gate holds the two
 # lines together (scripts/ci/check_launch_recipes.py).
-ExecStartPre=/usr/local/bin/shekyl-wallet-rpc --network %i --config-verify
-ExecStart=/usr/local/bin/shekyl-wallet-rpc --network %i
+ExecStartPre=/usr/local/bin/shekyl-wallet-rpc --network %i --config-file %h/.shekyl/shekyl-wallet-rpc-%i.toml --rpc-socket-file %t/shekyl-wallet-rpc-%i/rpc.sock --config-verify
+ExecStart=/usr/local/bin/shekyl-wallet-rpc --network %i --config-file %h/.shekyl/shekyl-wallet-rpc-%i.toml --rpc-socket-file %t/shekyl-wallet-rpc-%i/rpc.sock
+# The socket's directory: created for each start, owner-only, removed at
+# the stop.
+RuntimeDirectory=shekyl-wallet-rpc-%i
+RuntimeDirectoryMode=0700
 
 Restart=on-failure
 RestartSec=30
