@@ -391,7 +391,7 @@ impl Diagnostic {
                 format!("{} cannot be read: {}", p("path"), p("error"))
             }
             Code::FilePermissions | Code::DataDirAncestorWritable => format!(
-                "{} can be written by {}, who is not permitted to change the daemon's {}; restrict it to {}",
+                "{} can be written by {}, who is not permitted to change this {}; restrict it to {}",
                 p("path"),
                 p("principal"),
                 if matches!(self.code, Code::FilePermissions) {

@@ -74,15 +74,14 @@ impl ConfigFile {
 
 /// Who may write the file and its directories, as a refusal names them.
 #[cfg(unix)]
-const PERMITTED: &str = "root and the daemon's account, with no group or other write bit";
+const PERMITTED: &str = "root and this account, with no group or other write bit";
 #[cfg(windows)]
-const PERMITTED: &str = "SYSTEM, Administrators, TrustedInstaller and the daemon's account";
+const PERMITTED: &str = "SYSTEM, Administrators, TrustedInstaller and this account";
 
 /// Who may read a file that holds a secret, as a refusal names them.
 #[cfg(unix)]
-const READ_PERMITTED: &str = "root, the daemon's account and the daemon's group when that \
-    account is its only member (root:<daemon group> 0640 for a service, or 0600 owned by the \
-    daemon's account)";
+const READ_PERMITTED: &str = "root, this account, and this account's group when this account \
+    is its only member (root:<group> 0640 for a service, or 0600 owned by this account)";
 #[cfg(windows)]
 const READ_PERMITTED: &str = PERMITTED;
 
