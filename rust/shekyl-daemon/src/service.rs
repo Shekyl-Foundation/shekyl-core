@@ -35,7 +35,8 @@ pub(crate) const STOP_STEP_HINT: std::time::Duration = std::time::Duration::from
 /// it reports to the service manager. A console start has no status.
 pub(crate) struct Starter {
     /// Read before any handler was installed, or
-    /// [`Inherited::under_service_manager`] for the service manager.
+    /// `Inherited::under_service_manager` (built on Windows only) for the
+    /// service manager.
     inherited: Inherited,
     /// The service manager's status. `None` for a console, a wallet, or a
     /// Unix service manager: there is nothing to report to.

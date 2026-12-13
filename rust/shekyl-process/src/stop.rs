@@ -11,9 +11,10 @@
 //!   event (Ctrl-C, Ctrl-Break, the window's close, logoff and shutdown).
 //!   A program the service manager started takes no console event: its
 //!   stops are the manager's stop and pre-shutdown controls, delivered by
-//!   [`service_control`] on the manager's thread
-//!   ([`Inherited::under_service_manager`], built on Windows only). The
-//!   first stop is a clean one: the program closes what it holds and exits.
+//!   `service_control` on the manager's thread
+//!   (`Inherited::under_service_manager`; both are built on Windows only).
+//!   The first stop is a clean one: the program closes what it holds and
+//!   exits.
 //! - **A second stop exits at once** with [`EXIT_SECOND_STOP`] and no
 //!   cleanup (Rick, 2026-10-14, restated 2026-11-20): `SIGINT`, `SIGTERM`
 //!   or any Windows console event after the first stop. **A `SIGHUP` never
@@ -339,8 +340,9 @@ impl Stops {
     /// Take the stop triggers `inherited` allows, for the process's life.
     ///
     /// The first call opens the streams on the owner's thread. A Windows
-    /// service ([`Inherited::under_service_manager`]) opens none: its stops
-    /// arrive through [`service_control`] on the service manager's thread.
+    /// service (`Inherited::under_service_manager`, built on Windows only)
+    /// opens none: its stops arrive through `service_control` on the service
+    /// manager's thread.
     /// A platform that refuses a stream refuses this call and every later
     /// one. A later call (a test that starts a program twice in one process)
     /// starts a fresh arm on the same streams. The previous arm's
@@ -457,7 +459,7 @@ fn exit_at_once() -> ! {
 
 /// Starts the owner's thread and waits until its streams are open. A
 /// Windows service has no stream to open: its controls arrive on the
-/// service manager's thread through [`service_control`], and opening a
+/// service manager's thread through `service_control`, and opening a
 /// console stream would install the process's console handler.
 fn start_owner(inherited: Inherited) -> io::Result<()> {
     #[cfg(windows)]

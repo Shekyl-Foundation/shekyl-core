@@ -1390,6 +1390,21 @@ mod tests {
         (protected, entries)
     }
 
+    /// `sid` as a DACL read back writes it: the OS gives some accounts an
+    /// alias there (the built-in Administrator, which CI's Windows runner
+    /// runs as, reads back as `LA`), so a literal SID is compared in that
+    /// form.
+    #[cfg(windows)]
+    fn sddl_sid(sid: &str) -> String {
+        let sddl = shekyl_win_sec::install::canonical_sddl(&format!("D:(A;;FA;;;{sid})")).unwrap();
+        let ace = &sddl[sddl.find('(').expect("one entry")..];
+        ace.trim_end_matches(')')
+            .rsplit(';')
+            .next()
+            .expect("the entry's SID")
+            .to_owned()
+    }
+
     /// Under a service's home ([`KeptAccess::Home`]) the cache directory,
     /// and each file a save writes in it, carry only what the home passes
     /// down: no protected list of their own, and no account the home does
@@ -1415,7 +1430,8 @@ mod tests {
         let data = home.join("data");
         fs::create_dir(&data).unwrap();
         fs::write(data.join("cached-certs"), b"certs").unwrap();
-        let admitted = ["BA".to_owned(), "SY".to_owned(), me.to_owned()];
+        let me_read_back = sddl_sid(me);
+        let admitted = ["BA".to_owned(), "SY".to_owned(), me_read_back.clone()];
 
         let cache = DirectoryCache::at(home.join("cache"), KeptAccess::Home);
         cache.ensure().unwrap();
@@ -1448,7 +1464,7 @@ mod tests {
                     .iter()
                     .map(|(_, sid)| sid.as_str())
                     .collect::<Vec<_>>(),
-                [me],
+                [me_read_back.as_str()],
                 "{path:?}"
             );
         }
