@@ -23,7 +23,7 @@ use std::sync::Arc;
 use shekyl_capped_stream::Session;
 use shekyl_levin::{
     BucketReader, Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PortableMap,
-    ReceiveCaps, Received, ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse,
+    ReceiveCaps, Received, ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse, TipCaps,
 };
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId, StreamEnd};
@@ -42,6 +42,8 @@ pub(crate) enum Role {
     Inbound,
     Outbound {
         request: Vec<u8>,
+        /// The caps at the tip `request` advertises.
+        advertised: TipCaps,
         nonce: InFlightNonce,
         aim: DialAim,
         reply: oneshot::Sender<Result<DialOutcome, DialEnd>>,
@@ -117,6 +119,14 @@ struct Task<'a, C: Clock + Clone> {
     /// The caps the reader applies once the session is established,
     /// shared with the session's handle.
     caps: Option<ReceiveCaps>,
+    /// The caps at the tip this session last advertised to its peer, which
+    /// the peer's relay gate decides by (§18.5): the reader never takes
+    /// less. `None` until the handshake advertises a tip.
+    advertised: Option<TipCaps>,
+    /// The caps at the tip this session's own 1002 advertised, while it is
+    /// outstanding. The peer may have read that tip or not yet, so both are
+    /// held until its response, which the peer sends after reading it.
+    advertising: Option<TipCaps>,
     deadlines: Deadlines<C>,
     permits: Arc<Semaphore>,
     gap: Option<oneshot::Sender<()>>,
@@ -140,12 +150,18 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         let Ok(owner) = shared.timing.register(OwnerClass::TimedSync) else {
             return Err(role);
         };
+        let advertised = match &role {
+            Role::Outbound { advertised, .. } => Some(*advertised),
+            Role::Inbound => None,
+        };
         Ok(Self {
             shared,
             id,
             session,
             reader: BucketReader::new(),
             caps: None,
+            advertised,
+            advertising: None,
             deadlines: Deadlines::new(owner),
             permits: Arc::new(Semaphore::new(SESSION_QUEUE_DEPTH)),
             gap,
@@ -155,19 +171,33 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         })
     }
 
+    /// The tip caps this session reads under (`ARCHIVAL_SETTLEMENT_WRITER.md`
+    /// §18.5): those at this node's tip now, and never less than those at
+    /// the tip it last advertised to the peer, nor than those its own 1002
+    /// advertised while that is outstanding.
+    ///
+    /// The caps at a tip cover every block within the reorg cap below its
+    /// successor, so a tip that moved forward still covers a block sent
+    /// against the one before it. A reorg onto a shorter chain does not:
+    /// the caps drop at once, while the peer's relay gate still holds the
+    /// higher tip this session advertised and sends that chain's blocks.
+    /// The floor keeps the session to what its advertisement said until a
+    /// timed sync advertises the new tip. Only this node's own tips set it;
+    /// nothing a peer or a side branch says raises it.
+    fn tip_caps(&self) -> TipCaps {
+        let now = self.shared.tip.borrow().caps;
+        [self.advertised, self.advertising]
+            .into_iter()
+            .flatten()
+            .fold(now, TipCaps::covering)
+    }
+
     /// Hand the reader as much of [`Self::unread`] as the ceiling allows,
-    /// under this node's tip caps as now advertised. The bytes arrived
-    /// after any claim a peer sent them against. The caps at a tip cover
-    /// every block within the reorg cap below its successor, so a tip that
-    /// moved forward still covers a block sent against the one before it.
-    /// A reorg onto a shorter chain is the exception: a block sent against
-    /// the higher tip it left can name an epoch only that branch opened,
-    /// which the caps at the new tip do not read. The branch rule
-    /// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.4) sizes a body request on a
-    /// branch, not the tip caps, so such a block is refused at its cap.
+    /// under [`Self::tip_caps`]. The bytes arrived after any claim a peer
+    /// sent them against.
     fn feed_unread(&mut self) -> Result<(), shekyl_levin::Error> {
         if let Some(caps) = &self.caps {
-            caps.set_tip(self.shared.tip.borrow().caps);
+            caps.set_tip(self.tip_caps());
         }
         self.reader.feed_pending(&mut self.unread)
     }
@@ -377,8 +407,8 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         if self.deadlines.invoke_pending() {
             return;
         }
-        let tip = self.shared.tip.borrow().sync.clone();
-        let Some(bucket) = handshake::timed_sync_request_bucket(tip) else {
+        let tip = self.shared.tip.borrow().clone();
+        let Some(bucket) = handshake::timed_sync_request_bucket(tip.sync) else {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
@@ -386,6 +416,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
+        self.advertising = Some(tip.caps);
         let now = self.deadlines.now();
         let timeout = ticks(self.shared.config.intervals.invoke_timeout);
         self.deadlines.set_invoke(after(now, timeout));
@@ -445,6 +476,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     aim,
                     reply,
                     request: _,
+                    advertised: _,
                 },
                 Command::Handshake,
                 Shape::Response,
@@ -504,9 +536,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             }
         }
         // The response goes ahead of anything an owner may send.
-        let tip = self.shared.tip.borrow().sync.clone();
+        let tip = self.shared.tip.borrow().clone();
         let disclosure = self.shared.owners.peers.disclosure(self.connector);
-        let Some(bucket) = handshake::response_bucket(network_id, tip, disclosure) else {
+        let Some(bucket) = handshake::response_bucket(network_id, tip.sync, disclosure) else {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
@@ -514,6 +546,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
+        self.advertised = Some(tip.caps);
         self.deadlines.clear_handshake();
         let Some(session) = self.establish() else {
             return;
@@ -585,7 +618,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     /// The handshake completed: lift the ingress cap, fire the gap, mark
     /// the row, tell the owners, draw the first timed sync.
     fn establish(&mut self) -> Option<Established> {
-        let caps = ReceiveCaps::new(self.shared.tip.borrow().caps);
+        let caps = ReceiveCaps::new(self.tip_caps());
         let session = self.shared.establish(self.id, caps.clone())?;
         self.reader.complete_handshake(caps.clone());
         self.caps = Some(caps);
@@ -737,9 +770,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.close(handshake::form_failure());
             return;
         };
-        let tip = self.shared.tip.borrow().sync.clone();
+        let tip = self.shared.tip.borrow().clone();
         let disclosure = self.shared.owners.peers.disclosure(self.connector);
-        let Some(bucket) = handshake::timed_sync_response_bucket(tip, disclosure) else {
+        let Some(bucket) = handshake::timed_sync_response_bucket(tip.sync, disclosure) else {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
@@ -747,6 +780,8 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
+        // The peer reads this tip from here: the floor is its caps.
+        self.advertised = Some(tip.caps);
         self.shared.owners.sync.claim(
             session,
             request.payload_data,
@@ -773,6 +808,12 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             return;
         };
         self.deadlines.clear_invoke();
+        // The peer answered after reading the tip our 1002 advertised, so
+        // what it sent against the one before has been read: the floor is
+        // the newer tip's caps.
+        if let Some(caps) = self.advertising.take() {
+            self.advertised = Some(caps);
+        }
         let TimedSyncResponse {
             payload_data,
             local_peerlist_new,

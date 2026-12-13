@@ -2268,6 +2268,33 @@ The caps reach the session reader in two ways:
   advertises from. The caps covering a height are therefore in force before
   that height is advertised, which the sender's gate below keys on, and no
   ordering has to be kept.
+
+  **A session's caps never drop below those at the tip it last advertised
+  to its peer** (ruled 2026-12-13). A reorg onto a shorter chain that has
+  not reached an opening the old chain had lowers this node's caps at once,
+  while the peer's gate still holds the higher tip the session advertised
+  and sends that chain's blocks. So the session reads at the larger of the
+  caps at this node's tip and the caps at the tip it last advertised, each
+  command's cap the larger of the two. A timed sync that advertises the new
+  tip moves the floor to it: the answer to the peer's 1002 at once, and the
+  session's own 1002 at the peer's response, since until then the peer may
+  have read either tip and both are held. A session established after the
+  reorg advertised only the new tip and never holds the old caps. Only this
+  node's own facts set the floor: its tips, and what it advertised. Nothing
+  a peer or a side branch says raises it. Caps over the main chain and the
+  held branches within the reorg cap were rejected: a branch's sizes are
+  estimated from bond posts not yet verified, and one orphaned side block
+  full of posts would raise every session's caps. Caps that only rise over
+  a session's life were rejected too: they never release.
+
+  *Accepted, not covered:* a fork race across an opening where both chains
+  are past it but hold different `D`. The caps follow this node's branch.
+  A block on the other branch exceeds them only with a near-ceiling weight
+  and a section past the worst case at this node's `D`. Such a session
+  closes without penalty and reconnects; the node still learns the branch
+  through headers, and asks for its bodies under the branch rule (§18.4).
+  Covering it would need branch-derived caps for every session, which is
+  the inflation rejected above.
 - **The solicited caps (2014, 2017) travel with the request.** The cap is in
   force before the request leaves and is cleared when its answer is
   delivered. A separate setter would race the answer. With no request in
@@ -2366,6 +2393,26 @@ miss is an error and never zero sizes, because a cap from zero sizes would
 close every honest peer. Only an empty chain, with no tip, has zero sizes.
 A branch span whose claims do not read (an alt row missing under `held`,
 or claims that stop below an opening) has no cap, and is not sent.
+
+**A request that is not sent arms no deadline** (ruled 2026-12-13). A
+deadline bounds the wait for a peer's answer, and none is coming. A missing
+cap is never the peer's fault: it is this node's store, or a branch whose
+claims or sizes do not read, and the next peer would meet the same span.
+The owner tells the model at once that the request was not sent, with the
+cause:
+
+- **The store did not read** (it did not open, or the local chain's sizes
+  did not read). Body planning stops, as when the entry reports the store
+  unreadable. That is not a stall.
+- **The branch's claims or sizes did not read.** The span leaves its
+  session, which is not blamed and stays a body source. The span is marked
+  at the branch's state, `H*`, the local tip and the highest branch block
+  taken, and is not planned again until an event moves one of them: a block
+  taken or connected on the branch, the branch dropped, a reorg, `H*`
+  moving. It is never retried on a timer. With nothing else moving, nothing
+  is in flight, so sync is stalled, and the stall names this cause beside
+  the other, no session covering `H*`: the branch, by its fork, and the
+  fault.
 
 ### 18.6 The floor (rule 176)
 

@@ -6,15 +6,21 @@
 //! The section caps on an established session (`SO-D12u`): an answer is
 //! read at the cap its request set, an answer nobody asked for at the
 //! handshake's, and the tip-capped commands at the caps the tip watch
-//! carries when their header arrives.
+//! carries when their header arrives, never below those of the tip the
+//! session last advertised.
 
-use crate::common::{inbound_clearnet, kind, outbound_clearnet, Event, Rig, Settings};
+use std::time::Duration;
+
+use crate::common::{
+    inbound_clearnet, kind, outbound_clearnet, timed_sync_request, timed_sync_response, Event, Rig,
+    Settings, Wire,
+};
 use crate::session_test;
 use shekyl_levin::{
     notify, PortableMap, Received, RequestBodies, RequestBundleBodies, ResponseBodies, TipCaps,
     CAP_BEFORE_SESSION,
 };
-use shekyl_p2p_session::{CloseKind, Command, Message, SendRefused};
+use shekyl_p2p_session::{ClaimCarrier, CloseKind, Command, Intervals, Message, SendRefused};
 
 /// A 2014 carrying `missed` hashes: past the handshake's cap from a few
 /// dozen on. The session hands the payload to the sync owner undecoded,
@@ -118,32 +124,140 @@ session_test!(an_answer_nobody_awaits_closes_the_session, async {
     );
 });
 
-// The tip watch's caps are the reader's from the next header on. Red
-// edit: drop the `set_tip` call before the session feeds its reader; the
-// second compact block is then admitted at the caps the session opened
-// with.
-session_test!(the_tip_caps_follow_the_tip_watch, async {
-    let mut rig = Rig::new(Settings::default());
-    let (mut wire, _gap) = rig.accept(inbound_clearnet(43));
-    let _session = rig.establish_inbound(&mut wire).await;
-    let block = notify(Command::NewCompactBlock.wire_id(), &[0x5a; 200]);
-    wire.inject(block.clone()).await;
-    let Event::Sync(_, command, taken) = rig.event().await else {
+/// Caps a 200-byte compact block is over: the tip after a reorg onto a
+/// shorter chain, in these tests. The rig opens at the caps of empty
+/// sections, which admit it.
+const LOWER: TipCaps = TipCaps {
+    compact_block: 100,
+    new_bundle: 100,
+};
+
+/// A 2008 of 200 bytes: within the caps of empty sections, past [`LOWER`].
+fn compact_block() -> Vec<u8> {
+    notify(Command::NewCompactBlock.wire_id(), &[0x5a; 200])
+}
+
+/// `wire`'s session admits [`compact_block`]: it reaches the sync owner.
+async fn admitted(rig: &mut Rig, wire: &mut Wire) {
+    wire.inject(compact_block()).await;
+    let Event::Sync(id, command, taken) = rig.event().await else {
         panic!("a compact block within the caps reaches the sync owner");
     };
-    assert_eq!(command, Command::NewCompactBlock);
+    assert_eq!((id, command), (wire.id, Command::NewCompactBlock));
     drop(taken);
-    rig.tip.send_modify(|tip| {
-        tip.caps = TipCaps {
-            compact_block: 100,
-            new_bundle: 100,
-        };
-    });
-    wire.inject(block).await;
+}
+
+/// `wire`'s session refuses [`compact_block`]: it closes, and the block
+/// reaches no owner.
+async fn refused(rig: &mut Rig, wire: &mut Wire) {
+    wire.inject(compact_block()).await;
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::SessionRefused);
     assert!(
         rig.no_event().await,
-        "the block over the new cap reached no owner"
+        "the block over the caps reached no owner"
     );
+}
+
+/// The peer's 1002, and this node's answer, which advertises its tip.
+async fn peers_timed_sync(rig: &mut Rig, wire: &mut Wire) {
+    wire.inject(timed_sync_request()).await;
+    let Received::Response { command, .. } = wire.read().await else {
+        panic!("our answer to the peer's timed sync");
+    };
+    assert_eq!(command, Command::TimedSync.wire_id());
+    let Event::Claim(id, _, ClaimCarrier::TimedSync) = rig.event().await else {
+        panic!("the peer's claim to the sync owner");
+    };
+    assert_eq!(id, wire.id);
+}
+
+// A tip that moves forward raises the caps from the next header on. Red
+// edit: drop the `set_tip` call before the session feeds its reader; the
+// block is then read at the lower caps the session opened with.
+session_test!(the_tip_caps_rise_with_the_tip_watch, async {
+    let mut rig = Rig::new(Settings::default());
+    rig.tip.send_modify(|tip| tip.caps = LOWER);
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(43));
+    let _session = rig.establish_inbound(&mut wire).await;
+    rig.tip
+        .send_modify(|tip| tip.caps = TipCaps::of_empty_sections());
+    admitted(&mut rig, &mut wire).await;
 });
+
+// A reorg onto a shorter chain drops this node's caps, while the peer's
+// relay gate still holds the higher tip the session advertised: the
+// session reads at that tip's caps until a timed sync advertises the new
+// one, then at the new tip's (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). The
+// peer's own claim in that timed sync raises nothing. Both directions:
+// the inbound session advertised its tip in the handshake response, the
+// outbound one in the request `connect` built. Red edits: read at the
+// watch's caps alone in `tip_caps`, and the first block closes the
+// session; keep the floor through the answer to the peer's 1002 in
+// `timed_sync_request`, and the second block is admitted; leave
+// `Role::Outbound`'s caps out of `Task::start`, and the outbound session
+// closes on the first block.
+session_test!(
+    a_reorg_reads_at_the_advertised_tip_until_a_timed_sync,
+    async {
+        let mut rig = Rig::new(Settings::default());
+        let (mut inbound, _gap) = rig.accept(inbound_clearnet(44));
+        let _inbound = rig.establish_inbound(&mut inbound).await;
+        let (_outbound, mut outbound) = rig.dial_kept(outbound_clearnet(45)).await;
+        rig.tip.send_modify(|tip| tip.caps = LOWER);
+        for wire in [&mut inbound, &mut outbound] {
+            admitted(&mut rig, wire).await;
+            peers_timed_sync(&mut rig, wire).await;
+            refused(&mut rig, wire).await;
+        }
+    }
+);
+
+// This node's own 1002 advertises the new tip, but the peer may not have
+// read it yet: until its response, the session reads at the caps of both
+// tips. Red edit: set `advertised` where `send_timed_sync` sets
+// `advertising`; the block the peer sent before its response then closes
+// the session.
+session_test!(our_timed_sync_moves_the_floor_at_its_response, async {
+    let mut rig = Rig::new(Settings {
+        intervals: Intervals {
+            invoke_timeout: Duration::from_secs(30),
+            timed_sync_min: Duration::from_millis(150),
+            timed_sync_jitter: Duration::from_millis(50),
+        },
+        ..Settings::default()
+    });
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(46));
+    let _session = rig.establish_inbound(&mut wire).await;
+    rig.tip.send_modify(|tip| tip.caps = LOWER);
+    let Received::Request { command, .. } = wire.read().await else {
+        panic!("our timed sync");
+    };
+    assert_eq!(command, Command::TimedSync.wire_id());
+    admitted(&mut rig, &mut wire).await;
+    wire.inject(timed_sync_response(Vec::new())).await;
+    let Event::Claim(id, _, ClaimCarrier::TimedSync) = rig.event().await else {
+        panic!("the peer's claim to the sync owner");
+    };
+    assert_eq!(id, wire.id);
+    let Event::ListReceived(id, _) = rig.event().await else {
+        panic!("the peer's list to the peers owner");
+    };
+    assert_eq!(id, wire.id);
+    refused(&mut rig, &mut wire).await;
+});
+
+// A session that opens after the reorg advertised the shorter chain's tip
+// alone, and never reads at the caps of the tip it left. Red edit: record
+// the caps of empty sections as the floor where the handshake response is
+// sent, in place of the caps of the tip it advertised.
+session_test!(
+    a_session_opened_after_a_reorg_never_holds_the_old_caps,
+    async {
+        let mut rig = Rig::new(Settings::default());
+        rig.tip.send_modify(|tip| tip.caps = LOWER);
+        let (mut wire, _gap) = rig.accept(inbound_clearnet(47));
+        let _session = rig.establish_inbound(&mut wire).await;
+        refused(&mut rig, &mut wire).await;
+    }
+);

@@ -98,6 +98,26 @@ impl TipCaps {
         Self::at(SectionBound::EMPTY, SectionBound::EMPTY)
             .expect("the caps of an empty section fit u64")
     }
+
+    /// The caps that admit whatever either `self` or `other` admits: each
+    /// command's larger cap. A session reads under its current caps and
+    /// those of the tip it last advertised (§18.5), so a peer is never
+    /// refused what that advertisement told its relay gate this node takes.
+    #[must_use]
+    pub const fn covering(self, other: Self) -> Self {
+        Self {
+            compact_block: if self.compact_block >= other.compact_block {
+                self.compact_block
+            } else {
+                other.compact_block
+            },
+            new_bundle: if self.new_bundle >= other.new_bundle {
+                self.new_bundle
+            } else {
+                other.new_bundle
+            },
+        }
+    }
 }
 
 /// A `u64` as `u128`, for the checked sums below.

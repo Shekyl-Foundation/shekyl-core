@@ -142,6 +142,8 @@ pub struct Dialed<C: Clock + Clone + Send + Sync + 'static> {
     channel: Option<Channel>,
     nonce: Option<InFlightNonce>,
     request: Vec<u8>,
+    /// The caps at the tip `request` advertises, from the same watch value.
+    advertised: TipCaps,
 }
 
 impl<C: Clock + Clone + Send + Sync + 'static> Dialed<C> {
@@ -180,6 +182,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Dialed<C> {
             channel,
             Role::Outbound {
                 request,
+                advertised: self.advertised,
                 nonce,
                 aim,
                 reply,
@@ -522,9 +525,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
             let mut rng = shared.rng.lock().expect("session rng");
             shared.nonces.mint(connector, &mut **rng)
         };
-        let tip = shared.tip.borrow().sync.clone();
+        // One read of the watch: the request advertises the tip whose caps
+        // the session reads under until it advertises another (§18.5).
+        let tip = shared.tip.borrow().clone();
         let Some(request) =
-            handshake::request_bucket(shared.config.network_id, tip, *nonce.bytes())
+            handshake::request_bucket(shared.config.network_id, tip.sync, *nonce.bytes())
         else {
             return Err(DialEnd::local_close());
         };
@@ -534,6 +539,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
             channel: Some(channel),
             nonce: Some(nonce),
             request,
+            advertised: tip.caps,
         })
     }
 
