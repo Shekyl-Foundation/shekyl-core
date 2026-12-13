@@ -24,6 +24,10 @@ Description=Shekyl stagenet fleet node %i (anonymity-capable)
 Requires=skl-tor@%i.service
 After=skl-tor@%i.service
 PartOf=skl-fleet.target
+# The shipped unit's start limit (SWR-Q4): a node that fails four starts in
+# ten minutes shows as failed rather than restarting forever.
+StartLimitIntervalSec=600
+StartLimitBurst=3
 
 [Service]
 Type=simple

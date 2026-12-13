@@ -13,7 +13,12 @@ Five checks over an enumerated set of files:
    a `shekyl-daemon-config` test holds equal to the table). A command-line
    row is fine there; a file-only row is not. A unit that restarts
    `shekyld` counts exit 130 clean (`SuccessExitStatus=130`): a second
-   stop is the operator's, never restarted (Rick, 2026-11-21).
+   stop is the operator's, never restarted (Rick, 2026-11-21). It also
+   stops after three failed starts in ten minutes and shows as failed
+   (`StartLimitBurst=3`, `StartLimitIntervalSec=600`, in `[Unit]`; SWR-Q4,
+   Rick, 2026-12-13): systemd's own limit, five starts in ten seconds, is
+   never reached at a `RestartSec` of seconds, so the unit would retry
+   forever. The tunnel's unit is held to the same limit (check 6).
 2. No launcher (a unit, the rc.d script, the launchd job) passes
    `--data-dir`: a node's data directory is the daemon's default, the
    network's name under its root (Rick, 2026-12-11). A unit that names
@@ -60,7 +65,8 @@ Five checks over an enumerated set of files:
    directory, `/var/lib/<StateDirectory>` at mode 0700 (`/var/db/...` made
    0700 by the rc.d prestart), and its log in its own log directory; and
    pass `--listen`, if they pass it, as a loopback address. The unit is
-   `Restart=on-failure` with `SuccessExitStatus=130`, and the rc.d script's restart loop and clean-exit
+   `Restart=on-failure` with `SuccessExitStatus=130` and check 1's start
+   limit, and the rc.d script's restart loop and clean-exit
    rule are the daemon script's, at the tunnel unit's `RestartSec`. The
    unit carries the hardening set (Rick, 2026-11-16), each directive at its
    ruled value (`TUNNEL_HARDENING`).
@@ -276,6 +282,10 @@ def tunnel_rows(table_rs: str) -> dict[str, str]:
 # Settings systemd adds to on each line, as a list of words; an empty
 # assignment clears the list. Every other setting is the last line's value.
 LIST_SETTINGS = ("SuccessExitStatus",)
+# A restarting unit's start limit (check 1; SWR-Q4, Rick, 2026-12-13): the
+# fourth start in ten minutes is refused and the unit shows as failed.
+# systemd reads it from [Unit].
+START_LIMIT = {"StartLimitIntervalSec": "600", "StartLimitBurst": "3"}
 
 
 def unit_fields(text: str) -> dict[str, str]:
@@ -290,6 +300,38 @@ def unit_fields(text: str) -> dict[str, str]:
             value = f"{fields[key]} {value}"
         fields[key] = value
     return fields
+
+
+def section_fields(text: str, section: str) -> dict[str, str]:
+    """The settings of one `[section]` of a unit, the last assignment of each winning."""
+    fields: dict[str, str] = {}
+    current = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+            continue
+        if current != section or not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        fields[key.strip()] = value.strip()
+    return fields
+
+
+def start_limit(rel: str, text: str) -> list[str]:
+    """A restarting unit carries the start limit in [Unit] and nowhere else."""
+    errors: list[str] = []
+    unit = section_fields(text, "Unit")
+    service = section_fields(text, "Service")
+    for key, value in START_LIMIT.items():
+        if key in service:
+            errors.append(f"{rel}: {key} is in [Service]; the start limit is a [Unit] setting")
+        elif unit.get(key) != value:
+            errors.append(
+                f"{rel}: [Unit] {key}={unit.get(key)}, not {value}; a restarting unit stops after three "
+                "failed starts in ten minutes and shows as failed (SWR-Q4)"
+            )
+    return errors
 
 
 def second_stop_is_clean(fields: dict[str, str]) -> bool:
@@ -349,6 +391,8 @@ def check_unit(rel: str, text: str, live: dict[str, str], service_home: str) -> 
             f"{rel}: Restart={restart} without SuccessExitStatus={SECOND_STOP_STATUS}; a second stop's "
             "exit is the operator's and must not restart shekyld"
         )
+    if restart not in (None, "no"):
+        errors.extend(start_limit(rel, text))
     state = fields.get("StateDirectory")
     logs = fields.get("LogsDirectory")
     errors.extend(no_data_dir(rel, "ExecStart", values))
@@ -892,6 +936,7 @@ def check_tunnel_unit(rel: str, text: str, rows: dict[str, str]) -> list[str]:
             f"{rel}: the tunnel's unit is not Restart=on-failure with RestartSec "
             f"and SuccessExitStatus={SECOND_STOP_STATUS}"
         )
+    errors.extend(start_limit(rel, text))
     for key, value in TUNNEL_HARDENING.items():
         if fields.get(key) != value:
             errors.append(f"{rel}: {key}={fields.get(key)}; the hardening set is {key}={value}")
@@ -1217,11 +1262,13 @@ def selftest() -> int:
         "<!-- development rows, live on the named networks only and not in --help: dev-difficulty (regtest) -->\n"
     )
     unit_ok = (
+        "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n"
         "[Service]\nExecStart=/usr/local/bin/shekyld --service --log-file /var/log/shekyl/shekyld.log\n"
         "RuntimeDirectory=shekyl\nRuntimeDirectoryMode=0755\nStateDirectory=shekyl/mainnet\nStateDirectoryMode=0700\nLogsDirectory=shekyl\n"
         "Restart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n"
     )
     fleet_ok = (
+        "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n"
         "[Service]\nExecStart=/usr/local/bin/shekyld --network stagenet --config-file /etc/f/node-%i.toml --rpc-socket-dir /run/f/%i\n"
         "RuntimeDirectory=f/%i\nRuntimeDirectoryMode=0700\nStateDirectory=f/%i\nLogsDirectory=f\n"
     )
@@ -1244,6 +1291,11 @@ def selftest() -> int:
         ("a fleet unit listing 130 among other statuses passes", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=129 130 SIGUSR1\n", gen_ok, []),
         ("a fleet unit adding 130 on a second line passes", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=129\nSuccessExitStatus=130\n", gen_ok, []),
         ("a fleet unit whose empty assignment clears 130 is named", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\nSuccessExitStatus=\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),
+        ("a shipped unit without the start limit is named", unit_ok.replace("StartLimitBurst=3\n", ""), fleet_ok, gen_ok, ["u/shipped.service: [Unit] StartLimitBurst=None, not 3"]),
+        ("a shipped unit with another start limit is named", unit_ok.replace("StartLimitIntervalSec=600", "StartLimitIntervalSec=10"), fleet_ok, gen_ok, ["[Unit] StartLimitIntervalSec=10, not 600"]),
+        ("a start limit in [Service] is named", unit_ok.replace("StartLimitBurst=3\n", "") + "StartLimitBurst=3\n", fleet_ok, gen_ok, ["StartLimitBurst is in [Service]"]),
+        ("a fleet unit that restarts without the start limit is named", unit_ok, fleet_ok.replace("[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n", "") + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=130\n", gen_ok, ["u/fleet@.service: [Unit] StartLimitIntervalSec=None", "u/fleet@.service: [Unit] StartLimitBurst=None"]),
+        ("a unit that never restarts needs no start limit", unit_ok.replace("[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n", "").replace("Restart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n", "Restart=no\n"), fleet_ok, gen_ok, []),
         ("a fleet unit with 1300 is named", unit_ok, fleet_ok + "Restart=on-failure\nRestartSec=10\nSuccessExitStatus=1300\n", gen_ok, ["u/fleet@.service: Restart=on-failure without SuccessExitStatus=130"]),
         ("a dead key written by a generator is named", unit_ok, fleet_ok, gen_ok.replace('"tor = ', '"no-igd = '), ["`no-igd = …`, which is not a row"]),
         ("a command-line row written into a file is named", unit_ok, fleet_ok, gen_ok.replace('"tor = ', '"network = '), ["`network = …`, a command-line-only row"]),
@@ -1465,6 +1517,7 @@ def selftest() -> int:
             )
         )
         t_unit = (
+            "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n"
             "[Service]\nExecStart=/usr/local/bin/shekyl-rpc-tunnel --config-file /etc/shekyl-tunnel/t.toml"
             " --rpc-key-file /var/lib/shekyl-tunnel/k.key --log-file /var/log/shekyl-tunnel/t.log\n"
             "User=shekyl-tunnel\nGroup=shekyl-tunnel\nStateDirectory=shekyl-tunnel\nStateDirectoryMode=0700\n"
@@ -1489,6 +1542,7 @@ def selftest() -> int:
         tunnel_cases = [
             ("agreeing tunnel launchers pass", t_unit, t_rc, []),
             ("a tunnel unit run as the daemon's account is named", t_unit.replace("User=shekyl-tunnel", "User=shekyl"), t_rc, ["User=shekyl; the tunnel runs as its own account"]),
+            ("a tunnel unit without the start limit is named", t_unit.replace("StartLimitIntervalSec=600\n", ""), t_rc, ["[Unit] StartLimitIntervalSec=None, not 600"]),
             ("a tunnel unit run as root is named", t_unit.replace("Group=shekyl-tunnel", "Group=root"), t_rc, ["Group=root"]),
             ("a tunnel key outside the state directory is named", t_unit.replace("/var/lib/shekyl-tunnel/k.key", "/etc/k.key"), t_rc, ["is not in /var/lib/shekyl-tunnel (StateDirectory)"]),
             ("a tunnel state directory not 0700 is named", t_unit.replace("StateDirectoryMode=0700", "StateDirectoryMode=0755"), t_rc, ["is not StateDirectoryMode=0700"]),

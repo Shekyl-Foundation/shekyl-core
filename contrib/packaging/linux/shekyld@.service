@@ -10,6 +10,16 @@
 Description=Shekyl Daemon (%i)
 After=network-online.target
 Wants=network-online.target
+# A failed start or exit is restarted 30 seconds later (Restart= below),
+# at most three times in ten minutes: the fourth start in that window is
+# refused and the instance shows as failed, with the daemon's refusal in
+# its journal (SWR-Q4; Rick, 2026-12-13). A refusal by the configuration
+# check is never fixed by trying again. After fixing the cause, clear the
+# count with `systemctl reset-failed shekyld@<network>` before starting
+# it. A run that fails after more than about three minutes is restarted
+# each time; the limit stops only a quick loop.
+StartLimitIntervalSec=600
+StartLimitBurst=3
 
 [Service]
 # The daemon's own slice, weighed 4:1 against user.slice under contention
