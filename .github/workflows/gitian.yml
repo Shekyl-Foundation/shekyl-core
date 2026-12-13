@@ -222,13 +222,18 @@ jobs:
           # The scripts, not fpm's systemd hook, carry the unit: that hook
           # takes one plain unit and cannot stop a template's instances.
           #
+          # The wallet server's per-user template unit (SWR-Q1; Rick,
+          # 2026-12-13) goes in the user unit directory, installed and never
+          # enabled: the wallet's own account enables it for itself.
+          #
           # stage_service <stage-root>
           stage_service() {
             local root="$1"
-            mkdir -p "$root/lib/systemd/system" "$root/usr/lib/sysusers.d" \
+            mkdir -p "$root/lib/systemd/system" "$root/usr/lib/systemd/user" "$root/usr/lib/sysusers.d" \
               "$root/usr/lib/tmpfiles.d" "$root/usr/share/shekyl"
             cp contrib/packaging/linux/shekyld@.service contrib/packaging/linux/shekyl.slice \
               "$root/lib/systemd/system/"
+            cp contrib/packaging/linux/shekyl-wallet-rpc@.service "$root/usr/lib/systemd/user/"
             cp contrib/packaging/linux/shekyl.sysusers "$root/usr/lib/sysusers.d/shekyl.conf"
             cp contrib/packaging/linux/shekyl.tmpfiles "$root/usr/lib/tmpfiles.d/shekyl.conf"
             cp contrib/packaging/linux/shekyld-*.toml "$root/usr/share/shekyl/"

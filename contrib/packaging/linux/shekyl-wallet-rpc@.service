@@ -1,0 +1,54 @@
+# The wallet server's per-user unit, one instance per network
+# (STAKING_WALLET_RESTART.md SWR-Q1; Rick, 2026-12-13). It keeps one staking
+# wallet open without a person: after a reboot, a logout or a crash, it
+# opens the wallet again, so the stake's scan, serving, bond post and
+# claims run again.
+#
+# A systemd *user* unit, never a system one: the wallet is a per-user
+# process and runs as the account that owns it (SWR-F3; decision log
+# 2026-10-12). The package installs it in /usr/lib/systemd/user, and the
+# wallet's account enables it for itself:
+#
+#   systemctl --user enable --now shekyl-wallet-rpc@testnet
+#
+# An administrator lets that account's units run while nobody is logged
+# in, once: `loginctl enable-linger <account>`.
+#
+# The unit names no wallet. The account's configuration file,
+# ~/.shekyl/shekyl-wallet-rpc-<network>.toml, sets `wallet-file` (the
+# absolute path of the wallet's <name>.wallet) and `wallet-password-file`
+# (a file only this account can read, never the daemon's account's;
+# SWR-Q2). A wallet that cannot be opened at start (the file missing or
+# readable by another account, the password wrong, the wallet locked)
+# ends the server with its own exit status, so it is told apart from a
+# configuration refusal.
+[Unit]
+Description=Shekyl wallet RPC server (%i)
+# A failed start or exit is restarted 30 seconds later, at most three times
+# in ten minutes: the fourth start is refused and the instance shows as
+# failed, with the refusal in its journal (SWR-Q4; Rick, 2026-12-13). A
+# password file that is wrong stays wrong. After fixing the cause, clear
+# the count with `systemctl --user reset-failed shekyl-wallet-rpc@<network>`
+# before starting it again.
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+# ExecStartPre is the same command line with --config-verify: the check and
+# the start share one environment, and a refused configuration is refused
+# before the server binds or opens anything. The recipe gate holds the two
+# lines together (scripts/ci/check_launch_recipes.py).
+ExecStartPre=/usr/local/bin/shekyl-wallet-rpc --network %i --config-verify
+ExecStart=/usr/local/bin/shekyl-wallet-rpc --network %i
+
+Restart=on-failure
+RestartSec=30
+# Exit 130 is a second stop: the operator forced the stop, so it is not
+# restarted (Rick, 2026-11-21), as for the daemon's unit.
+SuccessExitStatus=130
+
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

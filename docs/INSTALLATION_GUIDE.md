@@ -406,6 +406,48 @@ seconds.
 service until the next boot; remove its plist from `/Library/LaunchDaemons`
 to keep it stopped.
 
+A staking wallet keeps its stake running only while it is open: its scan,
+serving, bond post and claims stop when it closes. On Linux the packages
+install a per-user unit, `shekyl-wallet-rpc@.service` in
+`/usr/lib/systemd/user`, that opens one wallet whenever its account's
+services start, after a reboot or a crash too. It is never a system
+service, and the package enables nothing: the wallet runs as the account
+that owns it. As that account, name the wallet and a file holding its
+password in `~/.shekyl/shekyl-wallet-rpc-testnet.toml`:
+
+```toml
+wallet-file = "/home/alice/.shekyl/wallets/testnet/staking.wallet"
+wallet-password-file = "/home/alice/.shekyl/staking.password"
+```
+
+The password file must be readable by that account alone (`chmod 600`),
+and it belongs to the wallet's account, never to the daemon's `shekyl`
+account. Anyone who can read it can open the wallet, so keep only the
+stake's bond and fees in a wallet opened this way. An administrator lets
+the account's services run while nobody is logged in, once; then the
+account enables the unit:
+
+```bash
+sudo loginctl enable-linger alice
+systemctl --user enable --now shekyl-wallet-rpc@testnet
+```
+
+Before every start the unit checks the configuration with the same
+arguments. A wallet that cannot be opened (the file missing or readable
+by another account, a wrong password) ends the server with its own exit
+status, apart from a configuration refusal, and the reason is in
+`journalctl --user -u shekyl-wallet-rpc@testnet`. The unit restarts a
+failed exit 30 seconds later, with the daemon unit's limit of three
+starts in 600 seconds, then shows as failed. Fix the cause, then clear it:
+
+```bash
+systemctl --user reset-failed shekyl-wallet-rpc@testnet
+systemctl --user start shekyl-wallet-rpc@testnet
+```
+
+The wallet reaches this computer's node like any wallet does, so enroll
+its fingerprint as above. macOS and Windows have no such service yet.
+
 `--detach`, `--pidfile`, and the Windows `--*-service` flags were
 removed in V3.1; the daemon now only runs in the foreground and is
 supervised externally. The GUI wallet embeds `shekyld` as a Tauri
