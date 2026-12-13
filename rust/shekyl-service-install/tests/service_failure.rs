@@ -7,8 +7,11 @@
 //! install's failure policy restarts it after each delay, then takes no
 //! action, so it ends stopped with its exit code readable and is not
 //! started again (Rick, 2026-12-12). The test needs an elevated session
-//! (CI's Windows runner is one). It registers its own service, named for
-//! this run, which runs a copy of this build's `shekyld` under its own
+//! and the release `shekyld` that `cargo xtask build` stages in
+//! `build\bin`, so it is ignored by default; CI's Windows job runs it with
+//! `--ignored` after its build step, on the daemon that job ships, and
+//! compiles no test build of `shekyld` for it. It registers its own service,
+//! named for this run, which runs a copy of that `shekyld` under its own
 //! virtual account and is deleted on drop. The node's command line gives
 //! `--data-dir`, which a service refuses before it reads anything, so every
 //! start is refused the same way and nothing outside the test's directory
@@ -16,7 +19,7 @@
 
 #![cfg(windows)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +28,11 @@ use shekyl_network::Network;
 use shekyl_service_install::{set_failure_policy, ERROR_SERVICE_SPECIFIC_ERROR};
 use shekyl_win_sec::install::{create_directory, is_elevated};
 use shekyl_win_sec::service::{Manager, Service, ServiceSpec, State};
+
+/// Where `cargo xtask build` stages the release daemon, from this crate's
+/// directory: the repository's `build\bin` (rust/xtask's default `--out`,
+/// which CI's Windows build step passes too).
+const STAGED_DAEMON: &str = "../../build/bin/shekyld.exe";
 
 /// The test's restart delays: the install's schedule, shortened. Its
 /// shape, a restart after each delay and then no action, is the install's
@@ -84,10 +92,17 @@ impl Drop for Scratch {
 /// count an error stop as no failure, and it is never restarted. Either
 /// way, the cycle is not seen within its time.
 #[test]
+#[ignore = "runs the release shekyld that `cargo xtask build` stages, from an elevated session"]
 fn a_refused_start_is_restarted_by_the_schedule_then_ends_stopped_with_its_code() {
     assert!(
         is_elevated().expect("this process's token"),
         "this test registers a service; run it from an elevated session (CI's runner is one)"
+    );
+    let daemon = Path::new(env!("CARGO_MANIFEST_DIR")).join(STAGED_DAEMON);
+    assert!(
+        daemon.is_file(),
+        "no daemon at {}; build it first with `cargo xtask build` from rust/",
+        daemon.display()
     );
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -100,7 +115,7 @@ fn a_refused_start_is_restarted_by_the_schedule_then_ends_stopped_with_its_code(
     };
     create_directory(&scratch.dir, EXE_DIR_SDDL).expect("the test's directory");
     let exe = scratch.dir.join("shekyld.exe");
-    std::fs::copy(env!("CARGO_BIN_EXE_shekyld"), &exe).expect("the node's copy");
+    std::fs::copy(&daemon, &exe).expect("the node's copy");
     let command_line = format!(
         "\"{}\" --service --network {} --data-dir \"{}\"",
         exe.display(),

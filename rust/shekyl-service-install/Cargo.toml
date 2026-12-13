@@ -27,5 +27,10 @@ shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 # registry.
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
+# tests/service_failure.rs: the code a refused start exits with, which the
+# service manager must still show once it has given up.
+[target.'cfg(windows)'.dev-dependencies]
+shekyl-daemon-config = { path = "../shekyl-daemon-config" }
+
 [lints]
 workspace = true
