@@ -891,9 +891,10 @@ jobs:
       # (shekyl-service-install's tests/service_failure.rs, ignored by
       # default because it needs this release build and an elevated
       # session). DC-F39's crates, so cargo reuses that step's test build
-      # and compiles nothing. Measured on a Windows host: 50 s, most of it
-      # the platform's scan of the daemon's fresh copy before its first
-      # start.
+      # and compiles nothing. Measured on a Windows host after DC-F39's
+      # build: 66 s, 26 s of it cargo finding that build fresh and 38 s the
+      # test, most of that the platform's scan of the daemon's fresh copy
+      # before its first start.
       - name: "RT-W14: a refused start under the service manager"
         shell: pwsh
         working-directory: rust
