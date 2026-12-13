@@ -127,6 +127,7 @@ fn a_node_with_a_tor_answers_a_shard_fetch_through_its_desk() {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     })

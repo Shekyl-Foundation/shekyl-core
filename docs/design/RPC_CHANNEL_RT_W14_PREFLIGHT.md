@@ -3,8 +3,9 @@
 **Status: OPEN** — RT-W14 (RT-16's service mode). Authorized 2026-12-10;
 the design's six questions ruled 2026-12-10 and the pre-flight's four
 on 2026-12-11 (Rick; §8). Step 1, the install library and
-`shekyl-cli service`, is in progress. The steps are in §6; each is its own
-pull request, merged in order. The node's default data directory (§2.5),
+`shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, is
+in progress in #1823. The steps are in §6; each is its own pull request,
+merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
 
@@ -47,15 +48,14 @@ library (§2, D2).
 - **The install library** (`shekyl-service-install`, over
   `shekyl-win-sec`'s `service` and `install` modules) and
   `shekyl-cli service daemon install|remove` (IG-Q123), step 1. An install
-  runs D2's steps and ends with the service running or undone. Until
-  step 2's dispatcher, the daemon refuses its start, so an install on
-  Windows is undone at the start.
+  runs D2's steps and ends with the service running or undone.
+- **The Windows dispatcher** (D1, step 2): `shekyl-win-sec`'s `dispatcher`
+  and `shekyl-daemon`'s `service`. The record lives under one subkey per
+  network, composed by `shekyl-rpc-rendezvous`'s `network_key`.
 - **Enroll at install** (D4): the Windows word and macOS `shekyld-install`
   take `--rpc-client-fingerprint`; the Linux packages print the command.
 
 **Not built (RT-W14's job):**
-- **The Windows dispatcher.** A Windows start refuses `service` with
-  `config.service.platform` (`windows_service_not_yet`).
 - **The NSIS section.** The NSIS installer copies binaries and Tor and
   sets PATH; it writes `HKLM\Software\Shekyl` `InstallDir` with an
   inherited ACL, and its uninstall runs `DeleteRegKey HKLM
@@ -87,10 +87,29 @@ library (§2, D2).
 - **Readiness:** `SERVICE_START_PENDING`, with checkpoints and wait hints,
   while the configuration, the checks and the store open;
   `SERVICE_RUNNING` only once the rendezvous record is published, so
-  "running" means a client can find the node.
+  "running" means a client can find the node. The first report is made as
+  soon as the handler is registered. Each step reports a checkpoint, and so
+  does the store's open as it reads and writes its file, at most once a
+  second: the open of a store the last stop did not close is a repair that
+  reads the whole file three times, as long as the file and the disk make
+  it, so the 60 s hint bounds the silence between two reports, never the
+  open. A start report once the state has moved on is not made.
 - **Stopping.** `SERVICE_CONTROL_STOP` and `SERVICE_CONTROL_PRESHUTDOWN`
   feed `shekyl-process`'s one stop path, reported as `SERVICE_STOP_PENDING`
-  with checkpoints.
+  with checkpoints. Both are accepted while the start is pending too: the
+  service manager refuses a stop to a service that accepts none
+  (`ERROR_INVALID_SERVICE_CONTROL`, measured on a Windows host), and a
+  start lasts as long as a store's repair. The node arms its stops once
+  its store is open. A stop before that is taken by nothing, and ends the
+  process at once, as a Unix stop before the handlers are installed does:
+  the handler reports the service stopped, cleanly, so no failure action
+  starts it again, and answers the control; the dispatcher, returning once
+  the service is stopped, ends the process. A process ended inside the
+  handler breaks the control's pipe, and `sc stop` and the removal read
+  the stop as failed (`ERROR_BROKEN_PIPE`, measured on a Windows host).
+  The next start repairs the store again, from the file's last commit. A
+  stop after the arm, before `SERVICE_RUNNING`, is the node's clean stop,
+  and the running report is not made.
 - **A refused start** stops with `ERROR_SERVICE_SPECIFIC_ERROR`, the
   daemon's typed code as the service-specific exit code, and its words in
   the log file.
@@ -132,14 +151,21 @@ repairing) at each step:
    - start type automatic, delayed (ruled 2026-12-10);
    - its security descriptor read back, with Authenticated Users'
      `SERVICE_QUERY_STATUS` added when it is missing (§2.1);
-   - no pre-shutdown timeout until step 2 measures the clean stop (D9).
+   - a pre-shutdown timeout of 90 s (`PRESHUTDOWN_TIMEOUT`), set in step 2
+     from the clean stop it measured (D9).
 4. **Creates the data home** with its final descriptor at creation, and
    reads it back (D3).
 5. **Creates the network's registry subkey** with its final DACL (D3).
-6. **Starts the service** and waits for `SERVICE_RUNNING`. A start that
-   does not reach it undoes the install, as any failure after the
+6. **Starts the service** and waits for `SERVICE_RUNNING`, for as long as
+   the start makes progress, as the service manager's own clients wait:
+   each new checkpoint starts the wait again, and a checkpoint not followed
+   within the hint the service gave with it is a stall
+   (`service.start`). The service manager's report before the process
+   connected (checkpoint 0) is the manager's to end. A start that
+   does not reach running undoes the install, as any failure after the
    registration does: a service left registered would restart on failure
-   and again at every boot. A directory the node wrote its log into stays,
+   and again at every boot. The undo takes the service down as `remove`
+   does. A directory the node wrote its log into stays,
    with exactly the installer's descriptor, so the log says why.
 7. **Enrolls the installing person** (D4) as the administrator, over the
    console pipe, with the `wallet` preset. A fingerprint the node already
@@ -148,8 +174,15 @@ repairing) at each step:
    enrollment leaves the service running, exits with its own install code
    (never plain success), and prints the enrollment command.
 
-`remove` stops and deletes the service and deletes its network's registry
-subkey. It keeps the data home and its keys unless `--data` is given
+`remove` takes the service down and deletes its network's registry
+subkey. It marks the service for deletion first, so neither a failure
+action nor a boot starts it again, then stops it and waits up to 120 s. A
+node that takes no stop in that time (a hung one, or one that accepts no
+stop) has its process ended, as systemd ends a unit whose stop runs past
+its bound, and the removal says so. It says nothing of the store: a stop
+during the store's open, or a kill before the removal, leaves it unclosed
+too, and the release cannot tell; the next node to open it reports the
+repair as it starts. It keeps the data home and its keys unless `--data` is given
 (ruled 2026-12-10): chain data and keys are never deleted as a side
 effect.
 
@@ -267,7 +300,20 @@ the Windows steps:
 
 The daemon's clean stop time is measured on the Windows host; it sets the
 pre-shutdown timeout, and on the floor device the Linux unit's
-`TimeoutStopSec` if that is shorter.
+`TimeoutStopSec` if that is shorter. Measured in step 2:
+- **Windows** (a Windows host, 8 cores, regtest, idle, the service's
+  stop): 2.5 to 8.2 s over five stops. Windows' default pre-shutdown
+  timeout is 10 s, less than the teardown's own bounds before the store
+  closes (5 s each for the sync owner, the node's runtime and Tor's
+  control), so the install sets 90 s: the stop the Linux unit (systemd's
+  default `TimeoutStopSec`) and the macOS plist (`ExitTimeOut`) give.
+- **The floor device** (`Raspberry Pi 4 Model B, 4 GB`, the testnet
+  service on the release before step 2, read from the unit's journal; its
+  sync state at each stop was not read): 0.1 to 5.4 s over five stops,
+  inside the unit's 90 s, which it keeps.
+
+A stop under load, on the build that ships step 2, is measured in step 5's
+run.
 
 ## 3. Presence, the names, and the rest of the pre-flight
 
@@ -406,16 +452,21 @@ service still runs.
    N's rows and glossary edits. Rule 145's list gains the service manager.
    The start, the wait for `RUNNING` and the enrollment are carried with
    their unit tests; they first run in step 2, which builds the dispatcher.
-   No daemon behaviour changes, and the NSIS section waits for step 2.
+   No daemon behaviour changes.
 2. **The daemon's dispatcher** (D1, D6), the per-subkey check, and
-   `windows_service_not_yet` deleted. The NSIS section, its uninstall order
-   (§3.5) and the upgrade stop-and-start. RT-P8 items 5, 6 and 8, with the
-   clean stop measured and the pre-shutdown timeout set from it.
+   `windows_service_not_yet` deleted. RT-P8 items 5, 6 and 8, with the
+   clean stop measured and the pre-shutdown timeout set from it; a refused
+   start ends stopped with its exit code, pinned by a test.
+   - **The NSIS section**, its uninstall order (§3.5) and the upgrade
+     stop-and-start land after WP-W5 (`WINDOWS_WALLET_SUPPORT.md` §8),
+     which ships `shekyl-cli` and `shekyl-wallet-rpc` on Windows as its own
+     pull request (Rick, 2026-12-12; §8).
 3. **Side by side** on every platform (D5, §3.1, §3.4), with the GUI's
    tests as a paired GUI pull request. RT-P8 item 7.
 4. **The tunnel** on Windows and macOS (D7), the wait rule on the pipe, and
    the docs (D8).
-5. **RT-W13** runs again: §11.2 is empty.
+5. **RT-W13** runs again: §11.2 is empty. The clean stop is measured
+   under load on the build that ships step 2 (D9).
 
 ## 7. Not changed by RT-W14
 
@@ -456,6 +507,10 @@ library; Tor runs as the service's child; the run-as-me home is per-user
 > Install starts the service, waits for RUNNING, then enrolls as the administrator over the console pipe with the wallet preset. A failed enrollment leaves the service running, exits with its own install code (never plain success), and prints the enrollment command.
 > No pre-shutdown timeout until step 2 measures it.
 > Land the Q1 default (data_dir_default and log_file_default, the Linux unit's --data-dir dropped, and the IG-13, IG-F16 and IG-Q105 wording) as its own PR before step 1.
+
+**Step 2 (Rick, 2026-12-12), verbatim:**
+
+> yes, Windows ships shekyl-cli.exe and shekyl-wallet-rpc.exe, through WP-W5 rather than a ship-list edit. Open WP-W5 as its own PR, per WINDOWS_WALLET_SUPPORT.md §8: the gate removed; both binaries in the Windows archive; the scouting job's continue-on-error flipped off, so the build and the pipe end-to-end tests gate; the doc's CMake text updated. Step 2's daemon half goes on. The NSIS service section lands after WP-W5. On failure actions: the schedule ends in "no action" after its last restart inside the reset period, so a refused start stops in the failed state with its exit code and doesn't loop. Pin that with a test; the service-specific exit code must be readable afterwards.
 
 **A service refuses `data-dir` and `instance`** (Rick, 2026-12-11, in
 #1806).

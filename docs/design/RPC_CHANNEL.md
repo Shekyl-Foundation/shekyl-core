@@ -14,8 +14,10 @@ measured on 2026-10-19 on the floor device, and its stranger was
 re-measured with mac1 on 2026-10-20. RT-P9, the handshake's round trips
 on an onion leg and a LAN leg to the floor device, ran on 2026-10-20, and
 the handshake's deadlines come from it: message 1 within 4 s of `accept`,
-the whole handshake within 11 s (§4.3). RT-P8 is partly reported by the
-Windows lane and not reproduced; its item 6 is still to run.
+the whole handshake within 11 s (§4.3). RT-P8's items 5, 6 and 8 ran on
+2026-12-13 on an installed service, elevated (§9.1); the other items are
+the Windows lane's report of 2026-10-08, not reproduced, and item 7 waits
+for the side-by-side refusal.
 **Verified against:** `shekyl-core` @ `a86ba6d13f` (`dev`). Every
 `file:line` into this repository was read at that commit. Citations into
 clatter name their own commit (§4.1).
@@ -399,7 +401,8 @@ type and the minimal required-privilege list (RT-P8 confirms both).
   compares it before the service is started. This is the directory form of
   §7.1's rule for the rendezvous file — a descriptor applied after creation
   is not the same as one applied at it — and, like that rule, it is
-  confirmed by measurement, not assumed (RT-P8 item 6, still to run).
+  confirmed by measurement, not assumed (RT-P8 item 6, run 2026-12-13,
+  §9.1).
 - **Switching modes** moves or re-syncs the chain data; the uniform pruning
   posture keeps a re-sync bounded.
 - **One default instance per machine and network: the service takes
@@ -2500,29 +2503,88 @@ user process; their service support is RT-W14's.
   `shekyl-cli` and `shekyl-wallet-rpc` on Windows (`BuildRust.cmake:390-414`
   gates them today), they join as same-user callers; the design does not
   change.
-- **Item 5 — partly:** the restricted service-SID type is in production use
-  for network-listening services (9 of 334 on the box, including the
-  firewall's; `NetTcpPortSharing` is the closest precedent: listening,
-  restricted, one privilege). All run as LocalService; the **virtual-account
-  half is unrun** (needs elevation).
-- **Item 6 — partly, and the default is wrong for RT-16:** a fresh
-  `%ProgramData%` subdirectory inherits `BUILTIN\Users` write, so the
-  installer must break inheritance explicitly. `NT SERVICE\shekyld` does
-  not resolve before the service exists, so the service is registered
-  first and the directory created after. Any unelevated user can pre-create
-  `%ProgramData%\<name>`, and as its owner keeps the right to rewrite its
-  DACL — so re-asserting the ACL on an existing directory is not enough.
-  **The installer never adopts an existing path:** one it did not create
-  in this run is moved aside, reported, and replaced by a fresh directory
-  owned by Administrators, created **with** its protected descriptor and
-  not tightened after creation (RT-16 — ruled, and still design reasoning
-  rather than measurement: the ownership point and the atomic creation are
-  what RT-P8 item 6 has yet to observe). The lane's own
-  run broke inheritance after creating the directory, which is the order
-  RT-16 now rules out. The real service ACL is unrun (needs elevation).
 - **Not runnable yet:** item 1 is blocked on RT-W10 — no rendezvous exists
   in the tree, and the lane declined to substitute a model and report it as
-  item 1; item 7 is unimplemented.
+  item 1; item 7 is unimplemented. Items 5, 6 and 8 are below.
+
+**Items 5, 6 and 8 (2026-12-13, at `ed9f44604d`, RT-W14 step 2).** Run
+elevated on a Windows host of the estate, on the service
+`shekyld-regtest` that `shekyl-cli service daemon install` made from the
+release-profile build of that head. The probes' unprivileged caller is a
+`runas /trustlevel:0x20000` (basic-trust) token of the host's own account:
+its Administrators group is deny-only, at High integrity. It is not a
+second standard account.
+
+- **Item 5 — the service account.** The service runs as
+  `NT SERVICE\shekyld-regtest`, start `AUTO_START (DELAYED)`, service-SID
+  type `RESTRICTED`, required privileges `SeChangeNotifyPrivilege` alone;
+  failure actions restart after 10 s and then 60 s, reset after a day, and
+  apply to a non-crash failure too. The bundled `tor.exe`, from the
+  install's own `tor` directory, is the daemon's child. Both processes'
+  tokens: user the service account, four restricted SIDs (the service
+  SID, Everyone, the logon session, `WRITE RESTRICTED`),
+  `SeChangeNotifyPrivilege` only, High integrity. The node reached "holding
+  its own transactions" with Tor managed, at an uptime of 13 s. A
+  managed Tor ends when the daemon's process is ended from outside, 0.3 s
+  after it. (The Windows lane's survey of 2026-10-08 found the restricted
+  type on 9 of 334 services on its box, all LocalService;
+  `NetTcpPortSharing`, listening, restricted, one privilege, is the
+  nearest.)
+- **Item 6 — the data home.** The fresh `%ProgramData%\shekyl` reads back
+  owner Administrators and the protected DACL
+  `P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;S-1-5-80-0)` (SYSTEM and
+  Administrators full, `NT SERVICE\ALL SERVICES` read and traverse on the
+  root alone); the network directory `regtest` grants SYSTEM,
+  Administrators and the service SID full control, protected. The
+  unprivileged caller can neither list nor create a file in either. A
+  fresh `%ProgramData%` subdirectory inherits `BUILTIN\Users` write, and
+  `NT SERVICE\shekyld-<network>` resolves only once the service exists,
+  so the installer registers the service first and creates the directory
+  with its descriptor in the one call. Any unelevated account can
+  pre-create the path and, as its owner, rewrite its DACL, so the installer
+  never adopts a path it did not create in this run.
+  - **A squat:** the unprivileged caller made `%ProgramData%\shekyl` (its
+    owner, with a planted file in `regtest`); the install moved it aside to
+    `shekyl.untrusted-<n>`, said so, and made a fresh one. The planted file
+    is in the aside.
+  - **A racer:** the unprivileged caller looping the creation of the root,
+    the network directory and a file in each, around an install, three
+    rounds of 3,566, 9,821 and 3,936 attempts. Round 2: the install moved the
+    racer's root aside and finished; the root and network directory read
+    back the installer's descriptors and hold the node's files alone.
+    Round 1: the root reappeared while the install ran; the install moved
+    it aside, refused ("it appeared while the install ran; install again")
+    and undid itself. Round 3: the move aside was denied while the racer
+    held handles inside, and the install refused. No round left a service
+    on a root the installer did not make.
+- **Item 8 — the rendezvous record.** The key
+  `HKLM\SOFTWARE\Shekyl\Rendezvous` reads owner Administrators and
+  `P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)`; its network subkey adds
+  the service SID with write (`CCDCSWRPRC`), and nothing else may write.
+  - The unprivileged caller reads the record and `shekyl-cli daemon status`
+    answers; opening the record for write, creating a subkey under the
+    network key and creating a network key beside it are each refused.
+  - A reader holding the network key open across a stop (6.5 s) and a start
+    (1.2 s) blocks neither: the record goes at the stop and comes back,
+    under the same name, at the start.
+  - With `Users` read removed from the network key, the unprivileged
+    caller's read is refused, and `shekyl-cli` reports that it could not
+    open the channel, naming the record and "Access is denied", not that
+    the node is not running.
+  - With `Users` given full control, and with the network key deleted, the
+    start is refused: the service stops with
+    `ERROR_SERVICE_SPECIFIC_ERROR` and code 2, and the node log names the
+    key and what is wrong with it ("`S-1-5-32-545` may write it"; "it does
+    not exist") and what its DACL must be.
+- **Stopping a service that is still starting** (RT-W14 D1). With the
+  store marked unclosed and its open repairing a 15 GB file (start
+  pending, checkpoint 5), `sc stop` returns at once and the service reads
+  `STOPPED` with exit 0, the process gone, the service manager's log
+  showing the stop and no failure; `shekyl-cli service daemon remove` in
+  the same state succeeds in 0.1 s. The same removal on a daemon that
+  takes no stop while starting (that head's cli on the previous head's
+  daemon, run at `7c45ae1092`) ends its process, says so, and the service,
+  marked for deletion first, does not restart.
 
 **The label re-run on the rendezvous subdirectory (2026-11-12, at
 `acd3114d4`; Rick's ruling of that day).** Run by the Windows agent on the

@@ -21,6 +21,10 @@ shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 # The per-account root's name (rule 83 IG-13), which a Windows account's
 # rendezvous directory sits in: one owner, the account leaf.
 shekyl-os-account = { path = "../shekyl-os-account" }
+# The network a service record belongs to: its id, and its name, which
+# names its Windows registry subkey (RT-W14 D3). A leaf over
+# `shekyl-crypto-hash`, already a dependency here.
+shekyl-network = { path = "../shekyl-network" }
 
 [target.'cfg(windows)'.dependencies]
 # `%ProgramData%`, the root of the service's rendezvous directory on
@@ -32,9 +36,6 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 # The known-answer vectors are JSON with hex fields.
 serde_json = "1"
 hex = "0.4"
-# Read only to hold the network id's length equal to its owner's. Not a
-# production edge.
-shekyl-network = { path = "../shekyl-network" }
 
 [lints]
 workspace = true

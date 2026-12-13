@@ -48,6 +48,9 @@ libc = "0.2"
 # The Win32 security calls (the DACL allowlist, the file lock) live where
 # the workspace keeps its Windows `unsafe`.
 shekyl-win-sec = { path = "../shekyl-win-sec" }
+# The service home's descriptors: the installer writes them and a start
+# checks the same strings (RT-W14 D3). One composition, in the install crate.
+shekyl-service-install = { path = "../shekyl-service-install" }
 
 [dev-dependencies]
 # The audit that holds `log-category`'s keys to what `shekyld` logs under.

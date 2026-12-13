@@ -3,9 +3,10 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! A service's rendezvous record on Windows: a value under
-//! `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18), always in the
-//! 64-bit view (`KEY_WOW64_64KEY`).
+//! A service's rendezvous record on Windows: a value under its network's
+//! subkey of `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18; one
+//! subkey per network, RT-W14 D3), always in the 64-bit view
+//! (`KEY_WOW64_64KEY`). The key's path is `shekyl-rpc-rendezvous`'s.
 //!
 //! A world-readable file can be held open by any local account without
 //! delete sharing, and then nothing can replace or remove it: a local
@@ -37,10 +38,6 @@ use windows_sys::Win32::System::Registry::{
 
 use crate::dacl::{is_platform_principal, read_descriptor, ADMINISTRATORS, SYSTEM};
 use crate::sid::current_user_sid;
-
-/// The key under `HKEY_LOCAL_MACHINE` that holds a service's rendezvous
-/// records, one value per network and instance.
-pub const RENDEZVOUS_KEY: &str = r"SOFTWARE\Shekyl\Rendezvous";
 
 /// Everyone.
 const EVERYONE: &str = "S-1-1-0";
@@ -109,8 +106,8 @@ pub struct RendezvousKey {
 }
 
 impl RendezvousKey {
-    /// The key `subkey` under `HKEY_LOCAL_MACHINE`: [`RENDEZVOUS_KEY`], or a
-    /// test's own.
+    /// The key `subkey` under `HKEY_LOCAL_MACHINE`: a network's subkey of
+    /// `shekyl-rpc-rendezvous`'s `RENDEZVOUS_KEY`, or a test's own.
     #[must_use]
     pub fn new(subkey: &str) -> Self {
         Self {
