@@ -209,6 +209,55 @@ mod tests {
         assert!(oversized.render().contains("longer than"), "{oversized:?}");
     }
 
+    /// The Windows twin of the two tests above: a private file is read with
+    /// its `\r\n` off; a grant of read to Authenticated Users is refused
+    /// with the typed code, naming the file and not its contents; a missing
+    /// file names its option and an oversized one is refused. The file is
+    /// written with an explicit owner-only DACL (`write_private`), so the
+    /// test does not depend on what the temporary directory's ACL passes
+    /// down. Red edit: skip the reader check, and the granted file is read.
+    #[cfg(windows)]
+    #[test]
+    fn a_secret_file_another_account_can_read_is_refused_on_windows() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("pw");
+        shekyl_os_account::private_file::write_private(&path, b"hunter2\r\n").expect("write");
+        let password = PasswordSource::File(path.clone())
+            .read()
+            .expect("a private file");
+        assert_eq!(password.as_str(), "hunter2");
+
+        let granted = std::process::Command::new("icacls")
+            .arg(&path)
+            .args(["/grant", "*S-1-5-11:R"])
+            .output()
+            .expect("run icacls");
+        assert!(granted.status.success(), "{granted:?}");
+        let refused = PasswordSource::File(path)
+            .read()
+            .expect_err("a file Authenticated Users can read");
+        assert_eq!(refused.code, Code::FileSecretReadable);
+        let said = refused.render();
+        assert!(said.contains("pw"), "{said}");
+        assert!(said.contains(SECRET_FILE_READERS), "{said}");
+        assert!(!said.contains("hunter2"), "{said}");
+
+        let missing = read_secret_text(&dir.path().join("none"), "wallet-password-file")
+            .expect_err("a missing file");
+        assert_eq!(missing.code, Code::FileMissing);
+        let said = missing.render();
+        assert!(said.contains("wallet-password-file"), "{said}");
+        assert!(!said.contains("configuration file"), "{said}");
+
+        let long = dir.path().join("long");
+        let size = usize::try_from(SECRET_FILE_BYTES_MAX).expect("fits") + 1;
+        shekyl_os_account::private_file::write_private(&long, &vec![b'a'; size]).expect("write");
+        let oversized =
+            read_secret_text(&long, "wallet-password-file").expect_err("an oversized file");
+        assert_eq!(oversized.code, Code::FileUnreadable);
+        assert!(oversized.render().contains("longer than"), "{oversized:?}");
+    }
+
     #[test]
     fn strips_exactly_one_trailing_newline() {
         let mut s = "hunter2\n".to_string();
