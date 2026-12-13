@@ -937,24 +937,29 @@ mod tests {
     }
 
     /// A commit over a destination whose read-only attribute is set, in
-    /// `dir`, is refused as [`ReplaceError::ReadOnly`] at once, never waited
-    /// for as a reader, and the destination keeps its bytes.
+    /// `dir`, is refused as [`ReplaceError::ReadOnly`], never waited for as
+    /// a reader, and the destination keeps its bytes.
+    ///
+    /// The refusal's kind is what says it was not waited for: a destination
+    /// taken for held is retried until the deadline and then refused as
+    /// [`ReplaceError::HeldOpen`]. The time the commit took says nothing
+    /// more, and it is not this code's alone: another process that opens
+    /// the file for a moment (a scanner, an indexer) is waited for, as it
+    /// should be, before the attribute is read.
     fn a_read_only_destination_is_refused_at_once_in(dir: &Path) {
         let live = dir.join("record");
         std::fs::write(&live, b"old").unwrap();
         set_read_only(&live, true);
         let (staged, staged_path) = staged_in(dir, "record", b"new");
-        let started = Instant::now();
-        let refused = staged.commit(&live, started + Duration::from_secs(2), OnFailure::Remove);
-        let waited = started.elapsed();
+        let refused = staged.commit(
+            &live,
+            Instant::now() + Duration::from_secs(2),
+            OnFailure::Remove,
+        );
         set_read_only(&live, false);
         assert!(
             matches!(refused, Err(ReplaceError::ReadOnly)),
             "{refused:?}"
-        );
-        assert!(
-            waited < Duration::from_secs(1),
-            "the refusal waited {waited:?}"
         );
         assert_eq!(std::fs::read(&live).unwrap(), b"old");
         assert!(!staged_path.exists());
@@ -1014,10 +1019,10 @@ mod tests {
 
     /// A watcher that opens the staged file without delete sharing, between
     /// the create and the rename, fails its own open with a sharing
-    /// violation, and the commit completes without waiting for it. Red
-    /// edit: drop `DELETE` from the creating handle's access (renaming
-    /// through a reopened handle instead), and the watcher's open succeeds
-    /// and holds the rename until the deadline.
+    /// violation, so it holds no handle the commit could wait for, and
+    /// the commit replaces the destination. Red edit: drop `DELETE` from
+    /// the creating handle's access (renaming through a reopened handle
+    /// instead), and the watcher's open succeeds.
     #[test]
     fn a_watcher_without_delete_sharing_fails_its_own_open() {
         let dir = tempfile::tempdir().unwrap();
@@ -1029,14 +1034,13 @@ mod tests {
             .open(&staged_path)
             .unwrap_err();
         assert!(is_sharing_violation(&watcher), "{watcher}");
-        let began = Instant::now();
-        let deadline = began + Duration::from_secs(5);
-        staged.commit(&live, deadline, OnFailure::Remove).unwrap();
-        assert!(
-            began.elapsed() < Duration::from_secs(1),
-            "the commit waited {:?}",
-            began.elapsed()
-        );
+        staged
+            .commit(
+                &live,
+                Instant::now() + Duration::from_secs(5),
+                OnFailure::Remove,
+            )
+            .unwrap();
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
     }
 
