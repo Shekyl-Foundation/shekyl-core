@@ -600,6 +600,12 @@ where
                 request,
                 cause,
             } => self.on_unsent(session, request, cause),
+            Event::ClaimRefused {
+                session,
+                request,
+                block,
+                verdict,
+            } => self.on_claim_refused(main, session, request, block, verdict, out)?,
             Event::Headers { session, bytes } => {
                 self.on_headers(main, session, &bytes, now, out)?
             }

@@ -2060,7 +2060,9 @@ alone, is about 8 GB a block, which is no limit for a Pi.
 clamped or saturated. A pair count and a support-member count are built
 only below the most bonds can lock, so the byte bound is infallible
 (§18.3). A fork block that claims more than a valid block carries is
-refused at the claim (§18.4); this replaces the clamp above.
+refused at the claim (§18.4); this replaces the clamp above. Each refusal
+equals a consensus refusal and names its row, and a refused claim marks its
+block invalid through the path a refused promotion takes (§18.4).
 
 ### 18.1 The gap
 
@@ -2224,12 +2226,12 @@ chain's own joins above `f`.
 returns a `Result` and checks the facts a valid block holds to, in this
 order, naming the first one broken (`ClaimRefused`):
 
-| Fact | Consensus rule | Reachable when the claim is read |
+| Fact | Consensus refusal (`ClaimRefused::verdict`) | Reachable when the claim is read |
 |---|---|---|
-| at most `MAX_BLOCK_TXS` (303) transactions | CEN-F14 block weight over CEN-H3's lightest transaction | yes: judged at promotion, against the view |
-| at most one bond post a transaction | CEN-H6 | only for a body that did not pass `form`, which judges it before the alt row |
-| a compact post names at least one shard | CEN-J14 (`ShardSetCompactEmpty`) | yes: judged at promotion, against state |
-| a compact post names at most `MAX_HOLDINGS_SHARDS` (4,096) shards | the wire's `Holdings::read` | no, for a decoded transaction |
+| at most `MAX_BLOCK_TXS` (303) transactions | CEN-F14 at the block: 304 of CEN-H3's lightest transactions weigh past the shipped maximum, the most any network's limit reaches | yes: judged at promotion, against the view |
+| at most one bond post a transaction | CEN-H6 at the transaction | only for a body that did not pass `form`, which judges it before the alt row |
+| a compact post names at least one shard | CEN-J14 at the post's input (`ShardSetCompactEmpty`) | yes: judged at promotion, against state |
+| a compact post names at most `MAX_HOLDINGS_SHARDS` (4,096) shards | CEN-J14 at the post's input: the post does not convert to the vin J14 verifies | no, for a decoded transaction: the wire's `Holdings::read` refuses it |
 
 Once they hold, a block's claim is at most 1,241,088 shards and 303
 complete trees (`ClaimedJoins::CEILING`), and the claim is the exact sum
@@ -2237,10 +2239,26 @@ of its posts: no saturation and no clamp. The posts are read before the
 branch is verified, and the check keeps the estimate from depending on
 whether an arrival check ran. A block's body is bound to its header
 (CEN-G2 first in `form`; `bind_body` at sync; the store's re-check on
-`alt_block_bodies`), so a refused claim proves that block invalid. The
-refusal is the branch's cause (`BranchClaimsFault::Refused`): the span is
-not asked for, no peer is blamed, and the span waits for the branch or the
-chain to move (§18.5). It is not handed to the header tree.
+`alt_block_bodies`), so a refused claim proves that block invalid.
+
+**A refused claim invalidates its block** (Rick, 2026-12-13). Each fact is
+a consensus refusal, never a stricter one, so the refusal is the block's
+verdict, and the block is refused through the path a refused promotion
+takes (`Outcome::PromotionRefused`, `refuse_stored`): it and its
+descendants are marked invalid in the header tree, the served set is
+pruned, `H*` is selected again and drops to the best valid chain, and the
+session that supplied the block is closed with `CloseCause::BlockRefused`
+when it is still open. That close is a local close: no ban and no score is
+recorded, and the peer may reconnect. An honest peer can hold such a block
+as an alt row and serve it in good faith, since CEN-F14 and CEN-J14 are
+judged at promotion; it is closed as an honest supplier of a refused
+promotion's block is. The session the request was planned for was never
+asked and is not blamed. The block's alt row is left in place, as the
+store's single writer is the entry: a switch that reached it would refuse
+it (CEN-K5) and drop its suffix, and `retire_alt_blocks` drops it below the
+reorg cap. Without this an attacker who mined one such block on a branch
+heavier than ours would hold `H*` on a span that never caps, and body sync
+would stop for good.
 
 - **The main chain needs no estimate.** A span stops at `o`, and the tip
   caps name only epochs the tip has opened (§18.5). The bound above is
@@ -2465,9 +2483,12 @@ cause:
   did not read, or its records give a count past the bondable maximum).
   Body planning stops, as when the entry reports the store unreadable.
   That is not a stall.
-- **The branch's claims or sizes did not read, or are refused** (a block
-  claims what no valid block carries, or `P(f) + J` passes the bondable
-  maximum, §18.4). The span leaves its
+- **A block on the branch claims what no valid block carries** (§18.4).
+  The block is invalid: the model refuses it as it refuses a promotion's
+  block, the span leaves its session, which is not blamed, and `H*` drops
+  to the best valid chain. That is not a stall.
+- **The branch's claims or sizes did not read** (or `P(f) + J` passes the
+  bondable maximum, §18.4). The span leaves its
   session, which is not blamed and stays a body source. The span is marked
   at the branch's state, `H*`, the local tip and the highest branch block
   taken, and is not planned again until an event moves one of them: a block

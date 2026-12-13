@@ -474,7 +474,7 @@ enum CapNotRead {
     /// The branch's claims did not read back from the store (no alt row
     /// under the block named as held, a branch leaving at another fork, or
     /// a block stored without its bodies), or a branch block claims what
-    /// no valid block claims.
+    /// no valid block claims: that block is invalid ([`NotSent::Refused`]).
     Claims(BranchClaimsFault),
     /// The branch's sizes did not read from its fork.
     BranchSizes(CapsFault<StoreError>),
@@ -521,14 +521,35 @@ impl CapNotRead {
     }
 
     /// What the model is told. A read of the local chain's own state that
-    /// fails is this node's store; a branch's claims and sizes are the
-    /// branch's, and wait for it to move.
-    const fn cause(&self) -> CapUnread {
+    /// fails is this node's store; a branch's claims and sizes that do not
+    /// read are the branch's, and wait for it to move. A branch block
+    /// whose claim is refused is invalid (§18.4): the model refuses it as
+    /// it refuses a promotion.
+    const fn told(&self) -> NotSent {
         match self {
-            Self::Open(_) | Self::LocalChain(_) => CapUnread::Store,
-            Self::Claims(_) | Self::BranchSizes(_) => CapUnread::Branch,
+            Self::Claims(BranchClaimsFault::Refused { block, why }) => NotSent::Refused {
+                block: *block,
+                verdict: why.verdict(),
+            },
+            Self::Open(_) | Self::LocalChain(_) => NotSent::Unread(CapUnread::Store),
+            Self::Claims(_) | Self::BranchSizes(_) => NotSent::Unread(CapUnread::Branch),
         }
     }
+}
+
+/// What the model is told of a body request the owner did not send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotSent {
+    /// Its answer's cap did not read ([`Event::Unsent`]).
+    Unread(CapUnread),
+    /// A block on its branch claims what no valid block claims
+    /// ([`Event::ClaimRefused`]).
+    Refused {
+        /// The block.
+        block: BlockHash,
+        /// The consensus refusal its claim is.
+        verdict: shekyl_chain_rules::InvalidBlock,
+    },
 }
 
 /// What the owner does with a body request the model planned, once its
@@ -540,13 +561,14 @@ struct BodyRequestAct {
     /// Whether the request's deadline is armed.
     arm: bool,
     /// What the model is told of a request that was not sent.
-    unsent: Option<CapUnread>,
+    unsent: Option<NotSent>,
 }
 
 /// A request whose cap read is sent under it, and its deadline armed. One
 /// whose cap did not read is not sent, and no deadline is armed: no answer
 /// is coming, and a deadline would blame the session for this node's own
-/// state (§18.5). The model is told at once, with the cause.
+/// state (§18.5). The model is told at once, with the cause; a branch block
+/// whose claim is refused is told as the invalid block it is (§18.4).
 fn body_request_act(read: &Result<u64, CapNotRead>) -> BodyRequestAct {
     match read {
         Ok(cap) => BodyRequestAct {
@@ -557,7 +579,7 @@ fn body_request_act(read: &Result<u64, CapNotRead>) -> BodyRequestAct {
         Err(fault) => BodyRequestAct {
             send: None,
             arm: false,
-            unsent: Some(fault.cause()),
+            unsent: Some(fault.told()),
         },
     }
 }
@@ -1807,6 +1829,12 @@ where
                 %fault,
                 "a body request's answer cap is past u64: not sent"
             ),
+            Err(fault @ CapNotRead::Claims(BranchClaimsFault::Refused { .. })) => tracing::warn!(
+                %session,
+                ?on,
+                %fault,
+                "a body request is not sent: its branch holds an invalid block, which is refused"
+            ),
             Err(fault) => tracing::warn!(
                 %session,
                 ?on,
@@ -1919,15 +1947,27 @@ where
                     if act.arm {
                         self.arm(deadline, session, id);
                     }
-                    if let Some(cause) = act.unsent {
-                        unsent.push(Event::Unsent {
+                    match act.unsent {
+                        Some(NotSent::Unread(cause)) => unsent.push(Event::Unsent {
                             session,
                             request: id,
                             cause,
-                        });
+                        }),
+                        Some(NotSent::Refused { block, verdict }) => {
+                            unsent.push(Event::ClaimRefused {
+                                session,
+                                request: id,
+                                block,
+                                verdict,
+                            });
+                        }
+                        None => {}
                     }
+                    // The stall line names the branch whose cap does not
+                    // read. A refused claim is no stall: its block is
+                    // invalid, and `H*` moves off it.
                     if let Err(fault) = read {
-                        if fault.cause() == CapUnread::Branch {
+                        if act.unsent == Some(NotSent::Unread(CapUnread::Branch)) {
                             self.uncapped_fault = Some(fault);
                         }
                     }

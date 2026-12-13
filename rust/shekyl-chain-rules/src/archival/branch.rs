@@ -37,8 +37,11 @@
 //! The posts are read before the branch is verified at promotion, so the
 //! estimate does not depend on whether an arrival check ran: the
 //! constructor refuses. Once the facts hold, a block's claim is at most
-//! [`ClaimedJoins::CEILING`] and the sum is exact. A refused block is the
-//! branch's cause: its span has no cap and its peer is not blamed (§18.5).
+//! [`ClaimedJoins::CEILING`] and the sum is exact. Each fact is a consensus
+//! refusal ([`ClaimRefused::verdict`]), and the body is bound to its header
+//! before a claim is read, so a refused block is invalid: it is marked so
+//! through the path a refused promotion takes, and `H*` drops to the best
+//! valid chain (Rick, 2026-12-13).
 //!
 //! The counts are typed ([`DrawablePairs`], [`SupportMembers`]): `P(f)` past
 //! what bonds can lock is the store's records contradicting consensus, and
@@ -57,9 +60,11 @@ use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch};
 use shekyl_wire::transaction::weight::MAX_BLOCK_TXS;
 use shekyl_wire::{BondPostKind, Holdings as WireHoldings, Input, Transaction};
 
+use crate::census::CenRow;
 use crate::epoch_floor::{EpochFloor, ReleaseJournalFloor};
 use crate::fault::{Corrupt, DrawableEpochFault, ViewRead};
 use crate::reorg::SlashLogFloor;
+use crate::verdict::{InvalidBlock, Locus, TxSlot};
 use crate::view::ChainView;
 use shekyl_types::archival::Holdings;
 
@@ -124,11 +129,16 @@ impl ClaimedJoins {
         }
         let (mut shards, mut trees) = (0usize, 0usize);
         for (slot, tx) in transactions.iter().enumerate() {
-            let mut posts = tx.prefix.inputs.iter().filter_map(|input| match input {
-                Input::BondPost(post) => Some(post),
-                _ => None,
-            });
-            let Some(post) = posts.next() else {
+            let mut posts = tx
+                .prefix
+                .inputs
+                .iter()
+                .enumerate()
+                .filter_map(|(input, item)| match item {
+                    Input::BondPost(post) => Some((input, post)),
+                    _ => None,
+                });
+            let Some((input, post)) = posts.next() else {
                 continue;
             };
             if posts.next().is_some() {
@@ -141,11 +151,12 @@ impl ClaimedJoins {
                 WireHoldings::CompleteTree => trees += 1,
                 WireHoldings::ShardSetCompact(named) => {
                     if named.is_empty() {
-                        return Err(ClaimRefused::NoShards { slot });
+                        return Err(ClaimRefused::NoShards { slot, input });
                     }
                     if named.len() > MAX_HOLDINGS_SHARDS {
                         return Err(ClaimRefused::TooManyShards {
                             slot,
+                            input,
                             named: named.len(),
                         });
                     }
@@ -166,12 +177,17 @@ impl ClaimedJoins {
 /// Why [`ClaimedJoins::of_block`] refused a block: the first fact a valid
 /// block holds to that it breaks. The body is bound to its header before
 /// any claim is read (CEN-G2 in `form`, and the store's read of alt
-/// bodies), so the block itself breaks it.
+/// bodies), so the block itself breaks it. Each fact is a consensus
+/// refusal, never a stricter one, and [`Self::verdict`] names the row
+/// that refuses the block, so a refused claim marks the block invalid as
+/// a refused promotion does (Rick, 2026-12-13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClaimRefused {
     /// More transactions than a block's weight admits ([`MAX_BLOCK_TXS`]:
-    /// the maximum block weight, CEN-F14, over the lightest transaction's,
-    /// CEN-H3). Judged at promotion, so a fork block can carry it here.
+    /// the maximum block weight over the lightest transaction's, CEN-H3).
+    /// CEN-F14 refuses the block: its limit is the smaller of the median's
+    /// multiple and the shipped maximum, the one every network reads.
+    /// Judged at promotion, so a fork block can carry it here.
     TooManyTransactions {
         /// The transactions the block lists.
         listed: usize,
@@ -189,16 +205,47 @@ pub enum ClaimRefused {
     NoShards {
         /// The listed slot.
         slot: usize,
+        /// The post's input.
+        input: usize,
     },
-    /// A compact JoinMarket naming more than [`MAX_HOLDINGS_SHARDS`] shards.
-    /// The wire refuses it at decode, so only a transaction not decoded
-    /// from bytes reaches this.
+    /// A compact JoinMarket naming more than [`MAX_HOLDINGS_SHARDS`] shards:
+    /// CEN-J14, whose post does not convert to the vin it verifies. The
+    /// wire refuses it at decode, so only a transaction not decoded from
+    /// bytes reaches this.
     TooManyShards {
         /// The listed slot.
         slot: usize,
+        /// The post's input.
+        input: usize,
         /// The shards it names.
         named: usize,
     },
+}
+
+impl ClaimRefused {
+    /// The consensus refusal this fact is: the row and the place the
+    /// block's own judgment names.
+    #[must_use]
+    pub const fn verdict(&self) -> InvalidBlock {
+        match *self {
+            Self::TooManyTransactions { .. } => InvalidBlock::new(CenRow::F14, Locus::Block),
+            Self::TwoBondPosts { slot } => InvalidBlock::new(
+                CenRow::H6,
+                Locus::Tx {
+                    slot: TxSlot::Listed(slot),
+                },
+            ),
+            Self::NoShards { slot, input } | Self::TooManyShards { slot, input, .. } => {
+                InvalidBlock::new(
+                    CenRow::J14,
+                    Locus::Input {
+                        slot: TxSlot::Listed(slot),
+                        input,
+                    },
+                )
+            }
+        }
+    }
 }
 
 impl core::fmt::Display for ClaimRefused {
@@ -206,7 +253,7 @@ impl core::fmt::Display for ClaimRefused {
         match self {
             Self::TooManyTransactions { listed } => write!(
                 f,
-                "the block lists {listed} transactions, past the {MAX_BLOCK_TXS} its weight admits"
+                "the block lists {listed} transactions, past the {MAX_BLOCK_TXS} its weight admits (CEN-F14)"
             ),
             Self::TwoBondPosts { slot } => {
                 write!(
@@ -214,13 +261,13 @@ impl core::fmt::Display for ClaimRefused {
                     "listed transaction {slot} carries a second bond post (CEN-H6)"
                 )
             }
-            Self::NoShards { slot } => write!(
+            Self::NoShards { slot, input } => write!(
                 f,
-                "listed transaction {slot} joins with a compact set of no shard (CEN-J14)"
+                "listed transaction {slot} input {input} joins with a compact set of no shard (CEN-J14)"
             ),
-            Self::TooManyShards { slot, named } => write!(
+            Self::TooManyShards { slot, input, named } => write!(
                 f,
-                "listed transaction {slot} names {named} shards, past {MAX_HOLDINGS_SHARDS}"
+                "listed transaction {slot} input {input} names {named} shards, past {MAX_HOLDINGS_SHARDS} (CEN-J14)"
             ),
         }
     }

@@ -62,17 +62,8 @@ where
                 self.close(session, CloseCause::BlockRefused(verdict), out);
             }
             Outcome::PromotionRefused { verdict, block } => {
-                // The switch refused an ancestor. Invalidate that hash.
-                // Close the session that supplied it, when it is still known.
-                self.tree.mark_invalid(block);
-                let supplier = self.served.remove(&block);
-                self.prune_served();
-                self.reselect(main)?;
-                if let Some(supplier) = supplier {
-                    if self.peers.contains_key(&supplier) {
-                        self.close(supplier, CloseCause::BlockRefused(verdict), out);
-                    }
-                }
+                // The switch refused an ancestor, not the arrival.
+                self.refuse_stored(main, block, verdict, out)?;
             }
             Outcome::Oversize { invalidate } => {
                 if invalidate {
@@ -123,6 +114,31 @@ where
             // is free, and the next plan asks for the body again.
             Outcome::Again | Outcome::Throttled => {
                 self.seats = self.seats.map(|seats| seats.saturating_add(1));
+            }
+        }
+        Ok(())
+    }
+
+    /// A stored block that consensus refuses: a promotion the entry
+    /// refused ([`Outcome::PromotionRefused`]), or a branch block whose
+    /// claims no valid block makes ([`crate::Event::ClaimRefused`]). The one
+    /// way a stored block becomes invalid: it and its descendants are
+    /// marked so, `H*` is selected again, and the session that supplied
+    /// it is closed when it is still known.
+    pub(crate) fn refuse_stored<'id, H: HeaderView<'id>>(
+        &mut self,
+        main: &H,
+        block: BlockHash,
+        verdict: shekyl_chain_rules::InvalidBlock,
+        out: &mut Vec<Command<K>>,
+    ) -> Result<(), H::Fault> {
+        self.tree.mark_invalid(block);
+        let supplier = self.served.remove(&block);
+        self.prune_served();
+        self.reselect(main)?;
+        if let Some(supplier) = supplier {
+            if self.peers.contains_key(&supplier) {
+                self.close(supplier, CloseCause::BlockRefused(verdict), out);
             }
         }
         Ok(())

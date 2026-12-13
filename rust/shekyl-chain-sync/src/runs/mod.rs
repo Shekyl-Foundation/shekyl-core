@@ -79,6 +79,31 @@ where
         }
     }
 
+    /// A body request the owner did not send because a block on its
+    /// branch claims what no valid block claims
+    /// ([`Event::ClaimRefused`]). The span leaves the session, which is not
+    /// blamed, whatever the request id: the block is invalid either way,
+    /// and is refused as a refused promotion's block is
+    /// ([`Self::refuse_stored`]).
+    ///
+    /// [`Event::ClaimRefused`]: crate::Event::ClaimRefused
+    pub(crate) fn on_claim_refused<'id, H: HeaderView<'id>>(
+        &mut self,
+        main: &H,
+        session: K,
+        request: u64,
+        block: BlockHash,
+        verdict: shekyl_chain_rules::InvalidBlock,
+        out: &mut Vec<Command<K>>,
+    ) -> Result<(), H::Fault> {
+        if let Some(peer) = self.peers.get_mut(&session) {
+            if peer.span.as_ref().is_some_and(|span| span.id == request) {
+                peer.span = None;
+            }
+        }
+        self.refuse_stored(main, block, verdict, out)
+    }
+
     pub(crate) fn on_deadline(&mut self, session: K, request: u64) {
         // The opening's bound: fixed from its first session, so it fires
         // whether or not that session is still open.

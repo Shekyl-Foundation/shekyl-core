@@ -426,16 +426,19 @@ fn a_body_request_not_served_is_answered() {
 /// deadline is armed for it: no answer is coming, and a deadline would
 /// exclude a session that was never asked (`ARCHIVAL_SETTLEMENT_WRITER.md`
 /// §18.5). The model is told at once, with the cause: a branch's claims or
-/// sizes are the branch's, and a read of the local chain is the store's.
-/// A cap that read is sent under, with its deadline armed.
+/// sizes are the branch's, and a read of the local chain is the store's. A
+/// branch block whose claim is refused is told as the invalid block it is,
+/// with the consensus refusal its claim is (§18.4). A cap that read is
+/// sent under, with its deadline armed.
 ///
 /// Red edits: arm the deadline in `body_request_act` whatever the read;
-/// class `CapNotRead::Claims` as the store's (a refused claim then stops
-/// body planning).
+/// class a refused claim as the branch's unread cap (the block is then a
+/// stall, never invalid).
 #[test]
 fn a_body_request_whose_cap_does_not_read_arms_no_deadline() {
-    use super::{body_request_act, BodyRequestAct, CapNotRead};
+    use super::{body_request_act, BodyRequestAct, CapNotRead, NotSent};
     use crate::caps::{BranchClaimsFault, CapsFault};
+    use shekyl_chain_rules::{CenRow, ClaimRefused, InvalidBlock, Locus};
     use shekyl_chain_sync::CapUnread;
 
     assert_eq!(
@@ -452,15 +455,13 @@ fn a_body_request_whose_cap_does_not_read_arms_no_deadline() {
         BodyRequestAct {
             send: None,
             arm: false,
-            unsent: Some(CapUnread::Branch),
+            unsent: Some(NotSent::Unread(CapUnread::Branch)),
         }
     );
-    // A branch block that claims what no valid block claims is the
-    // branch's: its body is bound to its header, so the block is invalid,
-    // and the peer that served it is not blamed (`SO-D12u` §18.4).
+    let block = BlockHash::from_bytes([4; 32]);
     let refused = CapNotRead::Claims(BranchClaimsFault::Refused {
-        block: BlockHash::from_bytes([4; 32]),
-        why: shekyl_chain_rules::ClaimRefused::TooManyTransactions {
+        block,
+        why: ClaimRefused::TooManyTransactions {
             listed: shekyl_wire::transaction::weight::MAX_BLOCK_TXS + 1,
         },
     });
@@ -470,7 +471,10 @@ fn a_body_request_whose_cap_does_not_read_arms_no_deadline() {
         BodyRequestAct {
             send: None,
             arm: false,
-            unsent: Some(CapUnread::Branch),
+            unsent: Some(NotSent::Refused {
+                block,
+                verdict: InvalidBlock::new(CenRow::F14, Locus::Block),
+            }),
         }
     );
     assert_eq!(
@@ -478,7 +482,7 @@ fn a_body_request_whose_cap_does_not_read_arms_no_deadline() {
         BodyRequestAct {
             send: None,
             arm: false,
-            unsent: Some(CapUnread::Branch),
+            unsent: Some(NotSent::Unread(CapUnread::Branch)),
         }
     );
     assert_eq!(
@@ -486,7 +490,7 @@ fn a_body_request_whose_cap_does_not_read_arms_no_deadline() {
         BodyRequestAct {
             send: None,
             arm: false,
-            unsent: Some(CapUnread::Store),
+            unsent: Some(NotSent::Unread(CapUnread::Store)),
         }
     );
 }
