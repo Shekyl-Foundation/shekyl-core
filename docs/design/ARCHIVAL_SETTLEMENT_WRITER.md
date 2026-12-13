@@ -2042,7 +2042,7 @@ bundle bytes.
   `EpochClaimExpired` at that floor before E7, so a submission is never
   refused as a missing budget row and never becomes a `ShimFault`.
 
-## 18. `SO-D12u` — a section's byte bound — RULED 2026-12-12, DESIGN
+## 18. `SO-D12u` — a section's byte bound — RULED 2026-12-12, BUILT
 
 **Ruling (Rick, 2026-12-12).** Build the epoch-boundary clip and the
 two-part section limit under `SO-D12`. No ceiling on `D`. Before building,
@@ -2259,14 +2259,11 @@ and `ClaimedJoins::of_block` over its transactions. `MAX_BLOCK_TXS` moved to
 epoch range `[first − W₂, last)` is `section_epochs`, the one range both
 size reads fold.
 
-### 18.5 The framing layer — the clip, the size reads and the sender's gate are BUILT; the reader caps are NOT BUILT
+### 18.5 The framing layer
 
 Four commands carry a section term, and each cap moves with chain state:
 2008 and 2015 follow the tip; 2014 and 2017 follow the request in flight.
-**NOT BUILT:** the caps reach the session reader in two ways, and neither
-path below is in the tree yet. `SECTION_ENVELOPE` is still the cap of 2014,
-2015 and 2017. The paragraphs that follow are the design of that reader,
-except where a sentence says **Built.**
+The caps reach the session reader in two ways:
 
 - **The tip caps (2008, 2015) ride the advertised tip.** The watch that
   carries the sync data a session advertises, at the handshake and at each
@@ -2310,14 +2307,13 @@ except where a sentence says **Built.**
   flight, the handshake cap applies, so an unsolicited 2014 or 2017 closes
   at its header instead of being buffered and refused afterwards.
 
-**NOT BUILT:** `SECTION_ENVELOPE` is deleted, with its assertion, when the
-reader takes the cap. The largest admitted payload and the receive buffer
-become per-reader figures. Decode takes the cap in force through the reader.
-Encode checks only the fixed caps. A section command's size is bounded by
-what it carries (a connected block, an admitted bundle, held bodies) and by
-the sender's gate, and the cap that judges it is the receiver's, set from
-the receiver's own tip, not the sender's. Until that reader lands, the
-three commands keep `SECTION_ENVELOPE`.
+`SECTION_ENVELOPE` is deleted, with its assertion. The largest admitted
+payload and the receive buffer are per-reader figures. Decode takes the cap
+in force through the reader. Encode checks only the fixed caps. A section
+command's size is bounded by what it carries (a connected block, an
+admitted bundle, held bodies) and by the sender's gate, and the cap that
+judges it is the receiver's, set from the receiver's own tip, not the
+sender's.
 
 - **Which sizes set the 2008 and 2015 caps.** At tip `t`, the next block
   names only connected blocks. Peers still relay blocks this node already
@@ -2335,7 +2331,7 @@ three commands keep `SECTION_ENVELOPE`.
   It is a pure function of the tip, recomputed when the tip moves. 2008
   takes the references-only term plus the weight ceiling; 2015 takes
   `bundle_byte_bound`.
-- **Built: the sender gates 2008 and 2015 by the peer's tip window.** The
+- **The sender gates 2008 and 2015 by the peer's tip window.** The
   window is the one `tip_section_sizes` reads. A node sends a relay when
   `tip_covers_section` says that window holds every epoch the section names
   (`relay.rs`, `Relayed::reaches`, over the model's claimed count). A block's
@@ -2353,10 +2349,10 @@ three commands keep `SECTION_ENVELOPE`.
   the window. Without any gate, `fan_out` sends every new block to every
   session, and a node an epoch behind would close every session at each
   block. A peer that overstates its height loses only its own relays. Two
-  forks at the same heights can still hold different drawable sizes; the
-  sender cannot see that until the peer's own cap is advertised, which is
-  the reader work marked **NOT BUILT** above. The receiver cannot gate for
-  itself, because it reads the height only after it admits the payload.
+  forks at the same heights can still hold different drawable sizes, and
+  the gate cannot see that: it is the fork race accepted above, not
+  covered. The receiver cannot gate for itself, because it reads the height
+  only after it admits the payload.
 - **Over the cap: close, never skip.** Skipping needs a drain state in the
   reader. It would also spend the bandwidth the cap exists to bound, on a
   declared length the peer chose. With the sender's gate, an unsolicited
@@ -2389,7 +2385,7 @@ three commands keep `SECTION_ENVELOPE`.
   whatever its value today, so `K` stays 5 and does not move with chain
   state. The cover lane writes the WSZ-6 text with the caps.
 
-**Built: where the sizes are read.** The store persists only each epoch's drawable
+**Where the sizes are read.** The store persists only each epoch's drawable
 digest. The set itself, and so `D` and the roster, is rebuilt by the rules
 from the chain and checked against that digest, as the block template does
 (`remember_window_epochs`). So the reads are chain-rules functions over a
