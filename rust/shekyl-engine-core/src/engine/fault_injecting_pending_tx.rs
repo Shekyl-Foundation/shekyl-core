@@ -19,7 +19,7 @@ use std::sync::Mutex;
 
 use super::dispatch_durability::LedgerCommit;
 use super::error::{PendingTxError, SendError, SubmitError};
-use super::pending::{OutstandingReservations, PendingTx, ReservationId, TxRequest};
+use super::pending::{OutstandingReservations, PendingTx, ReservationId, TxHash, TxRequest};
 use super::traits::pending_tx::PendingTxEngine;
 
 /// Composable failure-injection wrapper over any
@@ -157,6 +157,27 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         }
     }
 
+    fn submit_bound<C: LedgerCommit>(
+        &self,
+        id: ReservationId,
+        seen_gen: u64,
+        bound: TxHash,
+        commit: &C,
+    ) -> impl std::future::Future<Output = Result<super::pending::SubmitReceipt, SubmitError>> + Send
+    {
+        let injected = self
+            .queued_submit_failures
+            .lock()
+            .expect("FaultInjecting submit queue poisoned")
+            .pop_front();
+        async move {
+            if let Some(err) = injected {
+                return Err(err);
+            }
+            self.inner.submit_bound(id, seen_gen, bound, commit).await
+        }
+    }
+
     fn discard(
         &self,
         id: ReservationId,
@@ -176,6 +197,10 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
     fn outstanding_reservations(&self) -> OutstandingReservations {
         self.inner.outstanding_reservations()
     }
+
+    fn watchdog_host(&self) -> Option<&dyn crate::engine::submit_lifecycle::WatchdogHost> {
+        self.inner.watchdog_host()
+    }
 }
 
 #[cfg(test)]
@@ -185,7 +210,7 @@ mod tests {
     use super::*;
     use crate::engine::diagnostics::DiscardReason;
     use crate::engine::dispatch_durability::NoSaveCommit;
-    use crate::engine::pending::{FeePriority, SubmitOutcome, TxHash};
+    use crate::engine::pending::{FeePriority, SubmitOutcome};
     use crate::engine::traits::PendingTxEngine;
 
     struct DelegationStub {
@@ -238,6 +263,18 @@ mod tests {
                     verdict_saved: true,
                 })
             }
+        }
+
+        fn submit_bound<C: LedgerCommit>(
+            &self,
+            id: ReservationId,
+            seen_gen: u64,
+            _bound: TxHash,
+            commit: &C,
+        ) -> impl std::future::Future<
+            Output = Result<super::super::pending::SubmitReceipt, SubmitError>,
+        > + Send {
+            self.submit(id, seen_gen, commit)
         }
 
         fn discard(

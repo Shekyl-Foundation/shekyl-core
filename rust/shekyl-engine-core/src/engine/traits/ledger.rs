@@ -114,7 +114,9 @@ use shekyl_scanner::BalanceSummary;
 
 use crate::engine::error::LedgerError;
 use crate::engine::refresh::LedgerSnapshot;
-use shekyl_types::BlockHeight;
+use shekyl_engine_state::FundingFate;
+use shekyl_types::{BlockHeight, TxHash};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Engine-side view of the confirmed-chain ledger surface (§2.2).
 ///
@@ -264,6 +266,12 @@ pub(crate) trait LedgerEngine: Send + Sync + 'static {
     /// semantics as [`Self::synced_height`].
     fn bonded_slots(&self) -> Vec<u32>;
 
+    /// The bonded slots the user stopped — the `StakingBlock`'s
+    /// `stopped_slots` (`SINGLE_STAKE_ENTRY.md` SV-Q5). A stopped slot never
+    /// begins serving, this session or any later one. Same class-**a**
+    /// synchronous-read semantics as [`Self::synced_height`].
+    fn stopped_slots(&self) -> std::collections::BTreeSet<u32>;
+
     /// Retire `slot` from the live staking record this session, the way the
     /// open-time reconcile does for a durably retired persona (SP-R0 arm #2):
     /// the cursor is burned past it first, then it leaves `bonded_slots`, and
@@ -273,4 +281,16 @@ pub(crate) trait LedgerEngine: Send + Sync + 'static {
     /// save writes what that record already proves, and staking again in the
     /// same session takes a new persona, never this one.
     fn retire_bonded_slot(&self, slot: u32);
+
+    /// What became of each stake's funding send in `txs`
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q2), read from the send journal under this
+    /// session's send end rule: landed, still able to land, or unfunded. A
+    /// send the journal no longer holds is unfunded only when
+    /// `judge_missing` (no stake entry is mid-build, so its plan is not
+    /// waiting for a row about to be written); otherwise it is pending.
+    fn funding_fates(
+        &self,
+        txs: &BTreeSet<TxHash>,
+        judge_missing: bool,
+    ) -> BTreeMap<TxHash, FundingFate>;
 }

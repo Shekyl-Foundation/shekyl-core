@@ -7,7 +7,7 @@
 
 use shekyl_tx_builder::{InternalSignFault, SignFault, MAX_INPUTS};
 
-use crate::engine::pending::{ReservationId, SnapshotId};
+use crate::engine::pending::{ReservationId, SnapshotId, TxHash};
 
 use super::KeyEngineError;
 
@@ -320,6 +320,23 @@ pub enum SubmitError {
         content_gen: u64,
     },
 
+    /// A bound submit's bytes no longer carry the id it was bound to, so
+    /// broadcast is **withheld**. A caller that recorded the id before the
+    /// send (a stake's plan) binds the submit to it; a re-anchor re-proves
+    /// the bytes under a new id, and sending them would leave that record
+    /// naming an id that never reaches the network. The reservation stays
+    /// `consumer_held` with the re-anchored bytes; the caller moves its
+    /// record to `txid`, durably, and submits again bound to it.
+    #[error(
+        "reservation {reservation_id:?} was re-anchored to {txid:?}: its bound id is stale, so nothing was sent"
+    )]
+    BoundIdChanged {
+        /// The reservation, kept for a retry.
+        reservation_id: ReservationId,
+        /// The id the reservation's bytes carry now: the one to bind to.
+        txid: TxHash,
+    },
+
     /// CT-5d (§3 / §3b): the proof needs re-anchoring but the re-anchor could not
     /// complete right now. Either the curve tree cannot yet anchor a fresh
     /// reference — still resyncing (e.g. post-reorg) or lagging the chain tip too
@@ -389,6 +406,8 @@ impl SubmitError {
             | Self::DispatchNotSaved { .. }
             // Withheld for re-confirmation; `consumer_held`.
             | Self::ContentChanged { .. }
+            // Withheld until the caller follows the new id; `consumer_held`.
+            | Self::BoundIdChanged { .. }
             // Preserved for a retry.
             | Self::ReanchorUnavailable { .. }
             // Preserved for review before the consumer discards it.
@@ -422,7 +441,7 @@ mod reservation_after_tests {
     fn every_arm_says_where_its_reservation_stands() {
         use ReservationAfterSubmit::{Gone, Held, InFlight};
         let rid = ReservationId::from_raw(7);
-        let cases: [(SubmitError, ReservationAfterSubmit); 10] = [
+        let cases: [(SubmitError, ReservationAfterSubmit); 11] = [
             (
                 SubmitError::SnapshotInvalidated {
                     reservation_snapshot: SnapshotId([1; 16]),
@@ -477,6 +496,13 @@ mod reservation_after_tests {
                 SubmitError::ContentChanged {
                     reservation_id: rid,
                     content_gen: 3,
+                },
+                Held,
+            ),
+            (
+                SubmitError::BoundIdChanged {
+                    reservation_id: rid,
+                    txid: TxHash::from_bytes([4; 32]),
                 },
                 Held,
             ),

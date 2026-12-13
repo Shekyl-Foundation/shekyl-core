@@ -55,12 +55,13 @@
 
 mod assemble;
 mod open;
+mod serving_slot;
 mod session;
 mod support;
 mod types;
 
 pub(crate) use support::drive_persistence;
-pub(crate) use types::FirstStakeIntent;
+pub(crate) use types::StakeIntent;
 pub use types::{CapabilityInput, Credentials, EngineCreateParams, OpenedEngine};
 
 // Names the `#[path]` suite reaches via `use super::*`. Kept at this

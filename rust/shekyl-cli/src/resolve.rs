@@ -370,14 +370,16 @@ pub enum ResolvedCommand {
     StakedBalance,
     StakedOutputs,
 
-    // -- Archival principal staking actions (WI-RPC-5) --
-    /// `stake_in <amount>` — fund the staking balance with an ordinary
-    /// principal transfer. Amount only, by contract: cover is
+    /// `stake add <amount>` — stake `amount` in one call that funds the
+    /// stake and plans its bond (`SINGLE_STAKE_ENTRY.md` SV-Q1). Cover is
     /// system-drawn and the `P` destination never appears on the wire.
-    StakeIn {
+    StakeAdd {
         amount: u64,
+        posture: crate::commands::StakePosture,
         yes: bool,
     },
+
+    // -- Archival principal staking actions (WI-RPC-5) --
     /// `drain_balance` — the aggregate drainable staking amount, or an
     /// honest "syncing" (never a zero that would lie, rule 82 / F-D2).
     DrainBalance,

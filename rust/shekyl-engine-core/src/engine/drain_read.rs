@@ -350,7 +350,7 @@ mod tests {
 
     // ---- Active-persona scoping (the pure aggregation) ---------------------
 
-    use crate::engine::test_support::{activate_persona, funding_record, staker_engine};
+    use crate::engine::test_support::{funding_record, serve_persona, staker_engine};
     use shekyl_engine_state::pscan_state::MintLineageOutput;
     use shekyl_types::PSlot;
 
@@ -436,7 +436,7 @@ mod tests {
         use shekyl_engine_state::pscan_state::PScanState;
 
         let (_tmp, engine) = staker_engine(3, SEED_MULT).await;
-        activate_persona(&engine, 3).await;
+        serve_persona(&engine, 3).await;
 
         // Seal a funding set through the engine's own persistence handle.
         let state = PScanState::new(

@@ -34,30 +34,31 @@ WI-RPC-2a (`restore_wallet`), WI-RPC-3 (proofs), Phase 4c
 (`get_wallet_info` + `Transfer.attribution` / `get_transfers.attribution`
 filter), PR-SM-2 (`sign_message` / `verify_message`), PR-SJ-3
 (`abandon_tx`), SJ-DQ-7 (`get_tx_note` / `set_tx_note`), and WI-RPC-5
-(archival principal staking actions: `stake_in`, `get_drain_balance`,
-`drain`), WR-Q2 (`acknowledge_staking_outcome`), and PR-C (the
+(archival principal staking actions: `get_drain_balance`, `drain`),
+`SINGLE_STAKE_ENTRY.md` SV-Q1 (`stake` funds a new persona and plans its
+bond in one call; `stake_in` is REJECTED), WR-Q2 (`acknowledge_staking_outcome`), and PR-C (the
 composed exit: `unstake`, `collect_unstaked`;
 `get_balance.staked` / `claimable_rewards` are live projections,
 no longer hardcoded zeros — and structurally absent, never `"0"`, when
 the staking seal is unreadable, with `get_wallet_info.staking` degrading
-alongside while the liquid fields stay served) are live. `stake_in`
-builds under a read lock like `build_pending_tx` (one funding build never
-stalls the read RPCs), and `get_drain_balance` reports the active
+alongside while the liquid fields stay served) are live.
+`get_drain_balance` reports the active
 persona's own drainable pool — the set a `drain` can actually spend.
 
 One RESERVED method remains Engine-gated: `match_transfer_to_request`
 (gated on an Engine match method). **`unstake` shipped with PR-C
 (2026-09-03), and its reachability gate — held since PR-P4 and narrowed
 by every intervening landing without lifting — is LIFTED**: the composed
-exit landed as two named actions (`unstake` posts the irreversible exit;
+exit landed as two named actions (`unstake` stops the persona for good, and
+the wallet posts the exit by itself once consensus admits it,
+`SINGLE_STAKE_ENTRY.md` SV-Q5;
 `collect_unstaked` sweeps the released collateral, its reply carrying the
 two-part completion fact), with the RESERVED→shipped reconciliation recorded in
 the OpenAPI census (a single overloaded verb was rejected for
 irreversible-step mis-selection; the sweep could not ride `drain`'s
-firewall-pinned active-persona shape). Codes `-29513..-29529`; the two
-dispatch dispositions (`-29521` refused before sending, released /
-`-29522` sent and held until it lands or its end date passes) are
-distinct because they demand opposite client behavior. `staking_info`
+firewall-pinned active-persona shape). Codes `-29513..-29516` and
+`-29523..-29529`; `-29517..-29522` and `-29528` are retired, never reused.
+`staking_info`
 reports every staking record in flight (`in_flight`), with the amount
 each still holds (`reserved`, `null` until the staking scan has run), and
 how each kind last ended without landing (`outcomes`); a held exit's

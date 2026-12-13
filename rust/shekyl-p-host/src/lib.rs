@@ -86,7 +86,7 @@ pub mod serve_set;
 pub mod signer;
 pub mod tor;
 
-pub use daemon_tip::DaemonTipCache;
+pub use daemon_tip::{DaemonTipCache, ReadBegan, Stamp};
 pub use host::{HostError, PersonaServing, PersonaServingHost, ServeCounters, StartFailed};
 pub use runtime::{PriorityFailures, SERVING_BLOCKING, SERVING_WORKERS};
 pub use serve_set::{

@@ -15,7 +15,9 @@ use shekyl_rpc_client::{Rpc as _, RpcError};
 use shekyl_rpc_rendezvous::Instance;
 use shekyl_rpc_transport::local::{LocalRpc, LocalTarget, CALL_WITHIN};
 use shekyl_rpc_transport::DaemonTransport;
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
 use tokio::sync::RwLock as TokioRwLock;
 
 use crate::engine::pscan::start::pending_post_store_for_engine;
@@ -94,9 +96,11 @@ async fn a_planned_stake_is_withdrawn_behind_a_latched_refusal_without_a_dial() 
                     },
                     draw: BlockCount::from_raw(37),
                     requested_at: ChainCount::from_raw(1_000),
+                    funding_tx: TxHash::from_bytes([0x52; 32]),
                     funding_gindexes: vec![GlobalOutputIndex::from_raw(1)],
                     funded_through: BlockHeight::from_raw(1_000),
                     wait: None,
+                    entry_gap: None,
                 },
                 generation,
             );

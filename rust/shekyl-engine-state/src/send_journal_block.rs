@@ -61,8 +61,8 @@ use crate::pending_post_block::end_date;
 /// trial re-derivation. A new field in a positional postcard struct;
 /// strict-equality gating, pre-genesis, no migration.
 /// Version `5` (2026-10-18): [`SendRecipient::destination`] replaces the
-/// address string with [`SendDestination`], so a `stake_in` row records
-/// that it funded this wallet's own persona; a persona has no address.
+/// address string with [`SendDestination`], so a stake's funding row
+/// records that it funded this wallet's own persona; a persona has no address.
 /// Strict-equality gating, pre-genesis, no migration.
 /// Version `6` (2026-11-12, A19): [`SendRecord::tx_bytes`] — the signed,
 /// network-exposed bytes, saved with the row at dispatch so a send whose
@@ -170,7 +170,7 @@ impl InFlightSpendLocks {
 pub enum SendDestination {
     /// The Shekyl-encoded address the user sent to.
     Address(String),
-    /// This wallet funding its own active staking persona (`stake_in`).
+    /// This wallet funding its own staking persona (a stake's funding).
     /// A persona has no address, and the row records the kind of
     /// destination, never the persona's keys.
     OwnPersonaFunding,
