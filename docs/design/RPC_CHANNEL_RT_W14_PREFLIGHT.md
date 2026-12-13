@@ -3,8 +3,9 @@
 **Status: OPEN** — RT-W14 (RT-16's service mode). Authorized 2026-12-10;
 the design's six questions ruled 2026-12-10 and the pre-flight's four
 on 2026-12-11 (Rick; §8). Step 1, the install library and
-`shekyl-cli service`, is in progress. The steps are in §6; each is its own
-pull request, merged in order. The node's default data directory (§2.5),
+`shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, is
+in progress in #1823. The steps are in §6; each is its own pull request,
+merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
 
@@ -47,15 +48,14 @@ library (§2, D2).
 - **The install library** (`shekyl-service-install`, over
   `shekyl-win-sec`'s `service` and `install` modules) and
   `shekyl-cli service daemon install|remove` (IG-Q123), step 1. An install
-  runs D2's steps and ends with the service running or undone. Until
-  step 2's dispatcher, the daemon refuses its start, so an install on
-  Windows is undone at the start.
+  runs D2's steps and ends with the service running or undone.
+- **The Windows dispatcher** (D1, step 2): `shekyl-win-sec`'s `dispatcher`
+  and `shekyl-daemon`'s `service`. The record lives under one subkey per
+  network, composed by `shekyl-rpc-rendezvous`'s `network_key`.
 - **Enroll at install** (D4): the Windows word and macOS `shekyld-install`
   take `--rpc-client-fingerprint`; the Linux packages print the command.
 
 **Not built (RT-W14's job):**
-- **The Windows dispatcher.** A Windows start refuses `service` with
-  `config.service.platform` (`windows_service_not_yet`).
 - **The NSIS section.** The NSIS installer copies binaries and Tor and
   sets PATH; it writes `HKLM\Software\Shekyl` `InstallDir` with an
   inherited ACL, and its uninstall runs `DeleteRegKey HKLM
