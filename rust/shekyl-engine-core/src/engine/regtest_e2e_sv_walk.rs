@@ -311,7 +311,8 @@ impl Rig {
     /// is posted.
     fn bonds_confirmed(&self) -> u64 {
         let info = self.staking_info();
-        amount(&info["balance"], "bonded_principal_confirmed") / crate::ARCHIVAL_BOND_FLOOR_ATOMIC
+        amount(&info["balance"], "bonded_principal_confirmed")
+            / shekyl_archival_retention::archival_params().bond_floor_atomic
     }
 
     /// Whether the stake the walk is following has been matched: it is no
