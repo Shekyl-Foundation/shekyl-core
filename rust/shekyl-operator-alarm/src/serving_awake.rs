@@ -18,14 +18,23 @@ pub fn watching(alarms: &OperatorAlarms) {
     alarms.arm(AlarmCondition::ServingAwake);
 }
 
-/// The machine slept while its persona was bonded and serving.
+/// The machine slept while its persona was bonded and serving, and has just
+/// woken.
 ///
-/// `woke_in` is the settlement epoch of the first reading of the daemon
-/// after the wake, or `None` before that reading. A report with an epoch
-/// replaces one without, and a later epoch replaces an earlier one: a
-/// second sleep moves the settlement the alarm waits for. A report cannot
-/// take the epoch back.
-pub fn slept(alarms: &OperatorAlarms, woke_in: Option<u64>) {
+/// The epoch it woke in is not read yet, so the alarm stands with none, and
+/// no close clears it until [`woke_in`] gives it one. That holds for a second
+/// sleep too: the epoch an earlier wake was read in is dropped, because this
+/// wake's settlement is no earlier, and keeping the earlier epoch would let
+/// its close clear an alarm whose own epoch is still open.
+pub fn slept(alarms: &OperatorAlarms) {
+    alarms.arm(AlarmCondition::ServingAwake);
+    alarms.raise(OperatorAlarm::SleptWhileServing { epoch: None });
+}
+
+/// The latest wake was read in settlement epoch `epoch`: the alarm waits for
+/// that epoch to settle. An epoch already standing and later than `epoch`
+/// is kept: a report cannot move the settlement back.
+pub fn woke_in(alarms: &OperatorAlarms, epoch: u64) {
     let standing = match alarms
         .board()
         .condition(AlarmCondition::ServingAwake)
@@ -37,7 +46,7 @@ pub fn slept(alarms: &OperatorAlarms, woke_in: Option<u64>) {
     };
     alarms.arm(AlarmCondition::ServingAwake);
     alarms.raise(OperatorAlarm::SleptWhileServing {
-        epoch: woke_in.max(standing),
+        epoch: Some(standing.map_or(epoch, |standing| standing.max(epoch))),
     });
 }
 
@@ -92,7 +101,8 @@ mod tests {
     #[test]
     fn a_sleep_stands_until_its_epoch_settles() {
         let alarms = OperatorAlarms::new();
-        slept(&alarms, Some(41));
+        slept(&alarms);
+        woke_in(&alarms, 41);
         assert_eq!(live(&alarms), Some(slept_in(Some(41))));
 
         epoch_reached(&alarms, 41);
@@ -113,12 +123,12 @@ mod tests {
     #[test]
     fn a_sleep_with_no_epoch_yet_stands_through_a_close() {
         let alarms = OperatorAlarms::new();
-        slept(&alarms, None);
+        slept(&alarms);
         let first = state(&alarms).live().expect("raised").incident();
         epoch_reached(&alarms, 99);
         assert_eq!(live(&alarms), Some(slept_in(None)));
 
-        slept(&alarms, Some(41));
+        woke_in(&alarms, 41);
         assert_eq!(live(&alarms), Some(slept_in(Some(41))));
         assert_eq!(
             state(&alarms).live().expect("live").incident(),
@@ -127,18 +137,43 @@ mod tests {
         );
     }
 
-    /// A second sleep moves the settlement the alarm waits for, and a
-    /// report without an epoch does not take one back. Red edit: raise
-    /// `woke_in` as given and the second assertion reads `None`.
+    /// **A second wake stands until its own epoch is read.** The machine
+    /// woke in epoch 41, slept again into 42, and woke: until the daemon is
+    /// read the alarm has no epoch, so the close of 41 does not clear it.
+    /// Its epoch, once read, is the one whose settlement clears it.
+    ///
+    /// Red edit: have `slept` keep a standing epoch, and the second
+    /// assertion reads `Some(41)`: the close of 41 clears the alarm while
+    /// the reads the second sleep missed are unsettled.
     #[test]
-    fn a_later_sleep_moves_the_epoch_forward_only() {
+    fn a_second_wake_stands_until_its_own_epoch_is_read() {
         let alarms = OperatorAlarms::new();
-        slept(&alarms, Some(41));
-        slept(&alarms, Some(43));
-        assert_eq!(live(&alarms), Some(slept_in(Some(43))));
-        slept(&alarms, None);
-        assert_eq!(live(&alarms), Some(slept_in(Some(43))));
-        slept(&alarms, Some(42));
+        slept(&alarms);
+        woke_in(&alarms, 41);
+        slept(&alarms);
+        assert_eq!(live(&alarms), Some(slept_in(None)));
+        epoch_reached(&alarms, 42);
+        assert_eq!(
+            live(&alarms),
+            Some(slept_in(None)),
+            "the second wake's epoch is not read: no close clears it"
+        );
+        woke_in(&alarms, 42);
+        epoch_reached(&alarms, 42);
+        assert_eq!(live(&alarms), Some(slept_in(Some(42))));
+        epoch_reached(&alarms, 43);
+        assert!(state(&alarms).live().is_none(), "epoch 42 has settled");
+    }
+
+    /// A report of an earlier epoch does not move the settlement back.
+    /// Red edit: raise `woke_in`'s epoch as given, and the alarm reads
+    /// `Some(42)` and clears at the close of 42.
+    #[test]
+    fn an_epoch_report_does_not_move_the_settlement_back() {
+        let alarms = OperatorAlarms::new();
+        slept(&alarms);
+        woke_in(&alarms, 43);
+        woke_in(&alarms, 42);
         assert_eq!(live(&alarms), Some(slept_in(Some(43))));
         epoch_reached(&alarms, 43);
         assert_eq!(live(&alarms), Some(slept_in(Some(43))));
@@ -150,7 +185,8 @@ mod tests {
     fn the_alarm_stands_through_the_host_going_down() {
         let alarms = OperatorAlarms::new();
         watching(&alarms);
-        slept(&alarms, Some(41));
+        slept(&alarms);
+        woke_in(&alarms, 41);
         alarms.report_host_down();
         assert_eq!(
             state(&alarms).arming(),

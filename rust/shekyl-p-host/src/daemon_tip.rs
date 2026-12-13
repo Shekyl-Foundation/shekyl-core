@@ -76,6 +76,14 @@
 //! the clock, so it holds before any wake is announced; the producer's part
 //! at a wake is [`DaemonTipCache::clear`] and reading the daemon again at
 //! once.
+//!
+//! A reading is dated when its read **began** ([`DaemonTipCache::begin_read`]),
+//! not when the reply arrived. A reply the daemon sent before a sleep can be
+//! received after the wake; dated at its arrival it would carry the
+//! post-wake sleep total and read as fresh, even after the producer cleared
+//! the cache at the wake. Dated at its start, it has the sleep behind it, and
+//! the cache refuses to hold it by the same two rules the read applies
+//! ([`Stamp::Stale`]): the producer reports it as no reading.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -94,6 +102,25 @@ struct Stamped {
     top_block_height: BlockHeight,
     at: Tick,
     asleep: Asleep,
+}
+
+/// The moment a read of the daemon began, on the cache's clock: what a
+/// reading is dated by ([`DaemonTipCache::stamp_synced_read_at`]).
+#[derive(Clone, Copy, Debug)]
+pub struct ReadBegan {
+    at: Tick,
+    asleep: Asleep,
+}
+
+/// What [`DaemonTipCache::stamp_synced_read_at`] did with a reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "a stale reading is no reading of the chain now"]
+pub enum Stamp {
+    /// The reading is held, and gates.
+    Held,
+    /// The read began before a wake, or longer ago than `max_age`: it is not
+    /// held, and the cache keeps what it had.
+    Stale,
 }
 
 /// The daemon's tip as of a moment, or nothing.
@@ -168,21 +195,44 @@ impl DaemonTipCache {
         }
     }
 
-    /// Record the daemon's tip, read at this moment from a daemon that
-    /// reported itself synchronized.
-    ///
-    /// `top_block_height` is the height of the **top block** — not the
-    /// chain height an info surface reports. See the module doc; getting
-    /// this wrong centres the gate one block high.
-    pub fn stamp_synced(&self, top_block_height: BlockHeight) {
+    /// Mark the start of a read of the daemon. The reading it returns is
+    /// stamped with [`stamp_synced_read_at`](Self::stamp_synced_read_at), and
+    /// dated by this moment.
+    #[must_use]
+    pub fn begin_read(&self) -> ReadBegan {
         // The sleep total first: a sleep between the two reads is then
-        // counted in this stamp's age, never left out of both halves.
+        // counted in the reading's age, never left out of both halves.
         let (at, asleep) = self.clock.asleep_then_now();
+        ReadBegan { at, asleep }
+    }
+
+    /// Record the daemon's tip from a read that began at `began`, of a
+    /// daemon that reported itself synchronized.
+    ///
+    /// The reading's age runs from `began`, so a reply that crossed a sleep
+    /// carries that sleep (see the module doc), and one the read would
+    /// refuse at once is not held: [`Stamp::Stale`]. `top_block_height` is
+    /// the height of the **top block**, not the chain height an info surface
+    /// reports; getting this wrong centres the gate one block high.
+    pub fn stamp_synced_read_at(&self, began: ReadBegan, top_block_height: BlockHeight) -> Stamp {
+        if !self.gates(began.at, began.asleep) {
+            return Stamp::Stale;
+        }
         *self.guard() = Some(Stamped {
             top_block_height,
-            at,
-            asleep,
+            at: began.at,
+            asleep: began.asleep,
         });
+        Stamp::Held
+    }
+
+    /// Record the daemon's tip, read at this moment from a daemon that
+    /// reported itself synchronized: a read with nothing awaited between
+    /// its start and its answer. A reply that was awaited is stamped with
+    /// [`stamp_synced_read_at`](Self::stamp_synced_read_at).
+    pub fn stamp_synced(&self, top_block_height: BlockHeight) {
+        // Dated now, so it gates: `max_age` and `RESUMED_AFTER` are not zero.
+        let _held = self.stamp_synced_read_at(self.begin_read(), top_block_height);
     }
 
     /// Record that the daemon is **not following the chain** — it is still
@@ -215,14 +265,21 @@ impl DaemonTipCache {
     #[must_use]
     pub fn height(&self) -> Option<BlockHeight> {
         let stamped = (*self.guard())?;
+        self.gates(stamped.at, stamped.asleep)
+            .then_some(stamped.top_block_height)
+    }
+
+    /// Whether a reading dated `at`, with the sleep total `asleep` then,
+    /// gates now: no wake since it, and no older than `max_age`.
+    fn gates(&self, at: Tick, asleep_then: Asleep) -> bool {
         // The tick first: a sleep between the two reads is then in the
         // total, so this age counts it.
         let (now, asleep) = self.clock.now_then_asleep();
-        if Duration::from_nanos(asleep.since(stamped.asleep)) > RESUMED_AFTER {
-            return None;
+        if Duration::from_nanos(asleep.since(asleep_then)) > RESUMED_AFTER {
+            return false;
         }
-        let age = Duration::from_nanos(asleep.elapsed(stamped.at.get(), stamped.asleep, now.get()));
-        (age <= self.max_age).then_some(stamped.top_block_height)
+        let age = Duration::from_nanos(asleep.elapsed(at.get(), asleep_then, now.get()));
+        age <= self.max_age
     }
 
     /// The state, recovering a poisoned lock.
@@ -402,6 +459,46 @@ mod tests {
         );
         clock.sleep(1);
         assert_eq!(c.height(), None, "a stamp from before a wake gated");
+    }
+
+    /// **A reply that crossed a wake is refused, though it arrived after
+    /// the cache was cleared.** The read began, the machine slept past a
+    /// wake, and the reply came after: dated at its start, it has the sleep
+    /// behind it, so it is not held and the stamp says so. A read that
+    /// crossed no sleep is held, and its age runs from its start.
+    ///
+    /// Red edit: date the stamp at its arrival (`stamp_synced` in place of
+    /// `stamp_synced_read_at`) and the first assertion reads the stale
+    /// height.
+    #[test]
+    fn a_reply_that_crossed_a_wake_is_refused() {
+        let (c, clock) = cache();
+        let began = c.begin_read();
+        clock.sleep(nanos(RESUMED_AFTER) + 1);
+        c.clear();
+        let stamp = c.stamp_synced_read_at(began, BlockHeight::from_raw(9_000));
+        assert_eq!(c.height(), None, "a reply read before the wake gated");
+        assert_eq!(stamp, Stamp::Stale);
+
+        let began = c.begin_read();
+        awake(&clock, MAX_AGE);
+        let stamp = c.stamp_synced_read_at(began, BlockHeight::from_raw(9_050));
+        assert_eq!(stamp, Stamp::Held);
+        assert_eq!(c.height(), Some(BlockHeight::from_raw(9_050)));
+        awake(&clock, Duration::from_millis(1));
+        assert_eq!(c.height(), None, "the age runs from the read's start");
+    }
+
+    /// A stale reply leaves the held tip as it was: absence of a fact.
+    #[test]
+    fn a_stale_reply_keeps_the_held_tip() {
+        let (c, clock) = cache();
+        let began = c.begin_read();
+        awake(&clock, MAX_AGE + Duration::from_millis(1));
+        c.stamp_synced(BlockHeight::from_raw(9_100));
+        let stamp = c.stamp_synced_read_at(began, BlockHeight::from_raw(9_000));
+        assert_eq!(stamp, Stamp::Stale);
+        assert_eq!(c.height(), Some(BlockHeight::from_raw(9_100)));
     }
 
     /// The producer's part at a wake or a Tor restart: the held tip is

@@ -519,7 +519,12 @@ async fn run_serving_task<P>(
     // ([`super::tip_gate`]). The onion is not this task's: the instance
     // republishes and checks it.
     shekyl_operator_alarm::serving_awake::watching(&alarms);
-    let owes = OwesReads::default();
+    // The host has pinned, so what it serves is established: publish it in
+    // the same breath as the first witness read, for the same reason that
+    // read exists — an operator must not see "not serving" while the onion
+    // is up. The tip watch is given what this first witness says the
+    // persona owes, so a wake it finds queued is judged by it.
+    let owes = OwesReads::new(publish_posture(&serving_posture, &host));
     let tip_watch = spawn_tip_watch(
         TipWatch {
             tip,
@@ -533,12 +538,6 @@ async fn run_serving_task<P>(
     );
 
     let bound = config.staleness_bound;
-
-    // The host has pinned, so what it serves is established: publish it in
-    // the same breath as the first witness read, for the same reason that
-    // read exists — an operator must not see "not serving" while the onion
-    // is up.
-    publish_posture(&serving_posture, &owes, &host);
 
     // The host is live *now*, and the board still says `NotServing` from the
     // standoff. Reporting the start witness immediately closes a window in
@@ -619,7 +618,7 @@ async fn run_serving_task<P>(
                 // changes is not stuck on the start snapshot. The type is the
                 // arm, not the size — a growing prefix does not change what we
                 // publish.
-                publish_posture(&serving_posture, &owes, &host);
+                owes.set(publish_posture(&serving_posture, &host));
             }
         }
     }
@@ -692,28 +691,27 @@ async fn run_serving_task<P>(
 /// Send failures are ignored: a dropped receiver means the embedder let the
 /// handle go, which is a wallet closing, not a serving fault.
 ///
-/// `owes` is written from the same witness: whether the persona owes reads
-/// now. A persona with no bond record reports an empty list and owes none,
-/// so a sleep under it costs nothing and is not told.
+/// Returns, from the same witness, whether the persona owes reads now: whether
+/// its obligation is non-empty
+/// ([`ServeSet::is_empty`](shekyl_p_host::ServeSet::is_empty)). A persona with
+/// no bond record reports an empty list, and a complete tree over a store
+/// that has frozen nothing reports an empty prefix; neither owes reads, so a
+/// sleep under it costs nothing and is not told.
+#[must_use = "what the persona owes is the tip watch's"]
 fn publish_posture<P>(
     serving_posture: &watch::Sender<Option<ServingPosture>>,
-    owes: &OwesReads,
     host: &PersonaServingHost<P>,
-) where
+) -> bool
+where
     P: ServeSetPinner,
 {
     let pinned = host.pinned_serve_set();
     let posture = match pinned.serve_set().obligation() {
-        ServeObligation::ShardList(shards) => {
-            owes.set(!shards.is_empty());
-            ServingPosture::Market
-        }
-        ServeObligation::CompleteTreePrefix { .. } => {
-            owes.set(true);
-            ServingPosture::SupportCompleteTree
-        }
+        ServeObligation::ShardList(_) => ServingPosture::Market,
+        ServeObligation::CompleteTreePrefix { .. } => ServingPosture::SupportCompleteTree,
     };
     let _sent = serving_posture.send(Some(posture));
+    !pinned.serve_set().is_empty()
 }
 
 /// Run one refresh and read the tripwire, producing the observation the alarm

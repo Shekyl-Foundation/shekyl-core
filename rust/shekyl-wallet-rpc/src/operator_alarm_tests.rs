@@ -128,7 +128,7 @@ async fn every_producers_condition_reaches_the_reply() {
             cause: shekyl_operator_alarm::HoldCause::NoPeers,
         },
     );
-    shekyl_operator_alarm::serving_awake::slept(&alarms, None);
+    shekyl_operator_alarm::serving_awake::slept(&alarms);
 
     // The serving task's three.
     serve_set::apply(

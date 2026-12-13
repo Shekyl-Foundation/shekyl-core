@@ -43,7 +43,7 @@ fn rig() -> Rig {
     tip.stamp_synced(BlockHeight::from_raw(9_000));
     let (source, feed) = tip_channel();
     let (wakes, wakes_rx) = watch::channel(0);
-    let owes = OwesReads::default();
+    let owes = OwesReads::new(false);
     let alarms = Arc::new(OperatorAlarms::new());
     let cancel = CancellationToken::new();
     let task = spawn_tip_watch(

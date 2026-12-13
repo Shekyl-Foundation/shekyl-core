@@ -173,10 +173,17 @@ pub(crate) async fn hold_until_tip(
 
 /// Whether the persona owes reads now: the serving task writes it from the
 /// host's own witness after every pin, and the wake reads it.
-#[derive(Clone, Debug, Default)]
+///
+/// It has no default: it is made from the first witness, so a watch given
+/// it never reads a value no witness wrote.
+#[derive(Clone, Debug)]
 pub(crate) struct OwesReads(Arc<AtomicBool>);
 
 impl OwesReads {
+    pub(crate) fn new(owes: bool) -> Self {
+        Self(Arc::new(AtomicBool::new(owes)))
+    }
+
     pub(crate) fn set(&self, owes: bool) {
         self.0.store(owes, Ordering::Release);
     }
@@ -207,7 +214,7 @@ pub(crate) struct TipWatch {
 /// once: the onion stays up and reads answer the 503 until that stamp. With
 /// a persona that owes reads, the operator is told
 /// ([`serving_awake::slept`]), first with no epoch and then with the epoch
-/// of the first reading after the wake. The cadence clears it when that
+/// of the first reading after the wake ([`serving_awake::woke_in`]). The cadence clears it when that
 /// epoch has settled.
 pub(crate) fn spawn_tip_watch(
     watch: TipWatch,
@@ -241,7 +248,7 @@ async fn run_tip_watch(
                 watch.tip.clear();
                 watch.feed.reread();
                 if watch.owes.get() {
-                    serving_awake::slept(&alarms, None);
+                    serving_awake::slept(&alarms);
                     epoch_owed = true;
                 }
             }
@@ -252,7 +259,7 @@ async fn run_tip_watch(
                 }
                 let reading = *watch.feed.readings.borrow_and_update();
                 if let (true, Some(TipReading::Synced(top))) = (epoch_owed, reading) {
-                    serving_awake::slept(&alarms, Some(epoch_at(top)));
+                    serving_awake::woke_in(&alarms, epoch_at(top));
                     epoch_owed = false;
                 }
             }
@@ -262,7 +269,7 @@ async fn run_tip_watch(
         // The host is going down before the daemon was read again. The
         // alarm needs an epoch to be cleared by, and the wallet's own
         // synced height is the latest it knows.
-        serving_awake::slept(&alarms, Some(epoch_at((watch.synced_height)())));
+        serving_awake::woke_in(&alarms, epoch_at((watch.synced_height)()));
     }
 }
 

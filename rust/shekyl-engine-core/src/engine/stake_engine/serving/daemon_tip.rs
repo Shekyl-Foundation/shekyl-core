@@ -272,6 +272,11 @@ pub(crate) fn tip_reading_from_status(status: &DaemonStatus) -> TipReading {
 
 /// Read the tip once and stamp it, returning what was read.
 ///
+/// A reply whose read began before a wake is returned as
+/// [`TipReading::Unusable`]: the cache does not hold it
+/// ([`shekyl_p_host::Stamp::Stale`]), and the tip watch must not date a wake
+/// by a height read before it.
+///
 /// Separate from the loop so the wiring can take a first reading *before* the
 /// host binds its endpoint, rather than serving a refusal until the first
 /// tick.
@@ -279,6 +284,9 @@ pub(crate) async fn refresh_tip_once<R>(rpc: &R, tip: &DaemonTipCache) -> TipRea
 where
     R: WalletChainReader,
 {
+    // Dated at its start: a reply that crosses a sleep is not fresh after
+    // the wake (`DaemonTipCache`'s module doc).
+    let began = tip.begin_read();
     let reading = match rpc.call::<wire::DaemonStatus>(NoParams).await {
         Ok(status) => tip_reading_from_status(&status),
         // An unreachable daemon is absence of a fact, not a fact — and so is
@@ -287,7 +295,14 @@ where
         Err(_) => TipReading::Unusable,
     };
     match reading {
-        TipReading::Synced(top_block_height) => tip.stamp_synced(top_block_height),
+        TipReading::Synced(top_block_height) => {
+            // A reply that crossed a wake is no reading of the chain now:
+            // the cache does not hold it, and the watch must not date a
+            // wake by it.
+            if tip.stamp_synced_read_at(began, top_block_height) == shekyl_p_host::Stamp::Stale {
+                return TipReading::Unusable;
+            }
+        }
         TipReading::NotFollowing(_) => tip.stamp_not_following(),
         TipReading::Unusable => {}
     }
@@ -444,6 +459,30 @@ mod tests {
     }
 
     impl WalletChainReader for HungUpFirst {}
+
+    /// A daemon whose reply comes after the machine slept past a wake: the
+    /// call puts the cache's clock to sleep, then answers `then`.
+    #[derive(Clone)]
+    struct SleptMidRead {
+        clock: shekyl_timing_engine::ManualClock,
+        then: CannedRpc,
+    }
+
+    impl Rpc for SleptMidRead {
+        fn post(
+            &self,
+            body: Vec<u8>,
+        ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
+            let past_a_wake =
+                shekyl_tor_control_client::control::RESUMED_AFTER + Duration::from_secs(1);
+            self.clock.sleep(
+                u64::try_from(past_a_wake.as_nanos()).expect("a test span fits u64 nanoseconds"),
+            );
+            self.then.post(body)
+        }
+    }
+
+    impl WalletChainReader for SleptMidRead {}
 
     /// A complete `daemon_status` reply with `over`'s members laid over it.
     ///
@@ -744,6 +783,25 @@ mod tests {
             Some(BlockHeight::from_raw(9_000)),
             "the reading reached the cache"
         );
+    }
+
+    /// **A reply that crossed a wake is no reading.** The read began, the
+    /// machine slept past a wake, and the synced reply arrived after: the
+    /// cache does not hold it, and the refresher returns it as unusable, so
+    /// the tip watch does not give a wake that height's epoch.
+    ///
+    /// Red edit: return the reading whatever the stamp says, and the first
+    /// assertion reads `Synced`.
+    #[tokio::test]
+    async fn a_reply_that_crossed_a_wake_is_no_reading() {
+        let clock = shekyl_timing_engine::ManualClock::new(shekyl_timing_engine::Tick::new(1));
+        let tip = DaemonTipCache::on_clock(tip_max_age(BLOCK_TARGET), clock.clone());
+        let rpc = SleptMidRead {
+            clock,
+            then: CannedRpc::replying(&reply(&json!({ "height": 9_000 }))),
+        };
+        assert_eq!(refresh_tip_once(&rpc, &tip).await, TipReading::Unusable);
+        assert_eq!(tip.height(), None, "a reply read before the wake gated");
     }
 
     /// **The producer reads the daemon at once on a start and at once when

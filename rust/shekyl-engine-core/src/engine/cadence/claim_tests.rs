@@ -394,7 +394,8 @@ async fn the_claim_leg_clears_a_sleep_once_its_epoch_has_settled() {
     };
     let blocks = shekyl_archival_retention::effective_settlement_epoch_blocks();
     serving_awake::watching(&alarms);
-    serving_awake::slept(&alarms, Some(10));
+    serving_awake::slept(&alarms);
+    serving_awake::woke_in(&alarms, 10);
     // This close is already evaluated: the fire returns early, after the
     // alarm's own check.
     state.lock().expect("state").evaluated_at_epoch = Some(10);
