@@ -225,6 +225,13 @@ unsafe extern "system" fn handler(
     _event_data: *mut c_void,
     _context: *mut c_void,
 ) -> u32 {
+    handle_control(control)
+}
+
+/// What [`handler`] does with one control code. Stop and pre-shutdown are
+/// handed to the program after the status says stopping; an interrogate is
+/// acknowledged; anything else is refused.
+fn handle_control(control: u32) -> u32 {
     let taken = match control {
         SERVICE_CONTROL_STOP => Control::Stop,
         SERVICE_CONTROL_PRESHUTDOWN => Control::Preshutdown,
@@ -364,4 +371,65 @@ impl Status {
 
 fn os_error(code: u32) -> io::Error {
     io::Error::from_raw_os_error(code.cast_signed())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, PoisonError};
+
+    use super::{handle_control, Control, Dispatch};
+    use windows_sys::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
+    use windows_sys::Win32::System::Services::{
+        SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_PRESHUTDOWN, SERVICE_CONTROL_STOP,
+    };
+
+    /// Controls this test has handed on. One test touches the process's
+    /// dispatcher state.
+    static HANDED: Mutex<Vec<Control>> = Mutex::new(Vec::new());
+
+    fn record(control: Control) {
+        HANDED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(control);
+    }
+
+    /// Stop and pre-shutdown are handed to the program. An interrogate is
+    /// acknowledged and not handed on. Any other control is refused. Red
+    /// edit: drop the `on_control` call, and nothing is recorded; or hand
+    /// an interrogate on, and the record is not the two stops.
+    #[test]
+    fn a_stop_and_a_preshutdown_are_handed_to_the_program() {
+        *super::dispatch_state() = Some(Dispatch {
+            body: None,
+            on_control: record,
+            stop_hint: std::time::Duration::from_secs(60),
+            exit: None,
+            unregistered: None,
+        });
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                *super::dispatch_state() = None;
+            }
+        }
+        let _clear = Clear;
+        HANDED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+
+        assert_eq!(handle_control(SERVICE_CONTROL_INTERROGATE), NO_ERROR);
+        assert_eq!(handle_control(SERVICE_CONTROL_STOP), NO_ERROR);
+        assert_eq!(handle_control(SERVICE_CONTROL_PRESHUTDOWN), NO_ERROR);
+        assert_eq!(handle_control(0), ERROR_CALL_NOT_IMPLEMENTED);
+
+        assert_eq!(
+            HANDED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_slice(),
+            &[Control::Stop, Control::Preshutdown]
+        );
+    }
 }

@@ -708,6 +708,29 @@ mod tests {
         }
     }
 
+    /// A service control is the stop, and arming a service opens no console
+    /// stream: the delivery is this call, on the caller's thread. Red edit:
+    /// drop the `deliver` in `service_control`, and the wait times out.
+    #[cfg(windows)]
+    #[test]
+    fn a_service_control_is_delivered_without_a_console_stream() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let mut stops = Stops::arm(Inherited::under_service_manager()).expect("the arm");
+            service_control(ServiceControl::Stop);
+            let delivered =
+                tokio::time::timeout(std::time::Duration::from_secs(2), stops.first()).await;
+            assert_eq!(
+                delivered,
+                Ok(FirstStop::Stop(Trigger::ServiceStop)),
+                "the service stop did not arrive"
+            );
+        });
+    }
+
     /// A live arm delivers the stop it holds. A replaced arm ends, and a
     /// stop already stored on it is not delivered: the sender is closed
     /// before the value is read. Red edit: return the stored stop after

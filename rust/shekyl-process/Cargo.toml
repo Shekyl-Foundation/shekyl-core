@@ -49,6 +49,9 @@ windows-sys = { version = "0.61", features = [
 # spawn lock keeps a fork from inheriting another test's descriptors.
 shekyl-spawn = { path = "../shekyl-spawn" }
 tempfile = "3"
+# The service-control test bounds its wait (`time`); the library's own
+# tokio has no clock.
+tokio = { version = "1", default-features = false, features = ["time"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # `tests/dc_q21_a_fault_ends_with_its_code.rs` sets a per-application
