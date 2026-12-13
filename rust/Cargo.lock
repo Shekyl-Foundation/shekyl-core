@@ -3337,6 +3337,7 @@ dependencies = [
  "shekyl-options",
  "shekyl-os-account",
  "shekyl-rpc-rendezvous",
+ "shekyl-service-install",
  "shekyl-win-sec",
  "tempfile",
  "toml",
