@@ -10,8 +10,8 @@
 //! - **Unix:** `SIGTERM`, `SIGINT` and `SIGHUP`. **Windows:** every console
 //!   event (Ctrl-C, Ctrl-Break, the window's close, logoff and shutdown),
 //!   or, for a program the service manager started, its stop and
-//!   pre-shutdown controls alone ([`Inherited::under_service_manager`],
-//!   [`service_control`]). The first is a clean stop: the program closes
+//!   pre-shutdown controls alone (`Inherited::under_service_manager` and
+//!   `service_control`, both built on Windows only). The first is a clean stop: the program closes
 //!   what it holds and exits.
 //! - **A second stop exits at once** with [`EXIT_SECOND_STOP`] and no
 //!   cleanup (Rick, 2026-10-14, restated 2026-11-20): `SIGINT`, `SIGTERM`
@@ -150,7 +150,7 @@ impl fmt::Display for Trigger {
 /// the request is the inherited ignore-Ctrl-C attribute, which has no
 /// documented read; `start /b` does not set it. A Windows program the
 /// service manager started takes no console event at all
-/// ([`Self::under_service_manager`]).
+/// (`Self::under_service_manager`, built on Windows only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inherited {
     /// `SIGINT` was `SIG_IGN`: it is not taken, and the start says so.

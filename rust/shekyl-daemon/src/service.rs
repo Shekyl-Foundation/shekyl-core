@@ -8,12 +8,13 @@
 //!
 //! A console, a wallet, systemd or launchd starts the daemon and is told
 //! nothing beyond its output and its exit. On Windows, `service` answers the
-//! service manager: the start enters its dispatcher ([`serve`]), reports
-//! `SERVICE_START_PENDING` with a checkpoint per step, `SERVICE_RUNNING`
-//! once the rendezvous record is published, so "running" means a client can
-//! find the node, and `SERVICE_STOP_PENDING` through the teardown. The
-//! service manager's stop and pre-shutdown controls are the stops, through
-//! `shekyl-process`'s one stop path; no console event is taken.
+//! service manager: the start enters its dispatcher (`serve`, built on
+//! Windows only), reports `SERVICE_START_PENDING` with a checkpoint per
+//! step, `SERVICE_RUNNING` once the rendezvous record is published, so
+//! "running" means a client can find the node, and `SERVICE_STOP_PENDING`
+//! through the teardown. The service manager's stop and pre-shutdown
+//! controls are the stops, through `shekyl-process`'s one stop path; no
+//! console event is taken.
 
 use shekyl_daemon_config::Platform;
 use shekyl_process::stop::Inherited;
