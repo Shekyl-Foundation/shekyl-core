@@ -622,6 +622,7 @@ fn a_file_the_engine_never_finished_initializing_is_created_by_the_next_open() {
             ApplyPolicy::Full,
             production_horizons(),
             GenesisAdmission::Unpinned,
+            &OpenProgress::none(),
         )
         .unwrap_or_else(|e| panic!("{label}: created: {e:?}"));
         let Some(CutShort::Uninitialized { to }) = cut else {
@@ -642,6 +643,7 @@ fn a_file_the_engine_never_finished_initializing_is_created_by_the_next_open() {
             ApplyPolicy::Full,
             production_horizons(),
             GenesisAdmission::Unpinned,
+            &OpenProgress::none(),
         )
         .unwrap_or_else(|e| panic!("{label}: reopens: {e:?}"));
         assert!(cut.is_none(), "{label}: an ordinary reopen");
@@ -669,6 +671,7 @@ fn two_openers_of_one_unfinished_file_finish_it_once() {
                 ApplyPolicy::Full,
                 production_horizons(),
                 GenesisAdmission::Unpinned,
+                &OpenProgress::none(),
             )
         })
     };
@@ -703,6 +706,7 @@ fn two_openers_of_one_unfinished_file_finish_it_once() {
         ApplyPolicy::Full,
         production_horizons(),
         GenesisAdmission::Unpinned,
+        &OpenProgress::none(),
     )
     .expect("reopen");
     assert!(cut.is_none(), "the file is a store now");

@@ -10,7 +10,7 @@
 use shekyl_chain_rules::GenesisPin;
 
 use super::store_tests::{production_horizons, EPOCH};
-use super::{ChainStore, StoreCheck};
+use super::{ChainStore, OpenProgress, StoreCheck};
 use crate::apply_policy::ApplyPolicy;
 use crate::redb_recovery::{bytes_and_mtime, mark_recovery_required};
 use crate::test_paths::tmp;
@@ -91,6 +91,7 @@ fn the_chain_check_writes_nothing_and_refuses_what_the_open_refuses() {
         ApplyPolicy::Full,
         production_horizons(),
         &any_genesis(),
+        &OpenProgress::none(),
     ) else {
         panic!("the open accepted a file the check refused");
     };

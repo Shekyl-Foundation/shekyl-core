@@ -113,6 +113,7 @@ mod leaf_reads;
 mod open;
 mod output_reads;
 mod pop;
+mod progress;
 mod prune;
 mod read;
 mod shard_reads;
@@ -142,6 +143,7 @@ pub use keyed::{
 };
 pub use output_reads::RecordedOutput;
 pub use pop::Popped;
+pub use progress::{OpenProgress, OpenStep};
 pub use prune::{EpochFloors, Horizons, Pruned};
 pub use read::{RangeItem, RawBlockBytes, ReadSnapshot, RecordedBlockBody, TipState, TxWalkItem};
 pub use shard_reads::{ClosedShardRows, ShardFold};
@@ -329,6 +331,7 @@ impl ChainStore {
             apply_policy,
             horizons,
             GenesisAdmission::Unpinned,
+            &OpenProgress::none(),
         )
         .map(|(store, _cut)| store)
     }
@@ -451,11 +454,17 @@ impl ChainStore {
     /// The open also reports what it finished when the file was a creation
     /// a power loss cut short ([`CutShort`]). `None` is an ordinary create
     /// or reopen. The daemon logs the report; the unpinned doors drop it.
+    ///
+    /// While it opens an existing file, it reports its work to `progress`
+    /// ([`OpenProgress`]): a repair's marks, and each read and write of the
+    /// file. A node's open passes its start's; anything else passes
+    /// [`OpenProgress::none`].
     pub fn with_genesis(
         path: impl AsRef<Path>,
         apply_policy: ApplyPolicy,
         horizons: Horizons,
         genesis: &GenesisPin,
+        progress: &OpenProgress,
     ) -> Result<(Self, Option<CutShort>), StoreError> {
         // The filter admits an existing file on its read-only open, so a
         // store from another network is refused unwritten. This admission
@@ -466,6 +475,7 @@ impl ChainStore {
             apply_policy,
             horizons,
             GenesisAdmission::Pinned(genesis),
+            progress,
         )?;
         store.admit(genesis)?;
         Ok((store, cut))
@@ -703,6 +713,11 @@ mod header_tests;
 #[cfg(test)]
 #[path = "release_admission_tests.rs"]
 mod release_admission_tests;
+
+/// What an open reports while it works (RT-W14's start checkpoints).
+#[cfg(test)]
+#[path = "progress_tests.rs"]
+mod progress_tests;
 
 #[cfg(test)]
 #[path = "undo_tests.rs"]

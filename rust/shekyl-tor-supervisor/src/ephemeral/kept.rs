@@ -38,26 +38,26 @@ pub struct KeptSave {
 ///
 /// A write into `data_dir` failed.
 pub(super) fn install_into(
-    cache_dir: &Path,
+    cache: &DirectoryCache,
     data_dir: &Path,
     guards: Option<&GuardState>,
 ) -> io::Result<Vec<&'static str>> {
-    let copied = directory_cache::install_into(cache_dir, data_dir)?;
+    let copied = directory_cache::install_into(cache, data_dir)?;
     if let Some(guards) = guards {
         guards.copy_into(data_dir)?;
     }
     Ok(copied)
 }
 
-/// Write the cache back to `cache_dir` and the guards back to their own
-/// directory, both from `data_dir`. Each destination is judged on its own: a
+/// Write the cache back to its directory and the guards back to their own,
+/// both from `data_dir`. Each destination is judged on its own: a
 /// failure of one leaves the other's previous files.
 pub(super) fn save_from(
-    cache_dir: &Path,
+    cache: &DirectoryCache,
     data_dir: &Path,
     guards: Option<&GuardState>,
 ) -> KeptSave {
-    let cache = outcome(save_cache(&DirectoryCache::at(cache_dir), data_dir));
+    let cache = outcome(save_cache(cache, data_dir));
     let guards = guards.map(|guards| outcome(guards.save_from(data_dir)));
     KeptSave { cache, guards }
 }
@@ -80,6 +80,7 @@ mod tests {
 
     use super::*;
     use crate::data_dir::CACHE_DIR_NAME;
+    use shekyl_tor_control_client::directory_cache::KeptAccess;
 
     /// A directory removed when the test ends, including on a panic.
     struct Scratch(PathBuf);
@@ -116,9 +117,10 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("cached-certs"), b"certs").unwrap();
         std::fs::write(data.join("state"), b"guards").unwrap();
-        let guards = GuardState::for_onion(root, "one");
+        let guards = GuardState::for_onion(root, "one", KeptAccess::OwnerOnly);
+        let cache = DirectoryCache::at(root.join(CACHE_DIR_NAME), KeptAccess::OwnerOnly);
 
-        let saved = save_from(&root.join(CACHE_DIR_NAME), &data, Some(&guards));
+        let saved = save_from(&cache, &data, Some(&guards));
         assert!(matches!(saved.cache, CacheSave::Saved), "{:?}", saved.cache);
         assert!(matches!(saved.guards, Some(CacheSave::Saved)));
         assert_eq!(
@@ -130,13 +132,13 @@ mod tests {
             b"guards"
         );
 
-        let per_boot = save_from(&root.join(CACHE_DIR_NAME), &data, None);
+        let per_boot = save_from(&cache, &data, None);
         assert!(matches!(per_boot.cache, CacheSave::Saved));
         assert!(per_boot.guards.is_none());
 
         let fresh = root.join("ephemeral-tor-next");
         std::fs::create_dir_all(&fresh).unwrap();
-        let copied = install_into(&root.join(CACHE_DIR_NAME), &fresh, Some(&guards)).unwrap();
+        let copied = install_into(&cache, &fresh, Some(&guards)).unwrap();
         assert_eq!(copied, ["cached-certs"]);
         assert_eq!(std::fs::read(fresh.join("state")).unwrap(), b"guards");
     }

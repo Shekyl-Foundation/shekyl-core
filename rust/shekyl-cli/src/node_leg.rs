@@ -137,7 +137,7 @@ fn service_dir(
 /// This computer's service's console leg, when a service runs here.
 fn service_console(network: Network, request: GrantSet) -> Result<Option<NodeLeg>, String> {
     let record = shekyl_rpc_rendezvous::service_record_at(
-        &network.network_id(),
+        network,
         &shekyl_rpc_rendezvous::Instance::Default,
     );
     let platform = shekyl_process::platform::current();

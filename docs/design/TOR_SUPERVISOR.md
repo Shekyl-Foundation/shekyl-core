@@ -1489,16 +1489,24 @@ save read the opened file: a symlink, anything that is not a regular file, or
 a file over its limit counts as missing and is not truncated. The copy into
 the fresh directory is not synced: Tor reads the files at startup, and a
 failed launch wipes the directory. The sync is the save's, before its rename. On Windows the
-cache directory is created with an owner-only access list.
+cache directory of a node its operator runs, or of a persona, is created
+with an owner-only access list. Under the Windows service manager it takes
+the service home's list instead (RT-W14 D3: Administrators, SYSTEM and the
+service's own SID), as the guard state does, so the administrator who
+removes the service with its data can delete them.
 
 **The instance's root** (`TOR_SUPERVISOR_LIFT_ROUND.md` §5.2; Rick,
 2026-11-28). Everything an instance writes or removes is inside its root:
 the per-boot directories, the kept logs, the directory cache and a
 persistent onion's guard state. The daemon's root is `<data-dir>/tor/`; a
-persona's is `<wallet>.tor`. The host names the root (`InstanceRoot::at`),
-and only the driver claims it, once, at its first launch, beside the space
-check. The claim creates the root private (0700), or refuses one that
-exists and another account can write, and takes an exclusive lock on its
+persona's is `<wallet>.tor`. The host names the root (`InstanceRoot::at`,
+or `InstanceRoot::in_service_home` for a node the Windows service manager
+runs), and only the driver claims it, once, at its first launch, beside
+the space check. On Unix the claim creates the root private (0700), or
+refuses one that exists and another account can write. On Windows the
+root takes the access list its parent passes down: an operator's data
+directory, or a service home's (Administrators, SYSTEM and the service).
+The claim takes an exclusive lock on its
 `instance.lock`, held while the instance runs. Nothing is written in the
 root before the claim: a persistent onion's guard state is read at the
 claim, not at the start. The sweep and every directory take the claimed

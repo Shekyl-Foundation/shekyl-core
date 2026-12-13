@@ -507,10 +507,10 @@ impl DaemonTorControl {
             return not_due();
         };
         let data_dir = dir.path().to_path_buf();
-        let cache_dir = dir.root().cache_dir();
+        let cache = dir.root().cache();
         let guards = self.guard_state.clone();
         match tokio::task::spawn_blocking(move || {
-            kept::save_from(&cache_dir, &data_dir, guards.as_ref())
+            kept::save_from(&cache, &data_dir, guards.as_ref())
         })
         .await
         {
@@ -963,7 +963,9 @@ pub(crate) mod tests {
 
     fn lane_seed_holds_a_file() -> bool {
         std::env::var_os("SHEKYL_TEST_TOR_DIRECTORY_CACHE").is_some_and(|path| {
-            !path.is_empty() && directory_cache::DirectoryCache::at(path).holds_a_file()
+            !path.is_empty()
+                && directory_cache::DirectoryCache::at(path, directory_cache::KeptAccess::OwnerOnly)
+                    .holds_a_file()
         })
     }
 

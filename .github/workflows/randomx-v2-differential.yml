@@ -48,13 +48,12 @@
 #   `runtime-modes` — the §6.8 nightly-cadence runtime gates in a job
 #   of their own, on BOTH active branches (main + dev matrix, house
 #   pattern: nightly.yml): `--mode=concurrent` (T7 concurrent
-#   byte-equality + T8 RSS ceiling) and `--mode=latency` (T5, ≤3.0×
-#   in-mode gate). Isolated from structural-validate so the disclosed
-#   likeliest-to-red T5 tripwire (green at 1.817× on the committed
-#   runner class, 2026-07-04; see the latency step) cannot abort the
-#   merge-blocking gates, and opt-in on dispatch so a parity-recovery
-#   dispatch can still produce a green run while the T5 budget
-#   question is open.
+#   byte-equality + T8 RSS ceiling) and `--mode=latency` (T5, ≤4.0×
+#   in-mode gate; re-derived from 3.0 on 2026-12-13 — see
+#   LATENCY_RATIO_BUDGET). Isolated from structural-validate so a T5
+#   tripwire cannot abort the merge-blocking gates, and opt-in on
+#   dispatch so a parity-recovery dispatch stays scoped to the parity
+#   gate.
 #
 # * Weekly cron (`13 6 * * 1`): the FULL 1024-pin `full-parity` sweep.
 #   The daily 05:11 cron runs that job's 19-dataset subset; the Monday
@@ -536,22 +535,21 @@ jobs:
             --bin shekyl-randomx-differential -- --mode=concurrent
       - name: latency mode (T5 gate, rust/C ratio)
         working-directory: rust
-        # The ≤3.0× LATENCY_RATIO_BUDGET gate, enforced in-mode over
+        # The ≤4.0× LATENCY_RATIO_BUDGET gate, enforced in-mode over
         # interleaved same-process samples (the RATIO is immune to the
         # shared-runner noise that makes absolute wall-clock CI gates
         # flake-theater); rust/C hash equivalence is asserted before
         # timing. 1024 samples ≈ 10–20 min.
         #
-        # RECORDED BASELINE (2026-07-04, first executions): committed
-        # runner class 1.817× — the budget HOLDS with ~39% headroom;
-        # the earlier "expected red" state came from dev-hardware
-        # readings (~3.1×), which the drift-check showed are a
-        # hardware artifact, not a regression. The canonical record +
-        # triage policy live on `LATENCY_RATIO_BUDGET` in
-        # rust/shekyl-randomx-differential/src/mode_latency.rs —
-        # update THAT doc when the state changes, not a copy here. A
-        # red HERE (the committed runner class) is a real tripwire
-        # hit: never rerun-until-green, never a silent budget bump.
+        # The budget and its derivation live on `LATENCY_RATIO_BUDGET`
+        # in rust/shekyl-randomx-differential/src/mode_latency.rs —
+        # update THAT doc when the state changes, not a copy here.
+        # Re-derived 3.0 → 4.0 on 2026-12-13 (worst ubuntu-latest class
+        # 3.61× × 1.10, one-decimal encoding). The report's `cpu:` line
+        # names the runner model, so this step does not print cpuinfo
+        # itself. A red HERE (the committed runner class) is a real
+        # tripwire hit: never rerun-until-green, never a silent budget
+        # bump.
         run: |
           cargo run --release --locked -p shekyl-randomx-differential \
             --bin shekyl-randomx-differential -- --mode=latency

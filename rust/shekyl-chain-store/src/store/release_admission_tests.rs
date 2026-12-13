@@ -36,8 +36,14 @@ fn record(path: impl AsRef<std::path::Path>, blocks: usize) -> Vec<BlockHash> {
 
 fn released(path: impl AsRef<std::path::Path>, pin: &GenesisPin) -> Result<ChainStore, StoreError> {
     let path: &std::path::Path = path.as_ref();
-    ChainStore::with_genesis(path, ApplyPolicy::Full, production_horizons(), pin)
-        .map(|(store, _cut)| store)
+    ChainStore::with_genesis(
+        path,
+        ApplyPolicy::Full,
+        production_horizons(),
+        pin,
+        &OpenProgress::none(),
+    )
+    .map(|(store, _cut)| store)
 }
 
 fn pin_of(pin: &GenesisPin) -> BlockHash {

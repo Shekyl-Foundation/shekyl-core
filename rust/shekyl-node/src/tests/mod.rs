@@ -113,6 +113,7 @@ fn open_at(dir: &Path, stop: Arc<dyn Fn() + Send + Sync>) -> Node {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: stop,
         plan: test_plan(&config),
     })
@@ -132,6 +133,7 @@ fn open_posted(dir: &Path, extra: &[&str]) -> Node {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     })
@@ -220,6 +222,7 @@ fn open_mining_with(
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     })
