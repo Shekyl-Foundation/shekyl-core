@@ -546,6 +546,29 @@ jobs:
             exit 1
           }
 
+      # The directory cache's tests on Windows (`directory_cache`): what Tor
+      # keeps across boots, and the access list it is made with. Under the
+      # service manager it takes the service home's list, so an
+      # administrator's `remove --data` can delete it; owner-only, it could
+      # not (#1823). The access-list test exists only on Windows. The lib's
+      # test binary is the one the steps above built, so this costs the
+      # run: 4.7 s on a Windows host. Floor = the module's Windows test
+      # count (17).
+      - name: "The directory cache's tests (Windows)"
+        shell: pwsh
+        working-directory: rust
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --locked -p shekyl-tor-control-client --lib -- directory_cache::tests:: *> directory-cache.out
+          $rc = $LASTEXITCODE
+          Get-Content directory-cache.out
+          if ($rc -ne 0) { exit $rc }
+          $passed = Select-String -Path directory-cache.out -Pattern 'test result: ok\. (\d+) passed' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Select-Object -First 1
+          if (-not $passed -or $passed -lt 17) {
+            Write-Error "the directory cache ran $passed tests on Windows; the floor is 17"
+            exit 1
+          }
+
       # The redb crates' tests below need two hosted chains, as on Linux
       # (rust_scoped_tests.sh): shard-fill for its readers in
       # shekyl-chain-store, Chain L for shekyl-chain-ingest's
