@@ -36,6 +36,7 @@ pub mod platform;
 mod probe;
 pub mod replace;
 pub mod resolve;
+pub mod secret_text;
 pub mod sections;
 pub mod table;
 

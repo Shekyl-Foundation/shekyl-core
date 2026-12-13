@@ -34,6 +34,9 @@ shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 # A directory's entries made durable after a rename (`marker`): one rule
 # with the daemon's key files and the tunnel's (`private_file::sync_dir`).
 shekyl-os-account = { path = "../shekyl-os-account" }
+# The secret the wallet binaries read from a named file (`secret_text`)
+# is held in a wiped buffer from its first byte.
+zeroize = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # Safe wrappers for the data-directory lock (`flock`) and the account's

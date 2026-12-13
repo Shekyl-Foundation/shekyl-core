@@ -380,8 +380,14 @@ impl Diagnostic {
                 p("networks"),
                 p("network")
             ),
-            Code::FileMissing => format!(
+            // The configuration file has its own remedy; any other file an
+            // option names is that option's to correct.
+            Code::FileMissing if opt == "config-file" => format!(
                 "the configuration file {} does not exist; create it, or name an existing file with `--config-file`",
+                p("path")
+            ),
+            Code::FileMissing => format!(
+                "`{opt}` names {}, which does not exist; create it, or name an existing file",
                 p("path")
             ),
             Code::FileUnreadable => {

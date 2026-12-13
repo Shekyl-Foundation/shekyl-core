@@ -439,17 +439,31 @@ impl ArmedServer {
         self.notice.as_deref()
     }
 
-    /// Bind, serve until the first stop, then close the open wallet.
+    /// Bind, open the wallet `open` names, serve until the first stop, then
+    /// close the open wallet.
+    ///
+    /// The open runs after the bind and before the first request
+    /// (`crate::open_at_start`): a listener that cannot be bound opens no
+    /// wallet, and a refused open serves nothing. The stops are watched from
+    /// before the open, so a stop during it ends the start as soon as the
+    /// open returns, through the same close.
     ///
     /// # Errors
-    /// The listener could not be bound or served.
-    pub async fn serve(self) -> Result<(), BoxErr> {
+    /// The listener could not be bound or served, or the wallet could not be
+    /// opened ([`crate::open_at_start::WalletRefused`] when the wallet or its
+    /// password file is refused).
+    pub async fn serve(self, open: Option<crate::config::OpenAtStart>) -> Result<(), BoxErr> {
         let Self { config, stops, .. } = self;
         let bound = BoundListener::bind(&config.listen).await?;
-        let state = AppState::new(config);
-        let app = build_router(state.clone());
-        watch_stops(stops, Arc::clone(&state), AfterClose::Return);
         let ready = bound.ready_line("shekyl-wallet-rpc listening")?;
+        let state = AppState::new(config);
+        watch_stops(stops, Arc::clone(&state), AfterClose::Return);
+        if let Some(open) = open {
+            crate::open_at_start::open(&state.tenants, open).await?;
+        }
+        // Nothing between the open and `serve_then_close` can fail, so an
+        // opened wallet is always closed by it.
+        let app = build_router(state.clone());
         shekyl_logging::announce(&ready, &ready);
         serve_then_close(bound, app, state).await?;
         Ok(())
@@ -1217,7 +1231,7 @@ mod tests {
             dir.path(),
             Leg::ip("203.0.113.7:11029".parse().expect("an address"), None),
         );
-        let err = async { arm_server(config)?.serve().await }
+        let err = async { arm_server(config)?.serve(None).await }
             .with_subscriber(subscriber)
             .await
             .expect_err("the held port refuses the bind");
