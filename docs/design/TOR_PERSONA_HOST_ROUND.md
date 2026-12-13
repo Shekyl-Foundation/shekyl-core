@@ -421,11 +421,29 @@ never holds the ask back. A check begun inside it either brought its
 probe back, which is an arrival and moved the ask later, or is missing on
 the dead link and reaches its own verdict sooner. It is not a hard bound,
 for the reason `CHECK_LONGEST` is not one: a directory fetch waits its
-turn behind the control queue. Its error shows `confirmed` longer, so the
-floor device measures it. An outage shorter than the bound is seen only if
+turn behind the control queue. Its error shows `confirmed` longer, and
+alpha.13 is where it is measured (below). An outage shorter than the bound is seen only if
 Tor reports it. Once the link returns, the `Impaired` verdict's republish
 and its round's check bring the row back, and it is clean only when that
 check returns `Reachable` with `Held`.
+
+**What the floor device showed (Rick, 2026-12-13).** With this change,
+the link taken down under a running Tor for 2,400 s, the row left
+`confirmed` 72 s after the link went, stayed out while it was down, and
+came back 234 s after the link returned, after a check made on the
+returned link (leg 7, shekyl-dev `data/tsr-acceptance/2026-12-13-w3-leg7/`).
+It left on Tor's report: Tor said its network was down before the
+persona's check on silence was due, so in that run the check did not take
+the row out. The run did show the ask itself on the floor device, with the
+link up: one check per spacing of silence, each asked 900 s after the last
+check's probe came back, and none while the row was not `confirmed`. That
+run closes the FOLLOWUPS row. The check on silence on a dead link is
+covered by its tests, which keep Tor silent (§9), and alpha.13 is its real
+test. What to watch for there: a persona's row leaving `confirmed` on a
+real outage with no network-down report from Tor, so its cause is a missed
+probe and not `network-down`. That is the check on silence working. A row
+that stays `confirmed` through an outage longer than
+`LEAVES_CONFIRMED_WITHIN` is its failure.
 
 **The cost.** At most one check per spacing of silence: the probe's
 introduction and rendezvous circuits and one circuit per directory, as
@@ -667,10 +685,11 @@ are the daemon's, already tested there.
   and the manager's own path, a want on a dead link with Tor silent ending
   `Impaired` within `MISSED_CHECK_LONGEST`
   (`a_want_on_a_dead_link_with_tor_silent_is_impaired_within_the_missed_check`).
-  The falsifier for it is re-registered: the link goes down under a
-  running Tor and the row leaves `confirmed` within
-  `LEAVES_CONFIRMED_WITHIN` whether or not Tor speaks, then returns after
-  the check that follows the link's return.
+  The falsifier for it ran on the floor device (§5, leg 7): the row left
+  `confirmed` within `LEAVES_CONFIRMED_WITHIN` and returned after the
+  check that followed the link's return, but it left on Tor's report. So
+  on a dead link with Tor silent the check rests on these tests and on
+  alpha.13 (Rick, 2026-12-13).
 - **Windows and Linux** full passes before the PR leaves draft.
 
 ---
