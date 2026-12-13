@@ -21,7 +21,8 @@
 //! the writer halts, and the block is not refused.
 
 use shekyl_archival_retention::{
-    draw_count, draw_horizon, DrawableEpoch, DrawableSizes, SettlementSchedule,
+    draw_count, draw_horizon, valid_archival_params, DrawableEpoch, DrawableSizes, PastBondable,
+    SettlementSchedule,
 };
 use shekyl_types::archival::{BlockDraws, SupportCarryAfter, SupportRow, COUNTED_DRAWS};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, SettlementEpoch};
@@ -548,24 +549,41 @@ pub fn span_section_sizes<'id, V: ChainView<'id>>(
     let transition = snapshot_transition(view, rule_set)?;
     let mut sizes = DrawableSizes::ZERO;
     for epoch in epochs.each() {
-        let read = transition.remember_epoch(view, epoch, memo, epoch_sizes)?;
-        sizes = sizes.covering(read);
+        sizes = sizes.covering(recorded_sizes(&transition, view, epoch, memo)?);
     }
     Ok(sizes)
 }
 
-/// `D` and the support roster's length of one epoch's drawable set.
-pub(super) fn epoch_sizes(drawable: &DrawableEpoch) -> DrawableSizes {
+/// `D` and the support roster's length of a recorded epoch's drawable set,
+/// rebuilt through `memo`. A count past what bonds can lock is the store's:
+/// its records contradict consensus ([`DrawableEpochFault::PastBondable`]).
+pub(super) fn recorded_sizes<'id, V: ChainView<'id>>(
+    transition: &super::Transition,
+    view: &V,
+    epoch: SettlementEpoch,
+    memo: &mut DrawableMemo,
+) -> Result<DrawableSizes, ViewRead<V::Fault>> {
+    transition
+        .remember_epoch(view, epoch, memo, epoch_sizes)?
+        .map_err(|past| {
+            ViewRead::Corrupt(Corrupt::DrawableEpoch {
+                epoch,
+                why: DrawableEpochFault::PastBondable(past),
+            })
+        })
+}
+
+/// `D` and the support roster's length of one epoch's drawable set, held
+/// to the shipped set's bondable maximum.
+fn epoch_sizes(drawable: &DrawableEpoch) -> Result<DrawableSizes, PastBondable> {
     let members = drawable
         .support_roster()
         .map_or(0, |roster| roster.members().len());
     // The roster is keys this process holds. Its length fits `u64` on every
     // target the workspace builds; it is not a size we invent.
-    DrawableSizes {
-        pairs: drawable.len(),
-        support_members: u64::try_from(members)
-            .expect("a support roster held in memory has a length that fits u64"),
-    }
+    let members =
+        u64::try_from(members).expect("a support roster held in memory has a length that fits u64");
+    DrawableSizes::new(drawable.len(), members, valid_archival_params())
 }
 
 /// The drawable sizes every section a block relayed to a node at `tip` can

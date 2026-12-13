@@ -184,7 +184,10 @@ pub use failure_window::{
 };
 pub use held_at_height::holds_shard_at;
 pub use id::{p_canonical_id_from_hybrid_pubkey, P_CANONICAL_ID_CUSTOMIZATION};
-pub use params::{archival_params, ArchivalParams, ArchivalParamsError};
+pub use params::{
+    archival_params, valid_archival_params, ArchivalParams, ArchivalParamsError,
+    ValidArchivalParams,
+};
 pub use release_cooldown::{release_cooldown_elapsed, whole_record_last_served};
 pub use reward_arithmetic::{
     curve_milli, g_age_milli, mul_div_floor, reward_share_floor, scarcity_micro,
@@ -197,8 +200,8 @@ pub use secret_draw::{
     DRAW_COMMIT_CUSTOMIZATION, DRAW_CUSTOMIZATION,
 };
 pub use section_bytes::{
-    bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes, SectionBytesTooLarge,
-    REFERENCE_FIXED_BYTES,
+    bundle_byte_bound, section_byte_bound, DrawablePairs, DrawableSizes, PastBondable,
+    SectionBytes, SupportMembers, REFERENCE_FIXED_BYTES,
 };
 pub use segment_freeze::SEGMENT_LEAF_COUNT;
 pub use shard_coverage::{

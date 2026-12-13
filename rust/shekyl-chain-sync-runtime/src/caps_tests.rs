@@ -58,3 +58,36 @@ fn a_held_block_the_store_does_not_link_has_no_claims() {
         "{refused:?}"
     );
 }
+
+/// A branch block that claims what no valid block claims is refused by
+/// name, never read as an empty or a partial claim (§18.4); a block within
+/// what a valid block carries is read exactly.
+///
+/// Red edit: answer `ClaimedJoins::default()` for a refused block in
+/// `block_claim`; the over-full block then claims nothing.
+#[test]
+fn a_branch_block_no_valid_block_matches_is_refused_by_name() {
+    use shekyl_chain_rules::harness::fixture::listed;
+    use shekyl_chain_rules::{ClaimRefused, ClaimedJoins};
+    use shekyl_wire::transaction::weight::MAX_BLOCK_TXS;
+
+    let block = BlockHash::from_bytes([5; 32]);
+    let full: Vec<_> = (0..MAX_BLOCK_TXS).map(|_| listed([7; 32])).collect();
+    assert_eq!(
+        super::block_claim(block, &full).expect("a block at the maximum"),
+        ClaimedJoins::default()
+    );
+    let over: Vec<_> = (0..=MAX_BLOCK_TXS).map(|_| listed([7; 32])).collect();
+    match super::block_claim(block, &over) {
+        Err(BranchClaimsFault::Refused { block: named, why }) => {
+            assert_eq!(named, block);
+            assert_eq!(
+                why,
+                ClaimRefused::TooManyTransactions {
+                    listed: MAX_BLOCK_TXS + 1
+                }
+            );
+        }
+        other => panic!("an over-full block is refused by name: {other:?}"),
+    }
+}

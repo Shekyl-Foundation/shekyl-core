@@ -1034,8 +1034,11 @@ pub fn section_budget(
 
 /// `⌊9·D / SEB⌋ + 1`, the count cap: the most economy draws one block
 /// issues. A `u64` times the multiple fits 128 bits, so it is exact.
-pub(crate) fn count_cap(params: &ArchivalParams, d: u64, seb: SettlementEpochBlocks) -> u128 {
-    u128::from(d) * u128::from(params.count_cap_base_multiple()) / u128::from(seb.get()) + 1
+/// `const` so `ArchivalParams::validate` bounds the section bytes with the
+/// formula the bound itself uses.
+pub(crate) const fn count_cap(params: &ArchivalParams, d: u64, seb: SettlementEpochBlocks) -> u128 {
+    // Widening casts: `From` is not callable in a `const fn`.
+    (d as u128) * (params.count_cap_base_multiple() as u128) / (seb.get() as u128) + 1
 }
 
 /// [`section_budget`] unsaturated: `None` past `u64::MAX`.

@@ -20,14 +20,14 @@
 //! caller that cannot read a cap does not send the request it would cap.
 
 use shekyl_archival_retention::section_bytes::{
-    bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes, SectionBytesTooLarge,
+    bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes,
 };
-use shekyl_archival_retention::{archival_params, BundleRef};
+use shekyl_archival_retention::{valid_archival_params, BundleRef};
 use shekyl_chain_ingest::ChainRules;
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_rules::{
     branch_span_section_sizes, span_section_sizes, tip_section_sizes, BranchSizesFault, ChainView,
-    ClaimedJoins, DrawableMemo, IncludingBlocks, RuleSet, ViewRead,
+    ClaimRefused, ClaimedJoins, DrawableMemo, IncludingBlocks, RuleSet, ViewRead,
 };
 use shekyl_chain_store::store::{AltChain, ChainStore, ReadSnapshot, SnapshotView, StoreError};
 use shekyl_levin::CoreSyncData;
@@ -37,14 +37,16 @@ use shekyl_levin::{
 use shekyl_p2p_session::AdvertisedTip;
 use shekyl_types::BlockHash;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount};
+use shekyl_wire::Transaction;
 
 /// Why a cap could not be read.
 #[derive(Debug)]
 pub enum CapsFault<F> {
     /// The sizes could not be read from the chain.
     Read(ViewRead<F>),
-    /// The sizes are past what a cap can state: a bound or a cap past
-    /// `u64`. No receiver can take such a message, and none is admitted.
+    /// A cap past `u64`: the framing added to the section bound overflows
+    /// ([`CapTooLarge`]). No receiver can take such a message, and none is
+    /// admitted.
     TooLarge,
     /// A branch span's sizes could not be estimated from its fork
     /// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.4).
@@ -63,12 +65,6 @@ impl<F> From<ViewRead<F>> for CapsFault<F> {
     }
 }
 
-impl<F> From<SectionBytesTooLarge> for CapsFault<F> {
-    fn from(_: SectionBytesTooLarge) -> Self {
-        Self::TooLarge
-    }
-}
-
 impl<F> From<CapTooLarge> for CapsFault<F> {
     fn from(_: CapTooLarge) -> Self {
         Self::TooLarge
@@ -78,23 +74,20 @@ impl<F> From<CapTooLarge> for CapsFault<F> {
 /// The retention crate's bound as the framing crate takes it.
 const fn bound(bytes: SectionBytes) -> SectionBound {
     SectionBound {
-        references: bytes.references,
-        bodies: bytes.bodies,
-        elements: bytes.elements,
+        references: bytes.references(),
+        bodies: bytes.bodies(),
+        elements: bytes.elements(),
     }
 }
 
 /// A section's bound and one bundle's, at `sizes`.
-fn bounds<F>(
-    sizes: DrawableSizes,
-    rule_set: &RuleSet,
-) -> Result<(SectionBound, SectionBound), CapsFault<F>> {
-    let params = archival_params();
+fn bounds(sizes: DrawableSizes, rule_set: &RuleSet) -> (SectionBound, SectionBound) {
+    let params = valid_archival_params();
     let seb = rule_set.settlement_schedule().blocks();
-    Ok((
-        bound(section_byte_bound(params, sizes, seb)?),
-        bound(bundle_byte_bound(params, sizes, seb)?),
-    ))
+    (
+        bound(section_byte_bound(params, sizes, seb)),
+        bound(bundle_byte_bound(params, sizes, seb)),
+    )
 }
 
 /// The tip caps at `tip`, this node's recorded tip, or at no tip.
@@ -115,12 +108,9 @@ pub fn tip_caps<'id, V: ChainView<'id>>(
 ) -> Result<TipCaps, CapsFault<V::Fault>> {
     let sizes = match tip {
         Some(tip) => tip_section_sizes(view, tip, rule_set, memo)?,
-        None => DrawableSizes {
-            pairs: 0,
-            support_members: 0,
-        },
+        None => DrawableSizes::ZERO,
     };
-    let (section, bundle) = bounds(sizes, rule_set)?;
+    let (section, bundle) = bounds(sizes, rule_set);
     Ok(TipCaps::at(section, bundle)?)
 }
 
@@ -137,7 +127,7 @@ pub fn bodies_answer_cap<'id, V: ChainView<'id>>(
     memo: &mut DrawableMemo,
 ) -> Result<u64, CapsFault<V::Fault>> {
     let sizes = span_section_sizes(view, blocks, rule_set, memo)?;
-    let (section, _) = bounds(sizes, rule_set)?;
+    let (section, _) = bounds(sizes, rule_set);
     Ok(response_bodies_cap(section)?)
 }
 
@@ -158,7 +148,7 @@ pub fn branch_bodies_answer_cap<'id, V: ChainView<'id>>(
     memo: &mut DrawableMemo,
 ) -> Result<u64, CapsFault<V::Fault>> {
     let sizes = branch_span_section_sizes(view, fork, claims, blocks, rule_set, memo)?;
-    let (section, _) = bounds(sizes, rule_set)?;
+    let (section, _) = bounds(sizes, rule_set);
     Ok(response_bodies_cap(section)?)
 }
 
@@ -178,6 +168,15 @@ pub enum BranchClaimsFault {
     },
     /// A branch block is stored without its bodies.
     NoBodies(BlockHash),
+    /// A branch block claims what no valid block claims
+    /// ([`ClaimedJoins::of_block`]). Its body is bound to its header, so
+    /// the block itself is invalid.
+    Refused {
+        /// The block.
+        block: BlockHash,
+        /// The fact it breaks.
+        why: ClaimRefused,
+    },
 }
 
 /// The joins each branch block from the fork's child through `held`
@@ -188,7 +187,8 @@ pub enum BranchClaimsFault {
 /// # Errors
 ///
 /// [`BranchClaimsFault`]: the store did not read, the branch it holds
-/// leaves at another fork, or a block's bodies are not stored.
+/// leaves at another fork, a block's bodies are not stored, or a block
+/// claims what no valid block claims.
 pub fn branch_claims(
     snap: &ReadSnapshot<'_>,
     fork: BlockHeight,
@@ -209,12 +209,23 @@ pub fn branch_claims(
         .entries()
         .iter()
         .map(|entry| {
-            snap.alt_block_bodies(&entry.id)
+            let bodies = snap
+                .alt_block_bodies(&entry.id)
                 .map_err(BranchClaimsFault::Store)?
-                .map(|bodies| ClaimedJoins::of_block(bodies.transactions()))
-                .ok_or(BranchClaimsFault::NoBodies(entry.id))
+                .ok_or(BranchClaimsFault::NoBodies(entry.id))?;
+            block_claim(entry.id, bodies.transactions())
         })
         .collect()
+}
+
+/// What branch block `block`, listing `transactions`, claims; a block that
+/// claims what no valid block claims is [`BranchClaimsFault::Refused`],
+/// never an empty or a partial claim.
+fn block_claim(
+    block: BlockHash,
+    transactions: &[Transaction],
+) -> Result<ClaimedJoins, BranchClaimsFault> {
+    ClaimedJoins::of_block(transactions).map_err(|why| BranchClaimsFault::Refused { block, why })
 }
 
 /// The cap of the answer to a bundle body request for `references` (2017):

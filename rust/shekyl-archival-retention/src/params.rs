@@ -185,6 +185,13 @@ pub enum ArchivalParamsError {
     /// A bond floor below 2 has no cover strictly inside one rung.
     #[error("bond floor {0} is below 2 atomic units")]
     BondFloorBelowTwo(u64),
+    /// At the most pairs and support members bonds can lock under this
+    /// floor, `u64::MAX ÷ floor` each, the section byte bound would not fit
+    /// `u64` at one block an epoch: the cap arithmetic would need a refusal
+    /// for counts a chain under this set can hold (`SO-D12u`,
+    /// [`crate::section_byte_bound`]).
+    #[error("bond floor {0} lets the section byte bound pass 64 bits at the bondable maximum")]
+    SectionBoundPastU64(u64),
 }
 
 /// [`ArchivalParams`]' serde wire: the same fields, converted through
@@ -376,6 +383,13 @@ impl ArchivalParams {
                 self.bond_floor_atomic,
             ));
         }
+        // After the floor, the cap multiple and the section multiple are
+        // checked: the bound's terms are then far inside `u128`.
+        if !crate::section_bytes::fits_at_bondable_max(self) {
+            return Err(ArchivalParamsError::SectionBoundPastU64(
+                self.bond_floor_atomic,
+            ));
+        }
         Ok(())
     }
 
@@ -406,6 +420,59 @@ impl Default for ArchivalParams {
     fn default() -> Self {
         Self::SHIPPED
     }
+}
+
+/// An [`ArchivalParams`] that [`ArchivalParams::validate`] accepted.
+///
+/// The fields of [`ArchivalParams`] are public, so a set built field by
+/// field is not known to be valid. A function whose arithmetic is proved
+/// only for a valid set takes this type: the section byte bound, whose
+/// terms `validate` holds inside `u64` at the bondable maximum, and the
+/// bonded counts whose maximum is the set's floor
+/// ([`crate::DrawablePairs`], [`crate::SupportMembers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValidArchivalParams(ArchivalParams);
+
+impl ValidArchivalParams {
+    /// The shipped set, valid at compile time.
+    pub const SHIPPED: Self = match Self::new(ArchivalParams::SHIPPED) {
+        Ok(valid) => valid,
+        Err(_) => panic!("config/consensus_constants.json's archival set fails validate"),
+    };
+
+    /// `params`, once [`ArchivalParams::validate`] accepts it.
+    ///
+    /// # Errors
+    ///
+    /// The first coupling `params` breaks.
+    pub const fn new(params: ArchivalParams) -> Result<Self, ArchivalParamsError> {
+        match params.validate() {
+            Ok(()) => Ok(Self(params)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The set.
+    #[must_use]
+    pub const fn params(&self) -> &ArchivalParams {
+        &self.0
+    }
+
+    /// The most drawable pairs, and the most support members, a chain
+    /// under this set can hold: `u64::MAX ÷ bond_floor_atomic`. Every pair
+    /// locks at least the floor for its shard, every complete tree at least
+    /// one floor, and every amount is a `u64`.
+    #[must_use]
+    pub const fn bondable_max(&self) -> u64 {
+        // `validate` refuses a floor below 2.
+        u64::MAX / self.0.bond_floor_atomic
+    }
+}
+
+/// The shipped [`ValidArchivalParams`]: the one production read.
+#[must_use]
+pub const fn valid_archival_params() -> &'static ValidArchivalParams {
+    &ValidArchivalParams::SHIPPED
 }
 
 /// The shipped [`ArchivalParams`]: the one production read.

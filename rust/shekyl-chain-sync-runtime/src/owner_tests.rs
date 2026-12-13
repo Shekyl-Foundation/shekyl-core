@@ -429,7 +429,9 @@ fn a_body_request_not_served_is_answered() {
 /// sizes are the branch's, and a read of the local chain is the store's.
 /// A cap that read is sent under, with its deadline armed.
 ///
-/// Red edit: arm the deadline in `body_request_act` whatever the read.
+/// Red edits: arm the deadline in `body_request_act` whatever the read;
+/// class `CapNotRead::Claims` as the store's (a refused claim then stops
+/// body planning).
 #[test]
 fn a_body_request_whose_cap_does_not_read_arms_no_deadline() {
     use super::{body_request_act, BodyRequestAct, CapNotRead};
@@ -447,6 +449,24 @@ fn a_body_request_whose_cap_does_not_read_arms_no_deadline() {
     let branch = CapNotRead::Claims(BranchClaimsFault::NoBodies(BlockHash::from_bytes([3; 32])));
     assert_eq!(
         body_request_act(&Err(branch)),
+        BodyRequestAct {
+            send: None,
+            arm: false,
+            unsent: Some(CapUnread::Branch),
+        }
+    );
+    // A branch block that claims what no valid block claims is the
+    // branch's: its body is bound to its header, so the block is invalid,
+    // and the peer that served it is not blamed (`SO-D12u` §18.4).
+    let refused = CapNotRead::Claims(BranchClaimsFault::Refused {
+        block: BlockHash::from_bytes([4; 32]),
+        why: shekyl_chain_rules::ClaimRefused::TooManyTransactions {
+            listed: shekyl_wire::transaction::weight::MAX_BLOCK_TXS + 1,
+        },
+    });
+    assert!(refused.to_string().contains("claims what no valid block"));
+    assert_eq!(
+        body_request_act(&Err(refused)),
         BodyRequestAct {
             send: None,
             arm: false,

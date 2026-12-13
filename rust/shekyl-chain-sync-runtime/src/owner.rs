@@ -471,9 +471,10 @@ enum CapNotRead {
     Open(StoreError),
     /// The local chain's sizes did not read.
     LocalChain(CapsFault<StoreError>),
-    /// The branch's claims did not read back from the store: no alt row
+    /// The branch's claims did not read back from the store (no alt row
     /// under the block named as held, a branch leaving at another fork, or
-    /// a block stored without its bodies.
+    /// a block stored without its bodies), or a branch block claims what
+    /// no valid block claims.
     Claims(BranchClaimsFault),
     /// The branch's sizes did not read from its fork.
     BranchSizes(CapsFault<StoreError>),
@@ -492,6 +493,10 @@ impl std::fmt::Display for CapNotRead {
                 "the branch's sizes give a cap past u64: a defect in the bound's arithmetic, not the store"
             ),
             Self::LocalChain(fault) => write!(f, "the local chain's sizes did not read: {fault:?}"),
+            Self::Claims(BranchClaimsFault::Refused { block, why }) => write!(
+                f,
+                "branch block {block} claims what no valid block claims: {why}"
+            ),
             Self::Claims(fault) => write!(f, "the branch's claims did not read: {fault:?}"),
             Self::BranchSizes(fault) => {
                 write!(
@@ -504,10 +509,10 @@ impl std::fmt::Display for CapNotRead {
 }
 
 impl CapNotRead {
-    /// A cap past `u64`. The main chain's sizes cannot reach it, and the
-    /// clamp keeps a branch's near 8 GB, so it is a defect in the bound's
-    /// arithmetic: logged as an error that names itself, never as a store
-    /// that did not read.
+    /// A cap past `u64`. The section bound is infallible for counts bonds
+    /// can lock, and only the framing added to it can pass `u64`
+    /// (`CapTooLarge`), so it is a defect in the caps' arithmetic: logged
+    /// as an error that names itself, never as a store that did not read.
     const fn past_u64(&self) -> bool {
         matches!(
             self,

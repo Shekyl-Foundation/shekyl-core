@@ -2056,6 +2056,12 @@ overweight block; and state the cost of an inflated bound as what it is,
 not as majority work (§18.4). The alternative, a limit from block weight
 alone, is about 8 GB a block, which is no limit for a Pi.
 
+**Ruling (Rick, 2026-12-13).** The counts are typed and refused, never
+clamped or saturated. A pair count and a support-member count are built
+only below the most bonds can lock, so the byte bound is infallible
+(§18.3). A fork block that claims more than a valid block carries is
+refused at the claim (§18.4); this replaces the clamp above.
+
 ### 18.1 The gap
 
 A block's bundle section is outside block weight (`SCS-P21`). At connect it
@@ -2113,24 +2119,41 @@ references ≤ 41,197 B and bodies ≤ 5,206,348 B.
 In `shekyl-archival-retention`, beside `section_budget`:
 
 ```rust
-pub struct DrawableSizes { pub pairs: u64, pub support_members: u64 }
-pub struct SectionBytes { pub references: u64, pub bodies: u64, pub elements: u64 }
-pub fn section_byte_bound(params: &ArchivalParams, sizes: DrawableSizes,
-    seb: SettlementEpochBlocks) -> Result<SectionBytes, SectionBytesTooLarge>;
-pub fn bundle_byte_bound(params: &ArchivalParams, sizes: DrawableSizes,
-    seb: SettlementEpochBlocks) -> Result<SectionBytes, SectionBytesTooLarge>;
+pub struct DrawablePairs(u64);   // DrawablePairs::new(count, &ValidArchivalParams)
+pub struct SupportMembers(u64);  //   -> Result<Self, PastBondable>
+pub struct DrawableSizes { pub pairs: DrawablePairs, pub support_members: SupportMembers }
+pub struct SectionBytes { /* references(), bodies(), elements() */ }
+pub fn section_byte_bound(params: &ValidArchivalParams, sizes: DrawableSizes,
+    seb: SettlementEpochBlocks) -> SectionBytes;
+pub fn bundle_byte_bound(params: &ValidArchivalParams, sizes: DrawableSizes,
+    seb: SettlementEpochBlocks) -> SectionBytes;
 ```
 
-- `pairs` and `support_members` are `u64`, each the larger of the two
-  epochs a section can name. `elements` is the most references, and the most
+- `pairs` and `support_members` are each the larger of the two epochs a
+  section can name. `elements` is the most references, and the most
   bodies, the section can carry (`R`), so a caller adds its framing per
   element.
+- **The counts are bounded where they enter.** A pair is a bonded shard and
+  a complete tree is a bond, and a bond locks at least the bond floor, so
+  neither count exceeds the bondable maximum `u64::MAX ÷ bond_floor_atomic`
+  (about 2.46·10¹⁰ at the shipped floor). The two constructors refuse a
+  count above it (`PastBondable`). The count enters at three places, each
+  with its own cause: an epoch's `DrawableEpoch::len` and its roster's
+  members, read from the records, are a store fault
+  (`DrawableEpochFault::PastBondable`); a branch's `P(f) + J` is the
+  branch's (`BranchSizesFault::PastBondable`, §18.4).
+- **`ValidArchivalParams` carries the proof.** `ArchivalParams::validate`
+  refuses a set whose bound at its bondable maximum passes `u64`
+  (`SectionBoundPastU64`), computed at one block an epoch, the worst
+  case for any schedule. `ValidArchivalParams::new` is the one way to
+  the validated type, and a const assertion holds the shipped set. At the
+  shipped floor the bound at the maximum is about 7·10¹⁴ bytes.
 - The references-only term is `references`, for 2008. The whole term is
   `references + bodies`, for 2014. `bundle_byte_bound` is one bundle, for
   2015: one reference, economy count at most the count cap, support at most
   `M`.
-- Arithmetic is in `u128` and checked. A result above `u64::MAX` is
-  `SectionBytesTooLarge`, never saturated: a cap must not wrap or clamp.
+- Arithmetic is in `u128`, and the narrowing to `u64` cannot fail for
+  counts built under the same set: `validate` proved it at the maximum.
   `section_budget` saturates and is not copied.
 - Tests: a section `check_section` admits at its budget encodes within
   `section_byte_bound`; the widest bundle `verify_bundle` admits (every
@@ -2197,12 +2220,27 @@ joins, of the JoinMarket posts in that chain's bodies from `f + 1` to
 `o − 1`. Block `o`'s own joins belong to `E′ + 1`. The overcount is the main
 chain's own joins above `f`.
 
-**The clamp.** Each branch block's claim is held to what a valid block can
-carry: `MAX_BLOCK_TXS` (303) transactions, one bond post each, of at most
-`MAX_HOLDINGS_SHARDS` (4,096) shards, so at most 1,241,088 shards and 303
-complete trees a block (`ClaimedJoins`). The posts are read before the
-branch is verified, and the clamp keeps the estimate from depending on
-whether an arrival check caught an overweight block.
+**A claim no valid block makes is refused.** `ClaimedJoins::of_block`
+returns a `Result` and checks the facts a valid block holds to, in this
+order, naming the first one broken (`ClaimRefused`):
+
+| Fact | Consensus rule | Reachable when the claim is read |
+|---|---|---|
+| at most `MAX_BLOCK_TXS` (303) transactions | CEN-F14 block weight over CEN-H3's lightest transaction | yes: judged at promotion, against the view |
+| at most one bond post a transaction | CEN-H6 | only for a body that did not pass `form`, which judges it before the alt row |
+| a compact post names at least one shard | CEN-J14 (`ShardSetCompactEmpty`) | yes: judged at promotion, against state |
+| a compact post names at most `MAX_HOLDINGS_SHARDS` (4,096) shards | the wire's `Holdings::read` | no, for a decoded transaction |
+
+Once they hold, a block's claim is at most 1,241,088 shards and 303
+complete trees (`ClaimedJoins::CEILING`), and the claim is the exact sum
+of its posts: no saturation and no clamp. The posts are read before the
+branch is verified, and the check keeps the estimate from depending on
+whether an arrival check ran. A block's body is bound to its header
+(CEN-G2 first in `form`; `bind_body` at sync; the store's re-check on
+`alt_block_bodies`), so a refused claim proves that block invalid. The
+refusal is the branch's cause (`BranchClaimsFault::Refused`): the span is
+not asked for, no peer is blamed, and the span waits for the branch or the
+chain to move (§18.5). It is not handed to the header tree.
 
 - **The main chain needs no estimate.** A span stops at `o`, and the tip
   caps name only epochs the tip has opened (§18.5). The bound above is
@@ -2226,8 +2264,8 @@ whether an arrival check caught an overweight block.
   (the recorded blocks above `f`, and one more), within the reorg cap
   (`tree.rs`, `select`). Every block whose claims count is a block of proved
   work, and each inflates `D` by at most 1,241,088 pairs and `M` by at most
-  303 trees (the clamp). The inflated bound applies only to that branch's
-  spans.
+  303 trees (`ClaimedJoins::CEILING`). The inflated bound applies only to
+  that branch's spans.
 
 **Why not a bound from weight alone.** A block holds at most
 `MAX_BLOCK_TXS` (303) transactions, one bond post each, of at most
@@ -2250,9 +2288,10 @@ next block as their horizon, not the span's last block: a span that ends at
 a later opening still rebuilds an epoch the tip retains. The journals'
 floors are the ones that next block would read. Claims that stop below an
 opening the span names are `BranchSizesFault::Unheld`, never sizes that
-leave a block's joins out. `ClaimedJoins` is one block, clamped at
-`of_block`; the sum across blocks is not that type and is not clamped to
-one block. The store and the rules share no code, so the caller composes
+leave a block's joins out. `ClaimedJoins` is one block, refused at
+`of_block` past what one block carries; the sum across blocks is
+`ClaimedTotal`, typed as the two counts and refused past the bondable
+maximum, never held to one block. The store and the rules share no code, so the caller composes
 the claims: `AltChain::build` from `held`, each entry's `alt_block_bodies`,
 and `ClaimedJoins::of_block` over its transactions. `MAX_BLOCK_TXS` moved to
 `shekyl-wire` beside `MIN_TX_WEIGHT`, and `shekyl-levin` re-exports it. The
@@ -2417,14 +2456,18 @@ or claims that stop below an opening) has no cap, and is not sent.
 **A request that is not sent arms no deadline** (ruled 2026-12-13). A
 deadline bounds the wait for a peer's answer, and none is coming. A missing
 cap is never the peer's fault: it is this node's store, or a branch whose
-claims or sizes do not read, and the next peer would meet the same span.
+claims or sizes do not read or are refused, and the next peer would meet
+the same span.
 The owner tells the model at once that the request was not sent, with the
 cause:
 
 - **The store did not read** (it did not open, or the local chain's sizes
-  did not read). Body planning stops, as when the entry reports the store
-  unreadable. That is not a stall.
-- **The branch's claims or sizes did not read.** The span leaves its
+  did not read, or its records give a count past the bondable maximum).
+  Body planning stops, as when the entry reports the store unreadable.
+  That is not a stall.
+- **The branch's claims or sizes did not read, or are refused** (a block
+  claims what no valid block carries, or `P(f) + J` passes the bondable
+  maximum, §18.4). The span leaves its
   session, which is not blamed and stays a body source. The span is marked
   at the branch's state, `H*`, the local tip and the highest branch block
   taken, and is not planned again until an event moves one of them: a block

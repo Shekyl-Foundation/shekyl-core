@@ -29,25 +29,36 @@
 //!   of the branch's blocks `f + 1 .. o − 1` claim ([`ClaimedJoins`]). Block
 //!   `o`'s own joins belong to `E′ + 1`.
 //!
-//! **The clamp.** Each fork block's claim is held to the most a valid block
-//! carries: [`MAX_BLOCK_TXS`] transactions, each with at most one bond post
-//! of at most [`MAX_HOLDINGS_SHARDS`] shards, and so at most
-//! [`MAX_BLOCK_TXS`] complete trees. The posts are read before the branch
-//! is verified, and the clamp keeps the estimate from depending on whether
-//! an arrival check caught an overweight block (Rick, 2026-12-12).
+//! **A claim no valid block makes is refused, never clamped** (Rick,
+//! 2026-12-12, amended 2026-12-13). [`ClaimedJoins::of_block`] checks each
+//! fact a valid block holds to: at most [`MAX_BLOCK_TXS`] transactions, at
+//! most one bond post in each (CEN-H6), and a compact JoinMarket naming one
+//! to [`MAX_HOLDINGS_SHARDS`] shards (CEN-J14, and the wire's shard cap).
+//! The posts are read before the branch is verified at promotion, so the
+//! estimate does not depend on whether an arrival check ran: the
+//! constructor refuses. Once the facts hold, a block's claim is at most
+//! [`ClaimedJoins::CEILING`] and the sum is exact. A refused block is the
+//! branch's cause: its span has no cap and its peer is not blamed (§18.5).
+//!
+//! The counts are typed ([`DrawablePairs`], [`SupportMembers`]): `P(f)` past
+//! what bonds can lock is the store's records contradicting consensus, and
+//! `P(f) + J` past it is the branch's claims doing so
+//! ([`BranchSizesFault::PastBondable`]).
 //!
 //! The pair and tree counts take no epoch filter and no closed-and-final
 //! filter: each filter only lowers the true figure, so leaving it out only
 //! raises the bound.
 
-use shekyl_archival_retention::DrawableSizes;
+use shekyl_archival_retention::{
+    valid_archival_params, DrawablePairs, DrawableSizes, PastBondable, SupportMembers,
+};
 use shekyl_types::archival::MAX_HOLDINGS_SHARDS;
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch};
 use shekyl_wire::transaction::weight::MAX_BLOCK_TXS;
 use shekyl_wire::{BondPostKind, Holdings as WireHoldings, Input, Transaction};
 
 use crate::epoch_floor::{EpochFloor, ReleaseJournalFloor};
-use crate::fault::{Corrupt, ViewRead};
+use crate::fault::{Corrupt, DrawableEpochFault, ViewRead};
 use crate::reorg::SlashLogFloor;
 use crate::view::ChainView;
 use shekyl_types::archival::Holdings;
@@ -58,12 +69,11 @@ use super::memo::DrawableMemo;
 
 /// What one block's JoinMarket posts claim to add to the drawable sizes:
 /// the shards their compact holdings name and the complete trees they
-/// join, clamped to [`ClaimedJoins::CEILING`].
+/// join, at most [`ClaimedJoins::CEILING`].
 ///
 /// The fields are private and every value comes from [`Self::of_block`]
-/// or [`Default`]. A sum of blocks is [`ClaimedTotal`], which is not
-/// clamped to one block: clamping the sum would drop joins and the cap
-/// would close an honest branch.
+/// or [`Default`]. A sum of blocks is [`ClaimedTotal`], which is not one
+/// block and so is not held to its ceiling.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClaimedJoins {
     /// Shards the block's compact joins name: pairs they can add to `D`.
@@ -87,79 +97,189 @@ impl ClaimedJoins {
         }
     };
 
-    /// Shards the posts name, at most [`Self::CEILING`].
+    /// Shards the posts name.
     #[must_use]
     pub const fn shards(self) -> u64 {
         self.shards
     }
 
-    /// Complete trees the posts join, at most [`Self::CEILING`].
+    /// Complete trees the posts join.
     #[must_use]
     pub const fn trees(self) -> u64 {
         self.trees
     }
 
-    /// The claim of a block listing `transactions`, clamped to
-    /// [`Self::CEILING`] whatever the list holds.
-    #[must_use]
-    pub fn of_block(transactions: &[Transaction]) -> Self {
-        Self::of_inputs(transactions.iter().flat_map(|tx| tx.prefix.inputs.iter()))
-    }
-
-    /// The claim of the JoinMarket posts among `inputs`, clamped. Each post
-    /// adds its shard count or one tree; any other input adds nothing.
-    fn of_inputs<'a>(inputs: impl IntoIterator<Item = &'a Input>) -> Self {
-        let mut claimed = Self::default();
-        for input in inputs {
-            let Input::BondPost(post) = input else {
+    /// The claim of a block listing `transactions`: the shards and trees
+    /// its JoinMarket posts name, exactly.
+    ///
+    /// # Errors
+    ///
+    /// [`ClaimRefused`] for a block no valid chain holds, naming the first
+    /// fact it breaks.
+    pub fn of_block(transactions: &[Transaction]) -> Result<Self, ClaimRefused> {
+        if transactions.len() > MAX_BLOCK_TXS {
+            return Err(ClaimRefused::TooManyTransactions {
+                listed: transactions.len(),
+            });
+        }
+        let (mut shards, mut trees) = (0usize, 0usize);
+        for (slot, tx) in transactions.iter().enumerate() {
+            let mut posts = tx.prefix.inputs.iter().filter_map(|input| match input {
+                Input::BondPost(post) => Some(post),
+                _ => None,
+            });
+            let Some(post) = posts.next() else {
                 continue;
             };
+            if posts.next().is_some() {
+                return Err(ClaimRefused::TwoBondPosts { slot });
+            }
             if !matches!(post.kind, BondPostKind::JoinMarket { .. }) {
                 continue;
             }
             match &post.holdings {
-                WireHoldings::CompleteTree => claimed.trees = claimed.trees.saturating_add(1),
-                WireHoldings::ShardSetCompact(shards) => {
-                    // A list's length fits `u64` on every target; a
-                    // saturated sum is clamped below in any case.
-                    let named = u64::try_from(shards.len()).unwrap_or(u64::MAX);
-                    claimed.shards = claimed.shards.saturating_add(named);
+                WireHoldings::CompleteTree => trees += 1,
+                WireHoldings::ShardSetCompact(named) => {
+                    if named.is_empty() {
+                        return Err(ClaimRefused::NoShards { slot });
+                    }
+                    if named.len() > MAX_HOLDINGS_SHARDS {
+                        return Err(ClaimRefused::TooManyShards {
+                            slot,
+                            named: named.len(),
+                        });
+                    }
+                    shards += named.len();
                 }
             }
-            if claimed.shards >= Self::CEILING.shards && claimed.trees >= Self::CEILING.trees {
-                break;
-            }
         }
-        Self {
-            shards: claimed.shards.min(Self::CEILING.shards),
-            trees: claimed.trees.min(Self::CEILING.trees),
+        // At most `MAX_BLOCK_TXS` posts of at most `MAX_HOLDINGS_SHARDS`
+        // shards each: `CEILING`, a little over a million.
+        let fits = |count: usize| u64::try_from(count).expect("a claim within CEILING fits u64");
+        Ok(Self {
+            shards: fits(shards),
+            trees: fits(trees),
+        })
+    }
+}
+
+/// Why [`ClaimedJoins::of_block`] refused a block: the first fact a valid
+/// block holds to that it breaks. The body is bound to its header before
+/// any claim is read (CEN-G2 in `form`, and the store's read of alt
+/// bodies), so the block itself breaks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimRefused {
+    /// More transactions than a block's weight admits ([`MAX_BLOCK_TXS`]:
+    /// the maximum block weight, CEN-F14, over the lightest transaction's,
+    /// CEN-H3). Judged at promotion, so a fork block can carry it here.
+    TooManyTransactions {
+        /// The transactions the block lists.
+        listed: usize,
+    },
+    /// A transaction with a second bond post (CEN-H6). `form` refuses it
+    /// before a body is stored, so only bodies that did not pass `form`
+    /// reach this.
+    TwoBondPosts {
+        /// The listed slot.
+        slot: usize,
+    },
+    /// A compact JoinMarket naming no shard (CEN-J14,
+    /// `ShardSetCompactEmpty`). Judged at promotion, so a fork block can
+    /// carry it here.
+    NoShards {
+        /// The listed slot.
+        slot: usize,
+    },
+    /// A compact JoinMarket naming more than [`MAX_HOLDINGS_SHARDS`] shards.
+    /// The wire refuses it at decode, so only a transaction not decoded
+    /// from bytes reaches this.
+    TooManyShards {
+        /// The listed slot.
+        slot: usize,
+        /// The shards it names.
+        named: usize,
+    },
+}
+
+impl core::fmt::Display for ClaimRefused {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::TooManyTransactions { listed } => write!(
+                f,
+                "the block lists {listed} transactions, past the {MAX_BLOCK_TXS} its weight admits"
+            ),
+            Self::TwoBondPosts { slot } => {
+                write!(
+                    f,
+                    "listed transaction {slot} carries a second bond post (CEN-H6)"
+                )
+            }
+            Self::NoShards { slot } => write!(
+                f,
+                "listed transaction {slot} joins with a compact set of no shard (CEN-J14)"
+            ),
+            Self::TooManyShards { slot, named } => write!(
+                f,
+                "listed transaction {slot} names {named} shards, past {MAX_HOLDINGS_SHARDS}"
+            ),
         }
     }
 }
 
-/// The shards and complete trees several blocks claim. A sum is not one
-/// block, so it is not held to [`ClaimedJoins::CEILING`].
-#[derive(Clone, Copy, Debug, Default)]
+impl std::error::Error for ClaimRefused {}
+
+// A block's claim is at most `CEILING`, far below what bonds can lock: a
+// running total within the bondable maximum plus one block stays inside
+// `u64`, since the maximum is at most half of it (the floor is at least 2).
+const _: () = assert!(
+    ClaimedJoins::CEILING.shards <= valid_archival_params().bondable_max()
+        && ClaimedJoins::CEILING.trees <= valid_archival_params().bondable_max()
+);
+
+/// The shards and complete trees several blocks claim, each held to what
+/// bonds can lock. A sum is not one block, so it is not held to
+/// [`ClaimedJoins::CEILING`].
+#[derive(Clone, Copy, Debug)]
 struct ClaimedTotal {
-    shards: u64,
-    trees: u64,
+    shards: DrawablePairs,
+    trees: SupportMembers,
+}
+
+impl Default for ClaimedTotal {
+    fn default() -> Self {
+        Self {
+            shards: DrawablePairs::ZERO,
+            trees: SupportMembers::ZERO,
+        }
+    }
 }
 
 impl ClaimedTotal {
-    /// `held` plus what these blocks claim. The sums saturate: a total
-    /// that does not fit `u64` is past any cap the byte bound will accept.
-    fn above(self, held: DrawableSizes) -> DrawableSizes {
-        DrawableSizes {
-            pairs: held.pairs.saturating_add(self.shards),
-            support_members: held.support_members.saturating_add(self.trees),
-        }
+    /// `held` plus these claims: `P(f) + J` and `T(f) + K`.
+    ///
+    /// Both terms are within the bondable maximum, at most half of `u64`,
+    /// so the sum is exact; a sum past the maximum is the claims'
+    /// [`PastBondable`].
+    fn above(self, held: DrawableSizes) -> Result<DrawableSizes, PastBondable> {
+        let params = valid_archival_params();
+        Ok(DrawableSizes {
+            pairs: DrawablePairs::new(held.pairs.get() + self.shards.get(), params)?,
+            support_members: SupportMembers::new(
+                held.support_members.get() + self.trees.get(),
+                params,
+            )?,
+        })
     }
 
-    fn add(self, block: ClaimedJoins) -> Self {
-        Self {
-            shards: self.shards.saturating_add(block.shards()),
-            trees: self.trees.saturating_add(block.trees()),
-        }
+    /// This total and `block`'s claim. The total is within the bondable
+    /// maximum and a block's claim within [`ClaimedJoins::CEILING`], so the
+    /// sum is exact.
+    fn add(self, block: ClaimedJoins) -> Result<Self, PastBondable> {
+        let params = valid_archival_params();
+        Ok(Self {
+            shards: DrawablePairs::new(self.shards.get() + block.shards(), params)?,
+            trees: SupportMembers::new(self.trees.get() + block.trees(), params)?,
+        })
     }
 }
 
@@ -195,6 +315,10 @@ pub enum BranchSizesFault<F> {
         /// itself when it holds none.
         held_through: BlockHeight,
     },
+    /// The pairs or complete trees held at the fork plus those the branch's
+    /// blocks claim are past what bonds can lock: the claims contradict
+    /// consensus. The branch's cause, never the store's.
+    PastBondable(PastBondable),
 }
 
 impl<F> From<ViewRead<F>> for BranchSizesFault<F> {
@@ -246,14 +370,16 @@ pub fn branch_span_section_sizes<'id, V: ChainView<'id>>(
     for epoch in epochs.each() {
         let opens = BlockHeight::from_raw(schedule.open_height(epoch.to_raw()));
         let epoch_sizes = if opens <= fork {
-            transition.remember_epoch(view, epoch, memo, super::count::epoch_sizes)?
+            super::count::recorded_sizes(&transition, view, epoch, memo)?
         } else {
             let claimed = claimed_below(fork, branch, opens)?;
             let held = match at_fork {
                 Some(held) => held,
                 None => *at_fork.insert(held_at_fork(view, fork, epoch, rule_set)?),
             };
-            claimed.above(held)
+            claimed
+                .above(held)
+                .map_err(BranchSizesFault::PastBondable)?
         };
         sizes = sizes.covering(epoch_sizes);
     }
@@ -276,10 +402,11 @@ fn claimed_below<F>(
             held_through: fork.saturating_add(BlockCount::from_raw(held)),
         });
     };
-    Ok(blocks
+    blocks
         .iter()
         .copied()
-        .fold(ClaimedTotal::default(), ClaimedTotal::add))
+        .try_fold(ClaimedTotal::default(), ClaimedTotal::add)
+        .map_err(BranchSizesFault::PastBondable)
 }
 
 /// `P(fork)` and `T(fork)`: every pair and every complete tree held after
@@ -317,16 +444,28 @@ fn held_at_fork<'id, V: ChainView<'id>>(
         .map_err(ViewRead::View)?;
     let at_fork = drawable::rewind(records, releases, slashes)
         .map_err(|why| ViewRead::Corrupt(Corrupt::DrawableEpoch { epoch, why }))?;
-    let mut held = DrawableSizes {
-        pairs: 0,
-        support_members: 0,
+    // The store's records: a count past what bonds can lock is theirs,
+    // never the branch's. A record holds at most `MAX_HOLDINGS_SHARDS`
+    // shards (its `ShardSet`), so a running total within the bondable
+    // maximum plus one record is exact.
+    let past = |past: PastBondable| {
+        BranchSizesFault::Read(ViewRead::Corrupt(Corrupt::DrawableEpoch {
+            epoch,
+            why: DrawableEpochFault::PastBondable(past),
+        }))
     };
+    let params = valid_archival_params();
+    let mut held = DrawableSizes::ZERO;
     for record in at_fork.values() {
         match &record.holdings {
-            Holdings::CompleteTree => held.support_members = held.support_members.saturating_add(1),
+            Holdings::CompleteTree => {
+                held.support_members =
+                    SupportMembers::new(held.support_members.get() + 1, params).map_err(past)?;
+            }
             Holdings::ShardSet(set) => {
-                let pairs = u64::try_from(set.len()).unwrap_or(u64::MAX);
-                held.pairs = held.pairs.saturating_add(pairs);
+                let shards =
+                    u64::try_from(set.len()).expect("a ShardSet holds at most MAX_HOLDINGS_SHARDS");
+                held.pairs = DrawablePairs::new(held.pairs.get() + shards, params).map_err(past)?;
             }
         }
     }

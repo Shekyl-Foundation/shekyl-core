@@ -24,7 +24,7 @@ use super::*;
 /// `tip + 1` alone); its roster is then epoch 3's.
 #[test]
 fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
-    use shekyl_archival_retention::DrawableSizes;
+    use shekyl_archival_retention::{valid_archival_params, DrawableSizes};
     use shekyl_chain_rules::{span_section_sizes, tip_section_sizes, DrawableMemo};
 
     let schedule = RULES.settlement_schedule();
@@ -47,10 +47,12 @@ fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
         let members = drawable
             .support_roster()
             .map_or(0, |roster| roster.members().len());
-        DrawableSizes {
-            pairs: drawable.len(),
-            support_members: u64::try_from(members).expect("small"),
-        }
+        DrawableSizes::new(
+            drawable.len(),
+            u64::try_from(members).expect("small"),
+            valid_archival_params(),
+        )
+        .expect("a test chain's sizes are bondable")
     };
     let (two, three) = (sizes_of(shifted(2)), sizes_of(shifted(3)));
     assert!(
@@ -121,7 +123,7 @@ fn the_tip_section_sizes_include_the_block_above_an_opening() {
     let at_tip = tip_section_sizes(&view, BlockHeight::from_raw(tip), &RULES, &mut memo)
         .expect("the window's epochs rebuild from a cold memo");
     assert_eq!(
-        at_tip.support_members,
+        at_tip.support_members.get(),
         u64::try_from(opened).expect("small")
     );
     let own = span_section_sizes(
@@ -132,7 +134,7 @@ fn the_tip_section_sizes_include_the_block_above_an_opening() {
     )
     .expect("the tip block's own window");
     assert_eq!(
-        own.support_members,
+        own.support_members.get(),
         u64::try_from(before).expect("small"),
         "the opening's own section does not name the epoch it opens"
     );
@@ -145,7 +147,8 @@ fn connect_claiming(
     listed: &[Listed],
 ) -> shekyl_chain_rules::ClaimedJoins {
     let txs = chain.grown.realise(listed);
-    let claimed = shekyl_chain_rules::ClaimedJoins::of_block(&txs);
+    let claimed =
+        shekyl_chain_rules::ClaimedJoins::of_block(&txs).expect("a valid block's claim is taken");
     let grown = &mut chain.grown;
     let out: Result<(), TestErr> = chain.store.write(|batch| {
         let view = batch.chain_view();
@@ -249,13 +252,7 @@ fn a_branch_section_estimate_holds_the_branch_sizes() {
         unclaimed.pairs < truth.pairs && unclaimed.support_members < truth.support_members,
         "without the claims {unclaimed:?} falls short of {truth:?}"
     );
-    assert_ne!(
-        truth,
-        DrawableSizes {
-            pairs: 0,
-            support_members: 0
-        }
-    );
+    assert_ne!(truth, DrawableSizes::ZERO);
     // The span a body request actually asks for runs from the opening to
     // the next one, a whole epoch above this tip. Its floors are the tip's
     // next block, so the epoch the opening's section names still rebuilds.
