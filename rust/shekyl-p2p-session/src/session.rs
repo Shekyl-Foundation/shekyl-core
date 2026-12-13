@@ -162,8 +162,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     /// moved forward still covers a block sent against the one before it.
     /// A reorg onto a shorter chain is the exception: a block sent against
     /// the higher tip it left can name an epoch only that branch opened,
-    /// which the caps at the new tip do not read (the branch sizes of
-    /// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.4, the `SO-D12u` blocker).
+    /// which the caps at the new tip do not read. The branch rule
+    /// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.4) sizes a body request on a
+    /// branch, not the tip caps, so such a block is refused at its cap.
     fn feed_unread(&mut self) -> Result<(), shekyl_levin::Error> {
         if let Some(caps) = &self.caps {
             caps.set_tip(self.shared.tip.borrow().caps);

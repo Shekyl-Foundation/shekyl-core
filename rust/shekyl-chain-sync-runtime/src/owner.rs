@@ -1639,39 +1639,46 @@ where
     }
 
     /// The cap of the answer to a body request over `on` (2014), or `None`
-    /// when it cannot be read: nothing is then sent, and the request's
-    /// deadline returns the span to the model to be planned again.
-    ///
-    /// A span on a branch below the local tip has no size source here yet:
-    /// its request is not sent.
+    /// when it cannot be read: nothing is then sent. A span on a branch
+    /// below the local tip is capped from the branch's claims, read back
+    /// from the blocks the entry has taken (§18.4); a branch whose claims
+    /// or sizes do not read has no cap (§18.5).
     fn bodies_cap(&mut self, session: Session, on: SpanOn) -> Option<u64> {
-        let blocks = match on {
-            SpanOn::LocalChain { blocks } => blocks,
-            SpanOn::Branch { fork, blocks, .. } => {
-                tracing::debug!(
-                    %session,
-                    ?fork,
-                    ?blocks,
-                    "a body request on a branch has no answer cap: not sent"
-                );
-                return None;
-            }
-        };
+        let blocks = on.blocks();
         let rule_set = self.rules.in_force(blocks.last());
         let read = match self.store.begin_read() {
             Ok(snap) => {
                 let view = SnapshotView::new(&snap);
-                crate::caps::bodies_answer_cap(&view, blocks, &rule_set, &mut self.memo)
-                    .map_err(|fault| format!("{fault:?}"))
+                match on {
+                    SpanOn::LocalChain { .. } => {
+                        crate::caps::bodies_answer_cap(&view, blocks, &rule_set, &mut self.memo)
+                            .map_err(|fault| format!("{fault:?}"))
+                    }
+                    SpanOn::Branch { fork, held, .. } => {
+                        crate::caps::branch_claims(&snap, fork, held)
+                            .map_err(|fault| format!("{fault:?}"))
+                            .and_then(|claims| {
+                                crate::caps::branch_bodies_answer_cap(
+                                    &view,
+                                    fork,
+                                    &claims,
+                                    blocks,
+                                    &rule_set,
+                                    &mut self.memo,
+                                )
+                                .map_err(|fault| format!("{fault:?}"))
+                            })
+                    }
+                }
             }
             Err(err) => Err(err.to_string()),
         };
         match read {
             Ok(cap) => Some(cap),
             Err(fault) => {
-                tracing::error!(
+                tracing::warn!(
                     %session,
-                    ?blocks,
+                    ?on,
                     %fault,
                     "a body request's answer cap did not read: not sent"
                 );

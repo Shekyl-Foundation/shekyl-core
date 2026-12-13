@@ -26,15 +26,16 @@ use shekyl_archival_retention::{archival_params, BundleRef};
 use shekyl_chain_ingest::ChainRules;
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_rules::{
-    span_section_sizes, tip_section_sizes, ChainView, DrawableMemo, IncludingBlocks, RuleSet,
-    ViewRead,
+    branch_span_section_sizes, span_section_sizes, tip_section_sizes, BranchSizesFault, ChainView,
+    ClaimedJoins, DrawableMemo, IncludingBlocks, RuleSet, ViewRead,
 };
-use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
+use shekyl_chain_store::store::{AltChain, ChainStore, ReadSnapshot, SnapshotView, StoreError};
 use shekyl_levin::CoreSyncData;
 use shekyl_levin::{
     response_bodies_cap, CapTooLarge, ResponseBundleBodiesSize, SectionBound, TipCaps,
 };
 use shekyl_p2p_session::AdvertisedTip;
+use shekyl_types::BlockHash;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount};
 
 /// Why a cap could not be read.
@@ -45,6 +46,15 @@ pub enum CapsFault<F> {
     /// The sizes are past what a cap can state: a bound or a cap past
     /// `u64`. No receiver can take such a message, and none is admitted.
     TooLarge,
+    /// A branch span's sizes could not be estimated from its fork
+    /// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.4).
+    Branch(BranchSizesFault<F>),
+}
+
+impl<F> From<BranchSizesFault<F>> for CapsFault<F> {
+    fn from(fault: BranchSizesFault<F>) -> Self {
+        Self::Branch(fault)
+    }
 }
 
 impl<F> From<ViewRead<F>> for CapsFault<F> {
@@ -129,6 +139,82 @@ pub fn bodies_answer_cap<'id, V: ChainView<'id>>(
     let sizes = span_section_sizes(view, blocks, rule_set, memo)?;
     let (section, _) = bounds(sizes, rule_set)?;
     Ok(response_bodies_cap(section)?)
+}
+
+/// The cap of the answer to a body request for the blocks of a branch that
+/// leaves this node's chain at `fork` (2014). `claims[i]` is the joins the
+/// branch block at `fork + 1 + i` claims ([`branch_claims`]).
+///
+/// # Errors
+///
+/// [`CapsFault`]: the branch's sizes could not be estimated, or the cap
+/// does not fit `u64`.
+pub fn branch_bodies_answer_cap<'id, V: ChainView<'id>>(
+    view: &V,
+    fork: BlockHeight,
+    claims: &[ClaimedJoins],
+    blocks: IncludingBlocks,
+    rule_set: &RuleSet,
+    memo: &mut DrawableMemo,
+) -> Result<u64, CapsFault<V::Fault>> {
+    let sizes = branch_span_section_sizes(view, fork, claims, blocks, rule_set, memo)?;
+    let (section, _) = bounds(sizes, rule_set)?;
+    Ok(response_bodies_cap(section)?)
+}
+
+/// Why a branch's claims could not be read back from the store.
+#[derive(Debug)]
+pub enum BranchClaimsFault {
+    /// The store did not read, or does not link `held` to a recorded
+    /// block ([`AltChain::build`]).
+    Store(StoreError),
+    /// The branch the store holds under `held` leaves the chain at
+    /// `stored`, not at the fork the span names.
+    Fork {
+        /// The fork the span names.
+        named: BlockHeight,
+        /// The fork the stored branch leaves at.
+        stored: BlockHeight,
+    },
+    /// A branch block is stored without its bodies.
+    NoBodies(BlockHash),
+}
+
+/// The joins each branch block from the fork's child through `held`
+/// claims, lowest first: the `claims` [`branch_bodies_answer_cap`] takes.
+/// The rules and the store share no code, so the two meet here
+/// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.4). No block held is no claims.
+///
+/// # Errors
+///
+/// [`BranchClaimsFault`]: the store did not read, the branch it holds
+/// leaves at another fork, or a block's bodies are not stored.
+pub fn branch_claims(
+    snap: &ReadSnapshot<'_>,
+    fork: BlockHeight,
+    held: Option<BlockHash>,
+) -> Result<Vec<ClaimedJoins>, BranchClaimsFault> {
+    let Some(held) = held else {
+        return Ok(Vec::new());
+    };
+    let chain = AltChain::build(snap, &held).map_err(BranchClaimsFault::Store)?;
+    let stored = chain.root().height;
+    if stored != fork {
+        return Err(BranchClaimsFault::Fork {
+            named: fork,
+            stored,
+        });
+    }
+    chain
+        .entries()
+        .iter()
+        .map(|entry| {
+            snap.alt_block_bodies(&entry.id)
+                .map_err(BranchClaimsFault::Store)?
+                .map(|bodies| ClaimedJoins::of_block(bodies.transactions()))
+                .ok_or(BranchClaimsFault::NoBodies(entry.id))
+        })
+        .collect()
 }
 
 /// The cap of the answer to a bundle body request for `references` (2017):
@@ -217,3 +303,7 @@ pub fn advertised_tip(
     };
     Ok(AdvertisedTip { sync, caps })
 }
+
+#[cfg(test)]
+#[path = "caps_tests.rs"]
+mod tests;
