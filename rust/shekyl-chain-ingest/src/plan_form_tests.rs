@@ -113,7 +113,7 @@ async fn a_recorded_switch_forms_each_block_under_a_chain_permit() {
 /// Red edit: in `form_plan`, take the all-recorded arm for every run: the
 /// planted block asks for no job.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_block_recorded_under_another_seed_is_one_run_job_on_its_claim() {
+async fn a_block_recorded_under_another_seed_makes_its_run_one_job_on_its_claim() {
     let (mut plan, x, y) = switch("plan-miss").await;
     let planted = plan.promoted.first_mut().expect("a promoted block");
     planted.at.recorded =

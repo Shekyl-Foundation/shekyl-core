@@ -6,7 +6,8 @@
 //! The ingest's proof-of-work boundary (`RANDOMX_CACHE_ACTOR.md` §5.3).
 //!
 //! A hash happens inside a job, and a job borrows one seed's cache for its
-//! scope. [`Pow`] mirrors the hasher's two entry points, and each job is
+//! scope. [`Pow`] mirrors the hasher's entry points (`run`, `lend`, and
+//! `lend` with [`Loan::held`] as [`Pow::lend_forms`]), and each job is
 //! handed a [`Substrate`] whose longhash hashes only under the job's seed.
 //!
 //! Production plugs in [`ProductionPow`], over the node's one

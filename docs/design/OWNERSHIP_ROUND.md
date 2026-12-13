@@ -277,7 +277,7 @@ managed Tor, a log file.
 | Pool owner | `pool-owner` (`shekyl-mempool/src/owner/core.rs:721`) | 1 | process | coordination |
 | Pool proof workers | `pool-proof-0..2` (`shekyl-mempool/src/owner/core.rs`, `spawn_judged`) | `PROOF_WORKERS = 3`, a constant never scaled by the cores; 2 on a budget of fewer than four permits (`owner/lanes.rs`, `proof_workers`) | process | CPU under a `PoolChain` or `PoolRelayed` permit; the relayed lane idle while the node is behind |
 | Node runtime: ingest, follower, spans | `shekyl-node` (`shekyl-node/src/lib.rs:425-431`) | `P` workers; blocking up to `P` + window + 1 (`lib.rs:143-145`): 69 on the floor device, with `P = 4` and window 64 | process; blocking threads on demand | I/O; blocking threads CPU (forms, claims, the template) |
-| Switch lanes | scoped (`shekyl-chain-ingest/src/plan_form.rs:227`) | `P` per switch, outside every runtime's cap | per switch | CPU, a permit per hash |
+| Switch lanes | scoped (`shekyl-chain-ingest/src/plan_form.rs`, `form_all`) | `P` per switch, outside every runtime's cap | per switch | CPU, a `Chain` permit for each block's whole form |
 | Found-block sink | `shekyl-found` (`shekyl-chain-ingest/src/follower/sink.rs:57`) | 1 | process | waits |
 | Sync owner | `chain-sync` (`shekyl-chain-sync-runtime/src/owner.rs:251-260`) | 1 worker; blocking up to `P` | process | waits; blocking threads prove and serve |
 | Prove lanes | scoped (`executor.rs:176-186`) | `min(P, items)` per prove job, outside every runtime's cap | per job | CPU, a permit per hash |
@@ -363,8 +363,9 @@ only (`shekyl-processor-budget`, *What a permit covers*).
 
 **It closes `OW-R3`.** An owner that does heavy work may have a thread of its
 own for coordination, but any work that keeps a core busy takes a permit, so
-an owner's own thread adds no load to the processor. The prove and switch
-lanes already take a permit per hash. The build checks every row of the
+an owner's own thread adds no load to the processor. The prove lanes take a
+permit per hash, and the switch lanes hold one for each block's whole form.
+The build checks every row of the
 thread table above against the same rule: anything that keeps a core busy
 holds a permit while it runs, except the fixed-size runtimes (item 3) and
 the connector, each for its named reason.
