@@ -115,23 +115,27 @@ async fn built_and_opened(event: &str) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "chain-ingest-ignored: Chain L replayed from genesis to `shard-0-closed`, unless the cache holds it"]
 async fn the_shard_0_closed_snapshot_builds_and_opens() {
+    let _lane = crate::test_support::lane_time!();
     built_and_opened("shard-0-closed").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "chain-ingest-ignored: Chain L replayed from genesis to `body-fill-complete-tree`, unless the cache holds it"]
 async fn the_body_fill_complete_tree_snapshot_builds_and_opens() {
+    let _lane = crate::test_support::lane_time!();
     built_and_opened("body-fill-complete-tree").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "chain-ingest-ignored: Chain L replayed from genesis to `body-fill-market`, unless the cache holds it"]
 async fn the_body_fill_market_snapshot_builds_and_opens() {
+    let _lane = crate::test_support::lane_time!();
     built_and_opened("body-fill-market").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "chain-ingest-ignored, bench-full: Chain L replayed from genesis to `first-settled-epoch`, unless the cache holds it"]
 async fn the_first_settled_epoch_snapshot_builds_and_opens() {
+    let _lane = crate::test_support::lane_time!();
     built_and_opened("first-settled-epoch").await;
 }

@@ -28,7 +28,8 @@ use crate::schedule::ChainRules;
 use crate::service::service_tests::arrival;
 use crate::service::{Follow, Reply, Service, ServiceConfig};
 use crate::test_support::{
-    named_seeds, open_store, open_store_under, own_hasher, quiet_seeds, tmp, OwnHasher,
+    named_seeds, open_store, open_store_under, own_hasher, own_hasher_on, quiet_seeds, tmp,
+    OwnHasher,
 };
 
 /// The seeds resident once `own`'s hasher is quiet. `expected` is what
@@ -160,9 +161,9 @@ async fn a_fresh_store_derives_the_null_seed_and_block_zeros_and_keeps_one() {
 /// promoted one when it arrived, and the plan carries those records, so
 /// the forming asks for no job (`plan_form` module docs).
 ///
-/// Red edit: in `plan_form::form_plan`, take the `lend` arm for every
-/// run: the switch borrows a cache, and under an unranked seed builds
-/// one.
+/// Red edit: in `plan_form::form_plan`, take the `lend_forms` arm for
+/// every run: the switch borrows a cache, and under an unranked seed
+/// builds one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_switch_whose_blocks_carry_recorded_hashes_builds_nothing() {
     const PREFIX: u64 = 4;
@@ -194,6 +195,64 @@ async fn a_switch_whose_blocks_carry_recorded_hashes_builds_nothing() {
         (builds, hashes),
         "{} blocks re-formed through their recorded hashes: no build, no hash",
         plan.demoted.len() + plan.promoted.len()
+    );
+    x.close().await;
+    y.close().await;
+}
+
+/// A switch run whose every block needs a hash, under a seed nothing
+/// ranks, on a one-permit budget, through the production boundary: the run
+/// is one lease, so the cache is built once for it, and each block hashes
+/// once. Planted: every promoted block claims a seed nothing ranks, so its
+/// recorded hash does not answer it.
+///
+/// Red edit: in `plan_form::form_plan`, ask for one `lend_forms` job per
+/// block of the run: the lease goes back between blocks, the unranked
+/// cache is freed, and each block builds it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_run_of_misses_builds_its_unranked_seed_once_on_one_permit() {
+    const PREFIX: u64 = 4;
+    let own = own_hasher_on(shekyl_processor_budget::Budget::new(
+        std::num::NonZeroUsize::MIN,
+    ));
+    let mut x = Scenario::open_with("resident-run-x", FreeHash);
+    let mut y = Scenario::open_with("resident-run-y", FreeHash);
+    x.mine(PREFIX).await;
+    y.mine(PREFIX).await;
+    x.mine(2).await;
+    y.idle();
+    let branch = y.mine(3).await;
+    let (last, held) = branch.split_last().expect("a branch");
+    for mined in held {
+        assert!(matches!(
+            x.offer(mined).await.expect("offer"),
+            Offered::Held { .. }
+        ));
+    }
+    let Offered::SwitchDue(mut plan) = x.offer(last).await.expect("offer") else {
+        panic!("the heavier tip did not name a switch");
+    };
+    let unranked = BlockHash::from_bytes([0x55; 32]);
+    for promoted in &mut plan.promoted {
+        promoted.at.seed = unranked;
+    }
+    assert!(plan.promoted.len() >= 2, "several misses in the run");
+    let (builds, hashes) = (own.pow.hasher_reading().builds, own.pow.artifact().hashes);
+    let judged = ahead_of_the_drivers(&own);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let formed =
+        tokio::task::block_in_place(|| crate::plan_form::form_plan(&plan, RULES, &*judged, &stop))
+            .expect("the switch forms");
+    assert_eq!(formed.promoted.len(), plan.promoted.len());
+    assert_eq!(
+        own.pow.hasher_reading().builds - builds,
+        1,
+        "the unranked seed is built once for the run"
+    );
+    assert_eq!(
+        own.pow.artifact().hashes - hashes,
+        u64::try_from(plan.promoted.len()).expect("small"),
+        "each planted block hashes once"
     );
     x.close().await;
     y.close().await;
@@ -237,6 +296,7 @@ fn rules_with_cap(cap: u64) -> ChainRules {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "mines past the first seed epoch under real RandomX; the chain-ingest ignored lane runs it"]
 async fn a_held_fork_past_its_seed_point_is_warm_until_it_leaves_the_cap() {
+    let _lane = crate::test_support::lane_time!();
     const CAP_BLOCKS: u64 = 200;
     const ROOT: u64 = 2040;
     const MAIN_TIP: u64 = 2190;
@@ -324,6 +384,7 @@ async fn a_held_fork_past_its_seed_point_is_warm_until_it_leaves_the_cap() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "connects past the first seed epoch under real RandomX; the chain-ingest ignored lane runs it"]
 async fn a_connect_past_the_windows_end_frees_the_previous_epochs_cache() {
+    let _lane = crate::test_support::lane_time!();
     use crate::scenario_shard::{levered_rules, REORG_CAP_BLOCKS};
     use shekyl_difficulty::{SEEDHASH_EPOCH_BLOCKS, SEEDHASH_EPOCH_LAG};
     let rules = levered_rules();

@@ -15,10 +15,12 @@ use std::time::Duration;
 use shekyl_chain_rules::AdmissionPolicy;
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_mempool::owner::{
-    spawn, spawn_counting, Answer, Capacity, Carriage, Facts, OfferReply, OperatorDoor, OwnerParts,
-    OwnerThread, PoolRead, ProofProbe, PROOF_WORKERS,
+    proof_workers, spawn, spawn_counting, Answer, Capacity, Carriage, Facts, OfferReply,
+    OperatorDoor, OwnerParts, OwnerThread, PoolRead, ProofProbe,
 };
 use shekyl_mempool::Pool;
+use shekyl_processor_budget::testing::{floor_budget, FLOOR_PERMITS};
+use shekyl_processor_budget::Budget;
 use shekyl_types::UnixSeconds;
 use shekyl_wire::Transaction;
 
@@ -40,20 +42,25 @@ pub(crate) struct Under {
     pub(crate) rules: ChainRules,
     pub(crate) network: shekyl_network::NetworkId,
     pub(crate) limits: Option<shekyl_mempool::Limits>,
+    /// The processor budget the owner's workers take their permits from:
+    /// the floor device's, unless a test holds permits on its own.
+    pub(crate) budget: Budget,
     /// The owner's proof workers, one of them the chain's
-    /// ([`PROOF_WORKERS`] unless a floor measurement varies it).
+    /// ([`proof_workers`] of the permits unless a floor measurement varies
+    /// it).
     pub(crate) workers: usize,
 }
 
 impl Under {
     /// The scenario's rules on the harness network, the limits the chain
     /// derives.
-    pub(crate) const fn harness() -> Self {
+    pub(crate) fn harness() -> Self {
         Self {
             rules: RULES,
             network: shekyl_network::HARNESS_NETWORK_ID,
             limits: None,
-            workers: PROOF_WORKERS,
+            budget: floor_budget(),
+            workers: proof_workers(FLOOR_PERMITS),
         }
     }
 }
@@ -94,6 +101,7 @@ fn owner_parts(store: &Arc<ChainStore>, wall: UnixSeconds, under: &Under) -> Own
         events: Arc::new(|_| {}),
         source_budget: 1 << 20,
         workers: Capacity::new(under.workers).expect("at least two workers"),
+        budget: under.budget.clone(),
     }
 }
 

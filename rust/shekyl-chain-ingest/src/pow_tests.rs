@@ -16,7 +16,7 @@ use shekyl_hasher::{Class, Ranked, Resident};
 use shekyl_pow_randomx::Seedhash;
 use shekyl_types::{BlockHash, PowHash, Timestamp};
 
-use super::{LendJob, Pow, ProductionPow, RunJob};
+use super::{FormsJob, LendJob, Pow, ProductionPow, RunJob};
 use crate::metrics::HasherReading;
 use crate::scenario::{Scenario, RULES};
 use crate::service::service_tests::arrival;
@@ -216,6 +216,25 @@ impl Pow for Misdirected {
         job: impl for<'job> FnOnce(&LendJob<'job, SubstrateFault>) -> R,
     ) -> Option<R> {
         self.pow.lend(class, self.wrong, stop, job)
+    }
+
+    fn lend_forms<R>(
+        &self,
+        class: Class,
+        _seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, SubstrateFault>) -> R,
+    ) -> Option<R> {
+        self.pow.lend_forms(class, self.wrong, stop, job)
+    }
+
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        self.pow.hold_permit(class, stop, job)
     }
 
     fn wake(&self) {

@@ -71,6 +71,7 @@ pub mod pass_anchor;
 pub mod release_cooldown;
 pub mod reward_arithmetic;
 pub mod secret_draw;
+pub mod section_bytes;
 pub mod segment_freeze;
 pub mod settlement_select;
 pub mod shard_coverage;
@@ -194,6 +195,10 @@ pub use secret_draw::{
     challenge_nonce, draw_commit, draw_count, draw_horizon, draw_target, select_draw, DrawTarget,
     SelectedDraw, CHALLENGE_NONCE_CUSTOMIZATION, CHALLENGE_READS, DRAW_ATTEMPTS,
     DRAW_COMMIT_CUSTOMIZATION, DRAW_CUSTOMIZATION,
+};
+pub use section_bytes::{
+    bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes, SectionBytesTooLarge,
+    REFERENCE_FIXED_BYTES,
 };
 pub use segment_freeze::SEGMENT_LEAF_COUNT;
 pub use shard_coverage::{

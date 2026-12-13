@@ -143,6 +143,9 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["seeded-rng", "te
 # `HARNESS_NETWORK_ID` for this crate's tests, which sign or judge a
 # harness chain under it: TEST_ONLY (CHAIN_FORGE.md CF-R15), dev edge only.
 shekyl-network = { path = "../shekyl-network", features = ["harness"] }
+# The floor device's budget the installed pool's workers take permits from
+# (`test-support`, TEST_ONLY): a dev edge only.
+shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }
 # The channel's tests drive the real handshake and HTTP over the record
 # stream from the client's side (src/channel/tests.rs).
 hyper = { version = "1", default-features = false, features = ["http1", "client"] }

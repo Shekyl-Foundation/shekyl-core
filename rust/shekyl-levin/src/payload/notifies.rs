@@ -9,15 +9,12 @@
 //! here, beside the ids they follow. The C++ ingress does not admit them:
 //! the router hands them to chain sync's owner.
 
-use shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
 use shekyl_portable_storage::{varint_len, Section, Value, HEADER};
-use shekyl_wire::transaction::weight::MIN_TX_WEIGHT;
 use shekyl_wire::transaction::MAX_TX_SIZE;
 
 use super::block::BlockCompleteEntry;
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
-use super::sync::cap_usize;
 use super::PortableMap;
 
 /// `NOTIFY_NEW_TRANSACTIONS`.
@@ -284,17 +281,7 @@ impl PortableMap for NewTransactions {
     }
 }
 
-/// The most transactions besides its coinbase a valid block lists: the
-/// maximum block weight over the lightest transaction's. A block's weight is
-/// at least the sum of its transactions' weights, each at least
-/// [`MIN_TX_WEIGHT`], and at most [`BLOCK_WEIGHT_MAX_BYTES`].
-///
-/// A missing-transactions request names at most this many indices, and an
-/// announced body that lists more is no valid block.
-pub const MAX_BLOCK_TXS: usize = cap_usize(BLOCK_WEIGHT_MAX_BYTES) / MIN_TX_WEIGHT;
-
-// The figure at the provisional maximum block weight: 4,000,000 / 13,198.
-const _: () = assert!(MAX_BLOCK_TXS == 303);
+pub use shekyl_wire::transaction::weight::MAX_BLOCK_TXS;
 
 /// The key of [`RequestCompactMissingTx::block_hash`].
 const KEY_BLOCK_HASH: &str = "block_hash";

@@ -12,11 +12,11 @@
 //! has already decided that the block is relayed. A bundle goes by the same
 //! fan-out once the queue has admitted it.
 
-use shekyl_chain_rules::AtHeight;
+use shekyl_chain_rules::{AtHeight, RuleSet, SectionOf};
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock};
 use shekyl_p2p_session::{Encoded, Established};
-use shekyl_types::BlockHash;
+use shekyl_types::{BlockHash, BlockHeight, ChainCount};
 
 use crate::session::Session;
 
@@ -24,12 +24,12 @@ use crate::session::Session;
 /// a weight; the receiver forms the block.
 const OMITTED_BLOCK_WEIGHT: u64 = 0;
 
-/// The main chain's block `hash` as one 2008, or `None` when `hash` is
-/// not on main.
+/// The main chain's block `hash` as one 2008 with its height, or `None`
+/// when `hash` is not on main.
 pub(crate) fn announcement(
     store: &ChainStore,
     hash: &BlockHash,
-) -> Result<Option<NewCompactBlock>, StoreError> {
+) -> Result<Option<(BlockHeight, NewCompactBlock)>, StoreError> {
     let snap = store.begin_read()?;
     let Some(height) = snap.height_of(hash)? else {
         return Ok(None);
@@ -45,29 +45,82 @@ pub(crate) fn announcement(
         .tip()?
         .recorded
         .map_or(0, |tip| tip.height.to_raw().saturating_add(1));
-    Ok(Some(NewCompactBlock {
-        b: BlockCompleteEntry {
-            pruned: false,
-            block: body.block.serialize(),
-            block_weight: OMITTED_BLOCK_WEIGHT,
-            txs: Vec::new(),
-            bundle_references,
+    Ok(Some((
+        height,
+        NewCompactBlock {
+            b: BlockCompleteEntry {
+                pruned: false,
+                block: body.block.serialize(),
+                block_weight: OMITTED_BLOCK_WEIGHT,
+                txs: Vec::new(),
+                bundle_references,
+            },
+            current_blockchain_height,
         },
-        current_blockchain_height,
-    }))
+    )))
 }
 
-/// Send `encoded` to every established session but `from`. With no `from`
-/// it goes to every established session. A refused send is the session
-/// layer's close, not sync's.
+/// What a relay carries, by the block it is for (`SO-D12u`,
+/// `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). The gate sends it to a peer
+/// whose tip window ([`shekyl_chain_rules::tip_covers_section`]) still
+/// holds every epoch the section names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Relayed {
+    /// A block's 2008. Its section names the blocks below it, the newest
+    /// its parent.
+    Block(BlockHeight),
+    /// A bundle's 2015, for the block whose producer drew. Its sizes are
+    /// that block's epoch.
+    Bundle(BlockHeight),
+}
+
+impl Relayed {
+    /// Whether a peer that claimed `claimed` blocks is sent this relay,
+    /// under `rules`, the rule set in force at the relayed block.
+    ///
+    /// The peer's claim is the count it last advertised, at the handshake
+    /// or a timed sync, so it lags the peer's tip. The gate asks what the
+    /// cap needs: that the peer's tip window still holds every epoch the
+    /// section names. A peer behind inside that window is sent the relay,
+    /// so blocks mined in a row reach it. A peer whose window has not
+    /// opened the section's newest epoch, or has dropped an older epoch
+    /// the section still names, is not: its cap has no sizes for that
+    /// epoch, and the relay would close the session. Its own header sync,
+    /// or the next timed sync, catches it up. A peer with no claim, or a
+    /// claim of no blocks, is sent nothing. A peer that overstates its
+    /// count loses only its own relays, closing on them without penalty.
+    pub(crate) fn reaches(self, claimed: Option<ChainCount>, rules: &RuleSet) -> bool {
+        let Some(tip) = claimed.and_then(ChainCount::tip) else {
+            return false;
+        };
+        let section = match self {
+            Self::Block(height) => SectionOf::Block(height),
+            Self::Bundle(height) => SectionOf::Bundle(height),
+        };
+        shekyl_chain_rules::tip_covers_section(tip, section, rules)
+    }
+}
+
+/// Send `encoded`, which carries `relayed`, to every established session
+/// but `from` that the gate lets it reach ([`Relayed::reaches`] over the
+/// session's `claimed` count, under `rules`). With no `from` it goes to
+/// every such session. A refused send is the session layer's close, not
+/// sync's.
 pub(crate) fn fan_out<'a>(
     sessions: impl IntoIterator<Item = (&'a Session, &'a Established)>,
     from: Option<Session>,
     encoded: &Encoded,
+    relayed: Relayed,
+    rules: &RuleSet,
+    claimed: impl Fn(Session) -> Option<ChainCount>,
 ) {
     for (session, handle) in sessions {
-        if Some(*session) != from {
+        if Some(*session) != from && relayed.reaches(claimed(*session), rules) {
             let _sent = handle.send_encoded(encoded);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "relay_tests.rs"]
+mod tests;

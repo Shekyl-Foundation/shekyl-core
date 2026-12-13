@@ -733,3 +733,64 @@ fn no_window_admits_no_reference() {
         Ok(SectionStanding::Admitted(SectionCharge::of(&[])))
     );
 }
+
+/// **A section [`check_section`] admits encodes within its byte bound**
+/// (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md` §18.3). At `D = 10,000` the
+/// budget is 20. Every draw is passed, so each body carries a record per
+/// draw. Twenty one-draw bundles put the most references and bitmap
+/// padding in the section; two ten-draw bundles put the most draws in the
+/// fewest references. Both are admitted, and both fit
+/// [`section_byte_bound`](shekyl_archival_retention::section_byte_bound)
+/// with no support members. Support counts are not this check's: a
+/// section's support is bounded where `verify_bundle` holds each bundle to
+/// its seats.
+///
+/// Red edits: charge the bound's references below one each, or drop the
+/// bitmap padding term.
+#[test]
+fn an_admitted_section_encodes_within_its_byte_bound() {
+    use shekyl_archival_retention::{section_byte_bound, DrawableSizes};
+
+    let seb = SettlementEpochBlocks::new(10_000).expect("non-zero");
+    let rules = rules_of(seb.get());
+    let view = view_holding(&[(0, 10_000)]);
+    let bound = section_byte_bound(
+        shekyl_archival_retention::archival_params(),
+        DrawableSizes {
+            pairs: 10_000,
+            support_members: 0,
+        },
+        seb,
+    )
+    .expect("fits");
+    for counts in [vec![1u32; 20], vec![10, 10]] {
+        let refs: Vec<BundleRef> = counts
+            .iter()
+            .zip(100u64..)
+            .map(|(&count, h)| {
+                BundleRef::new(
+                    shekyl_archival_retention::BundleKept {
+                        h: BlockHeight::from_raw(h),
+                        seed: [0x5E; 32],
+                        passes: PassBitmap::from_passes(count, 0..count).expect("in range"),
+                        support: PassBitmap::none(),
+                    },
+                    [0xAB; 32],
+                )
+            })
+            .collect();
+        assert_eq!(
+            judged(&refs, &view, &rules),
+            Ok(SectionStanding::Admitted(SectionCharge::of(&refs)))
+        );
+        let references: u64 = refs.iter().map(|r| r.encode().len() as u64).sum();
+        let bodies: u64 = refs.iter().map(BundleRef::body_len).sum();
+        assert!(refs.len() as u64 <= bound.elements);
+        assert!(
+            references <= bound.references,
+            "{references} > {}",
+            bound.references
+        );
+        assert!(bodies <= bound.bodies, "{bodies} > {}", bound.bodies);
+    }
+}

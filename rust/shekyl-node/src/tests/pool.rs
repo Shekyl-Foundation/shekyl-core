@@ -227,6 +227,7 @@ fn a_reoffer_through_the_offline_stem_entry_shows_the_entry() {
         rules,
         &Arc::new(crate::pool_door::Departures::default()),
         &Arc::new(tokio::sync::Notify::new()),
+        &shekyl_processor_budget::testing::floor_budget(),
     )
     .expect("the owner starts");
     let doors = owner.doors();

@@ -467,6 +467,29 @@ const fn lightest_spend_weight() -> usize {
 ///   above this; this crate does not see that codec.
 pub const MIN_TX_WEIGHT: usize = lightest_spend_weight();
 
+/// The most transactions besides its coinbase a valid block lists: the
+/// maximum block weight over the lightest transaction's. A block's weight is
+/// at least the sum of its transactions' weights, each at least
+/// [`MIN_TX_WEIGHT`], and at most
+/// [`BLOCK_WEIGHT_MAX_BYTES`](shekyl_economics::BLOCK_WEIGHT_MAX_BYTES).
+///
+/// A missing-transactions request names at most this many indices, an
+/// announced body that lists more is no valid block, and a transaction
+/// carries at most one bond post, so a block carries at most this many
+/// (`SO-D12u`, the branch estimate's per-block clamp).
+pub const MAX_BLOCK_TXS: usize = {
+    let max = shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
+    // A block weight is at most `u32::MAX`, so it fits `usize` on every
+    // target the workspace builds for.
+    assert!(max <= 4_294_967_295);
+    #[allow(clippy::cast_possible_truncation)]
+    let max = max as usize;
+    max / MIN_TX_WEIGHT
+};
+
+// The figure at the provisional maximum block weight: 4,000,000 / 13,198.
+const _: () = assert!(MAX_BLOCK_TXS == 303);
+
 const _: () = {
     let Some(lightest_post) = BesideSpend::new(1, pqc_auth_weight()) else {
         panic!("a one-byte vin is a vin")

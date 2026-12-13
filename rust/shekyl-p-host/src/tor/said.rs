@@ -80,6 +80,9 @@ pub enum LineKind {
     ProbeDialEnded,
     /// The reachability check came back.
     ProbeArrived,
+    /// Nothing came in through the onion for the check's spacing while the
+    /// row read confirmed: a reachability check is asked.
+    SilenceCheckAsked,
     /// A reachability check is scheduled after Tor's clock jumped.
     JumpProbeDrawn,
     /// Tor took the descriptor refetch.
@@ -154,6 +157,9 @@ impl LineKind {
             Self::Probing => "the reachability check is dialled",
             Self::ProbeDialEnded => "the reachability check's dial ended",
             Self::ProbeArrived => "the reachability check came back",
+            Self::SilenceCheckAsked => {
+                "nothing came in through the onion for the check's spacing: a reachability check is asked"
+            }
             Self::JumpProbeDrawn => "a reachability check is scheduled after a clock jump",
             Self::RefetchTaken => "Tor took the descriptor refetch",
             Self::RefetchRefused => "Tor did not take the descriptor refetch",

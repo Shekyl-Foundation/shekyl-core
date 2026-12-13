@@ -70,7 +70,7 @@ pub use claim::{PayloadRefused, PeerClaim};
 pub use locator::locator;
 pub use model::{
     BoundArrival, ClaimError, CloseCause, Command, Event, HashClass, HeadersFormFault, Job,
-    OfferedBody, Outcome, ProveItem, Proved, Requesting, Spent, Sync, ALARM_RETRY,
+    OfferedBody, Outcome, ProveItem, Proved, Requesting, SpanOn, Spent, Sync, ALARM_RETRY,
     BODY_REQUESTS_IN_FLIGHT,
 };
 pub use runs::awaiting::{AWAITING_AGE, AWAITING_PER_SESSION, AWAITING_TOTAL};

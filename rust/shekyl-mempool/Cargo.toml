@@ -40,6 +40,9 @@ shekyl-wire = { path = "../shekyl-wire", optional = true }
 # this crate's channel since Rust 1.67, without the select; the version is
 # the one already in Cargo.lock.
 crossbeam-channel = { version = "0.5.17", optional = true }
+# The processor budget each proof worker takes its permit from, at the
+# pool's two classes (OWNERSHIP_ROUND.md OW-R7).
+shekyl-processor-budget = { path = "../shekyl-processor-budget", optional = true }
 
 [features]
 # The pool itself: the door, the relay bit, the reconcile and template
@@ -49,6 +52,7 @@ crossbeam-channel = { version = "0.5.17", optional = true }
 default = ["pool"]
 pool = [
     "dep:crossbeam-channel",
+    "dep:shekyl-processor-budget",
     "dep:shekyl-network",
     "dep:shekyl-difficulty",
     "dep:shekyl-chain-store",
@@ -78,6 +82,8 @@ trybuild = "1"
 # (`test_paths.rs`), which takes the store's `.creation-lock` with it when
 # the test ends.
 tempfile = { workspace = true }
+# The floor device's budget the owner tests size their workers from.
+shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }
 
 # The trybuild programs name the pool's own types (`Pool`, `PoolView`,
 # `RelayView`), which exist only with `pool`. Without the feature the crate

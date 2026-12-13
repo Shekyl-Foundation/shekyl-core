@@ -26,6 +26,9 @@ shekyl-thread-ledger = { path = "../shekyl-thread-ledger" }
 tokio = { version = "1", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
+# A permit held on a thread of its own, for tests that hold one while the
+# code under test asks (`testing::HeldElsewhere`).
+shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }
 proptest = "1"
 # The lending types' compile_fail controls (tests/trybuild.rs), with stderr
 # snapshots: a `compile_fail` doctest cannot say why it failed.

@@ -83,7 +83,7 @@ impl InstalledPool {
     fn start() -> Self {
         use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
         use shekyl_chain_store::store::{ChainStore, SnapshotView};
-        use shekyl_mempool::owner::{Capacity, OwnerParts, PROOF_WORKERS};
+        use shekyl_mempool::owner::{Capacity, OwnerParts};
         let dir = tempfile::tempdir().expect("a directory");
         let epoch = shekyl_types::archival::SettlementEpochBlocks::new(10_000).expect("non-zero");
         let store =
@@ -93,6 +93,7 @@ impl InstalledPool {
             shekyl_mempool::Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK_ID)
                 .expect("an empty pool")
         };
+        let budget = shekyl_processor_budget::testing::floor_budget();
         let owner = shekyl_mempool::owner::spawn(OwnerParts {
             pool,
             store,
@@ -101,7 +102,8 @@ impl InstalledPool {
             wall: Arc::new(|| shekyl_types::UnixSeconds::from_raw(7_200)),
             events: Arc::new(|_| {}),
             source_budget: 1 << 20,
-            workers: Capacity::new(PROOF_WORKERS).expect("PROOF_WORKERS is at least two"),
+            workers: Capacity::for_budget(&budget),
+            budget,
         })
         .expect("the owner starts");
         crate::submit::install_production(
