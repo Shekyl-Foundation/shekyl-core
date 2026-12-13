@@ -425,11 +425,11 @@ impl Default for ArchivalParams {
 /// An [`ArchivalParams`] that [`ArchivalParams::validate`] accepted.
 ///
 /// The fields of [`ArchivalParams`] are public, so a set built field by
-/// field is not known to be valid. A function whose arithmetic is proved
-/// only for a valid set takes this type: the section byte bound, whose
-/// terms `validate` holds inside `u64` at the bondable maximum, and the
-/// bonded counts whose maximum is the set's floor
-/// ([`crate::DrawablePairs`], [`crate::SupportMembers`]).
+/// field is not known to be valid. Arithmetic proved only for a valid set
+/// reads one of these: a [`crate::ParamSet`]'s set, which the bonded
+/// counts ([`crate::DrawablePairs`], [`crate::SupportMembers`]) carry and
+/// the section byte bound reads from them, its terms held inside `u64` at
+/// the bondable maximum by `validate`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ValidArchivalParams(ArchivalParams);
 
@@ -467,12 +467,6 @@ impl ValidArchivalParams {
         // `validate` refuses a floor below 2.
         u64::MAX / self.0.bond_floor_atomic
     }
-}
-
-/// The shipped [`ValidArchivalParams`]: the one production read.
-#[must_use]
-pub const fn valid_archival_params() -> &'static ValidArchivalParams {
-    &ValidArchivalParams::SHIPPED
 }
 
 /// The shipped [`ArchivalParams`]: the one production read.

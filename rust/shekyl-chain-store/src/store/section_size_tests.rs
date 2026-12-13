@@ -24,7 +24,7 @@ use super::*;
 /// `tip + 1` alone); its roster is then epoch 3's.
 #[test]
 fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
-    use shekyl_archival_retention::{valid_archival_params, DrawableSizes};
+    use shekyl_archival_retention::DrawableSizes;
     use shekyl_chain_rules::{span_section_sizes, tip_section_sizes, DrawableMemo};
 
     let schedule = RULES.settlement_schedule();
@@ -47,12 +47,8 @@ fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
         let members = drawable
             .support_roster()
             .map_or(0, |roster| roster.members().len());
-        DrawableSizes::new(
-            drawable.len(),
-            u64::try_from(members).expect("small"),
-            valid_archival_params(),
-        )
-        .expect("a test chain's sizes are bondable")
+        DrawableSizes::new(drawable.len(), u64::try_from(members).expect("small"))
+            .expect("a test chain's sizes are bondable")
     };
     let (two, three) = (sizes_of(shifted(2)), sizes_of(shifted(3)));
     assert!(

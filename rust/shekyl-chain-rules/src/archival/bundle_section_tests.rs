@@ -754,12 +754,8 @@ fn an_admitted_section_encodes_within_its_byte_bound() {
     let seb = SettlementEpochBlocks::new(10_000).expect("non-zero");
     let rules = rules_of(seb.get());
     let view = view_holding(&[(0, 10_000)]);
-    let params = shekyl_archival_retention::valid_archival_params();
-    let bound = section_byte_bound(
-        params,
-        DrawableSizes::new(10_000, 0, params).expect("within the bondable maximum"),
-        seb,
-    );
+    let sizes: DrawableSizes = DrawableSizes::new(10_000, 0).expect("within the bondable maximum");
+    let bound = section_byte_bound(sizes, seb);
     for counts in [vec![1u32; 20], vec![10, 10]] {
         let refs: Vec<BundleRef> = counts
             .iter()

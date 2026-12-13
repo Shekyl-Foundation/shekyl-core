@@ -53,7 +53,7 @@
 //! raises the bound.
 
 use shekyl_archival_retention::{
-    valid_archival_params, DrawablePairs, DrawableSizes, PastBondable, SupportMembers,
+    DrawablePairs, DrawableSizes, ParamSet, PastBondable, Shipped, SupportMembers,
 };
 use shekyl_types::archival::MAX_HOLDINGS_SHARDS;
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch};
@@ -279,8 +279,8 @@ impl std::error::Error for ClaimRefused {}
 // running total within the bondable maximum plus one block stays inside
 // `u64`, since the maximum is at most half of it (the floor is at least 2).
 const _: () = assert!(
-    ClaimedJoins::CEILING.shards <= valid_archival_params().bondable_max()
-        && ClaimedJoins::CEILING.trees <= valid_archival_params().bondable_max()
+    ClaimedJoins::CEILING.shards <= Shipped::SET.bondable_max()
+        && ClaimedJoins::CEILING.trees <= Shipped::SET.bondable_max()
 );
 
 /// The shards and complete trees several blocks claim, each held to what
@@ -308,13 +308,9 @@ impl ClaimedTotal {
     /// so the sum is exact; a sum past the maximum is the claims'
     /// [`PastBondable`].
     fn above(self, held: DrawableSizes) -> Result<DrawableSizes, PastBondable> {
-        let params = valid_archival_params();
         Ok(DrawableSizes {
-            pairs: DrawablePairs::new(held.pairs.get() + self.shards.get(), params)?,
-            support_members: SupportMembers::new(
-                held.support_members.get() + self.trees.get(),
-                params,
-            )?,
+            pairs: DrawablePairs::new(held.pairs.get() + self.shards.get())?,
+            support_members: SupportMembers::new(held.support_members.get() + self.trees.get())?,
         })
     }
 
@@ -322,10 +318,9 @@ impl ClaimedTotal {
     /// maximum and a block's claim within [`ClaimedJoins::CEILING`], so the
     /// sum is exact.
     fn add(self, block: ClaimedJoins) -> Result<Self, PastBondable> {
-        let params = valid_archival_params();
         Ok(Self {
-            shards: DrawablePairs::new(self.shards.get() + block.shards(), params)?,
-            trees: SupportMembers::new(self.trees.get() + block.trees(), params)?,
+            shards: DrawablePairs::new(self.shards.get() + block.shards())?,
+            trees: SupportMembers::new(self.trees.get() + block.trees())?,
         })
     }
 }
@@ -501,18 +496,17 @@ fn held_at_fork<'id, V: ChainView<'id>>(
             why: DrawableEpochFault::PastBondable(past),
         }))
     };
-    let params = valid_archival_params();
     let mut held = DrawableSizes::ZERO;
     for record in at_fork.values() {
         match &record.holdings {
             Holdings::CompleteTree => {
                 held.support_members =
-                    SupportMembers::new(held.support_members.get() + 1, params).map_err(past)?;
+                    SupportMembers::new(held.support_members.get() + 1).map_err(past)?;
             }
             Holdings::ShardSet(set) => {
                 let shards =
                     u64::try_from(set.len()).expect("a ShardSet holds at most MAX_HOLDINGS_SHARDS");
-                held.pairs = DrawablePairs::new(held.pairs.get() + shards, params).map_err(past)?;
+                held.pairs = DrawablePairs::new(held.pairs.get() + shards).map_err(past)?;
             }
         }
     }

@@ -2121,14 +2121,18 @@ references ≤ 41,197 B and bodies ≤ 5,206,348 B.
 In `shekyl-archival-retention`, beside `section_budget`:
 
 ```rust
-pub struct DrawablePairs(u64);   // DrawablePairs::new(count, &ValidArchivalParams)
-pub struct SupportMembers(u64);  //   -> Result<Self, PastBondable>
-pub struct DrawableSizes { pub pairs: DrawablePairs, pub support_members: SupportMembers }
+pub trait ParamSet { const SET: ValidArchivalParams; }   // production: Shipped
+pub struct DrawablePairs<P: ParamSet = Shipped>(u64, PhantomData<P>);  // ::new(count)
+pub struct SupportMembers<P: ParamSet = Shipped>(u64, PhantomData<P>); //   -> Result<Self, PastBondable>
+pub struct DrawableSizes<P: ParamSet = Shipped> {
+    pub pairs: DrawablePairs<P>,
+    pub support_members: SupportMembers<P>,
+}
 pub struct SectionBytes { /* references(), bodies(), elements() */ }
-pub fn section_byte_bound(params: &ValidArchivalParams, sizes: DrawableSizes,
-    seb: SettlementEpochBlocks) -> SectionBytes;
-pub fn bundle_byte_bound(params: &ValidArchivalParams, sizes: DrawableSizes,
-    seb: SettlementEpochBlocks) -> SectionBytes;
+pub fn section_byte_bound<P: ParamSet>(sizes: DrawableSizes<P>, seb: SettlementEpochBlocks)
+    -> SectionBytes;
+pub fn bundle_byte_bound<P: ParamSet>(sizes: DrawableSizes<P>, seb: SettlementEpochBlocks)
+    -> SectionBytes;
 ```
 
 - `pairs` and `support_members` are each the larger of the two epochs a
@@ -2150,12 +2154,22 @@ pub fn bundle_byte_bound(params: &ValidArchivalParams, sizes: DrawableSizes,
   case for any schedule. `ValidArchivalParams::new` is the one way to
   the validated type, and a const assertion holds the shipped set. At the
   shipped floor the bound at the maximum is about 7·10¹⁴ bytes.
+- **The sizes carry their set** (Rick, 2026-12-13). The set is a type,
+  `ParamSet`, whose `SET` is a `ValidArchivalParams`; production reads
+  `Shipped`. The counts are held to that set's maximum and carry it, and
+  the bounds read it from the sizes, so no function takes counts and a set
+  apart: counts held to a lower floor's maximum cannot meet a bound taken
+  under another set's multiples, and two sizes under different sets cannot
+  be covered together. Each is a type error (the `compile_fail` example on
+  `DrawableSizes`, beside a twin that compiles). The marker is zero-sized,
+  so the memo carries nothing for it.
 - The references-only term is `references`, for 2008. The whole term is
   `references + bodies`, for 2014. `bundle_byte_bound` is one bundle, for
   2015: one reference, economy count at most the count cap, support at most
   `M`.
-- Arithmetic is in `u128`, and the narrowing to `u64` cannot fail for
-  counts built under the same set: `validate` proved it at the maximum.
+- Arithmetic is in `u128`, and the narrowing to `u64` cannot fail: the
+  counts and the bound share their set by type, and `validate` proved the
+  bound at that set's maximum.
   `section_budget` saturates and is not copied.
 - Tests: a section `check_section` admits at its budget encodes within
   `section_byte_bound`; the widest bundle `verify_bundle` admits (every

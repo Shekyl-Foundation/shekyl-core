@@ -1655,8 +1655,7 @@ fn wide_archive() -> shekyl_archival_retention::SupportRoster {
 #[test]
 fn the_widest_admitted_bundle_encodes_at_its_byte_bound() {
     use shekyl_archival_retention::{
-        bundle_byte_bound, select_support_shard, support_challenge_nonce, valid_archival_params,
-        DrawableSizes, PassStream,
+        bundle_byte_bound, select_support_shard, support_challenge_nonce, DrawableSizes, PassStream,
     };
 
     let mut world = BundleWorld::new(1);
@@ -1691,14 +1690,10 @@ fn the_widest_admitted_bundle_encodes_at_its_byte_bound() {
     assert_eq!(admitted.support.len(), 3);
 
     let seb = RuleSet::GENESIS.settlement_schedule().blocks();
-    let sizes = DrawableSizes::new(
-        world.drawable_epoch().len(),
-        u64::from(members),
-        valid_archival_params(),
-    )
-    .expect("within the bondable maximum");
+    let sizes: DrawableSizes = DrawableSizes::new(world.drawable_epoch().len(), u64::from(members))
+        .expect("within the bondable maximum");
     assert_eq!(sizes.pairs.get(), 8);
-    let bound = bundle_byte_bound(valid_archival_params(), sizes, seb);
+    let bound = bundle_byte_bound(sizes, seb);
     assert_eq!(
         (bound.references(), bound.bodies(), bound.elements()),
         (

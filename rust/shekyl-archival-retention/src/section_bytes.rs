@@ -36,7 +36,12 @@
 //! 2026-12-13). [`ArchivalParams::validate`] refuses a set whose bound at
 //! that maximum, at one block an epoch, does not fit `u64`, so for a
 //! [`ValidArchivalParams`] the bound is exact and infallible: no epoch a
-//! chain can hold makes it overflow, and there is no error to class.
+//! chain can hold makes it overflow, and there is no error to class. The
+//! set is a type the counts carry ([`ParamSet`]; production reads
+//! [`Shipped`]), and the bounds read it from the sizes, so counts held to
+//! one set's maximum cannot meet a bound taken under another.
+
+use core::marker::PhantomData;
 
 use shekyl_types::archival::{SettlementEpochBlocks, MAX_SECTION_REFERENCES};
 
@@ -80,20 +85,40 @@ impl core::fmt::Display for PastBondable {
 
 impl std::error::Error for PastBondable {}
 
+/// An archival parameter set, as a type: the sizes are built under it and
+/// carry it ([`DrawableSizes`]), and the byte bounds read it from them, so
+/// a bound cannot be taken under a set other than the one its counts were
+/// held to (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.3, ruled 2026-12-13). Its
+/// [`Self::SET`] passed [`ArchivalParams::validate`], as every
+/// [`ValidArchivalParams`] did. Production reads [`Shipped`].
+pub trait ParamSet: Copy + Eq + Ord + core::hash::Hash + core::fmt::Debug + 'static {
+    /// The set.
+    const SET: ValidArchivalParams;
+}
+
+/// The shipped set ([`ValidArchivalParams::SHIPPED`]): the one production
+/// read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Shipped;
+
+impl ParamSet for Shipped {
+    const SET: ValidArchivalParams = ValidArchivalParams::SHIPPED;
+}
+
 /// `D`: drawable pairs ([`crate::DrawableEpoch::len`]), at most what bonds
-/// can lock: every pair locks at least the floor for its shard.
+/// can lock under `P`: every pair locks at least the floor for its shard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DrawablePairs(u64);
+pub struct DrawablePairs<P: ParamSet = Shipped>(u64, PhantomData<P>);
 
 /// `M`: the support roster's members ([`crate::SupportRoster::members`]),
-/// at most what bonds can lock: every complete tree locks at least one
-/// floor. Zero when the epoch has no roster.
+/// at most what bonds can lock under `P`: every complete tree locks at
+/// least one floor. Zero when the epoch has no roster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SupportMembers(u64);
+pub struct SupportMembers<P: ParamSet = Shipped>(u64, PhantomData<P>);
 
-/// `count`, or [`PastBondable`] above `params`' bondable maximum.
-const fn bonded(count: u64, params: &ValidArchivalParams) -> Result<u64, PastBondable> {
-    let max = params.bondable_max();
+/// `count`, or [`PastBondable`] above `P`'s bondable maximum.
+const fn bonded<P: ParamSet>(count: u64) -> Result<u64, PastBondable> {
+    let max = P::SET.bondable_max();
     if count > max {
         Err(PastBondable { count, max })
     } else {
@@ -101,18 +126,18 @@ const fn bonded(count: u64, params: &ValidArchivalParams) -> Result<u64, PastBon
     }
 }
 
-impl DrawablePairs {
+impl<P: ParamSet> DrawablePairs<P> {
     /// No pairs.
-    pub const ZERO: Self = Self(0);
+    pub const ZERO: Self = Self(0, PhantomData);
 
     /// `count` pairs.
     ///
     /// # Errors
     ///
-    /// [`PastBondable`] above `params`' bondable maximum.
-    pub const fn new(count: u64, params: &ValidArchivalParams) -> Result<Self, PastBondable> {
-        match bonded(count, params) {
-            Ok(count) => Ok(Self(count)),
+    /// [`PastBondable`] above `P`'s bondable maximum.
+    pub const fn new(count: u64) -> Result<Self, PastBondable> {
+        match bonded::<P>(count) {
+            Ok(count) => Ok(Self(count, PhantomData)),
             Err(past) => Err(past),
         }
     }
@@ -124,18 +149,18 @@ impl DrawablePairs {
     }
 }
 
-impl SupportMembers {
+impl<P: ParamSet> SupportMembers<P> {
     /// No members.
-    pub const ZERO: Self = Self(0);
+    pub const ZERO: Self = Self(0, PhantomData);
 
     /// `count` members.
     ///
     /// # Errors
     ///
-    /// [`PastBondable`] above `params`' bondable maximum.
-    pub const fn new(count: u64, params: &ValidArchivalParams) -> Result<Self, PastBondable> {
-        match bonded(count, params) {
-            Ok(count) => Ok(Self(count)),
+    /// [`PastBondable`] above `P`'s bondable maximum.
+    pub const fn new(count: u64) -> Result<Self, PastBondable> {
+        match bonded::<P>(count) {
+            Ok(count) => Ok(Self(count, PhantomData)),
             Err(past) => Err(past),
         }
     }
@@ -148,38 +173,93 @@ impl SupportMembers {
 }
 
 /// The sizes of the drawable epochs a section, or a bundle, can name: each
-/// the largest over those epochs.
+/// the largest over those epochs, held to `P`'s bondable maximum. The two
+/// counts carry `P`, so sizes under one set cannot be built from counts,
+/// or covered by sizes, under another:
+///
+/// ```compile_fail
+/// use shekyl_archival_retention::{
+///     ArchivalParams, DrawablePairs, DrawableSizes, ParamSet, Shipped, SupportMembers,
+///     ValidArchivalParams,
+/// };
+///
+/// #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// struct Lower;
+///
+/// impl ParamSet for Lower {
+///     const SET: ValidArchivalParams = match ValidArchivalParams::new(ArchivalParams {
+///         bond_floor_atomic: 1_000_000,
+///         ..ArchivalParams::SHIPPED
+///     }) {
+///         Ok(set) => set,
+///         Err(_) => panic!("valid"),
+///     };
+/// }
+///
+/// // Counts held to the lower floor's larger maximum, in sizes whose
+/// // bound is taken under the shipped set.
+/// let _ = DrawableSizes::<Shipped> {
+///     pairs: DrawablePairs::<Lower>::ZERO,
+///     support_members: SupportMembers::ZERO,
+/// };
+/// ```
+///
+/// The same sizes under one set compile:
+///
+/// ```
+/// use shekyl_archival_retention::{
+///     ArchivalParams, DrawablePairs, DrawableSizes, ParamSet, Shipped, SupportMembers,
+///     ValidArchivalParams,
+/// };
+///
+/// #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// struct Lower;
+///
+/// impl ParamSet for Lower {
+///     const SET: ValidArchivalParams = match ValidArchivalParams::new(ArchivalParams {
+///         bond_floor_atomic: 1_000_000,
+///         ..ArchivalParams::SHIPPED
+///     }) {
+///         Ok(set) => set,
+///         Err(_) => panic!("valid"),
+///     };
+/// }
+///
+/// let _ = DrawableSizes::<Lower> {
+///     pairs: DrawablePairs::<Lower>::ZERO,
+///     support_members: SupportMembers::ZERO,
+/// };
+/// let _ = DrawableSizes::<Shipped> {
+///     pairs: DrawablePairs::<Shipped>::ZERO,
+///     support_members: SupportMembers::ZERO,
+/// };
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DrawableSizes {
+pub struct DrawableSizes<P: ParamSet = Shipped> {
     /// `D`: drawable pairs.
-    pub pairs: DrawablePairs,
+    pub pairs: DrawablePairs<P>,
     /// `M`: the support roster's members.
-    pub support_members: SupportMembers,
+    pub support_members: SupportMembers<P>,
 }
 
-impl DrawableSizes {
+impl<P: ParamSet> DrawableSizes<P> {
     /// No pairs and no support members: a section that names no epoch.
     pub const ZERO: Self = Self {
         pairs: DrawablePairs::ZERO,
         support_members: SupportMembers::ZERO,
     };
 
-    /// `pairs` and `support_members`, each held to `params`' bondable
-    /// maximum.
+    /// `pairs` and `support_members`, each held to `P`'s bondable maximum.
     ///
     /// # Errors
     ///
     /// [`PastBondable`] for the first count above it.
-    pub const fn new(
-        pairs: u64,
-        support_members: u64,
-        params: &ValidArchivalParams,
-    ) -> Result<Self, PastBondable> {
-        let pairs = match DrawablePairs::new(pairs, params) {
+    pub const fn new(pairs: u64, support_members: u64) -> Result<Self, PastBondable> {
+        let pairs = match DrawablePairs::new(pairs) {
             Ok(pairs) => pairs,
             Err(past) => return Err(past),
         };
-        match SupportMembers::new(support_members, params) {
+        match SupportMembers::new(support_members) {
             Ok(support_members) => Ok(Self {
                 pairs,
                 support_members,
@@ -188,8 +268,9 @@ impl DrawableSizes {
         }
     }
 
-    /// The sizes that cover both. Each count is the larger of the two.
-    /// The pair is not ordered: a roster can fall while `D` rises.
+    /// The sizes that cover both, under the same set. Each count is the
+    /// larger of the two. The pair is not ordered: a roster can fall while
+    /// `D` rises.
     #[must_use]
     pub fn covering(self, other: Self) -> Self {
         Self {
@@ -236,18 +317,17 @@ impl SectionBytes {
         self.references + self.bodies
     }
 
-    /// The bound's parts, held to `u64`. [`ValidArchivalParams::new`] ran
-    /// `validate`, which holds references plus bodies inside `u64` at the
-    /// bondable maximum and one block an epoch ([`fits_at_bondable_max`]).
-    /// Every term grows with `D`, with `M` and as the epoch shortens, and
-    /// the counts' types hold `D` and `M` to that maximum, so each part
-    /// fits. A count built under a set with a lower floor than the one the
-    /// bound is taken under is the one way past it, and the bound panics
-    /// there rather than wrap.
+    /// The bound's parts, held to `u64`. The bound is taken under the set
+    /// the sizes carry ([`ParamSet`]), whose `validate` holds references
+    /// plus bodies inside `u64` at its bondable maximum and one block an
+    /// epoch ([`fits_at_bondable_max`]). Every term grows with `D`, with
+    /// `M` and as the epoch shortens, and the counts' type holds `D` and
+    /// `M` to that same set's maximum, so each part fits: the types
+    /// guarantee it, and no input reaches the `expect`.
     fn narrow((references, bodies): (u128, u128), elements: u128) -> Self {
         let fits = |part: u128| -> u64 {
             u64::try_from(part).expect(
-                "validate holds the section bound inside u64 for counts within the set's bondable maximum",
+                "the sizes carry the set the bound is taken under, whose validate holds the bound inside u64 at its bondable maximum",
             )
         };
         // The sum is what `validate` checks; the parts are below it.
@@ -318,14 +398,13 @@ pub(crate) const fn fits_at_bondable_max(params: &ArchivalParams) -> bool {
 }
 
 /// The most bytes a block's bundle section can carry, over epochs of at
-/// most `sizes` (module docs).
+/// most `sizes`, under the set they carry (module docs).
 #[must_use]
-pub fn section_byte_bound(
-    params: &ValidArchivalParams,
-    sizes: DrawableSizes,
+pub fn section_byte_bound<P: ParamSet>(
+    sizes: DrawableSizes<P>,
     seb: SettlementEpochBlocks,
 ) -> SectionBytes {
-    let set = params.params();
+    let set = P::SET.params();
     let (references, budget, support) = section_terms(
         set,
         count_cap(set, sizes.pairs.get(), seb),
@@ -334,15 +413,14 @@ pub fn section_byte_bound(
     SectionBytes::narrow(bound_wide(references, budget, support), references)
 }
 
-/// The most bytes one bundle can carry, over an epoch of at most `sizes`:
-/// what a 2015 relays (module docs).
+/// The most bytes one bundle can carry, over an epoch of at most `sizes`,
+/// under the set they carry: what a 2015 relays (module docs).
 #[must_use]
-pub fn bundle_byte_bound(
-    params: &ValidArchivalParams,
-    sizes: DrawableSizes,
+pub fn bundle_byte_bound<P: ParamSet>(
+    sizes: DrawableSizes<P>,
     seb: SettlementEpochBlocks,
 ) -> SectionBytes {
-    let set = params.params();
+    let set = P::SET.params();
     SectionBytes::narrow(
         bound_wide(
             1,
@@ -355,7 +433,7 @@ pub fn bundle_byte_bound(
 
 // The shipped set's bound at the bondable maximum fits, at one block an
 // epoch: `validate` holds it, and this names it where the bound lives.
-const _: () = assert!(fits_at_bondable_max(ValidArchivalParams::SHIPPED.params()));
+const _: () = assert!(fits_at_bondable_max(Shipped::SET.params()));
 
 #[cfg(test)]
 #[path = "section_bytes_tests.rs"]

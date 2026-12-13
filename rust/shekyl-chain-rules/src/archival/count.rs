@@ -21,8 +21,7 @@
 //! the writer halts, and the block is not refused.
 
 use shekyl_archival_retention::{
-    draw_count, draw_horizon, valid_archival_params, DrawableEpoch, DrawableSizes, PastBondable,
-    SettlementSchedule,
+    draw_count, draw_horizon, DrawableEpoch, DrawableSizes, PastBondable, SettlementSchedule,
 };
 use shekyl_types::archival::{BlockDraws, SupportCarryAfter, SupportRow, COUNTED_DRAWS};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, SettlementEpoch};
@@ -583,7 +582,7 @@ fn epoch_sizes(drawable: &DrawableEpoch) -> Result<DrawableSizes, PastBondable> 
     // target the workspace builds; it is not a size we invent.
     let members =
         u64::try_from(members).expect("a support roster held in memory has a length that fits u64");
-    DrawableSizes::new(drawable.len(), members, valid_archival_params())
+    DrawableSizes::new(drawable.len(), members)
 }
 
 /// The drawable sizes every section a block relayed to a node at `tip` can

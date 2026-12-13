@@ -22,7 +22,7 @@
 use shekyl_archival_retention::section_bytes::{
     bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes,
 };
-use shekyl_archival_retention::{valid_archival_params, BundleRef};
+use shekyl_archival_retention::BundleRef;
 use shekyl_chain_ingest::ChainRules;
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_rules::{
@@ -82,11 +82,10 @@ const fn bound(bytes: SectionBytes) -> SectionBound {
 
 /// A section's bound and one bundle's, at `sizes`.
 fn bounds(sizes: DrawableSizes, rule_set: &RuleSet) -> (SectionBound, SectionBound) {
-    let params = valid_archival_params();
     let seb = rule_set.settlement_schedule().blocks();
     (
-        bound(section_byte_bound(params, sizes, seb)),
-        bound(bundle_byte_bound(params, sizes, seb)),
+        bound(section_byte_bound(sizes, seb)),
+        bound(bundle_byte_bound(sizes, seb)),
     )
 }
 

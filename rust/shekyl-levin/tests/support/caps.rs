@@ -14,7 +14,7 @@
 use shekyl_archival_retention::section_bytes::{
     bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes,
 };
-use shekyl_archival_retention::{ArchivalParams, ValidArchivalParams};
+use shekyl_archival_retention::ArchivalParams;
 use shekyl_levin::{ReceiveCaps, SectionBound, TipCaps};
 use shekyl_types::archival::SettlementEpochBlocks;
 
@@ -23,7 +23,7 @@ pub const SIZES: DrawableSizes = sizes(324_000, 100);
 
 /// `pairs` and `members` at the shipped set, within its bondable maximum.
 const fn sizes(pairs: u64, members: u64) -> DrawableSizes {
-    match DrawableSizes::new(pairs, members, &ValidArchivalParams::SHIPPED) {
+    match DrawableSizes::new(pairs, members) {
         Ok(sizes) => sizes,
         Err(_) => panic!("a test's sizes are within the bondable maximum"),
     }
@@ -53,20 +53,12 @@ pub fn section() -> SectionBound {
 }
 
 pub fn section_at(sizes: DrawableSizes) -> SectionBound {
-    bound(section_byte_bound(
-        &ValidArchivalParams::SHIPPED,
-        sizes,
-        seb(),
-    ))
+    bound(section_byte_bound(sizes, seb()))
 }
 
 /// One bundle's bound at [`SIZES`].
 pub fn bundle() -> SectionBound {
-    bound(bundle_byte_bound(
-        &ValidArchivalParams::SHIPPED,
-        SIZES,
-        seb(),
-    ))
+    bound(bundle_byte_bound(SIZES, seb()))
 }
 
 /// The tip caps at [`SIZES`].
