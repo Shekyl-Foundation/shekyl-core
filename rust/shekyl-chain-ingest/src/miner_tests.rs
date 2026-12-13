@@ -498,6 +498,7 @@ async fn a_miner_searching_until_a_height_mines_no_block_above_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "real RandomX, five searches; minutes in a debug build; run by nightly.yml's chain-ingest-ignored job"]
 async fn the_miner_extends_the_chain_block_after_block() {
+    let _lane = crate::test_support::lane_time!();
     let _lane = MINER_LANE.lock().await;
     let own = own_hasher();
     let mut s = Scenario::open_under("miner-five", own.pow.clone(), RULES);
@@ -557,6 +558,7 @@ async fn the_miner_extends_the_chain_block_after_block() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "real RandomX, about 140 hashes over most of a window, five minutes in release; run by nightly.yml's chain-ingest-ignored job"]
 async fn a_chain_at_the_difficulty_floor_mines_its_way_back() {
+    let _lane = crate::test_support::lane_time!();
     let own = own_hasher();
     let mut s = Scenario::open_under(
         "miner-floor",
@@ -792,6 +794,7 @@ fn a_mining_job_whose_seed_leaves_the_list_is_cancelled_and_its_cache_freed() {
 #[test]
 #[ignore = "a measurement in release (see the doc comment); run by nightly.yml's chain-ingest-ignored job"]
 fn the_miners_rate_per_worker() {
+    let _lane = crate::test_support::lane_time!();
     let _lane = MINER_LANE.blocking_lock();
     let own = own_hasher();
     let seed = shekyl_types::BlockHash::from_bytes([0x5e; 32]);

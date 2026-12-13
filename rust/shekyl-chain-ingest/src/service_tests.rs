@@ -572,6 +572,7 @@ async fn a_spend_anchored_on_a_root_its_own_run_writes_lands_with_it() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "mines past the first seed epoch; the chain-ingest ignored lane runs it"]
 async fn a_run_across_a_seed_boundary_lands_in_one_commit() {
+    let _lane = crate::test_support::lane_time!();
     use shekyl_difficulty::{SEEDHASH_EPOCH_BLOCKS, SEEDHASH_EPOCH_LAG};
     let boundary = SEEDHASH_EPOCH_BLOCKS + SEEDHASH_EPOCH_LAG; // 2112
     let mut y = Scenario::open("service-seed-run-y");

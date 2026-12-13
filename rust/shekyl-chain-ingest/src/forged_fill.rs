@@ -279,6 +279,7 @@ mod tests {
     #[test]
     #[ignore = "reads the hosted shard-fill chain; run by nightly.yml's chain-ingest-ignored job"]
     fn the_manifest_closes_each_shard_where_the_capture_rule_does() {
+        let _lane = crate::test_support::lane_time!();
         let w = SHARD_LENGTH.to_raw();
         let mut total = 0u64;
         let mut by_rule = Vec::new();
@@ -305,6 +306,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "connects the hosted shard-fill chain three times; run by nightly.yml's chain-ingest-ignored job"]
     async fn the_forged_fill_connects_under_every_readers_schedule() {
+        let _lane = crate::test_support::lane_time!();
         let producer = CappedEpoch::new(
             SettlementEpochBlocks::new(1_200).expect("non-zero"),
             BlockCount::from_raw(REORG_CAP_BLOCKS),

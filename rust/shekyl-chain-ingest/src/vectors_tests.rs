@@ -647,6 +647,7 @@ async fn every_captured_chain_replays_and_matches_the_daemons_digest() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "real RandomX over every captured chain; minutes; run by nightly.yml's chain-ingest-ignored job"]
 async fn replays_every_captured_chain_under_the_production_pow() {
+    let _lane = crate::test_support::lane_time!();
     let own = crate::test_support::own_hasher();
     let substrate = Arc::new(own.pow.clone());
     for (dir, manifest) in captured_chains() {

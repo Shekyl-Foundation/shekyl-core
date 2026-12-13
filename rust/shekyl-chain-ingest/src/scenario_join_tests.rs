@@ -54,6 +54,7 @@ fn levered_epoch_at(height: BlockHeight) -> SettlementEpoch {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills two shards with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
 async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
+    let _lane = crate::test_support::lane_time!();
     // Shards 0 and 1 closed by the forged shard-fill chain (`forged_fill`).
     let (mut scenario, mut mined, rules, filled) =
         forged_fill::connect("scenario-archival-join", levered_epoch(), 2).await;

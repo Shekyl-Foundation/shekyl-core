@@ -375,7 +375,14 @@ ARMED_SLOW=(
   # economic pass has no site on this commit. This gate is the floor on a
   # live regtest daemon.
   engine::regtest_e2e::dust::a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input
-  engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
+  # Depth-3 on Chain L (CF-5): the daemon starts on L's
+  # `body-fill-complete-tree` snapshot, where the tree already has three
+  # layers (it deepened inside L's prefix, and the test finds the height).
+  # The wallet refreshes from genesis across that height and spends over
+  # three layers, as L's `tree-depth-3` does at the next block. It shares
+  # the CompleteTree walk's snapshot (CHAIN_L_WALKS). Mined from genesis it
+  # took 739.6 s on the hosted runner (2026-12-10, a dispatch on dev).
+  engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree_on_chain_l
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
   engine::regtest_e2e::e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx
   engine::regtest_e2e::e2e_drain_wire_shape_matches_a_real_transfer
@@ -493,6 +500,12 @@ ARMED_EMBARGO=(
 #     nowhere else, and on a CI runner it would spend minutes of every
 #     run's cores for a figure no one reads.
 DECIDED_DARK=(
+  # The `spend-depth3` corpus's generator, the one its manifest names: it
+  # mines about 750 blocks to a three-layer tree and spends over it, and
+  # is run only with SHEKYL_CAPTURE_CHAIN_VECTORS to re-capture. The gate
+  # is e2e_fcmp_spend_over_depth3_tree_on_chain_l (ARMED_SLOW). It goes
+  # when the corpus's readers move to Chain L (CHAIN_FORGE.md §12.2).
+  engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree
   engine::regtest_e2e::bench_source::bench_tx_source
   engine::regtest_e2e::flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered
   engine::regtest_e2e::capture_chain_keeps_its_datadir
@@ -559,12 +572,14 @@ if [ "$regtest_ignored" -ne "$accounted" ]; then
   exit 1
 fi
 
-# A body-fill walk opens one Chain L event (regtest_e2e_chain_l.rs).
+# A walk that starts on Chain L opens one event (regtest_e2e_chain_l.rs).
 # CHAIN_L_WALKS is the walk; CHAIN_L_SNAPSHOTS is chain-ingest's ignored
-# test that replays that one event from genesis. One row, one event: a
-# walk that opens an event adds one entry to each array, and the two stay
-# the same length. CI keeps no snapshot between runs (CHAIN_FORGE.md §8),
-# and a combined replay is refused there, so each row builds its own store.
+# test that replays that one event from genesis. One row, one walk: a walk
+# that opens an event adds one entry to each array, and the two stay the
+# same length. Two walks may open one event, and its row is then repeated
+# in CHAIN_L_SNAPSHOTS. CI keeps no snapshot between runs (CHAIN_FORGE.md
+# §8), and a combined replay is refused there, so each event is built from
+# genesis once in the run, by the first walk that opens it.
 #
 # fetch_chain_l brings the pinned corpus once in this process. Every layer
 # is checked against its pin. prepare_chain_l_snapshot then replays the one
@@ -572,7 +587,14 @@ fi
 # (capture_rust_baseline.sh): the walk runs in a debug build, and a replay
 # there would verify RandomX unoptimised. A later row in the same process
 # finds the corpus already fetched and the release artifacts already built,
-# and still replays its own event from genesis into its own store.
+# and still replays its own event from genesis into its own store. A row
+# whose event an earlier row built is not run again: the walk's own
+# `ensure` finds the snapshot in the cache and holds it to its seal.
+#
+# After a walk with a row, its log must say its snapshot was already in the
+# cache (`ForgedEvent::readiness`). A walk that replayed would have done it
+# in the debug test binary, unoptimised, and passed: the lane would still
+# be green, its time gone.
 #
 # chain_l_snapshot_before is what a lane calls when it reaches a gate. The
 # gates listed above a walk therefore run first, and a red among them never
@@ -585,23 +607,27 @@ fi
 # and holds the run to one pass (rule 47). The log is written, the exit
 # kept, then shown (rule 46).
 CHAIN_L_WALKS=(
+  engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree_on_chain_l
   engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
 )
 CHAIN_L_SNAPSHOTS=(
+  chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
   chain_l::the_body_fill_market_snapshot_builds_and_opens
 )
 
 # Empty until fetch_chain_l has the pinned corpus.
 chain_l_fetched=
+# The snapshot tests already run in this process, one per line.
+chain_l_prepared=
 
 if [ "${#CHAIN_L_WALKS[@]}" -ne "${#CHAIN_L_SNAPSHOTS[@]}" ]; then
   echo "FATAL: CHAIN_L_WALKS has ${#CHAIN_L_WALKS[@]} walks and CHAIN_L_SNAPSHOTS has ${#CHAIN_L_SNAPSHOTS[@]} tests." >&2
   exit 1
 fi
 [ "${#CHAIN_L_WALKS[@]}" -gt 0 ] || {
-  echo "FATAL: CHAIN_L_WALKS is empty: the body-fill walks open Chain L snapshots" >&2
+  echo "FATAL: CHAIN_L_WALKS is empty: the depth-3 spend and the body-fill walks open Chain L snapshots" >&2
   exit 1
 }
 for chain_l_index in "${!CHAIN_L_WALKS[@]}"; do
@@ -623,9 +649,9 @@ for chain_l_index in "${!CHAIN_L_WALKS[@]}"; do
     exit 1
   }
 done
-repeated=$(printf '%s\n' "${CHAIN_L_WALKS[@]}" "${CHAIN_L_SNAPSHOTS[@]}" | sort | uniq -d)
+repeated=$(printf '%s\n' "${CHAIN_L_WALKS[@]}" | sort | uniq -d)
 if [ -n "$repeated" ]; then
-  echo "FATAL: a Chain L walk or snapshot test is listed twice: $(printf '%s' "$repeated" | tr '\n' ' ')" >&2
+  echo "FATAL: a Chain L walk is listed twice: $(printf '%s' "$repeated" | tr '\n' ' ')" >&2
   exit 1
 fi
 
@@ -664,11 +690,37 @@ prepare_chain_l_snapshot() {
 }
 
 chain_l_snapshot_before() {
-  local walk=$1 chain_l_index
+  local walk=$1 chain_l_index snapshot
   for chain_l_index in "${!CHAIN_L_WALKS[@]}"; do
     if [ "$walk" = "${CHAIN_L_WALKS[$chain_l_index]}" ]; then
-      echo "building the Chain L snapshot ${CHAIN_L_SNAPSHOTS[$chain_l_index]} for $walk"
-      prepare_chain_l_snapshot "${CHAIN_L_SNAPSHOTS[$chain_l_index]}"
+      snapshot="${CHAIN_L_SNAPSHOTS[$chain_l_index]}"
+      if grep -qxF -- "$snapshot" <<< "$chain_l_prepared"; then
+        echo "the Chain L snapshot $snapshot for $walk was built for an earlier walk in this run"
+        return 0
+      fi
+      echo "building the Chain L snapshot $snapshot for $walk"
+      prepare_chain_l_snapshot "$snapshot"
+      chain_l_prepared+="$snapshot"$'\n'
+      return 0
+    fi
+  done
+}
+
+# A walk with a Chain L row found its snapshot in the cache, as the step
+# before it left it: one readiness line, and it says so.
+chain_l_walk_found_its_snapshot() {
+  local walk=$1 log=$2 chain_l_walk ready
+  for chain_l_walk in "${CHAIN_L_WALKS[@]}"; do
+    if [ "$walk" = "$chain_l_walk" ]; then
+      ready=$(grep -cE '^snapshot `[^`]+`: ready in ' "$log" || true)
+      [ "$ready" = 1 ] || {
+        echo "FATAL: $walk printed ${ready:-0} snapshot readiness lines, not one: it did not open its Chain L snapshot through start_at" >&2
+        exit 1
+      }
+      grep -qE '^snapshot `[^`]+`: ready in [0-9.]+ s \(already in the cache\)' "$log" || {
+        echo "FATAL: $walk replayed its Chain L snapshot in the debug test binary: the step before it did not leave it in the cache" >&2
+        exit 1
+      }
       return 0
     fi
   done
@@ -735,6 +787,7 @@ for t in "${LANE_GATES[@]}"; do
     echo "FATAL: $t selected no test — the filter or the name moved" >&2
     exit 1
   }
+  chain_l_walk_found_its_snapshot "$t" "$gate_log"
 done
 
 # shekyl-cli's ignored tests. The lib tests are the §13 words against a

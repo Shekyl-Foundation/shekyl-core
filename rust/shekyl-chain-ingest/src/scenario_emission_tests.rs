@@ -133,6 +133,7 @@ const WALL: shekyl_types::UnixSeconds = shekyl_types::UnixSeconds::from_raw(1);
 #[tokio::test]
 #[ignore = "minutes of proofs; run by nightly.yml's chain-ingest-ignored job"]
 async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
+    let _lane = crate::test_support::lane_time!();
     // The shard is closed on Chain L: this test starts from the store a
     // production replay left at `shard-0-closed` (`chain_l`, `CF-4b`'s
     // pilot), held to the digest the chain's pinned trace carries there.
@@ -648,6 +649,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
 #[tokio::test]
 #[ignore = "minutes of proofs; run by nightly.yml's chain-ingest-ignored job"]
 async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slashed() {
+    let _lane = crate::test_support::lane_time!();
     // The settled schedule: admitted draws give a pair its counted draws
     // only on it (`settled_epoch_blocks`).
     // The shard is closed by the forged shard-fill chain (`forged_fill`):

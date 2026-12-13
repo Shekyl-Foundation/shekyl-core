@@ -237,6 +237,7 @@ fn rules_with_cap(cap: u64) -> ChainRules {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "mines past the first seed epoch under real RandomX; the chain-ingest ignored lane runs it"]
 async fn a_held_fork_past_its_seed_point_is_warm_until_it_leaves_the_cap() {
+    let _lane = crate::test_support::lane_time!();
     const CAP_BLOCKS: u64 = 200;
     const ROOT: u64 = 2040;
     const MAIN_TIP: u64 = 2190;
@@ -324,6 +325,7 @@ async fn a_held_fork_past_its_seed_point_is_warm_until_it_leaves_the_cap() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "connects past the first seed epoch under real RandomX; the chain-ingest ignored lane runs it"]
 async fn a_connect_past_the_windows_end_frees_the_previous_epochs_cache() {
+    let _lane = crate::test_support::lane_time!();
     use crate::scenario_shard::{levered_rules, REORG_CAP_BLOCKS};
     use shekyl_difficulty::{SEEDHASH_EPOCH_BLOCKS, SEEDHASH_EPOCH_LAG};
     let rules = levered_rules();

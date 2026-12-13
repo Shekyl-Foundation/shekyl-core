@@ -154,12 +154,14 @@ where
 #[tokio::test]
 #[ignore = "measurement: the switch at the genesis cap; run by nightly.yml's chain-ingest-ignored job"]
 async fn production_cap_switch_timing_free_hash_coinbase_only() {
+    let _lane = crate::test_support::lane_time!();
     timed("free-coinbase", [FreeHash, FreeHash], false).await;
 }
 
 #[tokio::test]
 #[ignore = "measurement: the switch at the genesis cap; run by nightly.yml's chain-ingest-ignored job"]
 async fn production_cap_switch_timing_free_hash_with_spends() {
+    let _lane = crate::test_support::lane_time!();
     // Since the switch forms through the recorded PoW it makes no RandomX
     // call, so this run measures the switch the floor device runs, without
     // the hours RandomX would spend building the two chains first.
@@ -169,6 +171,7 @@ async fn production_cap_switch_timing_free_hash_with_spends() {
 #[tokio::test]
 #[ignore = "measurement: the switch at the genesis cap; run by nightly.yml's chain-ingest-ignored job"]
 async fn production_cap_switch_timing_randomx_coinbase_only() {
+    let _lane = crate::test_support::lane_time!();
     // A hasher for each driver, as each node has its own.
     let (x, y) = (own_hasher(), own_hasher());
     timed("randomx-coinbase", [x.pow.clone(), y.pow.clone()], false).await;
@@ -177,6 +180,7 @@ async fn production_cap_switch_timing_randomx_coinbase_only() {
 #[tokio::test]
 #[ignore = "measurement: the switch at the genesis cap; run by nightly.yml's chain-ingest-ignored job"]
 async fn production_cap_switch_timing_randomx_with_spends() {
+    let _lane = crate::test_support::lane_time!();
     let (x, y) = (own_hasher(), own_hasher());
     timed("randomx-spends", [x.pow.clone(), y.pow.clone()], true).await;
 }
