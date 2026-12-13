@@ -14,7 +14,7 @@ use super::connect_fixtures::connect_chain;
 use super::store_tests::{production_horizons, EPOCH};
 use super::{ChainStore, OpenProgress, OpenStep};
 use crate::apply_policy::ApplyPolicy;
-use crate::redb_recovery::{mark_recovery_required, read_only_open_is_repair_aborted};
+use crate::redb_recovery::read_only_open_is_repair_aborted;
 use crate::test_paths::tmp;
 
 /// Every step `progress` was told, in order.
@@ -33,10 +33,47 @@ fn taken(seen: &Mutex<Vec<OpenStep>>) -> Vec<OpenStep> {
     std::mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// The path [`child_leaves_its_store_unclosed`] records its store at.
+const UNCLOSED_CHILD: &str = "SHEKYL_CHAIN_STORE_UNCLOSED_CHILD";
+
 /// A store of a few blocks at `path`, closed.
 fn recorded(path: &std::path::Path) {
     let store = ChainStore::create(path, EPOCH).expect("unanchored create");
     connect_chain(&store, &vec![Vec::new(); 8]);
+}
+
+/// A store of a few blocks at `path`, left as a process that ends without
+/// closing it leaves it: the engine records its allocator state only at
+/// the close, so the next writable open must repair the file. The store is
+/// recorded by this test binary run again as a child, which exits with
+/// the store still open.
+fn recorded_unclosed(path: &std::path::Path) {
+    let status = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([
+            "store::progress_tests::child_leaves_its_store_unclosed",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(UNCLOSED_CHILD, path)
+        .status()
+        .expect("the child runs");
+    assert!(status.success(), "the child recorded the store: {status:?}");
+}
+
+/// The child of [`recorded_unclosed`]. Without the parent's path it does
+/// nothing: it is not a test of its own.
+#[test]
+#[ignore = "the child process of the unclosed-store tests; run by its parent"]
+fn child_leaves_its_store_unclosed() {
+    let Some(path) = std::env::var_os(UNCLOSED_CHILD) else {
+        return;
+    };
+    let store = ChainStore::create(&path, EPOCH).expect("unanchored create");
+    connect_chain(&store, &vec![Vec::new(); 8]);
+    // Ends the process with the store open: no destructor runs.
+    std::process::exit(0);
 }
 
 fn reopen(path: &std::path::Path, progress: &OpenProgress) -> ChainStore {
@@ -51,7 +88,7 @@ fn reopen(path: &std::path::Path, progress: &OpenProgress) -> ChainStore {
     .0
 }
 
-/// The open of a file the last stop did not close repairs it, and reports
+/// The open of a file the last process did not close repairs it, and reports
 /// the repair's marks in the engine's order, starting at none done, and
 /// the reads and writes it makes of the file between them; once the open
 /// has returned it reports nothing, though the store goes on writing the
@@ -62,8 +99,7 @@ fn reopen(path: &std::path::Path, progress: &OpenProgress) -> ChainStore {
 #[test]
 fn a_repairing_open_reports_its_work_until_it_returns() {
     let path = tmp("progress-repair");
-    recorded(path.as_ref());
-    mark_recovery_required(&path);
+    recorded_unclosed(path.as_ref());
     assert!(
         read_only_open_is_repair_aborted(&path),
         "the file needs repair"
