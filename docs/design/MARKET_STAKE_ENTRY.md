@@ -647,8 +647,7 @@ Each is retired at the build and its number is never reused.
 
 ## 5. Rejected alternatives
 
-One line each. A reason is given only where the ruling gave one;
-otherwise the line says none was recorded.
+One line each, with the reason the ruling gave.
 
 | Ruling | REJECTED alternative | Reason |
 |---|---|---|
@@ -659,16 +658,16 @@ otherwise the line says none was recorded.
 | SL-D11 | A named maximum for the gather | Nothing is funded, so there is nothing to bound, and it would be a number someone picks |
 | SL-D11 | Signing the funding at the request | It goes stale against its reference block, it locks coins, and a stored signed transaction is close to a stored key |
 | SL-D12 | A `PostureMismatch` error | No reachable site (rule 23) |
-| SL-D12 | The in-flight refusal carrying the live plan's posture and shard set | Reason not recorded with the ruling |
+| SL-D12 | The in-flight refusal carrying the live plan's posture and shard set | A refusal is a warning that can be logged, and a bond's shard set in a log beside the wallet's identity ties the Principal to the persona. The refusal says only that a stake is pending; the UI retrieves the details explicitly through `staking_info` (Rick, 2026-12-13) |
 | SL-D13 | A drain the user times while the persona serves | Repeated drains form a cluster |
 | SL-D13 | Claims paying their fee from the persona's coins | The number of fee inputs varies with the persona's coins, which fingerprints it within the claim class. The "destitute corner" would split claims by balance |
 | SL-D13 | A working-capital or exit-fee reserve held by the persona | A claim is only sent when its reward covers its fee, so it never leaves the persona worse off. The release pays from the bond it returns |
 | SL-D13 | A gap before the exit drain | It hides nothing about the Principal and delays the user's money |
 | SL-D14 | A defence against the user's own daemon lying about the list | The user's own daemon is trusted by definition |
 | SL-D16 | A waiting plan when no shard exists: accept the stake and pick when one appears | It would draw after the approval, against SL-D11, and hold the wallet's stake for a case that only exists at launch |
-| SL-D16 | Reusing `-29505` for the new refusal | Reason not recorded with the ruling |
+| SL-D16 | Reusing `-29505` for the new refusal | That code meant "shard assignment is not built", a different failure with a different remedy. Reusing the number would leave a client unable to tell which failure, or which wallet version, it is talking to |
 | SL-D17 | Posting at the first admissible block with no fresh draw | Posts bunch at that block and reveal which shard was waited on |
-| SL-D17 | Anchoring the fresh draw to SV-Q7 | Reason not recorded with the ruling |
+| SL-D17 | Anchoring the fresh draw to SV-Q7 | SV-Q7 is still unruled, and BD-Q2's window and constant, both ruled, are all the draw needs. Using BD-Q2 lets SL-D17 stand whatever SV-Q7 becomes |
 | SL-D13 | A consensus rule binding each public amount to its commitment | It protects nothing: value is conserved in sum, and only the split between the persona's own outputs is unchecked |
 | SL-D17 | A boolean `priced` flag beside `served_count` | It would still carry "no row" as `0` (rule 43) |
 | SL-D18 | Paging the handoff's reply | The daemon would have to hold the shard between pages, against WSS-Q9 |
