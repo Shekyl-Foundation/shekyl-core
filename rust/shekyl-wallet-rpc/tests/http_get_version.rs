@@ -383,10 +383,12 @@ async fn spawn_in_process_serves_get_version_over_private_uds() {
 /// The Windows twin of the test above: the secure default is an owner-only
 /// named pipe, dialled through the peer check. The dial is the shipping one
 /// (`open_verified`), so a pipe whose descriptor the check would refuse fails
-/// this test at connect rather than being read around.
+/// this test at connect rather than being read around. Probe P-10's wallet
+/// RPC half (`WINDOWS_WALLET_PROBE_SHEET.md`); `check_probe_registry.py` reads
+/// the name.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spawn_in_process_serves_get_version_over_the_verified_pipe() {
+async fn p10_spawn_in_process_serves_get_version_over_the_verified_pipe() {
     let handle = shekyl_wallet_rpc::spawn_in_process(
         std::env::temp_dir(),
         Network::Stagenet,

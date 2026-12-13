@@ -593,7 +593,7 @@ def selftest() -> int:
         ("an earlier run's cancelled and draft jobs on the same head are not judged", stale + fresh, 0),
         # Negative controls.
         ("the newest run's own red is judged",
-         stale + fresh + [suite(done("Windows (MSVC, daemon)", "cancelled"), 102)], 1),
+         stale + fresh + [suite(done("Windows (MSVC)", "cancelled"), 102)], 1),
         ("a workflow with a single run is judged",
          stale + fresh + [suite(done("cli-pass (draft)", "failure"), 201)], 1),
         ("a suite no workflow run names (another app's) is judged", stale + fresh + other_app, 1),
