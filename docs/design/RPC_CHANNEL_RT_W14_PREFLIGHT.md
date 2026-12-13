@@ -179,8 +179,10 @@ subkey. It marks the service for deletion first, so neither a failure
 action nor a boot starts it again, then stops it and waits up to 120 s. A
 node that takes no stop in that time (a hung one, or one that accepts no
 stop) has its process ended, as systemd ends a unit whose stop runs past
-its bound, and the removal says so: kept data is repaired by the next node
-to open it. It keeps the data home and its keys unless `--data` is given
+its bound, and the removal says so. It says nothing of the store: a stop
+during the store's open, or a kill before the removal, leaves it unclosed
+too, and the release cannot tell; the next node to open it reports the
+repair as it starts. It keeps the data home and its keys unless `--data` is given
 (ruled 2026-12-10): chain data and keys are never deleted as a side
 effect.
 

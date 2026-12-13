@@ -208,9 +208,12 @@ fn installed(
 }
 
 #[cfg(any(windows, test))]
-/// How a removal ended. A node that took no stop had its process ended,
-/// and a kept data directory is repaired by the next node to open it: the
-/// removal says so, for that start is as long as the chain file is.
+/// How a removal ended: whether the node's process had to be ended, and
+/// whether its data went. Nothing here says whether the node closed its
+/// store: a stop taken during the store's open, or a kill before the
+/// removal, leaves it unclosed as an ended process does, and the release
+/// cannot tell them apart. The next node to open the store finds out, and
+/// reports its repair as it starts.
 fn removed(plan: &Plan, data: bool, remove: Result<Option<Released>, Refusal>) -> Ended {
     match remove {
         Ok(released) => {
@@ -226,12 +229,6 @@ fn removed(plan: &Plan, data: bool, remove: Result<Option<Released>, Refusal>) -
             };
             let data = if data {
                 format!("Its data directory {} went too.", plan.data_dir.display())
-            } else if ended {
-                format!(
-                    "Its data directory {} and its keys were kept; the next node to start on \
-                     them first repairs its chain file, which reads the whole file.",
-                    plan.data_dir.display()
-                )
             } else {
                 format!(
                     "Its data directory {} and its keys were kept.",
