@@ -30,6 +30,15 @@ This one is different in kind: the sheet and the suite are two legitimate
 artifacts — a design record and its implementation — and their correspondence
 is a real property with no other way to observe it.
 
+WHERE THE PROBES LIVE
+---------------------
+`shekyl-win-sec/tests/probes.rs` is the probe suite, and the Windows job runs it
+through `scripts/ci/windows_probe.ps1`. P-10, the end-to-end CLI to wallet-RPC
+probe, is two tests in the crates it spans, which the Windows job's wallet step
+runs: `shekyl-cli/tests/rpc_session_e2e.rs` and
+`shekyl-wallet-rpc/tests/http_get_version.rs`. A probe's test is named
+`p<N>_…` wherever it lives.
+
 WHAT IT ASSERTS
 ---------------
   * every §1 (CI-durable) probe has a test function;
@@ -49,7 +58,11 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SHEET = REPO / 'docs/design/WINDOWS_WALLET_PROBE_SHEET.md'
-SUITE = REPO / 'rust/shekyl-win-sec/tests/probes.rs'
+SUITE = (
+    REPO / 'rust/shekyl-win-sec/tests/probes.rs',
+    REPO / 'rust/shekyl-cli/tests/rpc_session_e2e.rs',
+    REPO / 'rust/shekyl-wallet-rpc/tests/http_get_version.rs',
+)
 
 # A registry row: `| P-7 | …`. Anchored at line start so prose mentions of a
 # probe id (§4's results discussion is full of them) cannot be mistaken for
@@ -77,11 +90,15 @@ def sheet_sections() -> dict[int, set[int]]:
 
 
 def implemented() -> set[int]:
-    return {int(n) for n in TEST_FN.findall(io.open(SUITE, encoding='utf-8').read())}
+    return {
+        int(n)
+        for path in SUITE
+        for n in TEST_FN.findall(io.open(path, encoding='utf-8').read())
+    }
 
 
 def main() -> int:
-    for path in (SHEET, SUITE):
+    for path in (SHEET, *SUITE):
         if not path.is_file():
             print(f'FAIL: missing {path.relative_to(REPO)}')
             return 1
