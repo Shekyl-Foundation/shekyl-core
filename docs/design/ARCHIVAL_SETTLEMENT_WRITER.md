@@ -2275,17 +2275,26 @@ The caps reach the session reader in two ways:
   that height is advertised, which the sender's gate below keys on, and no
   ordering has to be kept.
 
-  **A session's caps never drop below those at the tip it last advertised
-  to its peer** (ruled 2026-12-13). A reorg onto a shorter chain that has
-  not reached an opening the old chain had lowers this node's caps at once,
-  while the peer's gate still holds the higher tip the session advertised
-  and sends that chain's blocks. So the session reads at the larger of the
-  caps at this node's tip and the caps at the tip it last advertised, each
-  command's cap the larger of the two. A timed sync that advertises the new
-  tip moves the floor to it: the answer to the peer's 1002 at once, and the
-  session's own 1002 at the peer's response, since until then the peer may
-  have read either tip and both are held. A session established after the
-  reorg advertised only the new tip and never holds the old caps. Only this
+  **A session's caps never drop below those at a tip it advertised while
+  its peer may still be sending against that tip** (ruled 2026-12-13). A
+  reorg onto a shorter chain that has not reached an opening the old chain
+  had lowers this node's caps at once, while the peer's gate still holds
+  the higher tip the session advertised and sends that chain's blocks. So
+  the session reads at the larger of the caps at this node's tip and those
+  at every advertised tip not yet released, each command's cap the
+  largest. Every advertisement (the handshake, the answer to the peer's
+  1002, the session's own 1002) is released by the response to the first
+  1002 the session sends after it. Messages on a session arrive in order,
+  so the peer answers that 1002 only after reading the advertisement, and a
+  block it sent against the older tip has arrived by then. Answering the
+  peer's 1002 releases nothing at once: a block the peer sent before
+  reading the answer may still be on the wire. A 1002 already outstanding
+  when a tip is advertised does not release it either, since the peer may
+  answer that 1002 before reading the newer tip. The cost is a floor that
+  can stay up one timed-sync interval longer than the peer needs it. One
+  own 1002 is outstanding at most, so the held tips fold into three caps
+  and nothing a peer sends grows the state. A session established after
+  the reorg advertised only the new tip and never holds the old caps. Only this
   node's own facts set the floor: its tips, and what it advertised. Nothing
   a peer or a side branch says raises it. Caps over the main chain and the
   held branches within the reorg cap were rejected: a branch's sizes are

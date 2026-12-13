@@ -111,6 +111,96 @@ pub(crate) async fn run<C: Clock + Clone + Send + Sync + 'static>(
     );
 }
 
+/// The tips a session advertised that its peer's relay gate may still be
+/// sending against (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
+///
+/// Every advertisement (the handshake, the answer to the peer's 1002, this
+/// session's own 1002) is held until the response to the first 1002 this
+/// session sends after it. Messages on a session arrive in order, so the
+/// peer answers that 1002 only after reading the advertisement, and what
+/// it sent against an older tip has arrived by then. A 1002 already
+/// outstanding when a tip is advertised does not release it: the peer may
+/// answer it before reading the newer one. The floor is the largest
+/// advertisement not yet released. A floor can stay up one timed-sync
+/// interval longer than the peer needs it; it never drops while a message
+/// sent against it can still arrive.
+///
+/// One own 1002 is outstanding at most (`send_timed_sync` waits for the
+/// response), so the held tips fold into three caps and nothing a peer
+/// sends grows the state.
+#[derive(Debug, Default)]
+struct Advertised {
+    /// The advertisements sent before the outstanding 1002, or all of them
+    /// when none is outstanding, that no response has released.
+    held: Option<TipCaps>,
+    /// This session's own 1002 while it is outstanding.
+    outstanding: Option<OutstandingSync>,
+}
+
+/// This session's own 1002, outstanding.
+#[derive(Debug)]
+struct OutstandingSync {
+    /// The caps at the tip it advertised.
+    sent: TipCaps,
+    /// The advertisements sent after it; its response does not release
+    /// them.
+    after: Option<TipCaps>,
+}
+
+/// The larger of each command's cap in `held` and `caps`.
+fn cover(held: Option<TipCaps>, caps: TipCaps) -> TipCaps {
+    held.map_or(caps, |held| held.covering(caps))
+}
+
+impl Advertised {
+    /// The outbound handshake request advertised the tip at `caps`.
+    const fn opened(caps: TipCaps) -> Self {
+        Self {
+            held: Some(caps),
+            outstanding: None,
+        }
+    }
+
+    /// A handshake response, or the answer to the peer's 1002, advertised
+    /// the tip at `caps`.
+    fn advertise(&mut self, caps: TipCaps) {
+        match &mut self.outstanding {
+            Some(sync) => sync.after = Some(cover(sync.after, caps)),
+            None => self.held = Some(cover(self.held, caps)),
+        }
+    }
+
+    /// This session's own 1002 advertised the tip at `caps`.
+    fn timed_sync_sent(&mut self, caps: TipCaps) {
+        let replaced = self.outstanding.replace(OutstandingSync {
+            sent: caps,
+            after: None,
+        });
+        // Never reached while `send_timed_sync` waits for the response. A
+        // replaced 1002's tips were sent before this one, so they are held
+        // until this one's response.
+        if let Some(sync) = replaced {
+            self.held = Some(cover(self.held, cover(sync.after, sync.sent)));
+        }
+    }
+
+    /// The response to this session's own 1002 arrived: the tips sent
+    /// before it are released, and it and those sent after it stay.
+    fn timed_sync_answered(&mut self) {
+        if let Some(sync) = self.outstanding.take() {
+            self.held = Some(cover(sync.after, sync.sent));
+        }
+    }
+
+    /// The caps a session reads under at this node's tip caps `now`.
+    fn floor(&self, now: TipCaps) -> TipCaps {
+        let held = cover(self.held, now);
+        self.outstanding
+            .as_ref()
+            .map_or(held, |sync| cover(sync.after, sync.sent).covering(held))
+    }
+}
+
 struct Task<'a, C: Clock + Clone> {
     shared: &'a Arc<Shared<C>>,
     id: SocketId,
@@ -119,14 +209,9 @@ struct Task<'a, C: Clock + Clone> {
     /// The caps the reader applies once the session is established,
     /// shared with the session's handle.
     caps: Option<ReceiveCaps>,
-    /// The caps at the tip this session last advertised to its peer, which
-    /// the peer's relay gate decides by (§18.5): the reader never takes
-    /// less. `None` until the handshake advertises a tip.
-    advertised: Option<TipCaps>,
-    /// The caps at the tip this session's own 1002 advertised, while it is
-    /// outstanding. The peer may have read that tip or not yet, so both are
-    /// held until its response, which the peer sends after reading it.
-    advertising: Option<TipCaps>,
+    /// The tips this session advertised that the peer's relay gate may
+    /// still decide by (§18.5): the reader never takes less than their caps.
+    advertised: Advertised,
     deadlines: Deadlines<C>,
     permits: Arc<Semaphore>,
     gap: Option<oneshot::Sender<()>>,
@@ -151,8 +236,8 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             return Err(role);
         };
         let advertised = match &role {
-            Role::Outbound { advertised, .. } => Some(*advertised),
-            Role::Inbound => None,
+            Role::Outbound { advertised, .. } => Advertised::opened(*advertised),
+            Role::Inbound => Advertised::default(),
         };
         Ok(Self {
             shared,
@@ -161,7 +246,6 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             reader: BucketReader::new(),
             caps: None,
             advertised,
-            advertising: None,
             deadlines: Deadlines::new(owner),
             permits: Arc::new(Semaphore::new(SESSION_QUEUE_DEPTH)),
             gap,
@@ -173,23 +257,18 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
 
     /// The tip caps this session reads under (`ARCHIVAL_SETTLEMENT_WRITER.md`
     /// §18.5): those at this node's tip now, and never less than those at
-    /// the tip it last advertised to the peer, nor than those its own 1002
-    /// advertised while that is outstanding.
+    /// any tip it advertised that the peer may still be sending against
+    /// ([`Advertised`]).
     ///
     /// The caps at a tip cover every block within the reorg cap below its
     /// successor, so a tip that moved forward still covers a block sent
     /// against the one before it. A reorg onto a shorter chain does not:
     /// the caps drop at once, while the peer's relay gate still holds the
     /// higher tip this session advertised and sends that chain's blocks.
-    /// The floor keeps the session to what its advertisement said until a
-    /// timed sync advertises the new tip. Only this node's own tips set it;
-    /// nothing a peer or a side branch says raises it.
+    /// Only this node's own tips set the floor; nothing a peer or a side
+    /// branch says raises it.
     fn tip_caps(&self) -> TipCaps {
-        let now = self.shared.tip.borrow().caps;
-        [self.advertised, self.advertising]
-            .into_iter()
-            .flatten()
-            .fold(now, TipCaps::covering)
+        self.advertised.floor(self.shared.tip.borrow().caps)
     }
 
     /// Hand the reader as much of [`Self::unread`] as the ceiling allows,
@@ -416,7 +495,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
-        self.advertising = Some(tip.caps);
+        self.advertised.timed_sync_sent(tip.caps);
         let now = self.deadlines.now();
         let timeout = ticks(self.shared.config.intervals.invoke_timeout);
         self.deadlines.set_invoke(after(now, timeout));
@@ -546,7 +625,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
-        self.advertised = Some(tip.caps);
+        self.advertised.advertise(tip.caps);
         self.deadlines.clear_handshake();
         let Some(session) = self.establish() else {
             return;
@@ -780,8 +859,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
-        // The peer reads this tip from here: the floor is its caps.
-        self.advertised = Some(tip.caps);
+        // The peer reads this tip from here, but what it sent before
+        // reading it may still be on the wire: the tip joins the floor.
+        self.advertised.advertise(tip.caps);
         self.shared.owners.sync.claim(
             session,
             request.payload_data,
@@ -808,12 +888,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             return;
         };
         self.deadlines.clear_invoke();
-        // The peer answered after reading the tip our 1002 advertised, so
-        // what it sent against the one before has been read: the floor is
-        // the newer tip's caps.
-        if let Some(caps) = self.advertising.take() {
-            self.advertised = Some(caps);
-        }
+        // The peer answered after reading everything sent before our 1002:
+        // the tips advertised before it are released.
+        self.advertised.timed_sync_answered();
         let TimedSyncResponse {
             payload_data,
             local_peerlist_new,

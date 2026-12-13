@@ -185,56 +185,28 @@ session_test!(the_tip_caps_rise_with_the_tip_watch, async {
     admitted(&mut rig, &mut wire).await;
 });
 
-// A reorg onto a shorter chain drops this node's caps, while the peer's
-// relay gate still holds the higher tip the session advertised: the
-// session reads at that tip's caps until a timed sync advertises the new
-// one, then at the new tip's (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). The
-// peer's own claim in that timed sync raises nothing. Both directions:
-// the inbound session advertised its tip in the handshake response, the
-// outbound one in the request `connect` built. Red edits: read at the
-// watch's caps alone in `tip_caps`, and the first block closes the
-// session; keep the floor through the answer to the peer's 1002 in
-// `timed_sync_request`, and the second block is admitted; leave
-// `Role::Outbound`'s caps out of `Task::start`, and the outbound session
-// closes on the first block.
-session_test!(
-    a_reorg_reads_at_the_advertised_tip_until_a_timed_sync,
-    async {
-        let mut rig = Rig::new(Settings::default());
-        let (mut inbound, _gap) = rig.accept(inbound_clearnet(44));
-        let _inbound = rig.establish_inbound(&mut inbound).await;
-        let (_outbound, mut outbound) = rig.dial_kept(outbound_clearnet(45)).await;
-        rig.tip.send_modify(|tip| tip.caps = LOWER);
-        for wire in [&mut inbound, &mut outbound] {
-            admitted(&mut rig, wire).await;
-            peers_timed_sync(&mut rig, wire).await;
-            refused(&mut rig, wire).await;
-        }
-    }
-);
-
-// This node's own 1002 advertises the new tip, but the peer may not have
-// read it yet: until its response, the session reads at the caps of both
-// tips. Red edit: set `advertised` where `send_timed_sync` sets
-// `advertising`; the block the peer sent before its response then closes
-// the session.
-session_test!(our_timed_sync_moves_the_floor_at_its_response, async {
-    let mut rig = Rig::new(Settings {
+/// Settings whose own 1002 is drawn `after` the session is established.
+fn timed_sync_after(after: Duration) -> Settings {
+    Settings {
         intervals: Intervals {
             invoke_timeout: Duration::from_secs(30),
-            timed_sync_min: Duration::from_millis(150),
+            timed_sync_min: after,
             timed_sync_jitter: Duration::from_millis(50),
         },
         ..Settings::default()
-    });
-    let (mut wire, _gap) = rig.accept(inbound_clearnet(46));
-    let _session = rig.establish_inbound(&mut wire).await;
-    rig.tip.send_modify(|tip| tip.caps = LOWER);
+    }
+}
+
+/// This session's own 1002, read off the wire and left outstanding.
+async fn our_timed_sync(wire: &mut Wire) {
     let Received::Request { command, .. } = wire.read().await else {
         panic!("our timed sync");
     };
     assert_eq!(command, Command::TimedSync.wire_id());
-    admitted(&mut rig, &mut wire).await;
+}
+
+/// The peer's response to this session's own 1002, through to the owners.
+async fn answer_ours(rig: &mut Rig, wire: &mut Wire) {
     wire.inject(timed_sync_response(Vec::new())).await;
     let Event::Claim(id, _, ClaimCarrier::TimedSync) = rig.event().await else {
         panic!("the peer's claim to the sync owner");
@@ -244,6 +216,88 @@ session_test!(our_timed_sync_moves_the_floor_at_its_response, async {
         panic!("the peer's list to the peers owner");
     };
     assert_eq!(id, wire.id);
+}
+
+// A reorg onto a shorter chain drops this node's caps, while the peer's
+// relay gate still holds the higher tip the session advertised. Answering
+// the peer's 1002 advertises the new tip, but a block the peer sent before
+// reading that answer may still be on the wire: the session reads at the
+// old tip's caps until the response to its own next 1002, which the peer
+// sends only after reading the answer (`ARCHIVAL_SETTLEMENT_WRITER.md`
+// §18.5). The peer's own claim raises nothing. Both directions: the
+// inbound session advertised its tip in the handshake response, the
+// outbound one in the request `connect` built. The sessions' own 1002s
+// are drawn a second after they open, after both peers' 1002s are
+// answered. Red edits: read at the watch's caps alone in `tip_caps`, and
+// the first block closes the session; let the answer to the peer's 1002
+// replace the floor in `Advertised::advertise`, and the block after it
+// closes the session; leave `Role::Outbound`'s caps out of `Task::start`,
+// and the outbound session closes on its first block.
+session_test!(
+    a_reorg_reads_at_the_advertised_tip_until_our_next_timed_sync_is_answered,
+    async {
+        let mut rig = Rig::new(timed_sync_after(Duration::from_secs(1)));
+        let (mut inbound, _gap) = rig.accept(inbound_clearnet(44));
+        let _inbound = rig.establish_inbound(&mut inbound).await;
+        let (_outbound, mut outbound) = rig.dial_kept(outbound_clearnet(45)).await;
+        rig.tip.send_modify(|tip| tip.caps = LOWER);
+        for wire in [&mut inbound, &mut outbound] {
+            admitted(&mut rig, wire).await;
+            peers_timed_sync(&mut rig, wire).await;
+            admitted(&mut rig, wire).await;
+        }
+        for wire in [&mut inbound, &mut outbound] {
+            our_timed_sync(wire).await;
+            admitted(&mut rig, wire).await;
+            answer_ours(&mut rig, wire).await;
+            refused(&mut rig, wire).await;
+        }
+    }
+);
+
+// A 1002 already outstanding when the peer's 1002 is answered does not
+// release that answer: the peer may respond to it before reading the
+// answer. The session opens at the lower caps, its 1002 goes out, the tip
+// rises and the peer's 1002 is answered at the higher tip, then a reorg
+// lowers it again. The response to the first 1002 leaves the higher tip's
+// caps in force; the response to the next releases them. Red edit: release
+// the tips sent after the outstanding 1002 in
+// `Advertised::timed_sync_answered` (keep `sent` alone); the block after
+// the first response then closes the session.
+session_test!(
+    a_timed_sync_outstanding_at_an_answer_does_not_release_it,
+    async {
+        let mut rig = Rig::new(timed_sync_after(Duration::from_millis(150)));
+        rig.tip.send_modify(|tip| tip.caps = LOWER);
+        let (mut wire, _gap) = rig.accept(inbound_clearnet(48));
+        let _session = rig.establish_inbound(&mut wire).await;
+        our_timed_sync(&mut wire).await;
+        rig.tip
+            .send_modify(|tip| tip.caps = TipCaps::of_empty_sections());
+        peers_timed_sync(&mut rig, &mut wire).await;
+        rig.tip.send_modify(|tip| tip.caps = LOWER);
+        admitted(&mut rig, &mut wire).await;
+        answer_ours(&mut rig, &mut wire).await;
+        admitted(&mut rig, &mut wire).await;
+        our_timed_sync(&mut wire).await;
+        answer_ours(&mut rig, &mut wire).await;
+        refused(&mut rig, &mut wire).await;
+    }
+);
+
+// This node's own 1002 advertises the new tip, but the peer may not have
+// read it yet: until its response, the session reads at the caps of both
+// tips. Red edit: release the held tips where `Advertised::timed_sync_sent`
+// records the 1002; the block the peer sent before its response then
+// closes the session.
+session_test!(our_timed_sync_moves_the_floor_at_its_response, async {
+    let mut rig = Rig::new(timed_sync_after(Duration::from_millis(150)));
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(46));
+    let _session = rig.establish_inbound(&mut wire).await;
+    rig.tip.send_modify(|tip| tip.caps = LOWER);
+    our_timed_sync(&mut wire).await;
+    admitted(&mut rig, &mut wire).await;
+    answer_ours(&mut rig, &mut wire).await;
     refused(&mut rig, &mut wire).await;
 });
 
