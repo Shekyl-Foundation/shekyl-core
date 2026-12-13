@@ -306,7 +306,11 @@ fn home(path: &Path, sddl: &str, made: &mut Vec<Made>, report: &mut Report) -> R
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs());
             let to = aside(path, seconds);
-            move_aside(path, &to).map_err(os("moving an untrusted data home aside"))?;
+            move_aside(path, &to).map_err(|error| Refusal::Aside {
+                path: path.to_path_buf(),
+                to: to.clone(),
+                error: error.to_string(),
+            })?;
             report.moved_aside.push((path.to_path_buf(), to));
         }
     }

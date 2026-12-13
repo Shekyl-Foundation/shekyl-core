@@ -209,6 +209,39 @@ fn a_kept_home_is_kept_and_a_foreign_one_moves_aside() {
     remove(plan, true).expect("the removal");
 }
 
+/// A foreign data home that cannot be moved aside, because a program holds
+/// a file in it without sharing its deletion, stops the install: it is
+/// never adopted, the install is undone, and the refusal names the folder
+/// (RT-P8 item 6: an unelevated racer holding its squat did this on a
+/// Windows host). Red edit: on a failed move, go on to create the home,
+/// and the install finds the foreign folder in place.
+#[test]
+fn a_foreign_home_held_open_stops_the_install() {
+    use shekyl_win_sec::replace::{create_staged, StagedDescriptor};
+
+    let scratch = Scratch::new("held");
+    let plan = &scratch.plan;
+    std::fs::create_dir_all(&plan.root).unwrap();
+    let planted = plan.root.join("planted");
+    // Open from here to the end, sharing reading alone.
+    let held = create_staged(&planted, StagedDescriptor::Inherited).unwrap();
+    let failed = prepared(plan).unwrap_err();
+    assert!(
+        matches!(&failed.refusal, Refusal::Aside { path, .. } if *path == plan.root),
+        "{failed}"
+    );
+    assert_eq!(failed.refusal.code(), "service.path");
+    assert!(failed.undone, "{failed}");
+    assert_eq!(failed.left, Vec::<String>::new(), "{failed}");
+    assert!(planted.exists(), "the foreign folder is left as it was");
+    assert!(Manager::to_install()
+        .unwrap()
+        .open(&plan.name)
+        .unwrap()
+        .is_none());
+    drop(held);
+}
+
 /// An executable a non-administrator can write is refused before anything
 /// is registered: this test's own binary sits in a build directory the
 /// account owns. Red edit: skip the file's check, and the install goes on.

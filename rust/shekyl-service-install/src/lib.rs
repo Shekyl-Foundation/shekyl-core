@@ -430,6 +430,17 @@ pub enum Refusal {
         /// What is wrong with it.
         found: String,
     },
+    /// A data home the installer did not make could not be moved aside, so
+    /// the install stops rather than adopt it. A program holding a file in
+    /// it is the usual cause.
+    Aside {
+        /// The data home.
+        path: PathBuf,
+        /// Where it was to go.
+        to: PathBuf,
+        /// What the system said.
+        error: String,
+    },
     /// A path the service runs from can be written by these accounts.
     Writable {
         /// The path.
@@ -484,7 +495,7 @@ impl Refusal {
             Self::NotWindows => "service.platform",
             Self::NotElevated => "service.elevation",
             Self::NoExecutable(_) => "service.executable",
-            Self::Path { .. } | Self::Writable { .. } => "service.path",
+            Self::Path { .. } | Self::Aside { .. } | Self::Writable { .. } => "service.path",
             Self::Installed(_) => "service.installed",
             Self::NotInstalled(_) => "service.not-installed",
             Self::KeyExists(_) | Self::KeyDescriptor(_) => "service.registry",
@@ -514,6 +525,14 @@ impl fmt::Display for Refusal {
                 path.display()
             ),
             Self::Path { path, found } => write!(f, "{}: {found}.", path.display()),
+            Self::Aside { path, to, error } => write!(
+                f,
+                "{} was not made by the installer, and moving it aside to {} failed: {error}. \
+                 A program may be using a file in it: close that program, or remove the \
+                 folder, then install again.",
+                path.display(),
+                to.display()
+            ),
             Self::Writable { path, writers } => write!(
                 f,
                 "{} can be changed by {}, so anyone with that access could run code as the \
