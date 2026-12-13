@@ -85,10 +85,6 @@ pub const FAILURE_RESET: Duration = Duration::from_secs(24 * 60 * 60);
 /// step 5 (`RPC_CHANNEL_RT_W14_PREFLIGHT.md` D9).
 pub const PRESHUTDOWN_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// How long an install waits for the service to report `SERVICE_RUNNING`,
-/// which it does only once its rendezvous record is published (D1).
-pub const START_WITHIN: Duration = Duration::from_secs(120);
-
 /// How long a removal waits for the service to stop.
 pub const STOP_WITHIN: Duration = Duration::from_secs(120);
 
@@ -324,12 +320,26 @@ pub enum ServiceState {
         /// `ERROR_SERVICE_SPECIFIC_ERROR`.
         specific: u32,
     },
-    /// Starting.
-    StartPending,
+    /// Starting, at this checkpoint.
+    StartPending(Pending),
     /// Running: its rendezvous record is published.
     Running,
-    /// Stopping, paused, or another state.
+    /// Stopping, at this checkpoint.
+    StopPending(Pending),
+    /// Paused, or another state.
     Other,
+}
+
+/// How far a pending service says it is: its checkpoint, and how long it
+/// says the next one may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pending {
+    /// `dwCheckPoint`: the service's count of its reports in this state.
+    /// The service manager's own report, made before the service's process
+    /// connected, is 0.
+    pub checkpoint: u32,
+    /// `dwWaitHint`: how long the service may take to its next report.
+    pub hint: Duration,
 }
 
 /// `ERROR_SERVICE_SPECIFIC_ERROR`: the service stopped with its own code.
@@ -338,19 +348,37 @@ pub const ERROR_SERVICE_SPECIFIC_ERROR: u32 = 1066;
 /// What [`wait`] is over when the service reaches it.
 #[derive(Clone, Copy, Debug)]
 pub enum Goal<'a> {
-    /// `SERVICE_RUNNING`. A stop or a timeout names `log_dir`, where the
-    /// node's log of a failed start is.
+    /// `SERVICE_RUNNING`, for as long as the start reports progress. A stop
+    /// or a stall names `log_dir`, where the node's log of a failed start
+    /// is.
     Running {
         /// The network's data directory.
         log_dir: &'a Path,
     },
-    /// `SERVICE_STOPPED`.
-    Stopped,
+    /// `SERVICE_STOPPED`, within this long: the node's teardown is bounded
+    /// by its own steps (D9).
+    Stopped {
+        /// How long a removal waits.
+        within: Duration,
+    },
 }
 
-/// Wait until the service reaches `goal`: read its state every `poll`
-/// until it does, a start's service stops, or `within` passes, counting
-/// each wait `sleep` makes. A removal and a start share this clock.
+/// Wait until the service reaches `goal`: read its state every `poll`,
+/// counting each wait `sleep` makes, until it does or the wait ends.
+///
+/// A start is waited on for as long as it makes progress, as the service
+/// manager's own clients wait: each new checkpoint starts the wait again,
+/// and a checkpoint the service does not follow within the hint it gave
+/// with it is a stall. A start's length is the node's: the open of a store
+/// the last stop did not close is a repair that reads the whole file, as
+/// long as the file and the disk make it, and it reports as it reads. The
+/// service manager's own report, before the node's process connected
+/// (checkpoint 0), is not the node's: the manager ends that wait itself,
+/// stopping a process that does not connect in time. A state that reports
+/// no progress (paused, or one this build does not name) is held to the
+/// last hint the start gave, and is a stall at once when it gave none. A
+/// start's service that stops ends the wait. A removal's wait ends at its
+/// bound.
 ///
 /// # Errors
 ///
@@ -361,10 +389,14 @@ pub fn wait(
     mut read: impl FnMut() -> std::io::Result<ServiceState>,
     mut sleep: impl FnMut(Duration),
     poll: Duration,
-    within: Duration,
     goal: Goal<'_>,
 ) -> Result<(), Refusal> {
     let mut waited = Duration::ZERO;
+    // The start's last report (whether it was stopping, and its
+    // checkpoint), its hint, and how long ago it was made.
+    let mut last: Option<(bool, u32)> = None;
+    let mut hint = Duration::ZERO;
+    let mut quiet = Duration::ZERO;
     loop {
         let state = read().map_err(|error| Refusal::Os {
             step: "reading the service's state",
@@ -372,7 +404,7 @@ pub fn wait(
         })?;
         match (goal, state) {
             (Goal::Running { .. }, ServiceState::Running)
-            | (Goal::Stopped, ServiceState::Stopped { .. }) => return Ok(()),
+            | (Goal::Stopped { .. }, ServiceState::Stopped { .. }) => return Ok(()),
             (Goal::Running { log_dir }, ServiceState::Stopped { win32, specific }) => {
                 return Err(Refusal::Start {
                     end: StartEnd::Stopped { win32, specific },
@@ -380,22 +412,44 @@ pub fn wait(
                 });
             }
             (
-                Goal::Running { .. } | Goal::Stopped,
-                ServiceState::StartPending | ServiceState::Other,
+                Goal::Running { .. } | Goal::Stopped { .. },
+                ServiceState::StartPending(_) | ServiceState::StopPending(_) | ServiceState::Other,
             )
-            | (Goal::Stopped, ServiceState::Running) => {}
+            | (Goal::Stopped { .. }, ServiceState::Running) => {}
         }
-        if waited >= within {
-            return Err(match goal {
-                Goal::Running { log_dir } => Refusal::Start {
-                    end: StartEnd::NotRunningWithin(within),
-                    log_dir: log_dir.to_path_buf(),
-                },
-                Goal::Stopped => Refusal::Stop { within },
-            });
+        match goal {
+            Goal::Running { log_dir } => {
+                let report = match state {
+                    ServiceState::StartPending(at) => Some((false, at)),
+                    ServiceState::StopPending(at) => Some((true, at)),
+                    _ => None,
+                };
+                match report {
+                    Some((_, at)) if at.checkpoint == 0 => {}
+                    Some((stopping, at)) if last != Some((stopping, at.checkpoint)) => {
+                        last = Some((stopping, at.checkpoint));
+                        hint = at.hint;
+                        quiet = Duration::ZERO;
+                    }
+                    Some(_) | None => {
+                        if quiet >= hint {
+                            return Err(Refusal::Start {
+                                end: StartEnd::Stalled { hint },
+                                log_dir: log_dir.to_path_buf(),
+                            });
+                        }
+                    }
+                }
+            }
+            Goal::Stopped { within } => {
+                if waited >= within {
+                    return Err(Refusal::Stop { within });
+                }
+            }
         }
         sleep(poll);
         waited += poll;
+        quiet += poll;
     }
 }
 
@@ -409,8 +463,12 @@ pub enum StartEnd {
         /// Its own code, when `win32` is [`ERROR_SERVICE_SPECIFIC_ERROR`].
         specific: u32,
     },
-    /// It was still not running after this long.
-    NotRunningWithin(Duration),
+    /// It stopped making progress: no checkpoint followed the last within
+    /// the hint the service gave with it.
+    Stalled {
+        /// The hint.
+        hint: Duration,
+    },
 }
 
 /// Why an install or a removal stopped, each with its own code and the
@@ -573,10 +631,10 @@ impl fmt::Display for Refusal {
                             write!(f, "The node stopped at its start (Windows error {win32}).")?;
                         }
                     }
-                    StartEnd::NotRunningWithin(within) => write!(
+                    StartEnd::Stalled { hint } => write!(
                         f,
-                        "The node was still not running after {} s.",
-                        within.as_secs()
+                        "The node's start made no progress for {} s.",
+                        hint.as_secs()
                     )?,
                 }
                 write!(f, " Its log file in {} says why.", log_dir.display())

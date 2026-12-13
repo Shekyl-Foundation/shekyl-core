@@ -19,11 +19,21 @@
 use shekyl_daemon_config::Platform;
 use shekyl_process::stop::Inherited;
 
-/// How long the service manager may wait between two checkpoints of the
-/// start. A hint, not a deadline: the install's wait for `SERVICE_RUNNING`
-/// is its own. The longest step is the node's open, its store included.
+/// How long the service manager, and the install that waits on it, may
+/// wait for the start's next checkpoint. Each step of the start reports one,
+/// and while the chain store opens so does its work on the file, at most
+/// every [`PROGRESS_EVERY`]. So this bounds the longest silence between two
+/// reports (a step, or one read or write of the store), not the store's
+/// open, whose repair of a file the last stop did not close reads the whole
+/// file three times and takes as long as the file and the disk make it.
 #[cfg(windows)]
 pub(crate) const START_STEP_HINT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The store's open reports each read and write of its file
+/// ([`Starter::store_progress`]); the service manager is told at most this
+/// often, not once per page.
+#[cfg(windows)]
+pub(crate) const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How long the service manager may wait between two checkpoints of the
 /// stop: the RPC's drain, the node's close and the managed Tor's teardown
@@ -110,6 +120,34 @@ impl Starter {
         }
         #[cfg(not(windows))]
         let _ = self;
+    }
+
+    /// What the node's open calls as its chain store works
+    /// ([`shekyl_node::OpenArgs::progress`]): under the service manager, a
+    /// checkpoint of the start, at most every `PROGRESS_EVERY` (built on
+    /// Windows only); at a console, nothing.
+    pub(crate) fn store_progress(&self) -> std::sync::Arc<dyn Fn() + Send + Sync> {
+        #[cfg(windows)]
+        if let Some(status) = self.status {
+            let last = std::sync::Mutex::new(std::time::Instant::now());
+            return std::sync::Arc::new(move || {
+                let mut last = last
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if last.elapsed() < PROGRESS_EVERY {
+                    return;
+                }
+                *last = std::time::Instant::now();
+                if let Err(e) = status.starting(START_STEP_HINT) {
+                    tracing::debug!(
+                        target: "daemon",
+                        "the service manager was not told of the store's progress: {e}"
+                    );
+                }
+            });
+        }
+        let _ = self;
+        std::sync::Arc::new(|| {})
     }
 
     /// The node can be found: its rendezvous record is published. A missed
@@ -204,7 +242,7 @@ pub(crate) fn serve(args: &[std::ffi::OsString], platform: &Platform) -> i32 {
             Control::Preshutdown => shekyl_process::stop::ServiceControl::Preshutdown,
         });
     };
-    match dispatch(body, on_control, STOP_STEP_HINT) {
+    match dispatch(body, on_control, START_STEP_HINT, STOP_STEP_HINT) {
         Ok(status) => status,
         Err(DispatchFault::NotUnderManager) => crate::run::StartEnd::Stderr
             .refuse(&[Diagnostic::new(Code::ServiceNoManager, Source::Cli).option("service")]),

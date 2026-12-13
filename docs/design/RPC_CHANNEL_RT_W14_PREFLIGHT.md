@@ -87,7 +87,16 @@ library (§2, D2).
 - **Readiness:** `SERVICE_START_PENDING`, with checkpoints and wait hints,
   while the configuration, the checks and the store open;
   `SERVICE_RUNNING` only once the rendezvous record is published, so
-  "running" means a client can find the node.
+  "running" means a client can find the node. The first report is made as
+  soon as the handler is registered. Each step reports a checkpoint, and so
+  does the store's open as it reads and writes its file, at most once a
+  second: the open of a store the last stop did not close is a repair that
+  reads the whole file three times, as long as the file and the disk make
+  it, so the 60 s hint bounds the silence between two reports, never the
+  open. A start report once the state has moved on is not made. While the
+  start is pending the service accepts no control, so a shutdown during a
+  long repair ends the process; the next start repairs again, from the
+  file's last commit.
 - **Stopping.** `SERVICE_CONTROL_STOP` and `SERVICE_CONTROL_PRESHUTDOWN`
   feed `shekyl-process`'s one stop path, reported as `SERVICE_STOP_PENDING`
   with checkpoints.
@@ -137,8 +146,13 @@ repairing) at each step:
 4. **Creates the data home** with its final descriptor at creation, and
    reads it back (D3).
 5. **Creates the network's registry subkey** with its final DACL (D3).
-6. **Starts the service** and waits for `SERVICE_RUNNING`. A start that
-   does not reach it undoes the install, as any failure after the
+6. **Starts the service** and waits for `SERVICE_RUNNING`, for as long as
+   the start makes progress, as the service manager's own clients wait:
+   each new checkpoint starts the wait again, and a checkpoint not followed
+   within the hint the service gave with it is a stall
+   (`service.start`). The service manager's report before the process
+   connected (checkpoint 0) is the manager's to end. A start that
+   does not reach running undoes the install, as any failure after the
    registration does: a service left registered would restart on failure
    and again at every boot. A directory the node wrote its log into stays,
    with exactly the installer's descriptor, so the log says why.

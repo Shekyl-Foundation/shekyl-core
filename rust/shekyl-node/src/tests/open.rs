@@ -47,6 +47,7 @@ fn every_networks_node_connects_its_own_pinned_genesis() {
             protocol_version: 1,
             release_build: false,
             supervisor: None,
+            progress: std::sync::Arc::new(|| {}),
             request_stop: Arc::new(|| {}),
             plan: test_plan(&config),
         })
@@ -144,6 +145,7 @@ fn stop_closes_the_store_withdraws_the_board_and_a_second_stop_is_a_no_op() {
         ApplyPolicy::Full,
         horizons,
         &GenesisPin::NONE,
+        &shekyl_chain_store::store::OpenProgress::none(),
     )
     .expect("the store closed, so it opens again");
     let snap = store.begin_read().expect("read");
@@ -309,6 +311,7 @@ fn a_newer_chain_file_is_refused_an_older_one_replaced_and_a_corrupt_one_kept() 
             protocol_version: 1,
             release_build: false,
             supervisor: None,
+            progress: std::sync::Arc::new(|| {}),
             request_stop: Arc::new(|| {}),
             plan: test_plan(&config),
         })
@@ -370,6 +373,7 @@ fn a_regtest_node_refuses_a_testnet_store_and_leaves_it_unwritten() {
             protocol_version: 1,
             release_build: false,
             supervisor: None,
+            progress: std::sync::Arc::new(|| {}),
             request_stop: Arc::new(|| {}),
             plan: test_plan(config),
         })
@@ -444,6 +448,7 @@ fn a_start_a_live_reader_stops_writes_nothing_to_the_data_directory() {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     });
@@ -506,6 +511,7 @@ fn one_archival_lever_opens_and_a_cap_outside_the_epoch_does_not() {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     })
@@ -526,6 +532,7 @@ fn one_archival_lever_opens_and_a_cap_outside_the_epoch_does_not() {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&refused),
     });
@@ -560,6 +567,7 @@ fn the_state_at_open_reads_the_declaration_not_the_network() {
                 protocol_version: 1,
                 release_build: false,
                 supervisor: None,
+                progress: std::sync::Arc::new(|| {}),
                 request_stop: Arc::new(|| {}),
                 plan: test_plan(&config),
             })

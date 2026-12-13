@@ -13,8 +13,10 @@
 //! service manager, the connect fails at once and nothing runs
 //! ([`DispatchFault::NotUnderManager`]).
 //!
-//! - **Starting:** `SERVICE_START_PENDING`, a checkpoint per
-//!   [`Status::starting`], accepting no control.
+//! - **Starting:** `SERVICE_START_PENDING`, reported as soon as the
+//!   handler is registered and then a checkpoint per [`Status::starting`],
+//!   accepting no control. A start report once the state has moved on is
+//!   not made.
 //! - **Running:** [`Status::running`], once the program can be reached; it
 //!   accepts the stop and pre-shutdown controls.
 //! - **Stopping:** the handler reports `SERVICE_STOP_PENDING` itself, before
@@ -91,6 +93,7 @@ type Body = Box<dyn FnOnce(&'static Status) -> i32 + Send>;
 struct Dispatch {
     body: Option<Body>,
     on_control: fn(Control),
+    start_hint: Duration,
     stop_hint: Duration,
     /// The body's exit status, once it returned.
     exit: Option<i32>,
@@ -116,7 +119,9 @@ fn dispatch_state() -> std::sync::MutexGuard<'static, Option<Dispatch>> {
 
 /// Run `body` as this process's service, under the service manager. Blocks
 /// until the body has returned and its stop is reported; returns the body's
-/// exit status. `on_control` is called on the dispatcher's thread for each
+/// exit status. The start is reported, with `start_hint`, before the body
+/// runs: the service manager's own report, made before the process
+/// connected, is not the service's. `on_control` is called on the dispatcher's thread for each
 /// stop or pre-shutdown control, after the handler reported
 /// `SERVICE_STOP_PENDING` with `stop_hint` as its wait hint, and must
 /// return at once. A process enters this once.
@@ -130,11 +135,13 @@ fn dispatch_state() -> std::sync::MutexGuard<'static, Option<Dispatch>> {
 pub fn dispatch(
     body: impl FnOnce(&'static Status) -> i32 + Send + 'static,
     on_control: fn(Control),
+    start_hint: Duration,
     stop_hint: Duration,
 ) -> Result<i32, DispatchFault> {
     *dispatch_state() = Some(Dispatch {
         body: Some(Box::new(body)),
         on_control,
+        start_hint,
         stop_hint,
         exit: None,
         unregistered: None,
@@ -203,12 +210,14 @@ unsafe extern "system" fn service_main(argc: u32, argv: *mut PWSTR) {
         return;
     }
     let status = STATUS.get_or_init(|| Status::new(handle));
-    let body = dispatch_state()
+    let taken = dispatch_state()
         .as_mut()
-        .and_then(|state| state.body.take());
-    let Some(body) = body else {
+        .and_then(|state| Some((state.body.take()?, state.start_hint)));
+    let Some((body, start_hint)) = taken else {
         return;
     };
+    // The service's first report, before anything of the body runs.
+    drop(status.starting(start_hint));
     let exit = body(status);
     if let Some(state) = dispatch_state().as_mut() {
         state.exit = Some(exit);
@@ -276,13 +285,19 @@ impl Status {
     }
 
     /// `SERVICE_START_PENDING`, the next checkpoint, and `hint`: how long
-    /// the service manager may wait for the next report.
+    /// the service manager may wait for the next report. Once the service
+    /// has reported another state (running, stopping), a start report is
+    /// late, and is not made.
     ///
     /// # Errors
     ///
     /// The OS error.
     pub fn starting(&self, hint: Duration) -> io::Result<()> {
-        self.pending(SERVICE_START_PENDING, hint)
+        let mut reported = self.lock();
+        if reported.0 != SERVICE_START_PENDING {
+            return Ok(());
+        }
+        self.pending(&mut reported, SERVICE_START_PENDING, hint)
     }
 
     /// `SERVICE_RUNNING`, accepting the stop and pre-shutdown controls.
@@ -309,11 +324,12 @@ impl Status {
     ///
     /// The OS error.
     pub fn stopping(&self, hint: Duration) -> io::Result<()> {
-        self.pending(SERVICE_STOP_PENDING, hint)
+        self.pending(&mut self.lock(), SERVICE_STOP_PENDING, hint)
     }
 
-    fn pending(&self, state: u32, hint: Duration) -> io::Result<()> {
-        let mut reported = self.lock();
+    /// Report `state` under the lock its caller holds: the next checkpoint
+    /// of the state last reported, or the first of a new one.
+    fn pending(&self, reported: &mut (u32, u32), state: u32, hint: Duration) -> io::Result<()> {
         let checkpoint = if reported.0 == state {
             reported.1.saturating_add(1)
         } else {
@@ -403,6 +419,7 @@ mod tests {
         *super::dispatch_state() = Some(Dispatch {
             body: None,
             on_control: record,
+            start_hint: std::time::Duration::from_secs(60),
             stop_hint: std::time::Duration::from_secs(60),
             exit: None,
             unregistered: None,
@@ -431,5 +448,31 @@ mod tests {
                 .as_slice(),
             &[Control::Stop, Control::Preshutdown]
         );
+    }
+
+    /// A start report is made while the start is pending, and not once the
+    /// service has reported another state: the store's progress reports
+    /// from the opening thread, and a late one must not take a running
+    /// service back to starting. The handle is no service's, so every
+    /// report the system is asked to make fails, which is how the test
+    /// tells a report made from one not made. Red edit: drop the state
+    /// check in `starting`, and the late report is made (and fails here).
+    #[test]
+    fn a_start_report_is_not_made_once_the_state_moved_on() {
+        use super::Status;
+        use std::time::Duration;
+        use windows_sys::Win32::System::Services::{SERVICE_RUNNING, SERVICE_START_PENDING};
+
+        let status = Status::new(std::ptr::null_mut());
+        assert!(
+            status.starting(Duration::from_secs(60)).is_err(),
+            "a pending start's report is made"
+        );
+        assert_eq!(*status.lock(), (SERVICE_START_PENDING, 1));
+        assert!(status.running().is_err(), "the running report is made");
+        status
+            .starting(Duration::from_secs(60))
+            .expect("a late start report is not made");
+        assert_eq!(*status.lock(), (SERVICE_RUNNING, 0));
     }
 }

@@ -116,10 +116,10 @@ pub enum State {
         /// `dwServiceSpecificExitCode`.
         specific: u32,
     },
-    /// `SERVICE_START_PENDING`.
-    StartPending,
-    /// `SERVICE_STOP_PENDING`.
-    StopPending,
+    /// `SERVICE_START_PENDING`, at this checkpoint.
+    StartPending(Progress),
+    /// `SERVICE_STOP_PENDING`, at this checkpoint.
+    StopPending(Progress),
     /// `SERVICE_RUNNING`.
     Running,
     /// `SERVICE_CONTINUE_PENDING`.
@@ -130,6 +130,15 @@ pub enum State {
     Paused,
     /// A state this build does not name, by its number.
     Other(u32),
+}
+
+/// A pending service's progress, as it last reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// `dwCheckPoint`.
+    pub checkpoint: u32,
+    /// `dwWaitHint`.
+    pub hint: Duration,
 }
 
 /// How the service manager starts the service. A value this install asks
@@ -753,13 +762,17 @@ impl Service {
         // SAFETY: the buffer holds the `SERVICE_STATUS_PROCESS` the call
         // filled.
         let status = unsafe { &*buffer.as_ptr().cast::<SERVICE_STATUS_PROCESS>() };
+        let progress = Progress {
+            checkpoint: status.dwCheckPoint,
+            hint: Duration::from_millis(u64::from(status.dwWaitHint)),
+        };
         Ok(match status.dwCurrentState {
             SERVICE_STOPPED => State::Stopped {
                 win32: status.dwWin32ExitCode,
                 specific: status.dwServiceSpecificExitCode,
             },
-            SERVICE_START_PENDING => State::StartPending,
-            SERVICE_STOP_PENDING => State::StopPending,
+            SERVICE_START_PENDING => State::StartPending(progress),
+            SERVICE_STOP_PENDING => State::StopPending(progress),
             SERVICE_RUNNING => State::Running,
             SERVICE_CONTINUE_PENDING => State::ContinuePending,
             SERVICE_PAUSE_PENDING => State::PausePending,

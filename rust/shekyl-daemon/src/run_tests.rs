@@ -139,6 +139,7 @@ fn offline_node(d: &Path, data: &Path, log: &Path) -> (DaemonConfig, shekyl_node
         request_stop: Arc::new(crate::stop::request_stop),
         plan: network::plan(&config, [3u8; 16]),
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
     })
     .expect("the node opens");
     (config, node)

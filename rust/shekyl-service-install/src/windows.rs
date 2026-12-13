@@ -15,15 +15,15 @@ use shekyl_win_sec::install::{
     PathKind,
 };
 use shekyl_win_sec::service::{
-    self as scm, delay_words, FailureAction, Manager, ProcessKind, Service, ServiceSpec, SidKind,
-    StartMode, State, SERVICE_SID_TYPE_RESTRICTED,
+    self as scm, delay_words, FailureAction, Manager, ProcessKind, Progress, Service, ServiceSpec,
+    SidKind, StartMode, State, SERVICE_SID_TYPE_RESTRICTED,
 };
 
 use crate::{
     aside, network_dir_sddl, network_key_sddl, parent_key_sddl, root_sddl, wait,
-    with_status_for_all, Failed, Goal, Judged, Plan, Refusal, Report, ServiceState,
+    with_status_for_all, Failed, Goal, Judged, Pending, Plan, Refusal, Report, ServiceState,
     FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
-    START_WITHIN, STOP_WITHIN,
+    STOP_WITHIN,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -423,8 +423,9 @@ fn release_service(name: &str, left: &mut Vec<String>) {
             || service.state().map(neutral),
             std::thread::sleep,
             POLL,
-            STOP_WITHIN,
-            Goal::Stopped,
+            Goal::Stopped {
+                within: STOP_WITHIN,
+            },
         )
         .is_ok();
     let deleted = service.delete().is_ok();
@@ -446,7 +447,6 @@ fn start(plan: &Plan) -> Result<(), Refusal> {
         || service.state().map(neutral),
         std::thread::sleep,
         POLL,
-        START_WITHIN,
         Goal::Running {
             log_dir: &plan.data_dir,
         },
@@ -476,8 +476,9 @@ pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
             || service.state().map(neutral),
             std::thread::sleep,
             POLL,
-            STOP_WITHIN,
-            Goal::Stopped,
+            Goal::Stopped {
+                within: STOP_WITHIN,
+            },
         )?;
         service.delete().map_err(os("deleting the service"))?;
     }
@@ -495,9 +496,17 @@ pub fn remove(plan: &Plan, data: bool) -> Result<(), Refusal> {
 fn neutral(state: State) -> ServiceState {
     match state {
         State::Stopped { win32, specific } => ServiceState::Stopped { win32, specific },
-        State::StartPending => ServiceState::StartPending,
+        State::StartPending(at) => ServiceState::StartPending(pending(at)),
         State::Running => ServiceState::Running,
+        State::StopPending(at) => ServiceState::StopPending(pending(at)),
         _ => ServiceState::Other,
+    }
+}
+
+const fn pending(at: Progress) -> Pending {
+    Pending {
+        checkpoint: at.checkpoint,
+        hint: at.hint,
     }
 }
 
