@@ -676,10 +676,14 @@ async fn a_worker_held_mid_proof_leaves_the_owner_serving() {
 /// never granted. A body a block carried is proved on the chain lane, which
 /// is granted that last permit, and answered. Once the `Chain` permit is
 /// given back, the third relayed proof runs.
+/// Nothing is asserted while the test holds proofs: a panic then would hang
+/// the owner's stop on them, so what is seen is kept and asserted after
+/// the release.
 /// Red edits: let the relayed lane take a permit with one free (the third
-/// relayed proof takes the last, and the carried body waits for it); put
-/// the pool's relayed class above its chain class (the waiting relayed
-/// proof holds the carried body off the free permit).
+/// relayed proof takes the last: no relayed proof waits, and the carried
+/// body is not answered while the `Chain` permit is held); put the pool's
+/// relayed class above its chain class (the waiting relayed proof holds the
+/// carried body off the free permit: it is not answered).
 #[tokio::test]
 async fn the_chain_lane_is_granted_the_last_permit_and_the_relayed_lane_never_is() {
     let budget = floor_budget();
@@ -705,10 +709,8 @@ async fn the_chain_lane_is_granted_the_last_permit_and_the_relayed_lane_never_is
         .zip(spends)
         .map(|(door, tx)| offer_through(door, tx, Carriage::Stem))
         .collect();
-    await_runs(&pool, relayed - 1);
-    await_permit_waiters(&budget, Class::PoolRelayed, 1);
-    // Kept, not asserted yet: a panic while the workers are held would hang
-    // the owner's stop on them.
+    let granted_ran = runs_reached(&pool, relayed - 1);
+    let third_waited = permit_waiters_reached(&budget, Class::PoolRelayed, 1);
     let carried = node
         .carried(vec![carried_body])
         .expect("the owner runs")
@@ -717,7 +719,7 @@ async fn the_chain_lane_is_granted_the_last_permit_and_the_relayed_lane_never_is
     let relayed_held = budget.held(Class::PoolRelayed);
     let relayed_waiting = budget.waiting(Class::PoolRelayed);
     drop(chain);
-    await_runs(&pool, relayed + 1);
+    let third_ran = runs_reached(&pool, relayed + 1);
     pool.probe.release();
     let answers: Vec<_> = waiting
         .iter()
@@ -726,6 +728,14 @@ async fn the_chain_lane_is_granted_the_last_permit_and_the_relayed_lane_never_is
     drop(peers);
     drop(pool);
     scenario.close().await;
+    assert!(
+        granted_ran,
+        "the relayed lane's two granted proofs never ran"
+    );
+    assert!(
+        third_waited,
+        "no relayed proof waited for its permit: the relayed lane took the last"
+    );
     let carried = carried.expect("the chain lane is granted the last permit");
     assert!(
         matches!(
@@ -743,6 +753,10 @@ async fn the_chain_lane_is_granted_the_last_permit_and_the_relayed_lane_never_is
     assert_eq!(
         runs_while_held, relayed,
         "the relayed lane's two granted runs and the chain's carried body, no other"
+    );
+    assert!(
+        third_ran,
+        "the third relayed proof runs once a second permit is free"
     );
     assert!(answers.iter().all(admitted), "{answers:?}");
 }
@@ -771,7 +785,10 @@ async fn a_worker_waiting_for_its_permit_ends_when_the_owner_stops() {
         .collect();
     let peer = pool.owner.outside(Outside::Peer(1));
     let _unanswered = offer_through(&peer, tx, Carriage::Stem);
-    await_permit_waiters(&budget, Class::PoolRelayed, 1);
+    assert!(
+        permit_waiters_reached(&budget, Class::PoolRelayed, 1),
+        "the relayed proof never waited for a permit"
+    );
     drop(peer);
     let (stopped_tx, stopped) = mpsc::channel();
     let stopping = std::thread::spawn(move || {
@@ -789,16 +806,30 @@ async fn a_worker_waiting_for_its_permit_ends_when_the_owner_stops() {
     assert_eq!(budget.waiting(Class::PoolRelayed), 0);
 }
 
-/// Wait until `count` threads of `class` wait for a permit.
-fn await_permit_waiters(budget: &Budget, class: Class, count: usize) {
+/// Whether `count` threads of `class` came to wait for a permit within
+/// [`WAIT`]. A bool, not a panic, for a test that holds proofs.
+fn permit_waiters_reached(budget: &Budget, class: Class, count: usize) -> bool {
     let deadline = std::time::Instant::now() + WAIT;
     while budget.waiting(class) < count {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "no {class:?} proof ever waited for its permit"
-        );
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    true
+}
+
+/// Whether the owner's workers started `runs` proofs within [`WAIT`]. A
+/// bool, not a panic, for a test that holds proofs.
+fn runs_reached(pool: &OnCopy, runs: u64) -> bool {
+    let deadline = std::time::Instant::now() + WAIT;
+    while pool.probe.runs() < runs {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
 }
 
 /// Wait until the owner's workers have started `runs` proofs.

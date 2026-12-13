@@ -275,7 +275,7 @@ managed Tor, a log file.
 | RPC runtime | `daemon-rpc` (`shekyl-daemon-rpc/src/run.rs:42-47`) | 2 workers; 1 blocking, shared by every RPC blocking call, `calc_pow` included | process | I/O; CPU for `calc_pow` |
 | Hasher | `shekyl-hasher-build` (`shekyl-hasher/src/lib.rs:615`) | 1 | process | CPU while it builds a cache, under a permit |
 | Pool owner | `pool-owner` (`shekyl-mempool/src/owner/core.rs:721`) | 1 | process | coordination |
-| Pool proof workers | `pool-proof-0..2` (`core.rs:689`) | `PROOF_WORKERS = 3`, a constant never scaled by the cores (`owner/lanes.rs:39-51`) | process | CPU at the tip; idle while the node is behind |
+| Pool proof workers | `pool-proof-0..` (`shekyl-mempool/src/owner/core.rs`, `spawn_judged`) | `proof_workers`: one fewer than `P`, at least two; 3 on the floor device (`owner/lanes.rs`) | process | CPU under a `PoolChain` or `PoolRelayed` permit; the relayed lane idle while the node is behind |
 | Node runtime: ingest, follower, spans | `shekyl-node` (`shekyl-node/src/lib.rs:425-431`) | `P` workers; blocking up to `P` + window + 1 (`lib.rs:143-145`): 69 on the floor device, with `P = 4` and window 64 | process; blocking threads on demand | I/O; blocking threads CPU (forms, claims, the template) |
 | Switch lanes | scoped (`shekyl-chain-ingest/src/plan_form.rs:227`) | `P` per switch, outside every runtime's cap | per switch | CPU, a permit per hash |
 | Found-block sink | `shekyl-found` (`shekyl-chain-ingest/src/follower/sink.rs:57`) | 1 | process | waits |
@@ -297,7 +297,7 @@ These are caps from the code, not counts from a run.
 **The budgets that exist.**
 
 - **The hash budget**: `P` permits, one hasher (`shekyl-node/src/lib.rs:347-352`). It covers every RandomX hash and cache build, and the whole of a hashed form, the block's signature and proof checks included.
-- **The pool's proof workers**: a fixed 3, one kept for the chain, outside the hash budget (`lanes.rs:39-51`).
+- **The pool's proof workers**: one fewer than `P` and at least two, one kept for the chain, each proof under a permit of the processor budget (`lanes.rs`, `proof_workers`; item 2 below).
 - **Each runtime's caps** on workers and blocking threads. Only the node's and the sync owner's follow `P`. The RPC's, the transport's and the supervision runtime's are structural floors, "not a measured budget" (`shekyl-daemon-rpc/src/run.rs:39-41`).
 - **Rate buckets**, which bound work per second, not threads: the RPC's hash budget and its handshake budget.
 
