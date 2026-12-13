@@ -102,11 +102,14 @@ library (§2, D2).
   start lasts as long as a store's repair. The node arms its stops once
   its store is open. A stop before that is taken by nothing, and ends the
   process at once, as a Unix stop before the handlers are installed does:
-  the dispatcher reports the service stopped, cleanly, so no failure
-  action starts it again, and ends the process. The next start repairs the
-  store again, from the file's last commit. A stop after the arm, before
-  `SERVICE_RUNNING`, is the node's clean stop, and the running report is
-  not made.
+  the handler reports the service stopped, cleanly, so no failure action
+  starts it again, and answers the control; the dispatcher, returning once
+  the service is stopped, ends the process. A process ended inside the
+  handler breaks the control's pipe, and `sc stop` and the removal read
+  the stop as failed (`ERROR_BROKEN_PIPE`, measured on a Windows host).
+  The next start repairs the store again, from the file's last commit. A
+  stop after the arm, before `SERVICE_RUNNING`, is the node's clean stop,
+  and the running report is not made.
 - **A refused start** stops with `ERROR_SERVICE_SPECIFIC_ERROR`, the
   daemon's typed code as the service-specific exit code, and its words in
   the log file.
