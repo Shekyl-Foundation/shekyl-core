@@ -590,7 +590,7 @@ fn supervise(
         &config.tor,
         config.clearnet_on(),
         config.network.ports().p2p,
-        &config.data_dir,
+        tor::root(&config.data_dir, config.run_mode),
         pool.handle(),
         node.network().clone(),
     );

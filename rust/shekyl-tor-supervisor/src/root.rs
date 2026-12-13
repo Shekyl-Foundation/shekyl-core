@@ -34,7 +34,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use fd_lock::RwLock;
-use shekyl_tor_control_client::directory_cache::GuardState;
+use shekyl_tor_control_client::directory_cache::{DirectoryCache, GuardState, KeptAccess};
 
 /// The lock file inside every root. Not a sweep target.
 pub const LOCK_FILE_NAME: &str = "instance.lock";
@@ -45,12 +45,15 @@ pub const LOCK_FILE_NAME: &str = "instance.lock";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceRoot {
     dir: PathBuf,
+    /// Who may reach the directories it keeps across boots.
+    access: KeptAccess,
 }
 
 /// One instance's root, claimed: the directory exists, only its account can
 /// write it, and this process holds its lock until the root drops.
 pub struct ClaimedRoot {
     dir: PathBuf,
+    access: KeptAccess,
     // Held, not read: dropping it closes the handle, which releases the
     // lock (module doc).
     _lock: RwLock<File>,
@@ -163,10 +166,26 @@ impl RootRefused {
 }
 
 impl InstanceRoot {
-    /// The root at `dir`. Nothing is made or opened.
+    /// The root at `dir`, for a node its operator runs: what it keeps across
+    /// boots is this account's alone ([`KeptAccess::OwnerOnly`]). Nothing is
+    /// made or opened.
     #[must_use]
     pub fn at(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            access: KeptAccess::OwnerOnly,
+        }
+    }
+
+    /// The root at `dir` in a service's home, for the node the service
+    /// manager runs: what it keeps across boots takes the home's access list
+    /// ([`KeptAccess::Home`]). Nothing is made or opened.
+    #[must_use]
+    pub fn in_service_home(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            access: KeptAccess::Home,
+        }
     }
 
     /// The root's directory.
@@ -179,7 +198,7 @@ impl InstanceRoot {
     /// nothing is read or written here.
     #[must_use]
     pub fn guard_state(&self, service_id: &str) -> GuardState {
-        GuardState::for_onion(&self.dir, service_id)
+        GuardState::for_onion(&self.dir, service_id, self.access)
     }
 
     /// Hold this root as another process would, so a host's tests can show
@@ -231,7 +250,11 @@ impl InstanceRoot {
             }
             Err(error) => return Err(unusable(error)),
         }
-        Ok(ClaimedRoot { dir, _lock: lock })
+        Ok(ClaimedRoot {
+            dir,
+            access: self.access,
+            _lock: lock,
+        })
     }
 }
 
@@ -242,15 +265,16 @@ impl ClaimedRoot {
         &self.dir
     }
 
-    /// The public directory cache, kept in this root.
-    pub(crate) fn cache_dir(&self) -> PathBuf {
-        self.dir.join(crate::data_dir::CACHE_DIR_NAME)
+    /// The public directory cache, kept in this root with the root's
+    /// [`KeptAccess`].
+    pub(crate) fn cache(&self) -> DirectoryCache {
+        DirectoryCache::at(self.dir.join(crate::data_dir::CACHE_DIR_NAME), self.access)
     }
 
     /// A persistent onion's guard state, kept in this root.
     #[cfg(test)]
     pub(crate) fn guard_state(&self, service_id: &str) -> GuardState {
-        GuardState::for_onion(&self.dir, service_id)
+        GuardState::for_onion(&self.dir, service_id, self.access)
     }
 }
 
