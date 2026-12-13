@@ -464,6 +464,14 @@ the standard weight-priced floor fee; there is no fee-less class (gate-4
    the consensus-admitted Q11 zero-fee-input claim (fee out of the mint),
    then `Release` funds from the claimed output — the exit chain is
    constructible from zero pool balance whenever anything is claimable.
+   **That claim does not balance under `CEN-H22` as landed, and the
+   relaxation is not built:** the whole mint is on the debit side and the
+   public reward outputs must sum to it, so no fee can come out of the
+   mint, and the wallet refuses a claim with no fee inputs. `SL-D13`
+   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4, ruled 2026-12-12
+   and 2026-12-13) rules the fee from the mint for every claim, the
+   release's fee from the bond it returns, and no reserve; the rest of
+   this item is swept at that build.
 3. **No fee knob.** The fee is the canonical per-block floor at construction
    time — deterministic given (weight, floor params), no estimator
    multiplier, no user-visible control. A tunable fee on a `P`-attributed

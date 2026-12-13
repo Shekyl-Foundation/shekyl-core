@@ -1,20 +1,20 @@
 # Market stake entry: users pick their own shards and `stake` bonds them
 
-**Status:** OPEN, Round 0 (posed 2026-12-12; SL-D9…SL-D19 PROPOSED, not
-ruled, each with a recommendation). The maintainer opened this round on
-2026-12-12 as the discharge of `StakeError::NoShardsAvailable` (`-29505`).
-Target alpha.14; alpha.13 does not wait for it. No code is built for it.
+**Status:** OPEN — SL-D9…SL-D19 **RULED** (Rick, 2026-12-12 and
+2026-12-13); the build has not started. The maintainer opened this round
+on 2026-12-12 as the discharge of `StakeError::NoShardsAvailable`
+(`-29505`). Target alpha.14; alpha.13 does not wait for it. No code is
+built for it.
 
-**Ground:** `shekyl-core` `feat/single-stake-entry` at `4e22a86203`. The
-round stands on [`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md)'s build,
-which is on that branch. Every `file:line` below was read at that commit.
-Paths under `engine/` are in `rust/shekyl-engine-core/src/engine/`.
+**Ground:** `shekyl-core` `dev` at `d91f996066` (the #1790 merge). Every
+`file:line` below was read at that commit. Paths under `engine/` are in
+`rust/shekyl-engine-core/src/engine/`.
 
 **Identifier family:** `SL-D`, the shard selection list's
 ([`ARCHIVAL_SHARD_SELECTION_LIST.md`](ARCHIVAL_SHARD_SELECTION_LIST.md),
 SL-D1…SL-D8, ruled). This round continues it at `SL-D9`; its index row in
 [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 names both
-documents. The findings are this document's §3.1…§3.14 and carry no
+documents. The findings are this document's §3.1…§3.16 and carry no
 identifiers of their own.
 
 ## 1. The purpose and the gap
@@ -23,9 +23,8 @@ Alpha.14 is the cut where a user picks shards and stakes on them.
 
 Alpha.13 runs the complete-tree posture on the Foundation's seeds from
 the start of its chain, so every shard that chain forms is kept there.
-Alpha.14's selection is tested against the shards the seeds have kept.
-So the alpha.13 chain carries into alpha.14, and this round changes no
-consensus rule.
+Alpha.14's selection is tested against the shards the seeds have kept,
+and the alpha.13 chain carries into alpha.14.
 
 Today `stake { amount, posture }` posts one posture, the complete tree. A
 complete tree is outside the reward market and its epoch claim pays
@@ -33,16 +32,17 @@ nothing. The market posture is refused before anything is read:
 `StakePosture::planned` returns `NoShardsAvailable` for `Market`
 (`engine/bond_orchestrator.rs:497`). So no wallet can earn from serving,
 and the one walk that shows a paid claim builds its market bond by
-composing engine functions inside the test process (`FixtureStake::MarketBond`,
-`engine/regtest_e2e.rs:4949`).
+composing engine functions inside the test process
+(`FixtureStake::MarketBond`, `engine/regtest_e2e.rs`).
 
 This round makes `stake` with the market posture take the shards the
-user picks, or pick for a user who names none, get each shard's bodies,
-post the bond, serve, and claim a paid epoch, through `shekyl-wallet-rpc`.
+user picks, or draw them for a user who names none, get each shard's
+bodies, post the bond, serve, and claim a paid epoch, through
+`shekyl-wallet-rpc`.
 
 **Getting the shard is in this round's build.** Most shards a user picks
-are past their own node's discard point (§3.4). A market fill takes each
-shard one of two ways:
+are past their own node's discard point (§3.4). A fill takes each shard
+one of two ways:
 
 - from the user's own node, while the node still holds it;
 - otherwise through the WSS-Q9 handoff: the daemon fetches the shard from
@@ -62,25 +62,25 @@ reopen them.
   SL-D1…SL-D8). Consensus assigns no shard. The list is derived from bond
   records at the tip and never stored. It is ordered by
   `scarcity_micro(bonded + 1, …)` and carries the bonded and served
-  counts. It never feeds anything consensus checks. §10.1 there says the
-  market posture posts the operator-selected `ShardSet` when this round
-  lands.
-- **The daemon's `shard_coverage`** (`rust/shekyl-daemon-rpc/src/reads.rs:915`)
+  counts. It never feeds anything consensus checks.
+- **The daemon's `shard_coverage`** (`rust/shekyl-daemon-rpc/src/reads.rs`)
   is that list, ordered by `order_shard_coverage`
-  (`rust/shekyl-archival-retention/src/shard_coverage.rs:62`).
+  (`rust/shekyl-archival-retention/src/shard_coverage.rs`).
 - **Fill, then post, as a type.** `FilledHoldings` and `Engine::fill_market`
-  (`engine/holdings_fill.rs:414`). The fill's bytes come only from the
-  wallet's own node.
+  (`engine/holdings_fill.rs`).
 - **The recovery handoff** (WSS-Q9, [`WALLET_SIDE_STORE.md`](WALLET_SIDE_STORE.md)
   §6.5.4), ruled 2026-09-19 and not built: the daemon's recovery fetch
   hands a shard to the persona's store through the fill's own write path,
-  checked by txid, and the daemon retains nothing. Until it is built a
-  discarded shard is refused `-29539`.
+  checked by txid, and the daemon retains nothing.
 - **The bond's amount.** `bond_floor_of`
-  (`rust/shekyl-archival-retention/src/bond_floor.rs:43`):
-  `bond_floor_atomic × |shards|`, 0.75 SKL a shard.
-- **The single `stake` verb and its plan** (SV-Q1…SV-Q7). The plan
-  persists its posture.
+  (`rust/shekyl-archival-retention/src/bond_floor.rs`):
+  `bond_floor_atomic × |shards|`, 0.75 SKL a shard today. The bond-sizing
+  round ([`ARCHIVAL_BOND_SIZING.md`](ARCHIVAL_BOND_SIZING.md)) is separate
+  work; its only link to this round is that SL-D10 prices the bond
+  through consensus.
+- **The single `stake` verb and its plan** (SV-Q1…SV-Q7,
+  [`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md)). The plan persists its
+  posture. SV-Q1's order, fill then fund, is what alpha.13 runs.
 - **Admission of a market join** (`CEN-J15`,
   [`CONSENSUS_RULE_CENSUS.md`](CONSENSUS_RULE_CENSUS.md)), and **the pull
   window and fill order** ([`WALLET_SIDE_STORE.md`](WALLET_SIDE_STORE.md)
@@ -91,21 +91,20 @@ reopen them.
 ### 3.1 The plan and the due already carry a market bond
 
 `PlannedPosture::Market { shard_ids }` is in the persisted plan
-(`rust/shekyl-engine-state/src/pending_post_block/plan.rs:42`).
+(`rust/shekyl-engine-state/src/pending_post_block/plan.rs`).
 `planned_holdings` turns it into `ShardSetCompact` holdings
-(`engine/bond_orchestrator.rs:476`). At the due the plan is filled through
-`fill_market` (`engine/bond_due.rs:315`) and signed from the
-`FilledHoldings` it returns. What is missing is the request: a shard set
-to put in the plan, and the gates that read it.
+(`engine/bond_orchestrator.rs`). At the due the plan is filled through
+`fill_market` (`engine/bond_due.rs`) and signed from the `FilledHoldings`
+it returns. What is missing is the request: a shard set to put in the
+plan, and the gates that read it.
 
 ### 3.2 The request fills and prices a complete tree, whatever the posture
 
 After `posture.planned()`, `stake_entry` calls `fill_complete_tree`
-unconditionally (`engine/bond_orchestrator.rs:993`), and its amount gate
-prices the cheapest bond, a complete tree's one floor
-(`stake_requirement`, `engine/p_lane_fee.rs:370`). A market request needs
-`fill_market` and a requirement priced on the set it names: the bond is
-`0.75 SKL × |S|`, and the post's fee grows with the shard list.
+unconditionally, and its amount gate prices the cheapest bond, a complete
+tree's one floor (`stake_requirement`, `engine/p_lane_fee.rs`). A market
+request needs a requirement priced on the set it names: the bond grows
+with the shard count, and the post's fee grows with the shard list.
 
 ### 3.3 Consensus does judge a market join: closed, final, priced, and viable
 
@@ -119,21 +118,21 @@ admitting block's parent:
   slash watermark. No row refuses;
 - the set credits at least `ADMISSION_MIN_WORK_MILLI` (1) at
   `scarcity(r_market + 1)` summed over the set (`check_admission`,
-  `rust/shekyl-archival-retention/src/admission.rs:425`).
+  `rust/shekyl-archival-retention/src/admission.rs`).
 
 SL-D8's "every shard stays legal" is true of the wallet's list, which
-hides nothing. It is not true of consensus. This round changes no
-consensus rule, so the wallet's pick has to satisfy this one. The
-selection list's document is swept at the build to say so, and to give
-the shard's length in bytes (`archival_shard_length_bytes`, 3,000,000)
-where it still gives a leaf count.
+hides nothing. It is not true of consensus. This round leaves `CEN-J15`
+as it is, so the wallet's pick has to satisfy it. The selection list's
+document is swept at the build to say so, and to give the shard's length
+in bytes (`archival_shard_length_bytes`, 3,000,000) where it still gives
+a leaf count.
 
-### 3.4 Most shards are past the wallet's node's discard, and the handoff that returns them is not built
+### 3.4 Most shards are past the wallet's node's discard
 
 Every daemon discards shard `k`'s bodies at the first block of
 `close_epoch(k) + 2` (`WALLET_SIDE_STORE.md` §6.5.1). After that the full
 read answers `archived`, and the fill refuses `-29539
-STAKE_SHARD_DISCARDED` (`engine/holdings_fill.rs:30-35`).
+STAKE_SHARD_DISCARDED` (`engine/holdings_fill.rs`).
 
 So the shards a node can fill by itself are the ones that closed in the
 current epoch or the one before it: a moving window of at most 20,000
@@ -141,12 +140,12 @@ blocks under the production schedule. Nothing is discarded before
 epoch 2, so in a chain's first two epochs the window is every final
 shard. Every older shard, which on a chain of any age is most of the
 list, reaches a new bond only through the handoff. That is why the
-handoff is in this round's build (§1), and why the alpha.13 seeds keep
-every shard: they are the servers the handoff reads from.
+alpha.13 seeds keep every shard: they are the servers the handoff reads
+from.
 
-### 3.5 A filled shard can be unpriced for up to an epoch, and the plan's wait would end it
+### 3.5 A filled shard can be unpriced for up to an epoch
 
-§6.5.2 there gives when a join naming `k` can connect:
+`WALLET_SIDE_STORE.md` §6.5.2 gives when a join naming `k` can connect:
 
 - `k` closed in epoch 0: the first block of epoch 2;
 - `k` closed in epoch `E ≥ 1` and final by the second-to-last block of
@@ -156,14 +155,11 @@ every shard: they are the servers the handoff reads from.
 A plan's due is the funding plus the delay draw (BD-Q2). It can fall
 before the join is admissible. `PlanWait` has no reason for that. A post
 sent early is refused by the pool under `CEN-J15`, and a plan blocked by
-a limited reason ends `WaitedOut` after one draw window
-(`plan.rs:48-98`). So a market plan needs a wait for admissibility that
-does not count against that maximum (SL-D17).
+a limited reason ends `WaitedOut` after one draw window (`plan.rs`).
 
 A pass prices every shard final as of it (`gather_universe`,
-`rust/shekyl-chain-rules/src/archival/close.rs:582`), so a final shard is
-never left unpriced past the next pass, and the latest of the three
-shapes is the discard block itself.
+`rust/shekyl-chain-rules/src/archival/close.rs`), so a final shard is
+never left unpriced past the next pass.
 
 The first admissible block is computable from the close height and the
 schedule (`first_admissible_compact_join`,
@@ -173,15 +169,9 @@ schedule (`first_admissible_compact_join`,
 
 `shard_coverage` lists every final shard. `served_count` is `r_market` at
 the written epoch, and a shard with no row reads `0`
-(`store_read_facts.rs:211-219`). An unpriced shard and a priced shard
-nobody served are the same reply. That is an absence carried as a value
-(rule 43). The wallet needs the difference for §3.5's wait, and with it
-can check §3.3's viability floor itself before the post:
-`credited_work_at_admission` takes each shard's `r_market` and age, and
-the reply carries `served_count` and `freeze_height`.
-
-Making the field null for an unpriced shard is a daemon RPC change and
-no consensus change.
+(`rust/shekyl-daemon-rpc/src/store_read_facts.rs`). An unpriced shard and
+a priced shard nobody served are the same reply. That is an absence
+carried as a value (rule 43).
 
 Whether the node still holds a shard's bodies is not in the reply and
 does not need to be: the fill asks the node, and an `archived` answer
@@ -190,27 +180,19 @@ sends it to the handoff (§3.13).
 ### 3.7 No wallet code reads the list, and the daemon breaks ties by shard id
 
 `shard_coverage` is called by `shekyl-cli`'s `shard list`
-(`rust/shekyl-cli/src/daemon.rs:383`) and by test harnesses. The engine's
+(`rust/shekyl-cli/src/daemon.rs`) and by test harnesses. The engine's
 daemon trait has no such read. `order_shard_coverage` sorts equal
 scarcity by ascending shard id, so every wallet that takes the top of
-the list takes the same shards. The random tie-break SL §9 relies on is
-the wallet's to do.
+the list takes the same shards.
 
-### 3.8 A bond is exactly its floor, so an amount above it is not bonded
+### 3.8 A bond is exactly its floor
 
 Consensus pins `bonded_total == bond_floor(holdings)`
-(`rust/shekyl-archival-retention/src/bond_post.rs:65`). An amount that
-covers more than the chosen set stays in the persona's wallet as change,
-unbonded, until a drain. A large amount can cover more shards than the list holds on a young
-chain.
-`MAX_HOLDINGS_SHARDS` (4,096) caps the set from the other side.
+(`rust/shekyl-archival-retention/src/bond_post.rs`). An amount above the
+chosen set's requirement is not bonded. `MAX_HOLDINGS_SHARDS` (4,096)
+caps the set from the other side.
 
-### 3.9 The payout-floor filter (SL-D6) is ruled and not built
-
-SL §14 item 4: the profit is shown, not used as a filter. A pick made by
-the wallet has no floor under it unless this round builds one (SL-D9).
-
-### 3.10 `PostureMismatch` has no reachable site
+### 3.9 `PostureMismatch` has no reachable site
 
 AF-1 ([`COMPLETETREE_ACTIVATION.md`](COMPLETETREE_ACTIVATION.md) §10
 item 1) left this error to this round because nothing posture-shaped was
@@ -218,58 +200,64 @@ durable. The plan now persists its posture. But no path offers a posture
 against a persisted plan:
 
 - a second `stake` while a plan or post is live is refused by
-  `in_flight_refusal` (`engine/bond_orchestrator.rs:242`) before the
-  posture is read;
+  `in_flight_refusal` (`engine/bond_orchestrator.rs`) before the posture
+  is read;
 - the resume at open (SV-Q2, W2) re-sends saved bytes and takes no
   request.
 
-### 3.11 A non-final shard at the due is not reachable on one chain
+### 3.10 A non-final shard at the due is not reachable on one chain
 
 Once the request refuses a non-final shard, the shards in a plan were
 final at the request, and finality is a depth below the reorg cap. They
 can stop being final only if the wallet's node is replaced by one on a
 shorter or different chain. Today that arm maps to
-`PlanWait::AssemblyFailed` (`engine/bond_due.rs:97`), a reason "this
-wallet cannot name more closely", and ends `WaitedOut`. `PlanWait`
-already has the reason that names this case: `NodeMismatch`, "the node's
-reply did not match the chain the persona scan verified"
-(`plan.rs:70-72`).
+`PlanWait::AssemblyFailed` (`engine/bond_due.rs`), a reason "this wallet
+cannot name more closely", and ends `WaitedOut`. `PlanWait` already has
+the reason that names this case: `NodeMismatch`, "the node's reply did
+not match the chain the persona scan verified" (`plan.rs`).
 
-The discard does not bite at the due either. The request's fill leaves
-the shards in the persona's body store, and a held shard is not fetched
-again (`engine/holdings_fill.rs:37-38`). The due's fill reads a shard
-only if the store lost its body between the request and the due. Today
-a discarded shard there ends the plan `Unbondable`
-(`PlanEnding::Unbondable`, `plan.rs:186-188`); with the handoff it is
-fetched (SL-D11). What does happen at the due on one chain is a scan
-behind, which waits.
+A held shard is not fetched again (`engine/holdings_fill.rs`). The due's
+fill reads a shard only if the store lost its body after the gather.
 
-### 3.12 The paid claim: what exists
+### 3.11 The claim, the release and the drain today
 
-- **Exists.** The claim leg (`engine/cadence/claim.rs`) is one path for
-  both postures: it claims for the serving persona and each stopped one
-  (SV-Q5), holds an epoch whose fee exceeds its reward, and forfeits at
-  the window floor. The claim pays the whole mint to the persona's own
-  address as one output (`engine/stake_engine/claim.rs:229`). The
-  `EpochClaim` alarm rows exist. `get_drain_balance` and `drain` move a
-  persona's balance to the principal on the user's request, amount only
-  (`docs/api/wallet_rpc.yaml`, WI-RPC-5). The exit's drain is automatic
-  (SV-Q5).
-- **The drain while serving.** `drain` resolves the persona from the
-  stake actor's serving slot (`engine/drain_facade.rs:353-360`,
-  `active_persona`, which SV-Q4 made the serving persona). So a serving
-  market persona's reward can be drained by the user. The file's header
-  still calls it "the live active persona".
-- **Not shown.** A paid claim has never run through `shekyl-wallet-rpc`:
-  the single-stake walk's claim leg evaluates a complete tree and finds
+- **The claim** (`engine/cadence/claim.rs`,
+  `engine/stake_engine/claim.rs`) is one path for both postures. It
+  carries the emission input and at least one ordinary fee spend; a claim
+  with none is refused before assembly (`ClaimFeeInputsRequired`,
+  `engine/backing_set.rs`). Its outputs are one public reward output
+  carrying the whole mint and two change outputs
+  (`engine/emission_claim.rs`). The fee comes from the fee spends.
+- **Consensus on the claim.** `CEN-H22`
+  (`rust/shekyl-chain-rules/src/rules/tx.rs`) balances the claim with the
+  whole mint on the debit side, and
+  [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5 requires
+  the vin's rewards to equal the public reward outputs' sum
+  (`rust/shekyl-archival-retention/src/emission_verify.rs`). Under those
+  two, a claim cannot pay its fee out of the mint.
+- **The release** (`engine/stake_engine/release.rs`) carries the bond
+  vin and at least one ordinary funding spend. `CEN-H21` refuses a bond
+  post of any kind with no spends (`rules/tx.rs`).
+- **The bond post issues two outputs today**, both change to the
+  persona's base address (`engine/stake_engine/bond_post_assemble.rs`;
+  `MIN_NON_COINBASE_OUTPUTS`, `rust/shekyl-wire/src/transaction.rs`).
+  `CEN-H21` does not read the output count.
+- **The drain.** `get_drain_balance` and `drain` move a persona's balance
+  to the principal on the user's request (`docs/api/wallet_rpc.yaml`).
+  `drain` resolves the serving persona (`engine/drain_facade.rs`), so a
+  serving persona's reward can be drained at any time the user chooses.
+  The exit's drain is automatic (SV-Q5).
+- **`staking_info`** carries the posture, the balance, the records in
+  flight and the last outcomes (`rust/shekyl-wallet-rpc/src/types.rs`).
+  It does not carry the shards a persona bonded.
+- **A paid claim has never run through `shekyl-wallet-rpc`:** the
+  single-stake walk's claim leg evaluates a complete tree and finds
   nothing.
-- **Not reported.** `staking_info` carries the posture, the balance, the
-  records in flight and the last outcomes
-  (`rust/shekyl-wallet-rpc/src/types.rs:1270-1312`). It does not carry
-  the shards a persona bonded.
-- **Missing.** Nothing moves a serving persona's claimed reward to the
-  principal without the user's `drain`. That is by ruling: the drain's
-  amount is user intent, never pre-filled from a reward (F-D2).
+
+### 3.12 One verb withdraws a plan today
+
+`unstake` withdraws a stake that is still a plan and answers the verdict
+`WITHDRAWN` (`docs/api/wallet_rpc.yaml`). There is no `cancel` method.
 
 ### 3.13 What the handoff has to build on
 
@@ -278,14 +266,13 @@ behind, which waits.
   through the daemon's Tor, streams the shard one transaction at a time
   into the caller's `TxSink`, checks every segment against the daemon's
   retained hash rows, and verifies the persona's receipt
-  (`rust/shekyl-p-fetch/src/lib.rs:4-56`). Its callers are the challenge,
-  the organic fill and the shard view.
+  (`rust/shekyl-p-fetch/src/lib.rs`). Its callers are the challenge, the
+  organic fill and the shard view.
 - **The shard view is the nearest caller.** The daemon's `shard_fetch`
   reads a whole shard from a holder and answers a summary, never a body
-  (`rust/shekyl-daemon-rpc/src/shard_view.rs:131`). Its refusals are
-  typed: the shard is open, no holder could be read
-  (`shard.unavailable`), the node runs no Tor (`shard.tor-off`), the
-  desk is busy (`bound.shard`).
+  (`rust/shekyl-daemon-rpc/src/shard_view.rs`). Its refusals are typed:
+  the shard is open, no holder could be read (`shard.unavailable`), the
+  node runs no Tor (`shard.tor-off`), the desk is busy (`bound.shard`).
 - **No daemon method hands a discarded shard's bodies to the wallet.**
   That method is the handoff's daemon side. `check_p_fetch_dep_cut.py`
   keeps every RPC crate off the fetch client, so it is composed in the
@@ -297,425 +284,378 @@ behind, which waits.
 - **The fetch reaches the seeds.** The scheduler draws a shard's
   shard-set holders first and its complete-tree records as the fallback
   pool, reached once no shard-set holder is left to try
-  (`rust/shekyl-archival-fetch-sched/src/read.rs:353-363`;
-  `support_holders_of`, `rust/shekyl-chain-ingest/src/shard_facts.rs:108`).
-  For an old shard no market persona holds, that is the first dial.
+  (`rust/shekyl-archival-fetch-sched/src/read.rs`; `support_holders_of`,
+  `rust/shekyl-chain-ingest/src/shard_facts.rs`). For an old shard no
+  market persona holds, that is the first dial.
 - **"No server holds the shard" exists as a type.**
-  `ReadFailure::NoHolders` (`read.rs:200-203`): the shard is closed and
-  no bond record, shard set or complete tree, is there to dial. Nothing
-  was dialled. `ReadFailure::Exhausted` is the other end: holders exist
-  and every one the budget allowed failed.
+  `ReadFailure::NoHolders` (`read.rs`): the shard is closed and no bond
+  record, shard set or complete tree, is there to dial. Nothing was
+  dialled. `ReadFailure::Exhausted` is the other end: holders exist and
+  every one the budget allowed failed.
+- **The channel puts no cap on a reply's length.** A reply streams as
+  records of at most `MAX_PAYLOAD` each
+  (`rust/shekyl-rpc-stream/src/message.rs`), and the channel client
+  collects them without a total
+  (`rust/shekyl-rpc-transport/src/channel/session.rs`).
+- **The fill's daemon reads are bounded at 60 seconds each**
+  (`FILL_RPC_TIMEOUT`, `engine/holdings_fill.rs`). A whole-shard read
+  over Tor does not fit that bound.
 
 ### 3.14 The request fills before it funds, inside one call
 
 `stake_entry` fills, then builds and sends the funding, and returns
-(`engine/bond_orchestrator.rs:989-1010`). From the wallet's own node
-that is a local read. Through the handoff every shard is a whole-shard
-read over Tor from a persona, one at a time under the daemon's
-in-flight cap. A large market set, or a complete tree that joins a chain
-of any age, would hold one RPC call open for hours.
+(`engine/bond_orchestrator.rs`). From the wallet's own node that is a
+local read. Through the handoff every shard is a whole-shard read over
+Tor from a persona, one at a time under the daemon's in-flight cap. A
+large market set, or a complete tree that joins a chain of any age, would
+hold one RPC call open for hours.
 
-A plan's temporary wait is retried every tick with no limit
-(`plan.rs:52-56`). A fetch that fails because the only records naming a
-shard belong to personas that stopped serving never succeeds, so as a
-temporary reason it would hold a funded plan with no end.
+### 3.15 The wallet server cannot follow a daemon on a shortened schedule
 
-## 4. The questions
+A daemon arms a shortened settlement schedule from its
+`dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows
+(`rust/shekyl-daemon/src/levers.rs`,
+`rust/shekyl-archival-retention/src/constants.rs`). The wallet side's arm
+is called only from test code inside `shekyl-engine-core`. A
+`shekyl-wallet-rpc` process has no row for it, and an unarmed process
+uses the genesis schedule; the engine's open path warns that the override
+is ignored (`engine/lifecycle/assemble.rs`). So a wallet server reading a
+daemon on the settled schedule computes a different epoch length from the
+chain it follows.
 
-Each is the problem, the question, the options, and a recommendation for
-the maintainer to rule.
+### 3.16 Chain L carries what the test needs
 
-### SL-D9 — PROPOSED — who picks the shards
+Chain L ([`CHAIN_FORGE.md`](CHAIN_FORGE.md) §4) is the lifecycle chain on
+the settled schedule: a 300-block epoch and a reorg cap of 10. It carries
+a complete-tree join that serves beside the market persona, and
+`settled-on-discarded` (CF-E20), a later epoch settled over discarded
+bodies. CF-R29 there rules that a forged chain loads into a daemon
+through the daemon's own acceptance, and that the body-fill walks start
+from a Chain L snapshot.
 
-**Problem.** Alpha.14's purpose is that a user picks shards. A user who
-does not want to should not need to know what a shard is (rule 81).
+## 4. The rulings
 
-**Question.** Does `stake` take a shard list, pick one itself, or both?
+Each is ruled (Rick, 2026-12-12 and 2026-12-13). What each ruling turned
+down is in §5.
 
-- (a) `stake` requires an explicit shard list.
-- (b) The wallet picks from `shard_coverage` when none is given.
-- (c) Both: the user's `shards` list is taken as given, and with no list
-  the wallet picks.
+### SL-D9 — RULED — who picks the shards
 
-**Recommendation: (c).** A list names any final shards (SL-D8: every
-shard stays legal to declare). It is checked before anything is durable:
-each shard final, the set within `MAX_HOLDINGS_SHARDS`, the amount
-covering it (SL-D10). A refusal names the shard and the reason. The
-shards' bodies are obtained after the request returns (SL-D11).
+- **A list the user names is used as given.** The wallet does not
+  protect users from their own choices. The list is checked before
+  anything is durable: each shard final, the set within
+  `MAX_HOLDINGS_SHARDS`, the amount covering it (SL-D10). A refusal names
+  the shard and the reason.
+- **With no list, the wallet draws rows at random, weighted by join
+  scarcity** (`scarcity_micro(bonded + 1, …)`), from the priced final
+  rows (SL-D17), until the stake is filled. Scarcity weighting is what
+  sends stake to the shards that most need holders.
+- The reply names the shards chosen. The engine's daemon trait gains the
+  coverage read (§3.7).
+- **Not a residual:** distrusting your own daemon is not designed for
+  (SL-D14).
 
-With no list, `stake {amount, posture: market}` takes the best-paying
-rows the amount can bond. Rows of equal scarcity are shuffled by the
-wallet (§3.7). The reply names the shards chosen. The set must clear the
-viability floor (§3.3), which the wallet checks from the reply for the
-rows already priced.
+### SL-D10 — RULED — what the user commits to
 
-For that check and for SL-D17's wait, `served_count` becomes null for an
-unpriced shard (§3.6). The engine's daemon trait gains the coverage read
-(§3.7).
+The bond is collateral, and the pay is for archiving.
 
-**The automatic pick stops at the first row that loses money.** It takes
-rows in the list's order and stops before the first whose expected
-payout (`profit`) is below that row's share of the bond's fees, even
-when the amount covers more. This is SL-D6's floor, applied where the
-wallet chooses: SL-D6 names "the cost of bonding and serving" as the
-non-arbitrary denomination, and the fee share is the part of that cost
-the wallet can compute. A shard list the user names is taken as given
-and is never cut by it. Before the first settlement pass the reply's
-`profit` is null and no row can be judged; the pick is then bounded by
-the amount alone, and the reply says the payout is not known yet.
+**Three ways in:**
 
-The fee share is the post's and the exit's fees divided over the set,
-and `profit` is one epoch's expected payout, so "loses money" compares
-one epoch's payout to a one-time fee. The recommendation is that
-comparison as it stands, with no horizon. It needs no constant, and it
-turns down only rows that pay almost nothing. A longer horizon would be
-a number someone picks.
+- a named list;
+- offered storage, converted to shards at `archival_shard_length_bytes`
+  and filled by SL-D9's draw;
+- an amount: the most shards the amount covers after the bond and the
+  post fee. The cover is drawn on top, and whatever is left stays with
+  the persona as fee money.
 
-SL §14 item 4 says the filter "stays FOLLOWUPS", and FOLLOWUPS has no row
-for it. With this built for the automatic pick, what stays unbuilt is the
-filter on what the list shows, and the build adds that row.
+**Price.** The requirement comes from consensus (`stake_requirement`,
+`bond_floor_of`) and is never computed in the wallet, so a bond-sizing
+change flows through unchanged. The FOLLOWUPS row's "sized for the whole
+assigned set" closes on this.
 
-### SL-D10 — PROPOSED — how the amount maps to shards
+**Funding.** The bond, the cover and the post fee, with no separate
+reserve (SL-D13).
 
-**Problem.** The bond is `0.75 SKL × |S|` exactly, plus the post's and
-the exit's fees. The amount is the user's one number.
+**Shortfall.** Refused with the requirement and the shortfall named, as
+`-29546` does today.
 
-**Question.** How many shards does an amount bond, and what happens to
-what is left?
+**Disclosure before anything happens,** in the wallet and the CLI, for
+all three ways in:
 
-**Recommendation.**
+- the storage committed, in shards and gigabytes;
+- the bond locked, and that it returns only after release plus the
+  cooldown;
+- the post fee, and the cover's range;
+- the duty: stay online and serve over Tor, and the slash rule;
+- the expected pay per epoch, or "not known yet".
 
-- The requirement is priced on the chosen holdings: `stake_requirement`
-  takes them in place of the cheapest bond (§3.2). The FOLLOWUPS row
-  "sized for the whole assigned set" closes on this.
-- With no list, the wallet takes the largest set whose requirement the
-  amount covers, up to the bondable rows and `MAX_HOLDINGS_SHARDS`.
-- With a list the amount cannot cover, the request is refused with the
-  requirement and the shortfall, as `-29546` does today.
-- An amount that covers no shard is that same refusal.
-- **The remainder (§3.8) is the part to rule.** Options: (i) fund the
-  whole amount and report the bonded and unbonded parts in the reply and
-  in `staking_info`; (ii) fund only the chosen set's requirement and
-  report the amount not sent; (iii) refuse an amount the bondable rows
-  cannot use. Recommend (i): it is what a complete-tree stake does today,
-  the persona's remainder pays its claim fees, and it comes back at the
-  drain. (ii) puts an amount on the principal's send that is a function
-  of the shard count the bond then publishes.
-- **The cover.** `funded_with_cover` draws the cover against one floor
-  (`engine/bond_orchestrator.rs:141-154`), whatever the set. Under (i)
-  the funding is the user's amount plus that cover, and the amount is not
-  bond-shaped, so recommend the draw stands. Under (ii) the funding would
-  be bond-shaped at `n` floors and a one-floor cover would not hide `n`;
-  the draw would have to scale with the set. That is a second reason for
-  (i), and the cover's owner confirms either way.
+Bandwidth is added to the disclosure once it has been measured.
 
-### SL-D11 — PROPOSED — when the set is chosen, when it is fetched, and what ends a plan
+### SL-D11 — RULED — when the set is chosen and fetched
 
-**Problem.** The list moves at every block (SL-D2). The post goes out
-later, at the due. A fetch through the handoff can take hours (§3.14).
+- **The set is chosen at the request,** saved in the plan, and never
+  swapped out.
+- **Gather, then fund.** The request saves a plan with nothing funded
+  and returns. The shards are gathered in the background, from the user's
+  own node first and through the handoff otherwise, with progress in
+  `staking_info`. Once every shard is held, the funding is priced and
+  sent; if the balance no longer covers it, the plan ends with a typed
+  outcome and sends nothing. Then come BD-Q2's delay and the due.
+- **Both postures** take that order. This amends SV-Q1 for alpha.14.
+  SV-Q1's order, fill then fund, stands for alpha.13.
+- **Waits:**
+  - while gathering, no limit;
+  - at the due, a failed fetch is a limited wait under the plan's
+    existing maximum;
+  - a plan ends on a shard only on `ReadFailure::NoHolders`
+    (`PlanEnding::Unbondable`);
+  - `NotFinal` at the due becomes `PlanWait::NodeMismatch` (§3.10).
+- **The pending-post schema version bumps** (rule 142): the plan gains a
+  stage with no funding, where its funding id is required today.
+- **`cancel` and `unstake`.** `cancel` applies until the funding is
+  signed and recorded in the plan; `unstake` applies after that. Both
+  take the plan's lock in turn. Each verb refuses outside its stage and
+  names the other.
+- **In flight.** One stake is pending per wallet (`in_flight_refusal`).
+  One persona serves at a time and carries one bond. Two personas coexist
+  only during a handover.
 
-**Question.** When is the set chosen, when are its shards obtained, and
-what ends a plan?
+### SL-D12 — RULED — the posture mismatch (AF-1)
 
-**Recommendation.**
+- **No error is created:** there is no reachable site (§3.9, rule 23).
+  AF-1 closes as "no reachable site", to reopen if a path ever offers a
+  posture to a saved plan.
+- **The in-flight refusal (`-29501`) carries no posture, input or shard
+  set.** The UI retrieves the pending stake explicitly through
+  `staking_info`.
+- **Nothing that names a bond's shard set is ever logged,** neither
+  refusals nor `staking_info` responses.
 
-- **Chosen at the request,** and persisted in the plan, which already has
-  the field (§3.1). Nothing is substituted later.
-- **Fetching moves out of the request.** The request runs its gates,
-  saves a plan that holds no funds, and returns. The wallet then obtains
-  every shard in the background: from its node where the node holds it,
-  otherwise through the handoff. `staking_info` shows the plan and its
-  progress, shards held of shards owed. The funding is built and sent
-  only once every shard is held. The delay draw and the due run from the
-  funding, as BD-Q2 has them.
-- **One order for both postures.** A complete tree takes the same path:
-  plan, gather, fund, due, post. Two orders, one for a set the node can
-  fill and one for a set it cannot, would be two paths to test and a
-  choice made on a fact that can change mid-fill. This amends SV-Q1,
-  whose request fills and funds, and adds a window before SV-Q2's W1:
-  a plan saved with nothing funded. It ends with nothing to drain, and
-  `unstake` withdraws it.
-- **The funding is sent later, by a session that holds the principal's
-  spend key.** The amount is the request's. If the principal's balance
-  no longer covers it when the shards are held, or the amount gate no
-  longer passes at that day's fee, the plan ends with a typed outcome
-  and nothing is sent. A wallet closed while gathering resumes the
-  gather at the next open, as W2 does. Who sends the funding when the
-  session that approved it is gone is SL-D19.
-- **Where the order is built.** In this round's build, for alpha.14.
-  `feat/single-stake-entry` builds SV-Q1's order, fill then fund, for
-  alpha.13, and that order is correct for everything alpha.13 does: the
-  seeds start with the chain and fill from their own nodes. This round
-  does not grow that branch.
-- **A fetch that fails is a limited wait.** `Exhausted`, a busy desk and
-  a node with no Tor are limited reasons: retried, shown in
-  `staking_info`, and counted toward a maximum. While gathering, the
-  maximum is a named constant for the gather; it holds no funds, but it
-  holds the wallet's one stake in flight. At the due, where a fetch
-  happens only if the store lost a body, it is the plan's existing
-  maximum, and the funding returns.
-- **A plan ends on a shard only when no server holds it:**
-  `ReadFailure::NoHolders` (§3.13). `PlanEnding::Unbondable` exists and
-  its meaning narrows to that; its doc today says "the wallet's node has
-  discarded their bodies", which stops being an ending.
-- **`NotFinal` at the due** maps to `PlanWait::NodeMismatch` in place of
-  `AssemblyFailed`, because it means the wallet's node is not on the
-  chain the plan was made on, and that reason says so (§3.11).
+### SL-D13 — RULED — the claim, the release and the drain
 
-The plan gains a stage with no funding, where its funding id is required
-today, and `PlanWait` gains the fetch's reason. The pending-post schema
-version bumps (rule 142).
+**One funding and one drain per persona.** The only drain is the
+automatic one at exit, because repeated drains form a cluster. The build
+deletes:
 
-### SL-D12 — PROPOSED — `PostureMismatch` (AF-1)
+- `drain` and `get_drain_balance`;
+- the drain facade's path for the serving persona;
+- DS-4's check ([`ARCHIVAL_DRAIN_SEND_FD2.md`](ARCHIVAL_DRAIN_SEND_FD2.md))
+  and `EXIT_FEE_RESERVE_ATOMIC`;
+- errors `-29509`, `-29510` and `-29511`, which are retired and never
+  reused;
+- F-D2's "the drain amount is the user's intent";
+- any drain control in the GUI wallet.
 
-**Problem.** AF-1 assigned this round an error for a resume or a second
-`stake` whose posture differs from the persisted plan's.
+**The claim pays its fee from the mint, and the release pays its fee from
+the bond it returns.** Consensus changes:
 
-**Question.** Is there a caller for it?
+- [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5: the
+  rewards equal the sum of the public reward outputs plus the fee;
+- `CEN-H22`: the claim's balance, with the fee coming from the mint;
+- `CEN-H21`: a release with no spends.
 
-**Recommendation.** No new error (§3.10): no path supplies a posture
-against a persisted plan, and an error with no caller is a symbol with
-nothing behind it (rule 23). In its place, the in-flight refusal
-(`-29501`) carries the live plan's posture and shard set in its data, so
-a user who asked for one thing while another is in flight sees both. AF-1
-closes as "no reachable site", with the reopening criterion: a path that
-offers a posture to a persisted plan.
+All three are wipe-free, because the alpha.13 chain has no claims and no
+releases.
 
-### SL-D13 — PROPOSED — the paid claim
+**Fixed shapes, enforced by consensus:**
 
-**Problem.** A market persona's claim pays. Nothing has shown that
-through the wallet server.
+- **Claim:** the emission input plus exactly two spends (the previous
+  reward output and the running change), producing the new public reward
+  and one change.
+- **Bond post:** issues two outputs, so the first claim sees the same
+  pair as every later one. Today's post already does (§3.11).
+- **Release:** no spends. A fully slashed bond's release is the one named
+  exception.
+- Any other claim or release shape is refused.
 
-**Question.** What does this round build for the claim?
+**Backing and spending the same coin in one claim** (Q11,
+[`REWARD_EMISSION_E3_GATING_ROUND.md`](../completed/REWARD_EMISSION_E3_GATING_ROUND.md)
+§2.2) becomes the case for every claim. Its analysis is re-run as a
+soundness check.
 
-**Recommendation.** Nothing new in the claim leg or the drain: they exist
-and are posture-blind (§3.12). The round's test (SL-D15) is their first
-run on a paid epoch through `shekyl-wallet-rpc`, and what it finds is
-fixed in this round. The reward stays with the persona until the user's
-`drain` or the exit; F-D2 stands. `staking_info` is read at the build,
-and gains the bonded shards and the amount claimed if it lacks them.
+**The exit drain spends three inputs** (the change, the last reward and
+the returned bond), with no gap before it. It reveals nothing about the
+Principal.
 
-### SL-D14 — PROPOSED — the list's trust (SL-D7)
+**No working-capital reserve.** A claim is only sent when its reward
+covers its fee, so it never leaves the persona worse off.
 
-**Problem.** A lying daemon can steer a pick onto a worse-paying shard.
+**`staking_info` shows** the bonded shards (retrieved explicitly, never
+logged), the amount claimed and the persona's accumulated balance.
 
-**Question.** Does the wallet's own pick need a defence the operator's
-pick did not?
+### SL-D14 — RULED — the list's trust (SL-D7)
 
-**Recommendation.** No new mechanism. The residual, stated: a daemon that
-lies about counts costs the staker yield, bounded by the difference
-between rows, and the next epoch's payout shows it. A daemon that lies
-about priced (§3.6) costs a refused post, typed, and no funds. A daemon
-cannot lie about a shard's bodies: the fill checks each transaction by
-txid against the chain the wallet scanned, whichever way they came. The wallet's node is this computer's or an
-enrolled channel, the same trust every other wallet read has. The reply
-to `stake` and `staking_info` show the bonded and served counts of each
-chosen shard (SL-D5).
+No mechanism, and no residual stated: the user's own daemon is trusted by
+definition.
 
-### SL-D15 — PROPOSED — the test
+### SL-D15 — RULED — the test
 
-**Problem.** The emission walk's market bond is made in the test process.
+**Where it runs.** It starts from a Chain L snapshot after
+`settled-on-discarded`, on the settled schedule (§3.16). Production epoch
+length is covered by the testnet run.
 
-**Question.** What shows this round works?
+**The seed** is L's complete-tree persona. If its store cannot be rebuilt
+from the snapshot, the walk starts before the discard and lets it fill
+live. A dedicated plan is used only if CF-R29's test applies.
 
-**Recommendation.** The single-stake walk again, with a market persona,
-through `shekyl-wallet-rpc`, no state made by hand. A second wallet runs
-a complete-tree persona from the start of the walk's chain, as a seed
-does, and serves every shard.
+**The wallet server's schedule.** The wallet server cannot follow a
+daemon on the settled schedule today (§3.15). The build closes that gap:
+a wallet follows its own network's rules.
 
-1. `stake` market with a list the user names. At least one shard in it
-   is older than the pull window: the staker's node has discarded it, and
-   it is fetched from the seed's complete-tree persona through the
-   handoff. At least one is inside the window and filled from the node.
-2. `stake` market with no list, on a second staker;
-3. the plan gathers its shards with progress in `staking_info`, funds
-   once all are held, and posts, the post held until the join is
-   admissible;
-4. serve, the fetched shard among them, read from outside;
-5. a `Served` settlement;
-6. a paid claim;
-7. a `drain` of the claimed reward while the persona serves (§3.12);
-8. `unstake`, the cooldown, the Release, the exit's drain.
+**The walk** goes through `shekyl-wallet-rpc`, with no state made by
+hand:
 
-A red edit for each of:
+1. all three ways in, one staker each, including a shard older than the
+   pull window fetched from the seed and one filled from the node, each
+   with its disclosure checked;
+2. the gather, then the funding;
+3. `cancel` during the gather;
+4. `unstake` after the funding and before the post;
+5. serving, the fetched shard included;
+6. a `Served` settlement, then paid claims of the fixed shape;
+7. `unstake`, the cooldown, the release with no spends, and the exit
+   drain of three inputs;
+8. at the end, the log files are checked for any shard set.
 
-- an amount that cannot cover a shard;
+**Red edits in the walk:**
+
+- an amount too small for one shard;
 - a named shard that is not final;
-- a non-final shard at the due;
-- a posture mismatch;
-- a shard that no server holds.
+- a shard no server holds;
+- each of `cancel` and `unstake` used in the wrong stage.
 
-Two of these need a note for the ruling. The non-final shard at the due
-is not reachable in a walk on one chain (§3.11), so its red edit is a
-unit test on a plan record, and the walk does not claim it. The posture
-mismatch has no site if SL-D12 is ruled as recommended; its red edit is
-then the in-flight refusal's data naming the live plan's posture and
-set.
+**Unit tests:**
 
-The shard no server holds is its own short case: a chain on which no
-persona has bonded, mined past its first shard's discard, where a staker
-names that shard. Its plan ends `Unbondable` from `NoHolders`, funds
-nothing, and says so.
+- a non-final shard at the due (§3.10);
+- `cancel` racing the funding;
+- the fully slashed release.
 
-The emission walk's `FixtureStake::MarketBond` is deleted once the real
-path serves its claim (rule 15).
+**Consensus tests:** the step 5, `CEN-H22` and `CEN-H21` changes, the
+shape enforcement, and the same-coin check.
 
-**The length, for the ruling on epoch length.** The wallet server runs
-the production schedule and cannot arm the regtest one. From the rules as
-read, not from a run: a shard has to pass its discard before it can be
-the old pick, which is two epochs after its close. The join is then
-first served in the next epoch, settled two epochs after it opens, and
-claimed in the one after; the cooldown is 2 epochs from the last served
-epoch with its slashes settled. That is about ten epochs, 100,000
-blocks, mined by the test's own daemon. Its wall time is the daemon's
-mining rate, which was not measured for this record. It runs as an
-acceptance run under a quiet claim on a Foundation host (rule 38).
+**The testnet run.** A development build joins the alpha.13 testnet. The
+fetch from the seeds can only be exercised there once that chain is two
+epochs old.
 
-**The testnet run, beside the local one.** No consensus rule changes,
-so a development build can join the alpha.13 testnet and stake on what
-the seeds have kept: a market persona named by a real user's list,
-bonded, serving and paid on the live chain. It does not replace the
-local walk for the fetch. No shard is discarded until that chain is two
-epochs old, 20,000 blocks, about 28 days at the 120-second target.
-Before then every fill there is from the staker's own node, and the
-fetch from the seeds is exercised only locally.
+**Cleanup.** `FixtureStake::MarketBond` is deleted once the real path
+serves its claim (rule 15).
 
-### SL-D16 — PROPOSED — no shard can be bonded
+### SL-D16 — RULED — no shard can be bonded
 
-**Problem.** A chain can have no final shard yet, or no shard the
-amount's set can use.
+`stake` refuses with a new code. The reply says either "no shard has
+closed yet" or the height at which a closed shard becomes final. `-29505`
+is retired and never reused. The wallet-RPC contract is bumped once,
+together with SL-D13's retired codes.
 
-**Question.** What does `stake` market answer when nothing can be bonded?
+### SL-D17 — RULED — when the market plan posts
 
-- (a) Refuse, with the reason and, where the chain gives one, what the
-  user is waiting for (the first shard to close and become final).
-- (b) Accept, hold a plan with no shards, and pick when a shard appears.
+- The plan posts at whichever comes later: its due, or the first block at
+  which its join is admissible (§3.5).
+- If it had to wait for admissibility, it takes a fresh draw from BD-Q2's
+  window starting at that first admissible block. This does not depend on
+  SV-Q7.
+- Waiting for admissibility is a temporary reason with a known end, and
+  does not count toward the plan's maximum.
+- The first-admissible calculation moves to `shekyl-archival-retention`.
+- `shard_coverage` gains a `priced` flag (a daemon RPC contract change,
+  §3.6), and the default draw takes only priced rows.
 
-**Recommendation: (a).** (b) funds a persona for a bond the user has not
-seen and that may be weeks away, and it puts the pick after the approval
-(against SL-D11).
+### SL-D18 — RULED — the handoff
 
-The code is its own ruling. `-29505 STAKE_NO_SHARDS_AVAILABLE` has meant
-"shard assignment is not built". "No shard can be bonded right now" is a
-different failure with a different remedy. Recommend `-29505` is retired
-with its reason, never reused, and the new refusal takes a new code and
-bumps the wallet-RPC contract version. The alternative, keeping the
-number because the name still fits, saves a code and leaves a client
-unable to tell which wallet it is talking to.
+- **The method.** One daemon method in the shard view's access class,
+  naming only a shard id. The daemon picks the serving persona.
+- **The reply.** One message: the channel streams replies with no length
+  cap (§3.13). It has its own time limit from the fetch scheduler's
+  budget, not the fill's 60-second read timeout.
+- **The source.** The fill reads the node first and uses the handoff for
+  shards reported as archived. Both write through one path and are
+  checked by transaction id.
+- **Users.** Both postures and the reconcile's refill. This closes the
+  FOLLOWUPS row about a complete tree that joins late, at the build.
+- **Failures** mean what SL-D11 says. `-29539` is retired.
 
-### SL-D17 — PROPOSED — the due and the first admissible block
+### SL-D19 — RULED — who sends the funding
 
-**Problem.** A plan's due can fall before its join is admissible
-(§3.5). And a join that is admissible only from a known block invites
-every plan waiting on that shard to post in it.
+- The approving session sends it if it is still open, after rechecking
+  the balance.
+- Otherwise the plan waits with nothing funded, shown in `staking_info`
+  as ready to fund.
+- The next attended open shows the disclosure again and asks for
+  confirmation. A session without the spend key never sends.
+- The wait has no limit, and `cancel` withdraws the plan. This is a
+  conscious choice the user has to make in person, not a block: a new
+  stake needs them logged in anyway.
+- What the approving session is in code, and how the confirmation is
+  asked, are read at the build against SWR-Q3
+  ([`STAKING_WALLET_RESTART.md`](STAKING_WALLET_RESTART.md) §2).
 
-**Question.** When does a market plan post?
+### Codes retired by this round
 
-- (a) At the later of its due and the first admissible block.
-- (b) At the later of its due and the first admissible block plus a
-  fresh draw from the bond-post window, as SV-Q7 does after another
-  persona's stop.
+Each is retired at the build and its number is never reused.
 
-**Recommendation: (b).** Waiting for admissibility is a temporary reason
-with a known end, shown in `staking_info`, and it does not count toward
-the plan's maximum wait. The fresh draw keeps the post from landing on
-the pricing pass's next block, where its timing would say "this persona
-was waiting on a shard priced by this pass". It reuses the SV-Q7
-anchor's shape and constant. SV-Q7 is proposed and not ruled, so a ruling
-there moves this with it. A join whose first admissible block is the
-shard's discard block (§3.5's first and third shapes) is filled long
-before; the draw does not touch the fill.
+| Code | Name | Ruling |
+|---|---|---|
+| `-29505` | `STAKE_NO_SHARDS_AVAILABLE` | SL-D16 |
+| `-29509` | `DRAIN_RESERVE_BREACHED` | SL-D13 |
+| `-29510` | `DRAIN_UNANCHORABLE` | SL-D13 |
+| `-29511` | `DRAIN_IN_FLIGHT` | SL-D13 |
+| `-29539` | `STAKE_SHARD_DISCARDED` | SL-D18 |
 
-The first-admissible computation moves from the test helper to
-`shekyl-archival-retention`, beside the rule it mirrors, so the wallet
-and the tests call one function.
+## 5. Rejected alternatives
 
-### SL-D18 — PROPOSED — the handoff's surface
+One line each, with the reason the ruling gave. Where the ruling gave
+none, the line says so.
 
-**Problem.** WSS-Q9 rules what the handoff is: the daemon fetches, hands
-the shard across, retains nothing; the wallet writes and checks it as a
-fill. It does not say what the wallet calls (§3.13).
+| Ruling | REJECTED alternative | Reason |
+|---|---|---|
+| SL-D9 | The strict top of the list as the default pick | Every wallet in the same window would pick the same rows, and a bond's set would reveal when it was chosen |
+| SL-D9 | A wallet that edits or refuses a list the user names on its merits | The wallet does not protect users from their own choices |
+| SL-D10 | Funding the whole amount, with the part no shard uses carried as a remainder | Reason not recorded with the ruling |
+| SL-D10 | An average-pay bar on the pick | Reason not recorded with the ruling |
+| SL-D11 | A named maximum for the gather | Reason not recorded with the ruling; nothing is funded while a plan gathers |
+| SL-D12 | A `PostureMismatch` error | No reachable site (rule 23) |
+| SL-D12 | The in-flight refusal carrying the live plan's posture and shard set | Nothing that names a bond's shard set is logged, and a refusal is logged |
+| SL-D13 | A drain the user times while the persona serves | Repeated drains form a cluster |
+| SL-D13 | A working-capital or exit-fee reserve held by the persona | The claim pays its fee from the mint and the release from the bond, so nothing needs one |
+| SL-D14 | A defence against the user's own daemon lying about the list | The user's own daemon is trusted by definition |
+| SL-D16 | Accepting a stake with no shards and picking when one appears | It funds a persona for a bond the user has not seen, and it puts the pick after the approval (SL-D11) |
+| SL-D16 | Reusing `-29505` for the new refusal | A different failure with a different remedy takes its own code |
+| SL-D17 | Posting on the first admissible block itself | The post's timing would say the persona was waiting on a shard priced by that pass |
+| SL-D17 | Anchoring the fresh draw to SV-Q7 | SV-Q7 is not ruled; BD-Q2's window is |
 
-**Question.** What is the daemon method, and what do its failures mean
-to a stake?
+## 6. Scope
 
-**Recommendation.**
-
-- **One daemon method, in the shard view's place and class.** It names a
-  shard id and nothing else. The daemon draws the serving persona as it
-  does for the shard view; the wallet never names one (SF-D10's
-  constraint on the view, kept). It answers the shard's transactions'
-  archival segments, or a typed refusal. Whether the reply is one frame
-  or paged is the build's, against the channel's reply bound, which was
-  not read for this record.
-- **The fill decides the source.** `fill_shard` reads the node's full
-  form first. `archived` sends it to the handoff. Both write through one
-  path and check by txid (WSS-Q9), so nothing else in the wallet knows
-  which delivered.
-- **Both postures use it.** `fill_complete_tree` takes discarded shards
-  the same way, which is what closes the FOLLOWUPS row. The reconcile's
-  refill does too.
-- **What its failures mean to a plan** is SL-D11's: a busy desk, a node
-  with no Tor and holders that could not be read are limited waits, and
-  no holder at all is the ending. The request itself fetches nothing.
-  `-29539` is retired with the state it named.
-- **Privacy.** A recovery fill lets a serving persona see an anonymous
-  Tor fetch of `k` and later a bond naming `k`. `WALLET_SIDE_STORE.md`
-  §6.5.7 rules no mitigation is warranted. A market set of several
-  fetched shards is the same observation once a shard, each on its own
-  circuit (SF-D3), and the bond names the set in public anyway.
-
-### SL-D19 — PROPOSED — who sends the funding when the approving session is gone
-
-**Problem.** Under SL-D11 the funding goes out when the last shard
-arrives, which can be hours after the request. Funding a persona spends
-the principal's funds, so it needs the principal's spend key. SWR-Q3
-([`STAKING_WALLET_RESTART.md`](STAKING_WALLET_RESTART.md) §2, ruled
-2026-12-11) has a staking wallet that stays open drop that key after
-alpha.13. By the time the gather finishes, the session that approved the
-stake may be closed, or reduced to an open that cannot send principal
-funds.
-
-**Question.** Who sends the funding when the session that approved it is
-gone?
-
-**Recommendation.**
-
-- **The approving session sends it if it is still open** when the gather
-  finishes, after the balance and amount checks of SL-D11.
-- **Otherwise the plan waits with nothing funded.** `staking_info` shows
-  it as ready to fund. An open that holds no spend key never sends it.
-- **The next attended open asks the user to confirm before it sends.**
-  The earlier approval was given against that moment's balance and fee,
-  so it is not carried across a close.
-- **That wait has no limit.** Nothing is funded while it lasts, so
-  nothing is at risk. It still holds the wallet's one stake in flight,
-  and `unstake` withdraws it as it withdraws any unfunded plan.
-
-What "the approving session" is in code, and how the confirmation is
-asked through `shekyl-wallet-rpc`, are read at the build against SWR-Q3's
-key layout check, which that round still owes.
-
-## 5. Scope
-
-- **Consensus does not change.** No admission rule, no eligible set, no
-  stored coverage table (SL-D1, SL-D3, SL-D8). The reply field of SL-D9
-  and the method of SL-D18 are reads. A question that seems to need a
-  consensus change stops the round and goes to the maintainer.
+- **Admission does not change.** No admission rule, no eligible set, no
+  stored coverage table (SL-D1, SL-D3, SL-D8). The `priced` flag of
+  SL-D17 and the method of SL-D18 are reads.
+- **The claim's and the release's rules do change** (SL-D13): where each
+  takes its fee, and the fixed shapes. They are the round's only
+  consensus changes.
 - **The alpha.13 chain carries into alpha.14** (§1). Nothing here
-  changes a persisted chain format.
+  changes a persisted chain format, and the consensus changes bind no
+  transaction the alpha.13 chain holds (SL-D13).
 - **No shards added to a live bond.** A bond is immutable for its life
   ([`V3_STAKER_ARCHIVAL.md`](../V3_STAKER_ARCHIVAL.md)).
-- **No GUI change in this repository.** The GUI's picker reads the same
-  list; passing its selection to `stake` is the GUI's.
+- **The GUI wallet** passes its picker's selection to `stake`, shows the
+  disclosure of SL-D10, and loses its drain control (SL-D13). Those
+  changes are made in the GUI's repository.
+- **Bond sizing** is its own round, planned for alpha.14 separately.
 
-## 6. Documents swept with the build
+## 7. Documents swept with the build
 
-`ARCHIVAL_SHARD_SELECTION_LIST.md` (§1, §10, §14: §3.3 and the shard's
-length), `COMPLETETREE_ACTIVATION.md` §10 item 1 (AF-1),
-`WALLET_SIDE_STORE.md` §6.5.2, §6.5.4 and §6.5.10 (the handoff as
-built), `ARCHIVAL_BOND_POST_DELAY.md`
-§3.7, `SINGLE_STAKE_ENTRY.md` §5, `docs/api/wallet_rpc.yaml` and the
-daemon RPC's method table, `INPUT_GRAMMAR.md` Parts B and C, the index
-row, and the two FOLLOWUPS rows (shard assignment, and the discarded
-shard).
+- `ARCHIVAL_SHARD_SELECTION_LIST.md` §1, §10 and §14: §3.3 here, and the
+  shard's length.
+- `COMPLETETREE_ACTIVATION.md` §10 item 1 (AF-1).
+- `WALLET_SIDE_STORE.md` §6.5.2, §6.5.4 and §6.5.10: the handoff as
+  built.
+- `ARCHIVAL_BOND_POST_DELAY.md` §3.7.
+- `SINGLE_STAKE_ENTRY.md` §5.
+- `ARCHIVAL_DRAIN_SEND_FD2.md`, `PRINCIPAL_STAKE_LIFECYCLE.md` and
+  `ARCHIVAL_BOND_CONSTRUCTION.md` §7.3: the user drain and the reserve.
+- `REWARD_EMISSION_LEG.md` §7.1, `EMISSION_CLAIM_BUILDER.md`, and the
+  `CEN-H21` and `CEN-H22` rows of `CONSENSUS_RULE_CENSUS.md` and
+  `CONSENSUS_STORE_RECONCILIATION.md`.
+- `docs/api/wallet_rpc.yaml` and the daemon RPC's method table.
+- `INPUT_GRAMMAR.md` Parts B and C: `cancel`, the three ways in, and the
+  verbs that go.
+- The index row, and the two FOLLOWUPS rows (shard assignment, and the
+  discarded shard).

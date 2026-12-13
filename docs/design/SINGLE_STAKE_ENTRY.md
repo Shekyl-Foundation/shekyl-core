@@ -75,6 +75,12 @@ the funding's bytes durably, then submits the funding. The plan waits for
 the scan to find the funding, as `plan_due` (`engine/bond_plan.rs:76`)
 already does; the due is BD-Q2's, from the funding, unchanged.
 
+This order, fill then fund inside the request, is alpha.13's. For
+alpha.14 `SL-D11` ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4,
+ruled 2026-12-12 and 2026-12-13) amends it for both postures: the request
+saves a plan with nothing funded, the shards are gathered, and the
+funding is sent once every shard is held.
+
 `stake_in` is deleted as an RPC method, a CLI verb and an engine entry.
 It becomes **REJECTED** in `docs/api/wallet_rpc.yaml`'s method registry
 (rule 23), **reopening never**: a persona is funded once, and the funding
