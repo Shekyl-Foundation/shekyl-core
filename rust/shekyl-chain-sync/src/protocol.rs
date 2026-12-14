@@ -90,6 +90,36 @@ pub enum Event<K> {
         /// The request id.
         request: u64,
     },
+    /// A body request the owner did not send: its answer's cap did not
+    /// read (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). No deadline was armed
+    /// for it, since no answer is coming, and the session, never asked, is
+    /// not blamed.
+    Unsent {
+        /// The session the request was planned for.
+        session: K,
+        /// The request id.
+        request: u64,
+        /// What did not read.
+        cause: CapUnread,
+    },
+    /// A body request the owner did not send because a block on the
+    /// span's branch claims what no valid block claims
+    /// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.4). The body is bound to its
+    /// header before its claims are read, so the block is invalid: it is
+    /// marked so as a refused promotion's block is, its supplier is closed
+    /// as that path closes it, and `H*` drops to the best valid chain. The
+    /// session the request was planned for was never asked and is not
+    /// blamed.
+    ClaimRefused {
+        /// The session the request was planned for.
+        session: K,
+        /// The request id.
+        request: u64,
+        /// The block whose claim was refused.
+        block: BlockHash,
+        /// The consensus refusal its claim is.
+        verdict: InvalidBlock,
+    },
     /// An unsolicited block. It proves beside any header run on this
     /// session; it does not replace that run.
     Announce {
@@ -195,6 +225,23 @@ pub enum SpanOn {
         /// The blocks asked for, lowest through highest.
         blocks: IncludingBlocks,
     },
+}
+
+/// Why a body request's answer cap did not read, so the request was not
+/// sent ([`Event::Unsent`]; `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). A cap
+/// that does not read is never the peer's fault: it is this node's own
+/// state, and the next peer would meet the same span. A block whose claim
+/// is refused is not a cap that does not read: it is an invalid block
+/// ([`Event::ClaimRefused`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapUnread {
+    /// This node's store did not read. Body planning stops, as at
+    /// [`Outcome::StoreUnreadable`]; that is not a stall.
+    Store,
+    /// The claims or sizes of the branch the span lies on did not read.
+    /// The span is not planned again until that branch or the chain moves:
+    /// a block taken on it, a connect, the branch dropped, `H*` moving.
+    Branch,
 }
 
 impl SpanOn {

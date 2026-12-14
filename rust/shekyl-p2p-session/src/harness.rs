@@ -16,8 +16,8 @@ use std::time::Duration;
 use shekyl_capped_stream::{ByteQueue, InboundEnd, QueueHold, Session, StreamEnds};
 use shekyl_levin::{
     invoke, notify, response, BasicNodeData, BucketReader, CoreSyncData, GetTxpoolComplement,
-    HandshakeRequest, HandshakeResponse, NewTransactions, PeerlistEntry, PortableMap, Received,
-    RequestHeaders, TimedSyncRequest, TimedSyncResponse,
+    HandshakeRequest, HandshakeResponse, NewTransactions, PeerlistEntry, PortableMap, ReceiveCaps,
+    Received, RequestHeaders, TimedSyncRequest, TimedSyncResponse, TipCaps,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::Tick;
@@ -56,9 +56,19 @@ pub struct Wire {
     hold: Option<QueueHold>,
     writer: Option<JoinHandle<()>>,
     reader: BucketReader,
+    /// The far side's caps on what the session writes: those of a peer
+    /// whose epochs hold no drawable pair, as the in-memory chains are.
+    caps: ReceiveCaps,
 }
 
 impl Wire {
+    /// The far side's caps, for a test that has the far side await an
+    /// answer or move its tip the way a production peer does.
+    #[must_use]
+    pub const fn caps(&self) -> &ReceiveCaps {
+        &self.caps
+    }
+
     /// Build both ends. With `drain`, a writer thread drains the session's
     /// queue to the wire, one push per bucket; without it the queue fills.
     #[must_use]
@@ -74,8 +84,9 @@ impl Wire {
                 }
             })
         });
+        let caps = ReceiveCaps::new(TipCaps::of_empty_sections());
         let mut reader = BucketReader::new();
-        reader.complete_handshake();
+        reader.complete_handshake(caps.clone());
         (
             Self {
                 id,
@@ -84,6 +95,7 @@ impl Wire {
                 hold: Some(ends.hold),
                 writer,
                 reader,
+                caps,
             },
             ends.session,
         )

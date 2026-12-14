@@ -729,6 +729,58 @@ fn an_oversized_length_is_refused_before_it_is_read() {
     ));
 }
 
+/// A reader that records the largest buffer it is asked to fill.
+struct Probe {
+    inner: Cursor<Vec<u8>>,
+    largest: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl std::io::Read for Probe {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.largest.set(self.largest.get().max(buf.len()));
+        self.inner.read(buf)
+    }
+}
+
+/// A section blob's length has no ceiling, so the length a file claims
+/// must not size what the reader allocates: a reference claiming
+/// `u32::MAX` bytes with none behind it is an early end, and no buffer
+/// near that length was filled. Red edit: read a section blob as
+/// `read_blob` does (`vec![0u8; len]`, then `read_exact`).
+#[test]
+fn a_section_blob_length_does_not_size_an_allocation() {
+    let (_, b0, t0) = blobs(BlockHeight::from_raw(0), 0);
+    let mut bytes = write(&[(b0, t0)]);
+    // The record ends with its section's reference count, zero here: claim
+    // one reference, and a length for it with no bytes behind it.
+    let count_at = bytes.len() - LEN_PREFIX;
+    bytes[count_at..].copy_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    let largest = std::rc::Rc::new(std::cell::Cell::new(0));
+    let probe = Probe {
+        inner: Cursor::new(bytes),
+        largest: std::rc::Rc::clone(&largest),
+    };
+    // A large read passes `BufReader`'s buffer by, straight to the probe.
+    let mut reader = CorpusReader::open(std::io::BufReader::new(probe)).expect("open");
+    let refused = reader.next_record().expect_err("an early end");
+    assert!(
+        matches!(
+            refused,
+            CorpusFault::CountMismatch {
+                declared: 1,
+                present: 0
+            }
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        largest.get() < 1 << 20,
+        "a buffer of {} bytes was filled",
+        largest.get()
+    );
+}
+
 /// A competing block at `height` on `parent`, no bodies: [`on`]'s block
 /// under another nonce, so another id than the chain's block there.
 fn rival(parent: BlockHash, height: BlockHeight) -> (Block, Vec<u8>) {

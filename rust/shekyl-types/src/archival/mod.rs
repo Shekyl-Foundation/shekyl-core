@@ -715,6 +715,7 @@ impl core::fmt::Display for SettlementEpochBlocks {
 
 mod bond;
 mod release;
+mod section_bytes;
 mod settlement;
 mod slash;
 mod view;
@@ -724,6 +725,7 @@ pub use bond::{
     ReceiptSignPk, SigmaWorkMilli, MAX_BOND_KEY_BYTES, RECEIPT_SIGN_PK_LEN,
 };
 pub use release::ReleasedRecord;
+pub use section_bytes::{SectionBytes, SECTION_BYTES_MAX};
 pub use settlement::{
     BlockDraws, DrawCommitment, DrawableDigest, IndexedDraw, IssuedDigest, IssuedDraw,
     SettlementOutcome, SettlementRow, SettlementRowError, SupportCarryAfter, SupportCarryError,

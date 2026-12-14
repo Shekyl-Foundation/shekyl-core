@@ -3295,6 +3295,7 @@ dependencies = [
  "shekyl-daemon-rpc",
  "shekyl-difficulty",
  "shekyl-draw-rng",
+ "shekyl-levin",
  "shekyl-logging",
  "shekyl-network",
  "shekyl-node",

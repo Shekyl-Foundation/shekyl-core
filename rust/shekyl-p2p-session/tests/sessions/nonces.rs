@@ -40,8 +40,9 @@ session_test!(a_probe_of_this_nodes_onion_reaches_the_sink, async {
     let before = rig.timing.clock().now();
     let probe = rig.layer.mint_probe().expect("the probe request builds");
     assert!(probe.minted_at >= before);
+    // The probe request is the handshake: a reader before the session
+    // admits it.
     let mut reader = shekyl_levin::BucketReader::new();
-    reader.complete_handshake();
     reader
         .feed(&probe.request)
         .expect("the probe request frames");

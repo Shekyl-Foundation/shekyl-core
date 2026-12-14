@@ -166,9 +166,9 @@ pub use archival::{
     admission_plan, branch_span_section_sizes, closed_and_final, drawable_epoch_walked_back,
     remember_window_epochs, shard_close, shard_close_height, span_section_sizes,
     tip_covers_section, tip_section_sizes, Accrual, AdmissionPlan, AdmissionPlanFault,
-    ArchivalDelta, BranchSizesFault, ClaimedJoins, ClosedUniverse, DrawableDigestWrite,
-    DrawableMemo, EpochClose, EpochGather, EpochIssues, IncludingBlocks, RecordWrite,
-    RecordWriteKind, ReleasePreImage, SectionOf, Settlement, Slash, SupportIssue,
+    ArchivalDelta, BranchSizesFault, ClaimRefused, ClaimedJoins, ClosedUniverse,
+    DrawableDigestWrite, DrawableMemo, EpochClose, EpochGather, EpochIssues, IncludingBlocks,
+    RecordWrite, RecordWriteKind, ReleasePreImage, SectionOf, Settlement, Slash, SupportIssue,
     SupportSettlement, WALK_BACK_EPOCHS,
 };
 pub use genesis_pin::GenesisPin;

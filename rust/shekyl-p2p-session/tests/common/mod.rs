@@ -215,7 +215,7 @@ pub struct Rig {
     pub dialed: mpsc::UnboundedReceiver<Wire>,
     pub recorder: Arc<Recorder>,
     pub loopback: Arc<Loopback>,
-    pub tip: watch::Sender<CoreSyncData>,
+    pub tip: watch::Sender<shekyl_p2p_session::AdvertisedTip>,
     pub timing: shekyl_timing_engine::Handle<MonotonicClock>,
     /// Every report of the sessions each connector holds, in order.
     pub held: Arc<Mutex<Vec<PerConnector<u32>>>>,
@@ -263,7 +263,10 @@ impl Rig {
         let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING, settings.send_cap);
         let engine = EngineService::start(MonotonicClock::new());
         let timing = engine.handle();
-        let (tip, tip_rx) = watch::channel(our_tip());
+        let (tip, tip_rx) = watch::channel(shekyl_p2p_session::AdvertisedTip {
+            sync: our_tip(),
+            caps: shekyl_levin::TipCaps::of_empty_sections(),
+        });
         let held = Arc::new(Mutex::new(Vec::new()));
         let reports = Arc::clone(&held);
         let established = Arc::new(Mutex::new(Vec::new()));

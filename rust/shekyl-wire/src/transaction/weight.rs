@@ -473,10 +473,9 @@ pub const MIN_TX_WEIGHT: usize = lightest_spend_weight();
 /// [`MIN_TX_WEIGHT`], and at most
 /// [`BLOCK_WEIGHT_MAX_BYTES`](shekyl_economics::BLOCK_WEIGHT_MAX_BYTES).
 ///
-/// A missing-transactions request names at most this many indices, an
-/// announced body that lists more is no valid block, and a transaction
-/// carries at most one bond post, so a block carries at most this many
-/// (`SO-D12u`, the branch estimate's per-block clamp).
+/// A missing-transactions request names at most this many indices, and an
+/// announced body that lists more is no valid block. A branch block's
+/// claimed joins are refused past it (`SO-D12u`, `ClaimedJoins::of_block`).
 pub const MAX_BLOCK_TXS: usize = {
     let max = shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
     // A block weight is at most `u32::MAX`, so it fits `usize` on every

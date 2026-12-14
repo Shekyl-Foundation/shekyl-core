@@ -84,7 +84,7 @@ Rejected: a node-wide total divided by the connection count. A peer cannot know 
 
 K's value comes from the texture run. **Amended 2026-12-05 (`WSZ-8`):** K is derived from the protocol.
 
-**Amended 2026-12-07 (Rick, [`CAP_DERIVATION_BRIEF.md`](CAP_DERIVATION_BRIEF.md)):** K is one unfinished peer-started message per command, per session, per direction. A second message of a command whose last is still unfinished closes the session; a sender queues it until the first is done. K's value follows: the number of peer-started commands whose cap exceeds what one cell carries, computed at compile time from the command table. It is 5: the transaction notice (2002), the compact block notice (2008), the pool refill request (2010), the header request (2011) and the bundle notice (2015). A derivation that brings a cap within one cell drops that command out of K. The bullets above read with this amendment: "opening one more than K" is opening a second of one command.
+**Amended 2026-12-07 (Rick, [`CAP_DERIVATION_BRIEF.md`](CAP_DERIVATION_BRIEF.md)):** K is one unfinished peer-started message per command, per session, per direction. A second message of a command whose last is still unfinished closes the session; a sender queues it until the first is done. K's value follows: the number of peer-started commands whose cap exceeds what one cell carries, computed at compile time from the command table. It is 5: the transaction notice (2002), the compact block notice (2008), the pool refill request (2010), the header request (2011) and the bundle notice (2015). A derivation that brings a cap within one cell drops that command out of K. A command whose cap is set at run time counts in K whatever its value: 2008 and 2015 take the tip's section caps (`SO-D12u`, [`ARCHIVAL_SETTLEMENT_WRITER.md`](ARCHIVAL_SETTLEMENT_WRITER.md) §18.5), so K stays 5 and does not move with chain state. The bullets above read with this amendment: "opening one more than K" is opening a second of one command.
 
 ### WSZ-7. The send-side schedule — RULED 2026-11-21 (Rick)
 One schedule that cannot see content.
@@ -138,18 +138,18 @@ Read at dev `598700aa59`. Eight caps a message may be sent under have no Shekyl 
 | --- | --- | --- | --- |
 | Transaction size, CEN-H1 (consensus) | 1,000,000 B | Monero `CRYPTONOTE_MAX_TX_SIZE` (`rust/shekyl-chain-rules/src/rules/tx.rs:200`, `rust/shekyl-wire/src/transaction.rs:198`) | the CEN-I4 lane, from the largest legal shape |
 | Transaction notice | 1,000,044 B | follows the line above | follows |
-| Bundle notice | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`rust/shekyl-levin/src/payload/bundles.rs:54`) | the archival lane |
-| Bundle bodies reply | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`bundles.rs:60`) | the archival lane |
-| Compact block notice | 4 MiB | inherited envelope (`rust/shekyl-levin/src/ingress.rs:144`) | the cover lane |
+| Bundle notice | set at run time | derived: one bundle at the bundle bound over the tip window's sizes (`new_bundle_cap`, `rust/shekyl-levin/src/payload/section_caps.rs`; `SO-D12u`) | the archival lane |
+| Bundle bodies reply | set per request | derived: the encoding of the bodies the request's references fix (`ResponseBundleBodiesSize`, `section_caps.rs`; `SO-D12u`) | the archival lane |
+| Compact block notice | set at run time | derived: the largest block and transactions plus the references term of the section bound over the tip window's sizes (`new_compact_block_cap`, `section_caps.rs`; `SO-D12u`) | the cover lane |
 | Missing-transactions request | 2,536 B | derived: a request naming `MAX_BLOCK_TXS` indices, ⌊`block_weight_max_bytes` ÷ `MIN_TX_WEIGHT`⌋ = 303 (`missing_tx_request_len`, `rust/shekyl-levin/src/payload/notifies.rs`); one cell | the cover lane |
 | Pool refill request | 4 MiB | inherited envelope (`ingress.rs:154`) | the cover lane |
-| Block bodies reply | 100 MB | Monero packet limit's value, `SECTION_ENVELOPE` (`rust/shekyl-levin/src/payload/sync.rs:113`) | the cover lane |
+| Block bodies reply | set per request | derived: the larger of `BODIES_RESPONSE_BYTES` and one largest body at the section bound over the span's sizes, plus framing (`response_bodies_cap`, `section_caps.rs`; `SO-D12u`) | the cover lane |
 
 - Every cap gets a const assertion tying it to its derivation, as the derived caps already have.
 - The codec refuses a missing-transactions request naming more than `MAX_BLOCK_TXS` indices on both sides, and chain sync closes a session whose announced body lists more transactions than that, rather than send a request the server must refuse.
 - The pool refill reply (2018) is derived from its own encoding with one `MAX_TX_SIZE` transaction, 1,000,027 B, and the answering node fills its batch by exact encoded size (`ResponseTxpoolComplementSize`), so every legal transaction is carried.
 - The block caps are written as functions of the block-size rule, not as numbers.
-- The packet limits are deleted (`PWD-T6`, 2026-12-07); `SECTION_ENVELOPE` is the three 100 MB caps' value and is applied as nothing else. Those three carry bundle bodies, and a bundle section has no byte bound at arrival: the count cap rides on the epoch's `D`, which a node behind the epoch's opening block does not hold. The section's bound is SO-D12's, and the three rows wait on it.
+- The packet limits are deleted (`PWD-T6`, 2026-12-07). The four commands that carry a bundle section take caps set from chain state (`SO-D12u`, [`ARCHIVAL_SETTLEMENT_WRITER.md`](ARCHIVAL_SETTLEMENT_WRITER.md) §18.5): 2008 and 2015 the caps the node advertises with its tip, 2014 and 2017 the cap the request registers before it is sent. An answer nobody asked for takes the handshake's cap.
 - The cell codec does not wait. The receive side and the share wait for the census.
 
 ### Item 4. What the charge counts — RULED 2026-12-06 (Rick)
