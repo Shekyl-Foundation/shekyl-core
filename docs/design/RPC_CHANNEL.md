@@ -2744,8 +2744,17 @@ codes).
   except one, which failed once. That test checked at once that
   an undone install's service was gone, and the service manager's
   deletion lags. The test now asks again until the service is gone.
-- **After.** Both hosts were left as they were found: no service, no
-  account, no data, the Windows testnet node untouched.
+- **Again at `05de252b56`** (with #1830 and the review commit), on the
+  Windows host: the same results. The run-as-me node stood down 13.2 s
+  after the install began; the refusal, the four tokens, the stop, the
+  "is starting" status and the removal read as above. With no leftover
+  record, status with nothing running said "No Shekyl node is running".
+  The touched crates' tests passed, and the service-install tests passed
+  three times.
+- **After.** Both hosts were left with no service, no data and the
+  Windows testnet node untouched. The temporary Windows account is
+  deleted; its profile's registry hive was still held by the system at
+  the end, so its profile directory goes at the host's next restart.
 
 **The label re-run on the rendezvous subdirectory (2026-11-12, at
 `acd3114d4`; Rick's ruling of that day).** Run by the Windows agent on the
