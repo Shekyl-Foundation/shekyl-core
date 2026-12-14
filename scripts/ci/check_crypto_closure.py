@@ -18,8 +18,11 @@ therefore red until the record moves with it, in a reviewed change.
 The source is held too. An entry with a `source` (a pinned fork) must come
 from exactly that source in every lock, and an entry without one must come
 from crates.io, so neither a `[patch]` of a held crate nor a fork at another
-revision passes unseen. Every manifest `[patch]` of that fork must name the
-recorded revision: the workspace manifest is required to have one.
+revision passes unseen. A held name as a path package (no source in the lock)
+fails at any version, however the replacement was made. A manifest (the
+workspace's or a fuzz crate's) that patches a held package the record holds
+from crates.io fails too, naming the manifest, its `package =` alias
+resolved, before any lock is read.
 
 A different compatibility line of the same name is not the recorded
 package: `rand` 0.10 under the shard rasterizer is not `rand` 0.8 under the
@@ -115,54 +118,35 @@ def record_sources(text: str) -> dict[tuple[str, str], str]:
     return out
 
 
-def source_rev(source: str) -> str:
-    """The revision in a `git+URL?rev=<rev>#<rev>` source."""
-    pinned = re.fullmatch(r"git\+https://[^?#]+\?rev=([0-9a-f]{40})#([0-9a-f]{40})", source)
-    if not pinned or pinned.group(1) != pinned.group(2):
-        raise ValueError(f"source is not one full git revision: {source}")
-    return pinned.group(1)
+def manifest_patches(text: str) -> set[str]:
+    """The package names any `[patch.<registry>]` table of a manifest replaces.
 
-
-def patch_rev(text: str, name: str = "fips204") -> str | None:
-    """The `[patch.crates-io]` rev for `name`, or None when the manifest has no patch.
-
-    Raises ValueError when the patch is present and is not one full revision.
+    An entry's key is only its name in the manifest: `x = { package = "fips204", ... }`
+    replaces fips204, so the `package` field names what is patched when it is given.
     """
-    spec = tomllib.loads(text).get("patch", {}).get("crates-io", {}).get(name)
-    if spec is None:
-        return None
-    rev = spec.get("rev") if isinstance(spec, dict) else None
-    if not isinstance(rev, str) or not re.fullmatch(r"[0-9a-f]{40}", rev):
-        raise ValueError(f"the {name} patch must name one full rev")
-    return rev
+    names: set[str] = set()
+    for table in tomllib.loads(text).get("patch", {}).values():
+        if isinstance(table, dict):
+            for key, spec in table.items():
+                names.add(spec.get("package", key) if isinstance(spec, dict) else key)
+    return names
 
 
-def compare_patches(want: str, workspace: tuple[str, str | None],
-                    others: list[tuple[str, str | None]]) -> list[str]:
-    """The workspace patch exists and every patch names `want`."""
+def patch_errors(label: str, text: str, held: dict[str, dict[str, str]],
+                 sources: dict[tuple[str, str], str]) -> list[str]:
+    """Each held package a manifest patches although the record holds it from crates.io."""
+    forked = {name for name, _ in sources}
+    return [f"{label}: patches {name}, which the crypto-closure record holds from crates.io"
+            for name in sorted(manifest_patches(text)) if name in held and name not in forked]
+
+
+def manifest_patch_errors(held: dict[str, dict[str, str]],
+                          sources: dict[tuple[str, str], str]) -> list[str]:
+    """`patch_errors` over the workspace manifest and every fuzz manifest."""
     errors = []
-    label, rev = workspace
-    if rev is None:
-        errors.append(f"{label}: the workspace patch does not pin fips204")
-    elif rev != want:
-        errors.append(f"{label}: fips204 patch rev {rev}; the crypto-closure record holds {want}")
-    for label, rev in others:
-        if rev is not None and rev != want:
-            errors.append(f"{label}: fips204 patch rev {rev}; the crypto-closure record holds {want}")
+    for path in [WORKSPACE_MANIFEST] + sorted(glob.glob(FUZZ_MANIFESTS)):
+        errors += patch_errors(path, open(path, encoding="utf-8").read(), held, sources)
     return errors
-
-
-def manifest_patch_errors(sources: dict[tuple[str, str], str]) -> list[str]:
-    """Each fips204 `[patch]` that is not the recorded revision."""
-    source = sources.get(("fips204", "0.5.0"))
-    if source is None:
-        return ["the crypto-closure record holds no fips204 0.5.0 source"]
-    want = source_rev(source)
-    workspace = (WORKSPACE_MANIFEST, patch_rev(open(WORKSPACE_MANIFEST, encoding="utf-8").read()))
-    others = []
-    for path in sorted(glob.glob(FUZZ_MANIFESTS)):
-        others.append((path, patch_rev(open(path, encoding="utf-8").read())))
-    return compare_patches(want, workspace, others)
 
 
 def lock_packages(text: str) -> dict[str, set[str]]:
@@ -176,11 +160,24 @@ def lock_packages(text: str) -> dict[str, set[str]]:
 
 def check_sources(label: str, text: str, held: dict[str, dict[str, str]],
                   sources: dict[tuple[str, str], str]) -> list[str]:
-    """Each held package a lock takes from anywhere but the recorded source."""
+    """Each held package a lock takes from anywhere but the recorded source.
+
+    A package with no source is a path package: a held name there, at any
+    version, is a replacement however it was made (a `[patch]` in a manifest
+    or in `.cargo/config.toml`, aliased or not, or a path dependency), and the
+    lock is what builds. No first-party crate carries a held name.
+    """
     errors = []
     for p in tomllib.loads(text).get("package", []):
         name, version, got = p["name"], p["version"], str(p.get("source", ""))
-        if not got or version not in held.get(name, {}):
+        if name not in held:
+            continue
+        if not got:
+            errors.append(f"{label}: {name} {version} is a path package; "
+                          "the crypto-closure record holds it from "
+                          + ("a pinned source" if any(n == name for n, _ in sources) else "crates.io"))
+            continue
+        if version not in held[name]:
             continue
         want = sources.get((name, version))
         if want is None:
@@ -224,7 +221,7 @@ def run_locks(record_path: str, locks: list[str]) -> int:
     sources = record_sources(record_text)
     errors: list[str] = []
     if os.path.abspath(record_path) == os.path.abspath(RECORD):
-        errors += manifest_patch_errors(sources)
+        errors += manifest_patch_errors(held, sources)
     if not locks:
         locks = [WORKSPACE_LOCK] + sorted(glob.glob(FUZZ_LOCKS))
         # Rule 47: the subject exists. The workspace lock and ten fuzz locks
@@ -449,6 +446,9 @@ def selftest() -> int:
         ("the registry copy of a pinned fork fails", entry("f", "0.5.0", registry), 1),
         ("a pinned fork at another revision fails", entry("f", "0.5.0", other), 1),
         ("a git source for a package held from crates.io fails", entry("g", "1.0.0", fork), 1),
+        ("a path package of a held crate fails", '[[package]]\nname = "g"\nversion = "1.0.0"\n', 1),
+        ("a path package of a held crate at another version fails", '[[package]]\nname = "g"\nversion = "9.9.9"\n', 1),
+        ("a path package the record does not hold passes", '[[package]]\nname = "app"\nversion = "0.1.0"\n', 0),
     ]:
         got = len(check_sources("planted", text, pin_held, pins))
         if got != want:
@@ -461,29 +461,20 @@ def selftest() -> int:
         failed += 1
     else:
         print("selftest ok: a git package reaches the version check")
-    recorded_rev = "a" * 40
-    other_rev = "b" * 40
-    for name, workspace, extras, count in [
-        ("the workspace patch at the recorded rev passes", ("rust/Cargo.toml", recorded_rev), [("fuzz/Cargo.toml", recorded_rev), ("plain/Cargo.toml", None)], 0),
-        ("a missing workspace patch fails", ("rust/Cargo.toml", None), [], 1),
-        ("a fuzz patch at another rev fails", ("rust/Cargo.toml", recorded_rev), [("fuzz/Cargo.toml", other_rev)], 1),
+    for name, manifest, count in [
+        ("a manifest with no patch passes", "package = []\n", 0),
+        ("a patch of a held crate held from crates.io fails", '[patch.crates-io]\ng = { git = "https://example.invalid/g", rev = "' + "a" * 40 + '" }\n', 1),
+        ("a patch of a pinned fork passes to the lock check", '[patch.crates-io]\nf = { git = "https://example.invalid/f", rev = "' + "a" * 40 + '" }\n', 0),
+        ("a patch of a crate the record does not hold passes", '[patch.crates-io]\nother = { path = "../other" }\n', 0),
+        ("an aliased patch of a held crate fails", '[patch.crates-io]\nlocal = { package = "g", path = "../g" }\n', 1),
+        ("an alias named like a held crate that patches another passes", '[patch.crates-io]\ng = { package = "other", path = "../other" }\n', 0),
     ]:
-        got = len(compare_patches(recorded_rev, workspace, extras))
+        got = len(patch_errors("planted", manifest, pin_held, pins))
         if got != count:
             print(f"selftest FAIL: {name}: {got} difference(s), expected {count}")
             failed += 1
         else:
             print(f"selftest ok: {name}")
-    if patch_rev(f'[patch.crates-io]\nfips204 = {{ rev = "{recorded_rev}" }}\n') != recorded_rev:
-        print("selftest FAIL: a fips204 patch rev did not parse")
-        failed += 1
-    else:
-        print("selftest ok: a fips204 patch rev parses")
-    if patch_rev('package = []\n') is not None:
-        print("selftest FAIL: a manifest with no fips204 patch parsed as one")
-        failed += 1
-    else:
-        print("selftest ok: a manifest with no fips204 patch is not one")
     for bad in ("git+https://example.invalid/f?branch=main#" + rev_a,
                 f"git+https://example.invalid/f?rev={rev_a}#{rev_b}",
                 f"git+https://example.invalid/f?rev=abc#abc"):
