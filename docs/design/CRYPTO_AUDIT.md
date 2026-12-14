@@ -1377,7 +1377,12 @@ leg and the native x86_64 build, 26 binaries built at #1838's pin `1b27028b46`, 
 `ml_dsa.rs` at line 0, so its row's key is that file's (its reason is unchanged: no input is live at
 a probe). FreeBSD's x86_64 twins branch at `expand_a`'s entry probe (an inline loop of page-sized
 stores down to its constant frame), under the line-0 key aarch64 already matched. One row matched no
-binary and was removed: the line-0 key of `inv_ntt`'s aarch64 entry probe.
+binary and was removed: the line-0 key of `inv_ntt`'s aarch64 entry probe. The GUI wallet's MSVC exe at
+its #122 head `04726bd2c9` (2026-12-14) files `bit_unpack`'s hoisted public tests under the function's
+closing brace, `conversion.rs:262`: the overflow checks of `a + b` and `2^bitlen - 1`, the empty-input
+test, and `:259`'s statement tail-merged there. Read in the whole function's listing, each tests only
+`a`, `b`, `bitlen`, the input's length or a constant, ahead of the first byte load; the row carries that
+reason.
 
 **Status: CLOSED with #1610's merge (2026-12-04), after #1609's (CA-7's fix in the prover).** All
 three subjects enforce: the allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`,
