@@ -167,7 +167,6 @@ fn persona_sharing_the_principal_circuit_fails_invariant_b() {
 /// `(control, socks, cookie)` seam at a dev-box `tor` for the real-network run.
 mod live {
     use super::{evaluate, Observations, Verdict};
-    use kameo::actor::Spawn;
     use kameo::error::SendError;
     use shekyl_p_transport::derive_socks_user;
     use shekyl_tor_control_client::control::{
@@ -227,6 +226,9 @@ mod live {
         /// `ControlError`, both carried typed by kameo's `SendError` (which also names
         /// the failed `Command`).
         Control(SendError<Command, ControlError>),
+        /// The control connection did not come up: the attach's connect or its
+        /// authentication failed.
+        Launch(ControlError),
         /// Bootstrap did not reach 100% within budget.
         Bootstrap,
         /// The SOCKS dial failed before any stream attached — the negotiated method,
@@ -406,14 +408,16 @@ mod live {
     ) -> Result<Observations, Apparatus> {
         let (events, mut rx) = EventSink::bounded();
         let (readiness, mut ready_rx) = BootstrapReadiness::new();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Attached {
                 control_addr,
                 cookie_path: cookie_path.to_path_buf(),
             },
             events,
             readiness,
-        });
+        })
+        .await
+        .map_err(Apparatus::Launch)?;
 
         wait_for_bootstrap(&mut ready_rx).await?;
 

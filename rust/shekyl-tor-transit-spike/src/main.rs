@@ -59,7 +59,7 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use kameo::actor::{ActorRef, Spawn as _};
+use kameo::actor::ActorRef;
 use shekyl_onion_key::OnionKeypair;
 use shekyl_tor_control_client::control::onion::{AddOnion, OnionFlags, OnionPort, OnionPow};
 use shekyl_tor_control_client::control::{
@@ -190,7 +190,7 @@ async fn bring_up(
     let verified = shekyl_tor_control_client::binary::discover_and_verify_at(binary)
         .map_err(|e| format!("[{label}] tor binary: {e}"))?;
     eprintln!("  [{label}] spawning tor, socks={socks_port}");
-    let control = TorControlClient::spawn(TorControlClientConfig {
+    let control = TorControlClient::launch(TorControlClientConfig {
         launch: TorLaunch::Managed(ManagedTor {
             tor_binary: verified,
             data_dir,
@@ -207,7 +207,9 @@ async fn bring_up(
         // would have accumulated every event routed, forever.
         events: EventSink::unsubscribed(),
         readiness,
-    });
+    })
+    .await
+    .map_err(|e| format!("[{label}] tor launch: {e}"))?;
     let deadline = started + Duration::from_secs(300);
     let mut last = None;
     loop {
