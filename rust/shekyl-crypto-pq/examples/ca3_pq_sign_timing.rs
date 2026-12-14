@@ -116,10 +116,12 @@ const SLH_DSA_CLASS_SIZE: f64 = 1_000.0;
 const KEEP_EVERY: usize = 64;
 /// The input seed of SLH-DSA's registered runs (registered 2026-11-22).
 const SLH_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_534c;
-/// The fresh input seed of ML-DSA's post-fork registered runs (revision 3,
-/// registered 2026-11-24 under the maintainer's final CA-3 ruling). No run
-/// before this registration drew from it; the matched pair is drawn first.
-const ML_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_4633;
+/// The fresh input seed of ML-DSA's registered runs on fips204 0.5.1
+/// (revision 4, registered 2026-12-14 when the pin moved from the retired
+/// fork to the crates.io release). No run before this registration drew from
+/// it; the matched pair is drawn first. Revision 3's seed was
+/// `0x4341_335f_4d4c_4633`.
+const ML_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_4634;
 /// ML-DSA's registered size: 50,000 samples per comparison on each device,
 /// sized from its threat model (ruled 2026-11-22; the registration's
 /// Assumption gives the basis).
