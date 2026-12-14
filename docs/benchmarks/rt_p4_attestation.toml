@@ -35,10 +35,10 @@
 # it is 2.08, below 4.5, and still information.
 #
 # What `rustflags` leaves out, and why:
-#   - cmake/BuildRust.cmake gives a cross build `CARGO_TARGET_<T>_RUSTFLAGS`
-#     made of `-C link-arg=` values. They change the link, not the code, and
-#     the gate holds every `-C` in that file to `link-arg=`; anything else
-#     there is unrecognised.
+#   - rust/xtask/matrix.toml gives a cross build `CARGO_TARGET_<T>_RUSTFLAGS`
+#     made of `-C link-arg=` values and windows-gnu's `-C dlltool=`. They
+#     change the link, not the code, and the gate holds every `-C` in that
+#     file to those two; anything else there is unrecognised.
 #   - The gate reads files. A RUSTFLAGS set in a build machine's environment
 #     is outside it (it would also replace the config's flags); the build
 #     sets none for an MSVC target.

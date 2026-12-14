@@ -1831,11 +1831,10 @@ L3 $BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB 2\n";
         kameo::actor::ActorRef<TorControlClient>,
         std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     ) {
-        use kameo::actor::Spawn;
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
         use crate::control::consensus::ns_all_entry;
-        use crate::control::{BootstrapReadiness, EventSink, TorControlClientConfig, TorLaunch};
+        use crate::control::{BootstrapReadiness, EventSink};
 
         let consensus: String = (1..=30u8)
             .map(|b| ns_all_entry([b; 20], 1000).replace('\n', "\r\n"))
@@ -1868,14 +1867,7 @@ L3 $BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB 2\n";
         let (read, write) = tokio::io::split(ours);
         let (events, _received) = EventSink::bounded();
         let (readiness, _ready) = BootstrapReadiness::new();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
-            launch: TorLaunch::Connected {
-                read: Box::pin(read),
-                write: Box::pin(write),
-            },
-            events,
-            readiness,
-        });
+        let actor = TorControlClient::connected(Box::pin(read), Box::pin(write), events, readiness);
         (actor, pins)
     }
 

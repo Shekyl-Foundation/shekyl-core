@@ -71,7 +71,7 @@ pwsh scripts/ci/windows_probe.ps1
 ```
 
 **CI is the durable half.** A laptop run verifies once; the
-`Windows (MSVC, daemon)` job verifies on every commit forever. That difference
+`Windows (MSVC)` job verifies on every commit forever. That difference
 is the whole reason §9.1 can be *closed* rather than silently re-opened the
 next time tokio bumps a version. The laptop is for **iterating until the tests
 pass** — a fast local loop, which CI is not.
@@ -100,20 +100,20 @@ session. These are `cargo test -p shekyl-win-sec` unless noted.
 | P-15 | Is the logon SID actually a **logon** SID? | `current_logon_sid()` must return `S-1-5-5-<high>-<low>`, five dashes, and differ from the user SID | Holds | **WP-D6** — `SE_GROUP_LOGON_ID` is a two-bit marker, so a partial-bit match would select some other group this token belongs to and the DACL would grant *that* group. Invisible to the client-side owner check, because the owner would still be us |
 | P-16 | Is the exported **seed file** owner-only from creation, and does creation refuse an existing path? | `shekyl_win_sec::create_owner_only_file` on a temp path; owner read back **literally** via `GetSecurityInfo(SE_FILE_OBJECT)` + `ConvertSidToStringSidW`; DACL asserted **structurally** from SDDL; a second create on the same path | Owner equals `current_user_sid()` (explicit `O:`, so not `BUILTIN\Administrators` even on an admin account — P-7's platform fact); `D:P` with exactly one ACE, `FA`; second create `Err` | **WP-D8** — a wrong owner or a second ACE means the seed is readable beyond the account that exported it, which is the whole difference `0600` makes; a successful second create means the `O_EXCL` half is missing and an existing seed file would be clobbered. Registered 2026-08-20 with WP-W2 (which absorbed WP-W4) |
 | P-9 | Does the round-tripped SID match `whoami /user`? | Compare `current_user_sid()` against `whoami /user /fo csv` | Equal | **WP-D1** — the pipe name is derived from this; a wrong SID means the name and the DACL key on different values and self-consistency is lost |
+| P-10 | End-to-end CLI ↔ wallet-rpc over the pipe | `p10_session_serves_over_private_local_endpoint_and_cleans_up` (`shekyl-cli`, `rpc_session_e2e`) and `p10_spawn_in_process_serves_get_version_over_the_verified_pipe` (`shekyl-wallet-rpc`, `http_get_version`), in the Windows job's wallet step (blocking since WP-W5): the CLI self-hosts the wallet RPC, dials it through `open_verified` and round-trips `get_version`; the wallet RPC serves `get_version` over the verified pipe | Both pass | **WP-Q1** — if axum cannot be driven over create-instance-per-accept without unacceptable complexity, the transport ruling itself is what gets revisited, not the plumbing |
 
 ## 2. Registered but not implemented
 
-Three kinds live here, all stated rather than quietly dropped — a probe that
+Two kinds live here, both stated rather than quietly dropped — a probe that
 disappears from the sheet is indistinguishable from one that was answered:
 P-4, unimplemented and **decision-relevant again** since 2026-08-20 (its row
-says why, and what it needs); P-10, which exists as an ordinary test that no
-blocking lane runs yet; and P-11, which WP-W2 made a property of a type
-rather than something to observe.
+says why, and what it needs); and P-11, which WP-W2 made a property of a type
+rather than something to observe. P-10 is in §1: its tests gate the Windows
+job since WP-W5.
 
 | # | Question | Why not implemented | Revisits on failure |
 |---|---|---|---|
 | P-4 | Can a *second process* hold our name before we create it — and does **our** `first_pipe_instance(true)` create then fail loud, cross-process, the way P-3 shows in-process? | **Not implemented; decision-relevant since 2026-08-20.** The first form of this row said its revisit cell was *Nothing*, because §9.1 had closed on the scope ruling. That was correct for §9.1's question (who may attach *after* we hold the name) and wrong for this one (who may hold it *before*), which `WINDOWS_WALLET_SUPPORT.md` §8.1 identified as the 0700 directory's containment job. Predicted: a second process's `CreateNamedPipe` with `FILE_FLAG_FIRST_PIPE_INSTANCE` on a name we hold fails with `ERROR_ACCESS_DENIED`; ours fails the same way on a name it holds. Needs a second process (a self-re-exec helper would do); not written in WP-W2 because a helper that has never run once locally is the harness-artifact shape the first run of P-3/P-5/P-6 already produced. Named as a follow-up, not quietly dropped | **WP-D3 (1)** — if the flag does not fail loud on a taken name, the create-side half of containment is missing and the dial-side peer check carries containment alone. A stale *Nothing* here was worse than a blank |
-| P-10 | End-to-end CLI ↔ wallet-rpc over the pipe | **Exists as an ordinary cross-platform test, not yet as a CI-durable probe.** *2026-08-21:* the wallet-rpc half was **observed passing** on the Windows runner (§4.3); the cli half has not yet executed there. WP-W2 (2026-08-20) gives `shekyl-cli`'s `rpc_session_e2e` a Windows arm that self-hosts, dials through `open_verified`, and round-trips `get_version`. It runs on no blocking lane until WP-W5 turns the wallet test lane on; the Windows runner's scouting step (`continue-on-error`, §7) runs it informationally until then. Stays here rather than moving to §1 because a §1 row whose test executes nowhere would be the coverage claim this sheet exists to refuse | **WP-Q1** — if axum cannot be driven over create-instance-per-accept without unacceptable complexity, the transport ruling itself is what gets revisited, not the plumbing |
 | P-11 | Does a passphrase ever cross the pipe **before** `PeerCheck::verify` returns `Ok`? | **Made structural in WP-W2 (2026-08-20) rather than probed.** The only pipe-open path in `shekyl-cli` is `shekyl_win_sec::open_verified`, which runs `verify` before returning a handle; a write before `Ok` has nothing to write to. A runtime probe would be testing the type system. The reviewable check is the absence of any other pipe open in `shekyl-cli` (`CreateFileW`, `ClientOptions::open`, or a `\\.\pipe\` path in an `OpenOptions`) | **WP-D3 (2)** — ordering is the whole property; a check that runs after the first write is decoration |
 
 ## 3. Laptop-only, with a recorded result
