@@ -212,6 +212,9 @@ spec = [
   "rust/shekyl-ed25519/src",
   "rust/shekyl-ciphersuite/src",
   "rust/shekyl-transcript/src",
+  # The registry crates these costs run on (fips204's ML-DSA verify above all)
+  # move only in a reviewed change to the crypto closure's record.
+  "rust/.cargo/crypto-closure.toml",
 ]
 stale_through = [
   { through = "71e49943824a3d13c380afea9ffc2d41846f5377", note = "x25519_shared_secret forms the view secret's DH scalar through montgomery::ed25519_sk_as_montgomery_scalar, the same Scalar::from_bytes_mod_order it ran inline, and HybridX25519MlKem::decapsulate, which no production path calls, runs x25519_shared_secret instead of its own copy of that DH. The arithmetic is unchanged; nothing this set prices moves; the stale rows stay stale." },
@@ -332,13 +335,7 @@ stale_through = [
   { through = "2cb700e032db89313e6319b9ff9963f93b28f70a", note = "2cb700e032 (Rick's ruling of 2026-12-07): shekyl-ed25519's EdwardsPoint::from_bytes refuses the identity's three non-canonical encodings. Each Ed25519 point decode gains dalek's projective comparison with the identity (four field multiplications and two field comparisons) and a 32-byte comparison, beside the decode's square root and the torsion test's multiplication by the group order, thousands of field operations together: under half a percent of a decode, and decodes are a small part of what these rows price. Consensus behaviour does not change. shekyl-ed25519 compiled alone: from_bytes is the only symbol whose code changes. Not re-measured; the rows stay stale." },
   { through = "c08004ff9b262d3db6a8329e33858537348004e7", note = "c08004ff9b (the first-party close-out, #1797): in shekyl-fcmp-membership's src/gadgets/mod.rs, incomplete_add_pub's inherited TODO comment becomes a doc comment, and the READMEs of shekyl-fcmp-membership and shekyl-ec-gadgets gain text. Comments and docs only: no constraint, function or other compiled item changes, so no source the cost reads changed. Not re-measured; the rows stay stale." },
   { through = "8b24038d1be2a9f0b131b876a1ba8d3a5dc5486f", note = "d1bd210b45 and 8b24038d1b (the first-party close-out, #1797): a dated line in shekyl-ec-gadgets' README, and in shekyl-curve-tree's assemble.rs module doc the prover's Path is cited at shekyl-fcmp-membership/src/prover/mod.rs instead of a deleted path. Docs and a comment only: no compiled item changes, so no source the cost reads changed. Not re-measured; the rows stay stale." },
-]
-cleared = [
-  { through = "71e49943824a3d13c380afea9ffc2d41846f5377", reason = "71e4994382: x25519_shared_secret forms the view secret's DH scalar through montgomery::ed25519_sk_as_montgomery_scalar, the same Scalar::from_bytes_mod_order it ran inline, and HybridX25519MlKem::decapsulate, which no production path calls, runs x25519_shared_secret. The current rows price signature and proof verification, which do no X25519; nothing they price moves." },
-  { through = "6b08a8acea0a399e3f9874fba14136973837670c", reason = "#1652 (EdwardsPoint's field private), merged beside #1710, whose door re-measure was captured at 8dbc70aef2: #1652's dev merge 027221ae15 has 8dbc70aef2 as its first parent, so release shekyld and shekyl-cli built at the two commits (rustc 1.97.1, x86-64) isolate it on the measured tree. Every function compared, with impl-index, constant-pool and the generators' static names normalized (capture infrastructure/captures/cen-i4-floor/2026-12-07-machine-code-1652 in shekyl-dev). On the verify path the SAL verify, the vartime multiexps and EdwardsPoint::from_bytes are identical; the verifier loads the new wrapper-typed generator statics where it loaded the dalek ones. Six shekyl_gbp transcript functions (read_point, read_scalar and challenge, on Helios and Selene), instantiated in shekyl-fcmp, which #1652 edits, lose one instruction each: the sponge position's address is folded into an indexed store, with no change in calls or branch structure. first_layer differs only in a data label's name. Elsewhere: the generators' one-time LazyLock initializers, three generic instances laid out differently, and the prover's and wallet's code. One instruction beside a hash permutation does not move the door's verify cell or the hybrid-signature rows. Not re-measured." },
-  { through = "2cb700e032db89313e6319b9ff9963f93b28f70a", reason = "2cb700e032 (Rick's ruling of 2026-12-07): shekyl-ed25519's EdwardsPoint::from_bytes refuses the identity's three non-canonical encodings. Each Ed25519 point decode gains dalek's projective comparison with the identity (four field multiplications and two field comparisons) and a 32-byte comparison, beside the decode's square root and the torsion test's multiplication by the group order, thousands of field operations together: under half a percent of a decode, and decodes are a small part of what these rows price. Consensus behaviour does not change. shekyl-ed25519 compiled alone: from_bytes is the only symbol whose code changes. Below the floor session's spread; not re-measured." },
-  { through = "c08004ff9b262d3db6a8329e33858537348004e7", reason = "c08004ff9b (the first-party close-out, #1797): in shekyl-fcmp-membership's src/gadgets/mod.rs, incomplete_add_pub's inherited TODO comment becomes a doc comment, and the READMEs of shekyl-fcmp-membership and shekyl-ec-gadgets gain text. Comments and docs only: no constraint, function or other compiled item changes, so no source the cost reads changed. Not re-measured." },
-  { through = "8b24038d1be2a9f0b131b876a1ba8d3a5dc5486f", reason = "d1bd210b45 and 8b24038d1b (the first-party close-out, #1797): a dated line in shekyl-ec-gadgets' README, and in shekyl-curve-tree's assemble.rs module doc the prover's Path is cited at shekyl-fcmp-membership/src/prover/mod.rs instead of a deleted path. Docs and a comment only: no compiled item changes, so no source the cost reads changed. Not re-measured." },
+  { through = "1b27028b4684b00e09db23ba1d91894fc69b2ac5", note = "#1838: fips204 moves from the retired Shekyl fork of 0.5.0 to the crates.io release 0.5.1, and this path set's spec gains rust/.cargo/crypto-closure.toml, the record every registry crate it runs on moves through, so it hears that record's history through this commit at once. 0.5.1 changes the ML-DSA-65 verify the hybrid signature term prices: inv_ntt reduces its own input in place of its callers' reductions. That stales pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_22in_ms at this commit; the surge-factor and zone rows were stale already and stay stale. The record's earlier history is reviews, the crypto closure's admissions and the fork's pins, which the rows already captured or which stale nothing new here." }
 ]
 
 [[constant]]
@@ -551,12 +548,15 @@ name = "pi4_hybrid_sig_1in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 0.99124;"
 measured_by = ["BA-T10"]
-status = "current"
+status = "stale"
 compiler_built = true
+stale_since = "1b27028b4684b00e09db23ba1d91894fc69b2ac5"
+carrier = "BA-T10, the door's floor session (ICD-R5: every embargo cell and its terms in one session on one binary). fips204 0.5.1 (#1838) changes the ML-DSA-65 verify this term times; the session re-runs on the floor device at #1838's head, with CA-3's revision-4 timing run in the same claim."
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
 capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
 rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, in the door's floor session (2026-12-07) with the cells it composes into."
 path_set = "block-weight"
+disposition = "floor"
 
 
 [[constant]]
@@ -564,12 +564,15 @@ name = "pi4_hybrid_sig_22in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 0.99491;"
 measured_by = ["BA-T10"]
-status = "current"
+status = "stale"
 compiler_built = true
+stale_since = "1b27028b4684b00e09db23ba1d91894fc69b2ac5"
+carrier = "BA-T10, the door's floor session (ICD-R5: every embargo cell and its terms in one session on one binary). fips204 0.5.1 (#1838) changes the ML-DSA-65 verify this term times; the session re-runs on the floor device at #1838's head, with CA-3's revision-4 timing run in the same claim."
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt"
 capture_rev = "8dbc70aef277bcf4f7f00067dfd017386754d836"
 rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
+disposition = "floor"
 
 
 [[constant]]
