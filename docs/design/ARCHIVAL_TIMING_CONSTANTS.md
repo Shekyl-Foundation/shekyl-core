@@ -160,6 +160,14 @@ held on the production pin and **inverted under the Fakechain `SEB` lever** — 
 is false — so a levered regtest chain ran a release/slash ordering production never has.
 Re-expressed in epochs 2026-09-30 (DRS-E4 commit 5); both sides now scale together.*
 
+**The pin is the Release's settlement guarantee (Rick, 2026-12-13).** The slash fold for
+epoch `E` runs in the block at `last_block(E + SLASH_GRACE_EPOCHS)`. A `Release` is judged
+against its parent, and the first block the cooldown admits for anchor `L` has the parent
+`last_block(L + RELEASE_COOLDOWN_EPOCHS − 1)`, which has folded `L` exactly when this pin
+holds. So no `Release` check reads the slash watermark: `ArchivalParams::validate` refuses a
+set that breaks the pin (`CooldownNotPastGrace`), and `failure_window.rs` asserts it at
+compile time beside `SLASH_GRACE_EPOCHS ≥ 1`.
+
 One epoch of grace (~14 d at 120 s/block on the production schedule) is **generous**
 relative to onion rendezvous latency (L16): a transient DoS on `P`'s rendezvous cannot force
 slash within the challenge window (T-A16 forced-slash-via-liveness). Re-verify at gate-2

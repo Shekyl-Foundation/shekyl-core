@@ -210,7 +210,6 @@ archival_claim_show	field	archival claim	claimed	chain	list of integer
 archival_claim_show	field	archival claim	bond_total	chain	amount
 archival_claim_show	field	archival claim	failure_count	chain	count
 archival_claim_show	field	archival claim	served_epoch	chain	integer or null
-archival_claim_show	field	archival claim	slash_epoch	chain	integer or null
 archival_claim_show	field	archival claim	epoch	chain	list of object (epoch)
 archival_claim_show	field	epoch	id	chain	integer
 archival_claim_show	field	epoch	closing_height	chain	height

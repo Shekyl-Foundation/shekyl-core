@@ -40,8 +40,7 @@ fn decode(v: &Value) -> Result<EmissionClaimSource, Refused> {
 /// default.
 ///
 /// This is the slice's safety boundary in one test. `release_cooldown_elapsed`
-/// and `slashes_settled_through` both treat an ABSENT serve anchor as
-/// permissive, which is right at the daemon (nothing served ⇒ nothing to cool
+/// treats an ABSENT serve anchor as permissive, which is right at the daemon (nothing served ⇒ nothing to cool
 /// down from) and wrong here, where absence can also mean "the field never
 /// arrived". If the decoder defaulted instead of erroring, an older daemon or
 /// a dropped field would make the wallet compute readiness from a value it
@@ -55,7 +54,7 @@ fn decode(v: &Value) -> Result<EmissionClaimSource, Refused> {
 /// The edit that turns this red is a `#[serde(default)]` on any of them.
 #[test]
 fn a_missing_exit_operand_is_a_decode_error_never_a_permissive_default() {
-    for field in ["bond_total", "failure_count", "served_epoch", "slash_epoch"] {
+    for field in ["bond_total", "failure_count", "served_epoch"] {
         let mut v = fixture();
         v.as_object_mut()
             .expect("fixture is an object")
@@ -141,35 +140,26 @@ fn the_interval_log_length_is_decoded_not_defaulted() {
     assert_eq!(bond.bad_interval_count, 2);
 }
 
-/// The two anchor types render their absent arm as a word, not a number.
+/// The anchor type renders its absent arm as a word, not a number.
 ///
 /// [`ServeAnchor`]'s doc turns on epoch 0 being a real settlement epoch, so
 /// the type keeps `NeverServed` and `ServedAt(0)` apart. Anything that
 /// prints them has to keep them apart too — a refusal that reports the
 /// anchor is read by a user deciding whether an irreversible exit is
-/// blocked, and `0` is the one rendering that could mean either. The same
-/// holds for the watermark, where the absent arm is the *restrictive* one.
+/// blocked, and `0` is the one rendering that could mean either.
 #[test]
-fn the_absent_arm_of_each_anchor_renders_distinctly_from_epoch_zero() {
+fn the_absent_arm_of_the_anchor_renders_distinctly_from_epoch_zero() {
     assert_ne!(
         ServeAnchor::NeverServed.to_string(),
         ServeAnchor::ServedAt(0).to_string()
     );
-    assert_ne!(
-        SlashWatermark::NothingSettled.to_string(),
-        SlashWatermark::SettledThrough(0).to_string()
-    );
-    // Neither absent arm may render as a bare number of any kind: a caller
+    // The absent arm may not render as a bare number of any kind: a caller
     // interpolating it into "epoch {}" must not produce a readable lie.
-    for absent in [
-        ServeAnchor::NeverServed.to_string(),
-        SlashWatermark::NothingSettled.to_string(),
-    ] {
-        assert!(
-            !absent.chars().any(|c| c.is_ascii_digit()),
-            "absent arm rendered with a digit in it: {absent}"
-        );
-    }
+    let absent = ServeAnchor::NeverServed.to_string();
+    assert!(
+        !absent.chars().any(|c| c.is_ascii_digit()),
+        "absent arm rendered with a digit in it: {absent}"
+    );
 }
 
 /// The value carries the fact; zero never encodes absence. A
@@ -188,10 +178,6 @@ fn served_at_epoch_zero_decodes_as_served_not_as_never_served() {
         Some(0),
         "the verifier must see an anchor, not the permissive None"
     );
-    let mut v = fixture();
-    v["slash_epoch"] = json!(0);
-    let bond = decode(&v).expect("decodes").bond.expect("bonded");
-    assert_eq!(bond.last_settled_slash, SlashWatermark::SettledThrough(0));
 }
 
 /// `NeverServed` is a real daemon answer and must still reach the verifier as
@@ -204,7 +190,6 @@ fn never_served_reaches_the_verifier_as_the_permissive_none() {
     let bond = src.bond.expect("fixture has a bond record");
     assert_eq!(bond.last_served, ServeAnchor::NeverServed);
     assert_eq!(bond.last_served.as_verify_operand(), None);
-    assert_eq!(bond.last_settled_slash.as_verify_operand(), None);
 }
 
 /// The fixture record, gathered at block count 30 001.
@@ -226,7 +211,6 @@ fn fixture_source() -> EmissionClaimSource {
             // carrying 0 could not tell the two apart.
             bad_interval_count: 2,
             last_served: ServeAnchor::NeverServed,
-            last_settled_slash: SlashWatermark::NothingSettled,
         }),
         epochs: vec![
             EpochSnapshot {

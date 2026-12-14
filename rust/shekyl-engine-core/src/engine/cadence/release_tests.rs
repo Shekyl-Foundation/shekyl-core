@@ -23,7 +23,7 @@ use shekyl_units::AtomicUnits;
 use super::super::super::drain_orchestrator::{DrainError, DrainOrchestrationError};
 use tokio::sync::RwLock;
 
-use super::super::super::emission_source::{ServeAnchor, SlashWatermark};
+use super::super::super::emission_source::ServeAnchor;
 use super::super::super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::super::super::test_support::staker_engine;
 use super::super::super::Engine;
@@ -132,8 +132,8 @@ fn sealed_exit(id: PCanonicalId) -> PendingPostBlock {
 
 /// Only the cooldown waits for a settlement close; every refusal a block can
 /// lift is looked at again on the next advance; the rest are faults. Red
-/// edit: classify `SlashSettlementPending` as `NextClose`, and an exit the
-/// watermark admits mid-epoch waits for the close.
+/// edit: classify `DaemonSyncing` as `NextClose`, and an exit whose daemon
+/// finishes syncing mid-epoch waits for the close.
 #[test]
 fn only_the_cooldown_waits_for_the_close() {
     let not_ready = |r| ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(r));
@@ -143,13 +143,6 @@ fn only_the_cooldown_waits_for_the_close() {
             current_settlement_epoch: 5,
         })),
         NextLook::NextClose
-    );
-    assert_eq!(
-        next_look(&not_ready(ReleaseNotReady::SlashSettlementPending {
-            last_served: ServeAnchor::ServedAt(4),
-            watermark: SlashWatermark::NothingSettled,
-        })),
-        NextLook::NextAdvance
     );
     for e in [
         ReleaseRequestError::ForegroundHold,

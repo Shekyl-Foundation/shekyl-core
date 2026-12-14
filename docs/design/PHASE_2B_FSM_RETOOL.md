@@ -885,8 +885,10 @@ Parallel: gate-6 §2.3/§2.5 join-Market defanging; gate-2 slash trigger.
   on-vin signing and single-sourced the constructed vin into the prefix
   input, making the equality structural). **`HoldingsUpdate` is
   unblocked** — its drop-path auth rides the same selection.
-- **2026-07-13 (d):** **`Release` release-gate hardening (review round).** Added
-  the slash-settlement predicate to the release verify — the scheduler's settled
+- **2026-07-13 (d):** **`Release` release-gate hardening (review round).** *(The
+  predicate SUPERSEDED 2026-12-13, Rick: deleted, as the L16 pin makes the cooldown
+  carry the settlement guarantee; [`ARCHIVAL_BOND_GATE4.md`](ARCHIVAL_BOND_GATE4.md)
+  G4-1 item 3.)* Added the slash-settlement predicate to the release verify — the scheduler's settled
   watermark (`archival_last_slash_epoch`) must reach `P`'s last-served anchor,
   closing the one-block race where the connect dispatch precedes the per-block
   slash fold; a held-but-unserved failure through the anchor is thus slashed on

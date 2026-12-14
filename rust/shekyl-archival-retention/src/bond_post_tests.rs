@@ -151,8 +151,6 @@ fn rejects_existing_record() {
 // it so a re-pin re-derives the cooldown boundary.
 const RELEASE_LAST_SERVED: u64 = 100;
 const RELEASE_CURRENT: u64 = RELEASE_LAST_SERVED + crate::bond_floor::RELEASE_COOLDOWN_EPOCHS;
-// The scheduler watermark has reached the anchor: epochs ≤ last-served settled.
-const RELEASE_SETTLED: Option<u64> = Some(RELEASE_LAST_SERVED);
 const RECORD_BONDED: u64 = 2 * ARCHIVAL_BOND_FLOOR_ATOMIC;
 
 /// The post-connect state of a full exit: empty holdings, zero total.
@@ -176,7 +174,6 @@ fn ok_release(vin: &ArchivalBondPostVin) -> Result<(), BondPostError> {
         Some(RECORD_BONDED),
         0,
         Some(RELEASE_LAST_SERVED),
-        RELEASE_SETTLED,
         RELEASE_CURRENT,
     )
 }
@@ -190,41 +187,10 @@ fn accepts_valid_full_release() {
 fn accepts_release_when_never_served() {
     // No serve bit anywhere ⇒ no anchor: every held-but-unserved epoch either
     // already settled (slashed while bonded) or falls in the exit-forgiven
-    // tail, with or without a scheduler watermark.
+    // tail.
     assert!(
-        verify_release_bond_post(&valid_release_vin(), Some(RECORD_BONDED), 0, None, None, 0)
-            .is_ok()
+        verify_release_bond_post(&valid_release_vin(), Some(RECORD_BONDED), 0, None, 0).is_ok()
     );
-}
-
-#[test]
-fn rejects_slash_settlement_pending() {
-    // The one-block race (release_cooldown module docs): cooldown elapsed by
-    // epoch distance, but the scheduler watermark has not reached the anchor —
-    // the anchor epoch's deadline block has not folded yet.
-    for watermark in [Some(RELEASE_LAST_SERVED - 1), None] {
-        assert_eq!(
-            verify_release_bond_post(
-                &valid_release_vin(),
-                Some(RECORD_BONDED),
-                0,
-                Some(RELEASE_LAST_SERVED),
-                watermark,
-                RELEASE_CURRENT,
-            ),
-            Err(BondPostError::SlashSettlementPending)
-        );
-    }
-    // Watermark past the anchor also accepts.
-    assert!(verify_release_bond_post(
-        &valid_release_vin(),
-        Some(RECORD_BONDED),
-        0,
-        Some(RELEASE_LAST_SERVED),
-        Some(RELEASE_LAST_SERVED + 5),
-        RELEASE_CURRENT,
-    )
-    .is_ok());
 }
 
 #[test]
@@ -238,7 +204,6 @@ fn rejects_full_interval_log() {
             Some(RECORD_BONDED),
             MAX_BOND_BAD_INTERVALS,
             Some(RELEASE_LAST_SERVED),
-            RELEASE_SETTLED,
             RELEASE_CURRENT,
         ),
         Err(BondPostError::IntervalLogFull)
@@ -248,7 +213,6 @@ fn rejects_full_interval_log() {
         Some(RECORD_BONDED),
         MAX_BOND_BAD_INTERVALS - 1,
         Some(RELEASE_LAST_SERVED),
-        RELEASE_SETTLED,
         RELEASE_CURRENT,
     )
     .is_ok());
@@ -268,7 +232,6 @@ fn rejects_missing_record() {
             None,
             0,
             Some(RELEASE_LAST_SERVED),
-            RELEASE_SETTLED,
             RELEASE_CURRENT
         ),
         Err(BondPostError::RecordMissing)
@@ -280,14 +243,7 @@ fn rejects_nothing_to_release() {
     let mut vin = valid_release_vin();
     vin.bond_debit = 0;
     assert_eq!(
-        verify_release_bond_post(
-            &vin,
-            Some(0),
-            0,
-            Some(RELEASE_LAST_SERVED),
-            RELEASE_SETTLED,
-            RELEASE_CURRENT
-        ),
+        verify_release_bond_post(&vin, Some(0), 0, Some(RELEASE_LAST_SERVED), RELEASE_CURRENT),
         Err(BondPostError::NothingToRelease)
     );
 }
@@ -353,7 +309,6 @@ fn rejects_cooldown_not_elapsed() {
             Some(RECORD_BONDED),
             0,
             Some(RELEASE_LAST_SERVED),
-            RELEASE_SETTLED,
             RELEASE_CURRENT - 1,
         ),
         Err(BondPostError::CooldownNotElapsed)
