@@ -498,9 +498,10 @@ impl DaemonClient {
             LocalFault::PeerCheck(_) | LocalFault::ServiceCheck(_) => {
                 DaemonError::PeerCheck(fault.to_string())
             }
-            LocalFault::Service { .. } | LocalFault::ServiceNotServing { .. } => {
-                DaemonError::Service(fault.to_string())
-            }
+            LocalFault::Service { .. }
+            | LocalFault::ServiceNotServing { .. }
+            | LocalFault::ServiceUnconfirmed { .. }
+            | LocalFault::ServiceChannelOff { .. } => DaemonError::Service(fault.to_string()),
             other => self.with_down_hint(DaemonError::ConnectionRefused {
                 detail: other.to_string(),
                 hint: None,

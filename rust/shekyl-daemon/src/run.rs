@@ -19,8 +19,9 @@
 //! Stop is one path: chain sync is asked to stop, the RPC drains, the node
 //! is dropped (the network stops, the connector finishes its message and
 //! the store closes), and the managed Tor is torn down. The lock is
-//! released last. A refusal exits with 2, a runtime failure with 1, and a
-//! requested stop with 0.
+//! released then, and a service's presence last of all (RT-W14 §3.1). A
+//! refusal exits with 2, a runtime failure with 1, and a requested stop
+//! with 0.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -402,7 +403,9 @@ pub(crate) fn sequence(
         service_rendezvous: walked.service_rendezvous.clone(),
         instance: config.rpc.instance.clone(),
     };
-    let prepared = match shekyl_daemon_rpc::run::prepare(
+    // A service's presence is bound here, saying "starting", and held to
+    // the end of the teardown: released after the store has closed.
+    let (prepared, presence) = match shekyl_daemon_rpc::run::prepare(
         walked
             .owner_socket
             .as_ref()
@@ -419,6 +422,9 @@ pub(crate) fn sequence(
         }
         Err(shekyl_daemon_rpc::run::PrepareError::Presence(e)) => return end.fail(e),
     };
+    // Held to the end of the run, however it ends. Declared before the
+    // node, so the node, and its store, close first.
+    let held = HeldToTheEnd { lock, presence };
 
     starter.step();
 
@@ -519,11 +525,10 @@ pub(crate) fn sequence(
         }
     };
     let status = supervise(
-        &config, &pool, options, node, tor_inbox, prepared, ready, starter,
+        &config, &pool, options, node, tor_inbox, prepared, held, ready, starter,
     );
     starter.stopping();
     pool.shutdown_background();
-    drop(lock);
     // Last: every sink is a queue, and the lines logged up to here (the
     // stop's own included) reach it before the process exits. Bounded: a
     // stalled sink costs at most the flush's deadline, and nothing is said
@@ -531,6 +536,20 @@ pub(crate) fn sequence(
     let _flushed = shekyl_logging::flush(shekyl_logging::FLUSH_WITHIN);
     drop(logger);
     status
+}
+
+/// What a run holds to its very end, however it ends: the data directory's
+/// lock, and a service's presence, released in that order, after the node
+/// and its store have closed (RT-W14 §3.1; Rick, 2026-12-14: the presence
+/// is the last thing released, after the store closes and the record is
+/// removed). Fields drop in declaration order.
+pub(crate) struct HeldToTheEnd {
+    #[allow(
+        dead_code,
+        reason = "held for its drop: the kernel keys the lock to the open file"
+    )]
+    pub(crate) lock: Lock,
+    pub(crate) presence: shekyl_daemon_rpc::run::PresenceHold,
 }
 
 /// A stop was requested, or a task the node owns ended on its own. Owned
@@ -568,6 +587,7 @@ fn supervise(
     node: shekyl_node::Node,
     tor_inbox: tor::Prepared,
     prepared: shekyl_daemon_rpc::run::Prepared,
+    held: HeldToTheEnd,
     ready: Option<OwningConnection>,
     starter: &Starter,
 ) -> i32 {
@@ -635,7 +655,7 @@ fn supervise(
         note_run(&mut preserve_status, wait);
     }
     notify_driver.abort();
-    let status = finish(pool, supervisor, rpc, preserve_status, node, starter);
+    let status = finish(pool, supervisor, rpc, preserve_status, node, held, starter);
     exit_status(refused, status)
 }
 
@@ -646,10 +666,12 @@ fn exit_status(refused: Option<i32>, teardown: i32) -> i32 {
     refused.unwrap_or(teardown)
 }
 
-/// The teardown: chain sync is asked to stop, the RPC drains, the node is
-/// dropped (its network stops, the connector finishes its message and the
-/// store closes) while the managed Tor is torn down (`TOR_SUPERVISOR.md`
-/// §1, DX-Q6). Returns the exit status.
+/// The teardown: a service's presence says "stopping", chain sync is asked
+/// to stop, the RPC drains, the node is dropped (its network stops, the
+/// connector finishes its message and the store closes) while the managed
+/// Tor is torn down (`TOR_SUPERVISOR.md` §1, DX-Q6), and last the data
+/// directory's lock and a service's presence are released
+/// ([`HeldToTheEnd`]). Returns the exit status.
 ///
 /// The last line the stop logs names how long the node took to close.
 /// The stop path reports on itself: a store on a slow disk once held the
@@ -662,8 +684,11 @@ fn finish(
     rpc: Option<shekyl_daemon_rpc::run::Running>,
     preserve_status: bool,
     node: shekyl_node::Node,
+    held: HeldToTheEnd,
     starter: &Starter,
 ) -> i32 {
+    // Before the record goes, and a refused start's teardown too.
+    held.presence.stopping();
     // Before the network closes. The owner's end reads a stop that is
     // already asked as a stop; a port dropped first would be a failure.
     starter.stopping();
@@ -681,6 +706,9 @@ fn finish(
     if managed {
         tracing::info!(target: "global", "the managed Tor was torn down");
     }
+    // Last: the lock, then a service's presence, once the store has closed
+    // and the record is removed (RT-W14 §3.1; Rick, 2026-12-14).
+    drop(held);
     tracing::info!(
         target: "daemon",
         "the node closed in {closed_in:?}; the daemon exits"
@@ -784,8 +812,11 @@ fn stop_report(cause: stop::StopCause) -> StopReport {
         started @ stop::StopCause::ServiceStarted { .. } => {
             StopReport::Announce(format!("{started}; shutting down"))
         }
-        unreadable @ stop::StopCause::ServiceUnreadable { .. } => {
-            StopReport::Error(format!("{unreadable}; the daemon stops"))
+        shutting @ stop::StopCause::ComputerShuttingDown => {
+            StopReport::Announce(format!("{shutting}; shutting down"))
+        }
+        fault @ stop::StopCause::ServiceFault { .. } => {
+            StopReport::Error(format!("{fault}; the daemon stops"))
         }
     }
 }

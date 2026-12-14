@@ -31,9 +31,12 @@
 //! said ([`LocalFault::Service`], with the view listener its record names,
 //! if any), and its record names nothing this leg dials: a wallet reaches a
 //! service over the channel, from RT-W12 (Rick, 2026-11-17). A service that
-//! holds its network and serves no client yet is
-//! [`LocalFault::ServiceNotServing`]; a presence check that finds neither
-//! presence nor absence is [`LocalFault::ServiceCheck`], a hard stop as a
+//! says it serves no client now (starting, stopping) is
+//! [`LocalFault::ServiceNotServing`]; one that is there and cannot be
+//! confirmed now (a full queue, no state in time) is
+//! [`LocalFault::ServiceUnconfirmed`]; one running with no record is
+//! [`LocalFault::ServiceChannelOff`]; a check that finds something wrong at
+//! the service's place is [`LocalFault::ServiceCheck`], a hard stop as a
 //! failed peer check is. Only an absent service lets the owner's leg be
 //! dialled, so a stale owner's socket never masks a service, and a record a
 //! crash left is never read.
@@ -59,7 +62,7 @@ use shekyl_network::Network;
 use shekyl_rpc_client::{Rpc, RpcError};
 use shekyl_rpc_rendezvous::{
     rendezvous_name, Held, Instance, Presence, PresenceAt, PresenceFault, ServiceRecord,
-    ServiceRecordAt,
+    ServiceRecordAt, Unconfirmed,
 };
 use shekyl_rpc_types::endpoint::JSON_RPC_PATH;
 use zeroize::Zeroizing;
@@ -113,19 +116,36 @@ pub enum LocalFault {
         /// The service's view listener, as its record names it.
         view: Option<SocketAddr>,
     },
-    /// This computer's node is a service that holds its network and serves
-    /// no client now: starting (its store's repair can take minutes),
-    /// stopping or paused. No other node is tried.
+    /// This computer's node is a service that says it serves no client
+    /// now: starting (its store's repair can take minutes), stopping, or
+    /// (Windows) another state the service manager names. No other node is
+    /// tried.
     ServiceNotServing {
         /// The network looked for.
         node: String,
         /// What the service is doing.
         held: Held,
     },
-    /// Whether this computer's node is a service could not be told:
-    /// something other than the service is at its place, or the place
-    /// cannot be read. A hard stop, as a failed peer check: never retried,
-    /// and no other node is tried.
+    /// This computer's node is a service that is there and cannot be
+    /// confirmed now: a full queue, no state in time, the computer shutting
+    /// down. No other node is tried.
+    ServiceUnconfirmed {
+        /// The network looked for.
+        node: String,
+        /// Why it cannot be confirmed.
+        why: Unconfirmed,
+    },
+    /// This computer's node is a service that runs with no record: its
+    /// channel is off, and a wallet has no door to it. No other node is
+    /// tried.
+    ServiceChannelOff {
+        /// The network looked for.
+        node: String,
+    },
+    /// The check of this computer's service found something wrong at its
+    /// place: a denied access, another account there, or a state this
+    /// build does not know. A hard stop, as a failed peer check: never
+    /// retried, and no other node is tried.
     ServiceCheck(PresenceFault),
     /// The node did not answer: a timeout, a busy pipe, a broken exchange.
     Unreachable(String),
@@ -172,28 +192,37 @@ impl fmt::Display for LocalFault {
                 )
             }
             Self::Service { view, .. } => f.write_str(&shekyl_rpc_client::service_refusal(*view)),
-            Self::ServiceNotServing { node, held } => match held {
-                Held::Paused => write!(
-                    f,
-                    "The Shekyl node on this computer for {node} runs as a service and is paused."
-                ),
-                Held::Starting | Held::Stopping => write!(
-                    f,
-                    "The Shekyl node on this computer for {node} runs as a service and is {}. \
-                     Try again shortly.",
-                    held.words()
-                ),
-            },
+            Self::ServiceNotServing { node, held } => write!(
+                f,
+                "The Shekyl node on this computer for {node} runs as a service and is {}. \
+                 Try again shortly.",
+                held.words()
+            ),
+            Self::ServiceUnconfirmed { node, why } => write!(
+                f,
+                "The Shekyl node on this computer for {node} runs as a service, and whether it \
+                 is serving cannot be told now: {why}. Try again shortly."
+            ),
+            Self::ServiceChannelOff { node } => write!(
+                f,
+                "The Shekyl node on this computer for {node} runs as a service with its channel \
+                 off: no wallet can reach it."
+            ),
             Self::ServiceCheck(fault) => match fault {
+                PresenceFault::AccessDenied(detail) => write!(
+                    f,
+                    "This computer's Shekyl service node could not be checked: access was \
+                     denied. Not connecting. ({detail})"
+                ),
                 PresenceFault::NotTheService(detail) => write!(
                     f,
                     "Something other than this computer's Shekyl service node is at its place. \
                      Not connecting. ({detail})"
                 ),
-                PresenceFault::Unreadable(detail) => write!(
+                PresenceFault::UnknownState(detail) => write!(
                     f,
-                    "Whether this computer runs its Shekyl node as a service could not be read. \
-                     Not connecting. ({detail})"
+                    "This computer's Shekyl service node says a state this build does not \
+                     know. Not connecting. ({detail})"
                 ),
             },
         }
@@ -330,17 +359,30 @@ impl LocalTarget {
     ///
     /// # Errors
     ///
-    /// [`LocalFault::ServiceNotServing`], [`LocalFault::ServiceCheck`], or
-    /// [`LocalFault::Unreachable`] for a serving service's record that
-    /// cannot be read or is not one this build reads. Each is a refusal:
-    /// no caller falls through to another node.
+    /// [`LocalFault::ServiceNotServing`], [`LocalFault::ServiceUnconfirmed`],
+    /// [`LocalFault::ServiceChannelOff`] for a service running with no
+    /// record, [`LocalFault::ServiceCheck`], or [`LocalFault::Unreachable`]
+    /// for a serving service's record that cannot be read or is not one
+    /// this build reads. Each is a refusal: no caller falls through to
+    /// another node.
     pub fn service_here(&self) -> Result<Option<ServiceRecord>, LocalFault> {
         let Some(place) = &self.service else {
             return Ok(None);
         };
         let present = match place.presence.check() {
             Ok(Presence::Absent) => return Ok(None),
-            Ok(Presence::Held(held)) => return Err(self.not_serving(held)),
+            Ok(Presence::Held(held)) => {
+                return Err(LocalFault::ServiceNotServing {
+                    node: self.node.clone(),
+                    held,
+                })
+            }
+            Ok(Presence::Unconfirmed(why)) => {
+                return Err(LocalFault::ServiceUnconfirmed {
+                    node: self.node.clone(),
+                    why,
+                })
+            }
             Ok(Presence::Serving(present)) => present,
             Err(fault) => return Err(LocalFault::ServiceCheck(fault)),
         };
@@ -351,19 +393,14 @@ impl LocalTarget {
                     "{record} is not a service's rendezvous record this build reads"
                 ))
             }),
-            // Present and not yet published: a service binds its presence
-            // before it publishes its record.
-            Ok(None) => Err(self.not_serving(Held::Starting)),
+            // Running, its own word, and no record: "starting" is never
+            // inferred from a missing record (Rick, 2026-12-14).
+            Ok(None) => Err(LocalFault::ServiceChannelOff {
+                node: self.node.clone(),
+            }),
             Err(e) => Err(LocalFault::Unreachable(format!(
                 "the service's record {record} cannot be read: {e}"
             ))),
-        }
-    }
-
-    fn not_serving(&self, held: Held) -> LocalFault {
-        LocalFault::ServiceNotServing {
-            node: self.node.clone(),
-            held,
         }
     }
 
@@ -1011,11 +1048,15 @@ pub fn rpc_error(fault: LocalFault) -> RpcError {
         LocalFault::PeerCheck(detail) => RpcError::PeerCheck(detail),
         check @ LocalFault::ServiceCheck(_) => RpcError::PeerCheck(check.to_string()),
         LocalFault::Service { view, .. } => RpcError::Service(view),
+        // A service with its channel off: one is here, and the wallet has
+        // no door to it.
+        LocalFault::ServiceChannelOff { .. } => RpcError::Service(None),
         other @ (LocalFault::NoPlace { .. }
         | LocalFault::NotRunning { .. }
         | LocalFault::Stale { .. }
         | LocalFault::OtherSession
         | LocalFault::ServiceNotServing { .. }
+        | LocalFault::ServiceUnconfirmed { .. }
         | LocalFault::Unreachable(_)) => RpcError::ConnectionError(other.to_string()),
     }
 }
@@ -1273,15 +1314,14 @@ mod tests {
         );
     }
 
-    /// A service that holds its network and serves no client is said as
-    /// such, and no other node is tried: starting, stopping, paused, and
-    /// present with no record yet (a service binds its presence before it
-    /// publishes). Not a security failure, and to the wallet a connection
-    /// error it may retry. Red edit: return `Ok(None)` for
+    /// A service that says it serves no client is said as such, and no
+    /// other node is tried: starting, stopping, or another state the
+    /// service manager names. Not a security failure, and to the wallet a
+    /// connection error it may retry. Red edit: return `Ok(None)` for
     /// `Presence::Held` in `service_here`, and this computer's node reads
     /// as "not running" while its service repairs its store.
     #[test]
-    fn a_service_that_serves_no_client_yet_is_said_and_nothing_else_is_tried() {
+    fn a_service_that_serves_no_client_now_is_said_and_nothing_else_is_tried() {
         use shekyl_rpc_rendezvous::StandIn;
 
         let owner = tempfile::tempdir().unwrap();
@@ -1289,7 +1329,7 @@ mod tests {
         let target = with_service(owner.path(), service.path());
         write_record(service.path());
         let presence = target.service_presence().unwrap();
-        for held in [Held::Starting, Held::Stopping, Held::Paused] {
+        for held in [Held::Starting, Held::Stopping, Held::NotServing] {
             presence.stand(Some(StandIn::Held(held)));
             let Err(fault) = target.dial() else {
                 panic!("a service that serves no client is not dialled");
@@ -1302,30 +1342,81 @@ mod tests {
                 }
             );
             assert!(!fault.is_security_failure());
+            let text = fault.to_string();
+            assert!(
+                text.contains(&format!("runs as a service and is {}", held.words()))
+                    && text.contains("Try again"),
+                "{text}"
+            );
             assert!(matches!(rpc_error(fault), RpcError::ConnectionError(_)));
         }
-        std::fs::remove_file(shekyl_rpc_rendezvous::service_record_path(
-            service.path(),
-            &Network::Regtest.network_id(),
-            &Instance::Default,
-        ))
-        .unwrap();
-        presence.stand(Some(StandIn::Serving));
+    }
+
+    /// A service that is there and cannot be confirmed now (a full queue,
+    /// no state in time) is said in its own words, and no other node is
+    /// tried: present, never absent, never a security failure (Rick,
+    /// 2026-12-14). Red edit: return `Ok(None)` for
+    /// `Presence::Unconfirmed` in `service_here`, and a busy service's
+    /// computer dials the account's own node.
+    #[test]
+    fn an_unconfirmed_service_is_said_and_nothing_else_is_tried() {
+        use shekyl_rpc_rendezvous::StandIn;
+
+        let owner = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        let target = with_service(owner.path(), service.path());
+        write_record(service.path());
+        target
+            .service_presence()
+            .unwrap()
+            .stand(Some(StandIn::Unconfirmed));
         let Err(fault) = target.dial() else {
-            panic!("a service with no record yet is not dialled");
+            panic!("an unconfirmed service is not dialled past");
+        };
+        assert!(
+            matches!(fault, LocalFault::ServiceUnconfirmed { .. }),
+            "{fault:?}"
+        );
+        assert!(!fault.is_security_failure());
+        let text = fault.to_string();
+        assert!(
+            text.contains("whether it is serving cannot be told now") && text.contains("Try again"),
+            "{text}"
+        );
+        assert!(matches!(rpc_error(fault), RpcError::ConnectionError(_)));
+    }
+
+    /// **A service running with no record runs with its channel off**
+    /// (Rick, 2026-12-14): its own words, never "starting", which is only
+    /// ever the service's own word; to the wallet a service it has no door
+    /// to. Red edit: map a missing record to `Held::Starting` in
+    /// `service_here`, and a service with its channel off reads as one
+    /// that is about to serve.
+    #[test]
+    fn a_service_running_with_no_record_runs_with_its_channel_off() {
+        let owner = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        let target = with_service(owner.path(), service.path());
+        target
+            .service_presence()
+            .unwrap()
+            .stand(Some(shekyl_rpc_rendezvous::StandIn::Serving));
+        let Err(fault) = target.dial() else {
+            panic!("a service with no record is not dialled past");
         };
         assert_eq!(
             fault,
-            LocalFault::ServiceNotServing {
-                node: "regtest".to_owned(),
-                held: Held::Starting
+            LocalFault::ServiceChannelOff {
+                node: "regtest".to_owned()
             }
         );
+        assert!(!fault.is_security_failure());
         let text = fault.to_string();
         assert!(
-            text.contains("runs as a service and is starting") && text.contains("Try again"),
+            text.contains("runs as a service with its channel off"),
             "{text}"
         );
+        assert!(matches!(rpc_error(fault), RpcError::Service(None)));
     }
 
     /// **A stale owner's socket does not mask a serving service** (RT-W14
@@ -1357,11 +1448,11 @@ mod tests {
         );
     }
 
-    /// A presence check that finds something other than the service at
-    /// its place is a hard stop: a security failure the wallet reads as a
-    /// failed peer check, and no other node is tried. Red edit: map
-    /// `ServiceCheck` to a connection error in `rpc_error`, and the wallet
-    /// retries past it.
+    /// A presence check that finds something wrong at the service's place
+    /// (here, a state this build does not know) is a hard stop: a security
+    /// failure the wallet reads as a failed peer check, and no other node
+    /// is tried. Red edit: map `ServiceCheck` to a connection error in
+    /// `rpc_error`, and the wallet retries past it.
     #[test]
     fn a_failed_presence_check_is_a_hard_stop() {
         let owner = tempfile::tempdir().unwrap();
@@ -1382,12 +1473,18 @@ mod tests {
         assert!(
             matches!(
                 fault,
-                LocalFault::ServiceCheck(PresenceFault::NotTheService(_))
+                LocalFault::ServiceCheck(PresenceFault::UnknownState(_))
             ),
             "{fault:?}"
         );
         assert!(fault.is_security_failure());
-        assert!(fault.to_string().contains("Not connecting"), "{fault}");
+        assert!(
+            fault
+                .to_string()
+                .contains("says a state this build does not know")
+                && fault.to_string().contains("Not connecting"),
+            "{fault}"
+        );
         assert!(matches!(rpc_error(fault), RpcError::PeerCheck(_)));
     }
 

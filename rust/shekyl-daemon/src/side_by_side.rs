@@ -15,16 +15,28 @@
 //!
 //! The check is `shekyl-rpc-rendezvous`'s presence, the one every client
 //! reads too: the service's socket on Linux, FreeBSD and macOS, the service
-//! manager's state on Windows. A service that starts, stops or is paused
-//! holds its network as a running one does. Only "refused" or "not found"
-//! is absence: a check that finds anything else refuses the start
-//! (`config.service.presence`), and in the watch stops the daemon, an exit
-//! that fails, never one it reads as "no service" (RT-W14 §3.1).
+//! manager's state on Windows. Only "stopped" or "not found" is absence;
+//! every other state is present (Rick, 2026-12-14):
+//!
+//! - **Present, its state known** (running, starting, stopping, another
+//!   Windows state): the start refuses (`config.service.present`, naming
+//!   the state); the watch stops cleanly.
+//! - **Present, unconfirmed** (a full queue, no state in time, any other
+//!   error): the start refuses, each with its own code
+//!   (`config.service.presence.*`); the watch logs it once, with its code,
+//!   and keeps running. A running node never stops for one.
+//! - **The computer shutting down** (Windows): the start refuses; the watch
+//!   takes the normal stop, a clean one.
+//! - **A fault** (a denied access, another account at the service's
+//!   place, a state this build does not know): the start refuses, each
+//!   with its own code; the watch stops the daemon, and the exit fails.
 
 use shekyl_daemon_config::sections::DaemonConfig;
 use shekyl_daemon_config::{Platform, RunMode};
 use shekyl_options::{Code, Diagnostic, Source};
-use shekyl_rpc_rendezvous::{Instance, Presence, PresenceAt, PRESENCE_WATCH_EVERY};
+use shekyl_rpc_rendezvous::{
+    Instance, Presence, PresenceAt, PresenceFault, Unconfirmed, PRESENCE_WATCH_EVERY,
+};
 
 use crate::stop;
 
@@ -55,54 +67,100 @@ pub fn presence_at(config: &DaemonConfig, platform: &Platform) -> Option<Presenc
 }
 
 /// What a start does beside the service `at`: `None` when no service is
-/// there, otherwise the refusal (`config.service.present`, or
-/// `config.service.presence` for a check that could not tell).
+/// there, otherwise the refusal, with its own code for each outcome.
 #[must_use]
 pub fn refusal(
     at: &PresenceAt,
     network: shekyl_daemon_config::network::Network,
 ) -> Option<Diagnostic> {
+    let refuse = |code: Code, found: String| {
+        Some(
+            Diagnostic::new(code, Source::Machine)
+                .param("network", network.name())
+                .param("found", found),
+        )
+    };
     match at.check() {
-        Ok(presence) => present_state(&presence).map(|state| {
-            Diagnostic::new(Code::ServicePresent, Source::Machine)
-                .param("network", network.name())
-                .param("state", state)
-        }),
-        Err(fault) => Some(
-            Diagnostic::new(Code::ServicePresence, Source::Machine)
-                .param("network", network.name())
-                .param("found", fault.to_string()),
-        ),
+        Ok(Presence::Absent) => None,
+        Ok(Presence::Serving(_)) => Some(present(network, "running")),
+        Ok(Presence::Held(held)) => Some(present(network, held.words())),
+        Ok(Presence::Unconfirmed(why)) => {
+            let code = match why {
+                Unconfirmed::QueueFull(_) => Code::ServicePresenceQueueFull,
+                Unconfirmed::NoState(_) => Code::ServicePresenceNoState,
+                Unconfirmed::ShuttingDown => Code::ServicePresenceShuttingDown,
+                Unconfirmed::Error(_) => Code::ServicePresenceError,
+            };
+            refuse(code, why.to_string())
+        }
+        Err(fault) => {
+            let code = match fault {
+                PresenceFault::AccessDenied(_) => Code::ServicePresenceDenied,
+                PresenceFault::NotTheService(_) => Code::ServicePresenceOwner,
+                PresenceFault::UnknownState(_) => Code::ServicePresenceState,
+            };
+            refuse(code, fault.to_string())
+        }
     }
 }
 
-/// A present service's state, in the words a refusal and a stop show;
-/// `None` when no service is there.
-fn present_state(presence: &Presence) -> Option<&'static str> {
-    match presence {
-        Presence::Absent => None,
-        Presence::Serving(_) => Some("running"),
-        Presence::Held(held) => Some(held.words()),
+/// The refusal beside a service whose state is known.
+fn present(network: shekyl_daemon_config::network::Network, state: &str) -> Diagnostic {
+    Diagnostic::new(Code::ServicePresent, Source::Machine)
+        .param("network", network.name())
+        .param("state", state)
+}
+
+/// What the watch does with one check.
+#[derive(Debug, PartialEq, Eq)]
+enum Seen {
+    /// No service: check again.
+    Absent,
+    /// A service with its state known: stand down, cleanly.
+    Started(&'static str),
+    /// Present and unconfirmed: say so once, and keep running.
+    Unconfirmed(Unconfirmed),
+    /// The computer is shutting down: the normal stop.
+    ShuttingDown,
+    /// A fault: stop, and the exit fails.
+    Fault(PresenceFault),
+}
+
+fn seen(checked: Result<Presence, PresenceFault>) -> Seen {
+    match checked {
+        Ok(Presence::Absent) => Seen::Absent,
+        Ok(Presence::Serving(_)) => Seen::Started("running"),
+        Ok(Presence::Held(held)) => Seen::Started(held.words()),
+        Ok(Presence::Unconfirmed(Unconfirmed::ShuttingDown)) => Seen::ShuttingDown,
+        Ok(Presence::Unconfirmed(why)) => Seen::Unconfirmed(why),
+        Err(fault) => Seen::Fault(fault),
     }
 }
 
 /// While the daemon runs, check for the service `at` every
-/// [`PRESENCE_WATCH_EVERY`] on `pool`, and stop the daemon the one way
-/// when one appears ([`stop::service_started`]) or the check cannot tell
-/// ([`stop::service_unreadable`]). The task ends with the pool, so a watch
-/// never outlives its start. Each check runs on the pool's blocking thread:
-/// it waits at most `PRESENCE_CONNECT_WITHIN` for a socket.
+/// [`PRESENCE_WATCH_EVERY`] on `pool`: stand down cleanly when one appears
+/// with its state known ([`stop::service_started`]), take the normal stop
+/// when the computer is shutting down ([`stop::computer_shutting_down`]),
+/// stop as a failure on a fault ([`stop::service_fault`]), and keep
+/// running beside a service that cannot be confirmed now, saying so once
+/// per change. The task ends with the pool, so a watch never outlives its
+/// start. Each check runs on the pool's blocking thread: it waits at most
+/// [`shekyl_rpc_rendezvous::PRESENCE_ANSWER_WITHIN`] for the service's
+/// answer.
 pub fn watch(
     pool: &shekyl_runtime::Pool,
     at: PresenceAt,
     network: shekyl_daemon_config::network::Network,
 ) -> tokio::task::JoinHandle<()> {
     pool.spawn(async move {
+        // The unconfirmed outcome last said, by its code: said again only
+        // when it changes, so a service that stays busy is one line.
+        let mut said: Option<&'static str> = None;
         loop {
             tokio::time::sleep(PRESENCE_WATCH_EVERY).await;
             let place = at.clone();
-            let seen = match tokio::task::spawn_blocking(move || place.check()).await {
-                Ok(seen) => seen,
+            let checked = match tokio::task::spawn_blocking(move || place.check()).await {
+                Ok(checked) => checked,
                 Err(e) => {
                     tracing::warn!(
                         target: "daemon",
@@ -111,18 +169,82 @@ pub fn watch(
                     continue;
                 }
             };
-            match seen {
-                Ok(presence) => {
-                    if let Some(state) = present_state(&presence) {
-                        stop::service_started(network, state);
-                        return;
-                    }
-                }
-                Err(fault) => {
-                    stop::service_unreadable(network, fault.to_string());
+            match seen(checked) {
+                Seen::Absent => said = None,
+                Seen::Started(state) => {
+                    stop::service_started(network, state);
                     return;
+                }
+                Seen::ShuttingDown => {
+                    stop::computer_shutting_down();
+                    return;
+                }
+                Seen::Fault(fault) => {
+                    stop::service_fault(network, fault);
+                    return;
+                }
+                Seen::Unconfirmed(why) => {
+                    if said != Some(why.code()) {
+                        said = Some(why.code());
+                        tracing::warn!(
+                            target: "global",
+                            "{}: a service node for {} is on this computer and cannot be confirmed now: {why}; this node keeps running",
+                            why.code(),
+                            network.name()
+                        );
+                    }
                 }
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Each outcome takes its own path** (Rick, 2026-12-14): a known
+    /// state stands down, the computer shutting down is the normal stop, a
+    /// fault fails, and an unconfirmed presence never stops the node. Red
+    /// edit: fold `Unconfirmed` into `Started`, and a full queue stops a
+    /// running node.
+    #[test]
+    fn each_outcome_takes_its_own_path() {
+        use shekyl_rpc_rendezvous::Held;
+
+        assert_eq!(seen(Ok(Presence::Absent)), Seen::Absent);
+        assert_eq!(
+            seen(Ok(Presence::Held(Held::Starting))),
+            Seen::Started("starting")
+        );
+        assert_eq!(
+            seen(Ok(Presence::Held(Held::Stopping))),
+            Seen::Started("stopping")
+        );
+        assert_eq!(
+            seen(Ok(Presence::Held(Held::NotServing))),
+            Seen::Started("not serving clients")
+        );
+        assert_eq!(
+            seen(Ok(Presence::Unconfirmed(Unconfirmed::ShuttingDown))),
+            Seen::ShuttingDown
+        );
+        for why in [
+            Unconfirmed::QueueFull("full".into()),
+            Unconfirmed::NoState("silent".into()),
+            Unconfirmed::Error("odd".into()),
+        ] {
+            assert_eq!(
+                seen(Ok(Presence::Unconfirmed(why.clone()))),
+                Seen::Unconfirmed(why)
+            );
+        }
+        for fault in [
+            PresenceFault::AccessDenied("denied".into()),
+            PresenceFault::NotTheService("uid 0".into()),
+            PresenceFault::UnknownState("9".into()),
+        ] {
+            assert_eq!(seen(Err(fault.clone())), Seen::Fault(fault));
+        }
+    }
 }

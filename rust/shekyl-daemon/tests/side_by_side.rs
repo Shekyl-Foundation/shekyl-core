@@ -5,10 +5,11 @@
 
 //! A run-as-me default daemon beside this computer's service node (RT-16;
 //! `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D5, §3.1, §5 item 6): it does not start
-//! beside one, it stands down when one appears, a dead service's leftovers
-//! block nothing, and a presence that cannot be told refuses rather than
-//! starts. A service binds its presence before its record and removes it
-//! after.
+//! beside one, whatever its state; it stands down when one appears; a dead
+//! service's leftovers block nothing; each other outcome of the check
+//! refuses the start with its own code; a full queue never stops a running
+//! node. A service binds its presence before its record and releases it
+//! last, after its record and its store (Rick, 2026-12-14).
 //!
 //! Each test re-executes this binary as the daemon child, which runs
 //! `shekyl_daemon::run::main_loading` with the test's own platform: the
@@ -29,7 +30,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use shekyl_daemon_config::{Network, Platform};
-use shekyl_rpc_rendezvous::{Instance, Presence, PresenceAt, PRESENCE_WATCH_EVERY};
+use shekyl_rpc_rendezvous::{
+    Held, Instance, Presence, PresenceAt, ServiceState, PRESENCE_WATCH_EVERY,
+};
 use shekyl_rpc_transport::local::LocalTarget;
 
 const CHILD_DIR: &str = "SHEKYL_TEST_SIDE_BY_SIDE_CHILD_DIR";
@@ -120,21 +123,63 @@ fn presence_path(dir: &Path) -> PathBuf {
 }
 
 /// The test standing in for a service: its presence socket, bound where
-/// the service binds it, accepting and closing at once.
+/// the service binds it.
 struct StandInService {
     path: PathBuf,
+    /// A listener that never accepts, held for the test's life.
+    _held: Option<Box<dyn Send>>,
 }
 
 impl StandInService {
-    fn bind(dir: &Path) -> Self {
+    /// Answering each connection with `byte`, as a service says its state.
+    fn answering(dir: &Path, byte: u8) -> Self {
+        use std::io::Write;
         let path = presence_path(dir);
         let listener = UnixListener::bind(&path).expect("the presence socket");
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                drop(stream);
+            for mut stream in listener.incoming().flatten() {
+                drop(stream.write_all(&[byte]));
             }
         });
-        Self { path }
+        Self { path, _held: None }
+    }
+
+    /// Taking connections into its queue and never answering.
+    fn silent(dir: &Path) -> Self {
+        let path = presence_path(dir);
+        let listener = UnixListener::bind(&path).expect("the presence socket");
+        Self {
+            path,
+            _held: Some(Box::new(listener)),
+        }
+    }
+
+    /// Its queue full: a backlog of one, filled, never accepted. Linux
+    /// answers one more connection with `EAGAIN`.
+    #[cfg(target_os = "linux")]
+    fn full(dir: &Path) -> Self {
+        let path = presence_path(dir);
+        let address = socket2::SockAddr::unix(&path).expect("the address");
+        let listener = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)
+            .expect("a socket");
+        listener.bind(&address).expect("the presence socket");
+        listener.listen(1).expect("the listen");
+        let mut queued = Vec::new();
+        loop {
+            let stream = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)
+                .expect("a socket");
+            stream.set_nonblocking(true).expect("non-blocking");
+            match stream.connect(&address) {
+                Ok(()) => queued.push(stream),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => panic!("filling the queue: {e}"),
+            }
+            assert!(queued.len() < 1_000, "the queue never filled");
+        }
+        Self {
+            path,
+            _held: Some(Box::new((listener, queued))),
+        }
     }
 }
 
@@ -240,32 +285,136 @@ fn running_as_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
-/// **A run-as-me default daemon does not start beside a service** (RT-16's
-/// words; `config.service.present`, a refusal's exit 2). Red edit: drop the
-/// refusal before `prepare` in `run::sequence`, and the daemon starts.
-#[test]
-fn a_run_as_me_daemon_does_not_start_beside_a_service() {
-    const NAME: &str = "a_run_as_me_daemon_does_not_start_beside_a_service";
-    run_child_if_requested();
-    let dir = workdir();
-    let _service = StandInService::bind(dir.path());
-    let mut daemon = Daemon::spawn(NAME, dir.path(), "user");
+/// The run-as-me daemon in `dir`, which must refuse to start: its exit 2
+/// and its standard error.
+fn refused(test: &str, dir: &Path) -> String {
+    let mut daemon = Daemon::spawn(test, dir, "user");
     let status = daemon
         .ended_within(READY)
         .unwrap_or_else(|| panic!("the daemon started beside a service\n{}", daemon.evidence()));
     assert_eq!(status.code(), Some(2), "{}", daemon.evidence());
+    daemon.stderr()
+}
+
+/// **A run-as-me default daemon does not start beside a service**, in
+/// whatever state the service says it is (RT-16's words;
+/// `config.service.present`, a refusal's exit 2): running, and starting,
+/// the service's own word (Rick, 2026-12-14). Red edits: drop the refusal
+/// before `prepare` in `run::sequence`, and the daemon starts; read
+/// "starting" as absence, and it starts beside a service still opening its
+/// store.
+#[test]
+fn a_run_as_me_daemon_does_not_start_beside_a_service() {
+    const NAME: &str = "a_run_as_me_daemon_does_not_start_beside_a_service";
+    run_child_if_requested();
+    for (state, words) in [
+        (ServiceState::Running, "running"),
+        (ServiceState::Starting, "starting"),
+        (ServiceState::Stopping, "stopping"),
+    ] {
+        let dir = workdir();
+        let _service = StandInService::answering(dir.path(), state.byte());
+        let stderr = refused(NAME, dir.path());
+        assert!(
+            stderr.contains(&format!(
+                "a Shekyl node is already running on this computer as a service for regtest \
+                 ({words})"
+            )) && stderr.contains("config.service.present"),
+            "{words}: {stderr}"
+        );
+    }
+}
+
+/// **Every other outcome of the check refuses the start, each with its own
+/// code** (Rick, 2026-12-14): a state this build does not know, a service
+/// that says no state in time, a denied check, and (on Linux, where the
+/// kernel says `EAGAIN`) a full queue. Red edit: fold any of them into
+/// another code in `side_by_side::refusal`, or read it as absence, and its
+/// case fails.
+#[test]
+fn each_outcome_refuses_the_start_with_its_own_code() {
+    const NAME: &str = "each_outcome_refuses_the_start_with_its_own_code";
+    run_child_if_requested();
+
+    let dir = workdir();
+    let service = StandInService::answering(dir.path(), 9);
+    let stderr = refused(NAME, dir.path());
     assert!(
-        daemon
-            .stderr()
-            .contains("a Shekyl node is already running on this computer as a service for regtest"),
-        "{}",
-        daemon.evidence()
+        stderr.contains("config.service.presence.state") && stderr.contains("says state 9"),
+        "{stderr}"
     );
+    drop(service);
+
+    let dir = workdir();
+    let service = StandInService::silent(dir.path());
+    let stderr = refused(NAME, dir.path());
     assert!(
-        daemon.stderr().contains("config.service.present"),
-        "{}",
-        daemon.evidence()
+        stderr.contains("config.service.presence.no-state"),
+        "{stderr}"
     );
+    drop(service);
+
+    #[cfg(target_os = "linux")]
+    {
+        let dir = workdir();
+        let service = StandInService::full(dir.path());
+        let stderr = refused(NAME, dir.path());
+        assert!(
+            stderr.contains("config.service.presence.queue-full"),
+            "{stderr}"
+        );
+        drop(service);
+    }
+
+    // Root reads past a directory's mode.
+    if !running_as_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = workdir();
+        let run = dir.path().join("run");
+        let service = StandInService::answering(dir.path(), ServiceState::Running.byte());
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let stderr = refused(NAME, dir.path());
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            stderr.contains("config.service.presence.denied"),
+            "{stderr}"
+        );
+        drop(service);
+    }
+}
+
+/// **A full queue never stops a running node** (Rick, 2026-12-14): `EAGAIN`
+/// on the presence connect is presence, never a fault and never absence.
+/// The running run-as-me daemon says so once, with its code, and keeps
+/// serving through two watch periods; a stop is still its own. Red edits:
+/// read an unconfirmed presence as a service that started in
+/// `side_by_side::seen`, and the daemon stands down; as a fault, and it
+/// stops failing.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_queue_never_stops_a_running_node() {
+    const NAME: &str = "a_full_queue_never_stops_a_running_node";
+    run_child_if_requested();
+    let dir = workdir();
+    let mut daemon = Daemon::spawn(NAME, dir.path(), "user");
+    let target = daemon.wait_for_owner();
+    let service = StandInService::full(dir.path());
+    let deadline = Instant::now() + PRESENCE_WATCH_EVERY * 3;
+    while Instant::now() < deadline {
+        if let Some(status) = daemon.child.try_wait().expect("the child's state") {
+            panic!("the daemon stopped: {status}\n{}", daemon.evidence());
+        }
+        std::thread::sleep(POLL);
+    }
+    let said = daemon.log().matches("presence.queue-full").count();
+    assert_eq!(said, 1, "said once, while it lasts\n{}", daemon.evidence());
+    assert!(call(&target, "version").is_some(), "still serving");
+    drop(service);
+    assert!(call(&target, "daemon_stop").is_some());
+    let status = daemon
+        .ended_within(STOP_ARRIVES)
+        .unwrap_or_else(|| panic!("the daemon did not stop\n{}", daemon.evidence()));
+    assert!(status.success(), "{status}\n{}", daemon.evidence());
 }
 
 /// **A running run-as-me daemon stands down when a service appears**,
@@ -278,7 +427,7 @@ fn a_run_as_me_daemon_stands_down_when_a_service_appears() {
     let dir = workdir();
     let mut daemon = Daemon::spawn(NAME, dir.path(), "user");
     daemon.wait_for_owner();
-    let _service = StandInService::bind(dir.path());
+    let _service = StandInService::answering(dir.path(), ServiceState::Running.byte());
     let status = daemon
         .ended_within(PRESENCE_WATCH_EVERY * 2 + STOP_ARRIVES)
         .unwrap_or_else(|| panic!("the daemon kept running\n{}", daemon.evidence()));
@@ -320,37 +469,19 @@ fn a_dead_service_s_leftovers_block_nothing() {
     assert!(status.success(), "{status}\n{}", daemon.evidence());
 }
 
-/// **A presence that cannot be told refuses the start** rather than reading
-/// as "no service" (§3.1; `config.service.presence`): something other than
-/// a socket at the presence socket's place. Red edit: treat a presence
-/// fault as absence in `side_by_side::refusal`, and the daemon starts.
-#[test]
-fn a_presence_that_cannot_be_told_refuses_the_start() {
-    const NAME: &str = "a_presence_that_cannot_be_told_refuses_the_start";
-    run_child_if_requested();
-    let dir = workdir();
-    std::fs::write(presence_path(dir.path()), b"not a socket").unwrap();
-    let mut daemon = Daemon::spawn(NAME, dir.path(), "user");
-    let status = daemon
-        .ended_within(READY)
-        .unwrap_or_else(|| panic!("the daemon started\n{}", daemon.evidence()));
-    assert_eq!(status.code(), Some(2), "{}", daemon.evidence());
-    assert!(
-        daemon.stderr().contains("config.service.presence")
-            && daemon.stderr().contains("is not a socket"),
-        "{}",
-        daemon.evidence()
-    );
-}
-
 /// **A service binds its presence, and a run-as-me daemon is refused
-/// beside it; its clean stop removes its record, then its presence.** A
+/// beside it; its clean stop says "stopping", removes its record, closes
+/// its store, and releases its presence last** (Rick, 2026-12-14). A
 /// record a previous run left is removed before the presence is bound, so
-/// a client never reads a crash's record as the service's. A service never
-/// runs as root, so on a root runner its refusal is what is checked. Red
-/// edits: bind no presence in `run::prepare`, and the run-as-me daemon
-/// starts; drop it before the record in `Running::stop`, and a client can
-/// find the service absent while its record is still published.
+/// a client never reads a crash's record as the service's. When the
+/// presence is first seen gone, the record is gone, the chain store is
+/// closed (a read-only open, which fails while it is open, succeeds), and
+/// the data directory's lock can be taken. A service never runs as root,
+/// so on a root runner its refusal is what is checked. Red edits: bind no
+/// presence in `run::prepare`, and the run-as-me daemon starts; move
+/// `drop(held)` above `drop(node)` in `run::finish`, and the presence is
+/// gone while the store is open; say no "stopping" in `run::finish`, and a
+/// stopping service reads as running with no record.
 #[test]
 fn a_service_binds_its_presence_and_removes_it_after_its_record() {
     const NAME: &str = "a_service_binds_its_presence_and_removes_it_after_its_record";
@@ -406,6 +537,13 @@ fn a_service_binds_its_presence_and_removes_it_after_its_record() {
         .unwrap_or_else(|| panic!("the run-as-me daemon started\n{}", user.evidence()));
     assert_eq!(status.code(), Some(2), "{}", user.evidence());
 
+    let data = dir.path().join("shekyl").join("regtest");
+    assert!(
+        data.join(shekyl_daemon_config::lock::LOCK_FILE).exists(),
+        "the service's data directory is {}\n{}",
+        data.display(),
+        service.evidence()
+    );
     #[allow(unsafe_code)]
     // SAFETY: signals this test's own child.
     unsafe {
@@ -414,6 +552,44 @@ fn a_service_binds_its_presence_and_removes_it_after_its_record() {
             libc::SIGTERM,
         );
     }
+    let deadline = Instant::now() + STOP_ARRIVES;
+    loop {
+        // Read before the check: the record goes only after "stopping" is
+        // said, so a record gone before the check is never "running".
+        let had_record = record.exists();
+        match presence(dir.path()).check() {
+            Ok(Presence::Absent) => break,
+            Ok(Presence::Serving(_)) => assert!(
+                had_record,
+                "running with its record removed: \"stopping\" is said first"
+            ),
+            Ok(Presence::Held(Held::Stopping)) => {}
+            other => panic!("while stopping: {other:?}\n{}", service.evidence()),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the presence stayed\n{}",
+            service.evidence()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!record.exists(), "the record goes before the presence");
+    let store =
+        redb::ReadOnlyDatabase::open(data.join(shekyl_daemon_config::marker::CHAIN_STORE_FILE));
+    assert!(
+        store.is_ok(),
+        "the presence went while the store was open: {:?}\n{}",
+        store.err(),
+        service.evidence()
+    );
+    drop(store);
+    let lock = shekyl_daemon_config::lock::Lock::take(&data);
+    assert!(
+        lock.is_ok(),
+        "the presence went while the data directory was locked: {lock:?}\n{}",
+        service.evidence()
+    );
+    drop(lock);
     let status = service
         .ended_within(STOP_ARRIVES)
         .unwrap_or_else(|| panic!("the service did not stop\n{}", service.evidence()));

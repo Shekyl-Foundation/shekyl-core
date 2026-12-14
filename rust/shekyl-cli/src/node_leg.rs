@@ -125,8 +125,9 @@ impl NodeLeg {
 ///
 /// # Errors
 ///
-/// The service's own failure in its words (it serves no client yet, its
-/// presence cannot be told, or its record cannot be read), or a service
+/// The service's own failure in its words (it serves no client now, it
+/// cannot be confirmed now, its check found something wrong at its place,
+/// or its record cannot be read), or a service
 /// with no data home on this platform, which is §4.5's console-key failure.
 /// Either way no other leg is tried.
 fn service_dir(
@@ -136,7 +137,9 @@ fn service_dir(
 ) -> Result<Option<PathBuf>, String> {
     match target.service_here() {
         Ok(None) => Ok(None),
-        Ok(Some(_)) => root
+        // Serving, or running with its channel off: the console leg is in
+        // its data directory either way, and needs no record.
+        Ok(Some(_)) | Err(LocalFault::ServiceChannelOff { .. }) => root
             .map(|root| Some(paths::data_dir_default(&root, network)))
             .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned()),
         Err(fault) => Err(fault.to_string()),

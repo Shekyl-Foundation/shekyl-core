@@ -51,8 +51,8 @@ pub use place::{
 pub use presence::StandIn;
 pub use presence::{
     daemon_service_name, presence_at, presence_file_name, service_presence_path, Held, Presence,
-    PresenceAt, PresenceFault, Present, DAEMON_SERVICE_PREFIX, PRESENCE_CONNECT_WITHIN,
-    PRESENCE_WATCH_EVERY,
+    PresenceAt, PresenceFault, Present, ServiceState, Unconfirmed, DAEMON_SERVICE_PREFIX,
+    PRESENCE_ANSWER_WITHIN, PRESENCE_WATCH_EVERY,
 };
 
 /// cSHAKE256 customization of [`rendezvous_name`].

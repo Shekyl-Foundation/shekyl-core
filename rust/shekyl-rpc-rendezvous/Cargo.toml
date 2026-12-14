@@ -27,10 +27,10 @@ shekyl-os-account = { path = "../shekyl-os-account" }
 shekyl-network = { path = "../shekyl-network" }
 
 [target.'cfg(unix)'.dependencies]
-# The presence check's connect to the service's socket, bounded
-# (`PRESENCE_CONNECT_WITHIN`): std's `UnixStream::connect` takes no
-# timeout, and a full accept queue would hang a start or a watch. The
-# version `shekyl-rpc-transport` already bounds its socket probe with.
+# The presence check's connect to the service's socket, made without
+# waiting: std's `UnixStream::connect` blocks on a full accept queue, which
+# would hang a start or a watch, and reads `EAGAIN` as nothing it can name.
+# The version `shekyl-rpc-transport` already bounds its socket probe with.
 socket2 = { version = "0.6", features = ["all"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -28,6 +28,7 @@ use shekyl_node::NodeEnd;
 
 use crate::tor::SupervisorEnd;
 use shekyl_process::stop::{FirstStop, Inherited, Stops, Trigger};
+use shekyl_rpc_rendezvous::PresenceFault;
 use tokio::sync::Notify;
 
 /// Why the daemon stops. The report matches the variant: an operator's
@@ -57,19 +58,24 @@ pub enum StopCause {
         /// The network's name.
         network: String,
         /// What the service was doing when seen: "running", "starting",
-        /// "stopping" or "paused".
+        /// "stopping" or "not serving clients".
         state: &'static str,
     },
-    /// Whether this computer's service node for the network is there could
-    /// no longer be told while this run-as-me default daemon ran: what
-    /// failed. The daemon stops rather than run beside a service it cannot
-    /// rule out (RT-W14 §3.1), and the exit fails.
-    ServiceUnreadable {
+    /// The check for this computer's service node found something wrong at
+    /// its place while this run-as-me default daemon ran: a denied access,
+    /// another account there, or a state this build does not know. The
+    /// daemon stops rather than run beside a service it cannot rule out
+    /// (RT-W14 §3.1; Rick, 2026-12-14), and the exit fails.
+    ServiceFault {
         /// The network's name.
         network: String,
-        /// What the presence check found.
-        found: String,
+        /// What the check found.
+        fault: PresenceFault,
     },
+    /// The check for this computer's service node found the computer
+    /// shutting down (Windows, `ERROR_SHUTDOWN_IN_PROGRESS`): the normal
+    /// stop, a clean one (Rick, 2026-12-14).
+    ComputerShuttingDown,
 }
 
 impl StopCause {
@@ -78,12 +84,13 @@ impl StopCause {
     #[must_use]
     pub fn fails_the_exit(&self) -> bool {
         match self {
-            Self::Fatal(_) | Self::TorEnded(_) | Self::ServiceUnreadable { .. } => true,
+            Self::Fatal(_) | Self::TorEnded(_) | Self::ServiceFault { .. } => true,
             Self::Signal(_)
             | Self::Requested
             | Self::RendezvousGone
             | Self::OwningConnectionClosed
-            | Self::ServiceStarted { .. } => false,
+            | Self::ServiceStarted { .. }
+            | Self::ComputerShuttingDown => false,
         }
     }
 }
@@ -103,10 +110,26 @@ impl fmt::Display for StopCause {
                 f,
                 "a service node for {network} is now {state} on this computer"
             ),
-            Self::ServiceUnreadable { network, found } => write!(
+            Self::ServiceFault { network, fault } => {
+                let what = match fault {
+                    PresenceFault::AccessDenied(_) => format!(
+                        "the check for a service node for {network} on this computer was denied"
+                    ),
+                    PresenceFault::NotTheService(_) => format!(
+                        "something other than this computer's service node for {network} is at \
+                         its place"
+                    ),
+                    PresenceFault::UnknownState(_) => format!(
+                        "this computer's service node for {network} says a state this build does \
+                         not know"
+                    ),
+                };
+                write!(f, "{}: {what}: {fault}", fault.code())
+            }
+            Self::ComputerShuttingDown => write!(
                 f,
-                "whether a service node for {network} runs on this computer could not be told: \
-                 {found}"
+                "{}: this computer is shutting down",
+                shekyl_rpc_rendezvous::Unconfirmed::ShuttingDown.code()
             ),
         }
     }
@@ -177,13 +200,19 @@ pub fn service_started(network: shekyl_daemon_config::network::Network, state: &
     });
 }
 
-/// Whether this computer's service node for `network` is there could not
-/// be told, as `found` says: the daemon stops, and the exit fails.
-pub fn service_unreadable(network: shekyl_daemon_config::network::Network, found: String) {
-    latch(StopCause::ServiceUnreadable {
+/// The check for this computer's service node for `network` found
+/// `fault`: the daemon stops, and the exit fails.
+pub fn service_fault(network: shekyl_daemon_config::network::Network, fault: PresenceFault) {
+    latch(StopCause::ServiceFault {
         network: network.name().to_owned(),
-        found,
+        fault,
     });
+}
+
+/// The check for this computer's service node found the computer shutting
+/// down: the normal stop, a clean one.
+pub fn computer_shutting_down() {
+    latch(StopCause::ComputerShuttingDown);
 }
 
 /// The process that started this daemon closed its owning connection or

@@ -98,6 +98,9 @@ serde_json = { workspace = true }
 # (`tor/trace_tests.rs`). Already in the lock and a workspace dependency.
 sha2 = { workspace = true }
 shekyl-onion-v3 = { path = "../shekyl-onion-v3" }
+# tests/side_by_side.rs asks whether a service's chain store is closed when
+# its presence goes: a read-only open, which fails while the store is open.
+redb = { workspace = true }
 # The notify driver's tests build chain tips.
 shekyl-types = { path = "../shekyl-types" }
 shekyl-difficulty = { path = "../shekyl-difficulty" }
@@ -119,6 +122,10 @@ shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor", features = ["unpinn
 rustix = { version = "1", features = ["fs", "process"] }
 # The inherited-interrupt test sets `SIGINT` between fork and exec.
 libc = "0.2"
+# tests/side_by_side.rs fills a service's presence socket's queue: a
+# listener with a backlog of one, which std's `UnixListener` does not take.
+# The version `shekyl-rpc-rendezvous` connects to that socket with.
+socket2 = { version = "0.6", features = ["all"] }
 
 [lints]
 workspace = true

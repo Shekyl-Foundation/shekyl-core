@@ -13,21 +13,32 @@
 //!
 //! - **Linux, FreeBSD and macOS:** a socket in the service's rendezvous
 //!   directory, `shekyl-<name>.presence` ([`presence_file_name`]). Only the
-//!   service account can write that directory. The socket accepts and
-//!   closes at once and speaks nothing; the check connects, within
-//!   [`PRESENCE_CONNECT_WITHIN`], and reads the peer's account. The
-//!   directory's owner answering is presence; anything else answering is a
-//!   [`PresenceFault::NotTheService`].
+//!   service account can write that directory. The socket accepts, sends
+//!   one byte, the service's own state ([`ServiceState`]), and closes. The
+//!   check connects, reads the peer's account, and only when that is the
+//!   directory's owner reads the byte, within [`PRESENCE_ANSWER_WITHIN`].
 //! - **Windows:** the service manager's state of `shekyld-<network>`
 //!   ([`daemon_service_name`]), read with the right to query its status
 //!   alone. Only an administrator registers a service, and the service
 //!   reports running only once its record is published, so running is the
 //!   attestation, and no name is added that anyone could squat.
 //!
-//! **Absent is only "refused" or "not found":** a connection refused or no
-//! socket on Unix; no such service, or the service stopped, on Windows.
-//! Anything else, a permission error included, is a [`PresenceFault`],
-//! never absence.
+//! **What a check finds** (Rick, 2026-12-14):
+//!
+//! - **Absent** is exactly "stopped" or "not found": a connection refused
+//!   or no file on Unix; no such service, or `SERVICE_STOPPED`, on Windows.
+//! - **Every other state is present.** "Starting" is the service's own
+//!   word (`SERVICE_START_PENDING`, or its state byte), never inferred.
+//! - **Present, and no more can be told now** ([`Unconfirmed`]): a full
+//!   accept queue (`EAGAIN`), an answer with no state in time, the computer
+//!   shutting down (Windows), or any other error. A run-as-me daemon does
+//!   not start beside it, and a running one does not stop for it.
+//! - **A fault** ([`PresenceFault`]) only for a denied access, an account
+//!   other than the service's at its place, or a state byte this build does
+//!   not know.
+//!
+//! Each outcome has its own code ([`Unconfirmed::code`],
+//! [`PresenceFault::code`]) and words.
 //!
 //! **The record is read only through presence.** [`Present::record`] is
 //! how a client reads the service's record: it takes the proof
@@ -39,12 +50,49 @@ use std::time::Duration;
 use crate::place::ServiceRecordAt;
 use crate::RendezvousName;
 
-/// How long a presence check waits for the service's socket to take a
-/// connection (Unix): a service whose accept queue is full, or a process
-/// stopped while holding the name, ends the check as a fault after this,
-/// never hangs a start, a watch or a client. The service accepts at once,
-/// so a second is ample on the floor device.
-pub const PRESENCE_CONNECT_WITHIN: Duration = Duration::from_secs(1);
+/// How long a presence check waits for the service's socket to take its
+/// connection and send its state (Unix), so a service that is slow to
+/// answer, or a process stopped while holding the name, never hangs a
+/// start, a watch or a client: past it the service is present and
+/// unconfirmed ([`Unconfirmed::NoState`]). The service answers from a
+/// thread of its own that does nothing else, so a second is ample on the
+/// floor device.
+pub const PRESENCE_ANSWER_WITHIN: Duration = Duration::from_secs(1);
+
+/// What a service's presence socket says of it: one byte, sent at each
+/// connection, then the connection closes (Unix; Rick, 2026-12-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceState {
+    /// Bound and not yet serving: the record is not published.
+    Starting,
+    /// The record is published.
+    Running,
+    /// Stopping: the record is removed, and the store closing.
+    Stopping,
+}
+
+impl ServiceState {
+    /// The byte the socket sends.
+    #[must_use]
+    pub const fn byte(self) -> u8 {
+        match self {
+            Self::Starting => 1,
+            Self::Running => 2,
+            Self::Stopping => 3,
+        }
+    }
+
+    /// The state a byte names; `None` for a byte this build does not know.
+    #[must_use]
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            1 => Some(Self::Starting),
+            2 => Some(Self::Running),
+            3 => Some(Self::Stopping),
+            _ => None,
+        }
+    }
+}
 
 /// How often a run-as-me daemon checks for its network's service while it
 /// runs (§3.1, "the watch"), on every platform.
@@ -140,6 +188,10 @@ pub enum StandIn {
     Serving,
     /// The service holds its network and serves no client.
     Held(Held),
+    /// The service is there and no more can be told.
+    Unconfirmed,
+    /// A word this build does not know: a fault.
+    Unknown,
 }
 
 #[cfg(feature = "test-override")]
@@ -182,6 +234,8 @@ impl PresenceAt {
                 let word = match presence {
                     StandIn::Serving => "serving",
                     StandIn::Held(held) => held.words(),
+                    StandIn::Unconfirmed => "unconfirmed",
+                    StandIn::Unknown => "unknown",
                 };
                 std::fs::write(marker, word)
                     .unwrap_or_else(|e| panic!("writing {}: {e}", marker.display()));
@@ -197,14 +251,18 @@ fn check_stand_in(marker: &Path) -> Result<Presence, PresenceFault> {
             "serving" => Ok(Presence::Serving(Present(()))),
             "starting" => Ok(Presence::Held(Held::Starting)),
             "stopping" => Ok(Presence::Held(Held::Stopping)),
-            "paused" => Ok(Presence::Held(Held::Paused)),
-            other => Err(PresenceFault::NotTheService(format!(
+            "not serving clients" => Ok(Presence::Held(Held::NotServing)),
+            "unconfirmed" => Ok(Presence::Unconfirmed(Unconfirmed::NoState(format!(
+                "{} stands in for a service that said nothing",
+                marker.display()
+            )))),
+            other => Err(PresenceFault::UnknownState(format!(
                 "{} says {other:?}",
                 marker.display()
             ))),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Presence::Absent),
-        Err(e) => Err(PresenceFault::Unreadable(format!(
+        Err(e) => Err(PresenceFault::AccessDenied(format!(
             "{} cannot be read: {e}",
             marker.display()
         ))),
@@ -247,45 +305,85 @@ impl std::fmt::Display for PresenceAt {
 /// What a presence check found.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Presence {
-    /// No service: refused or not found.
+    /// No service: stopped or not found.
     Absent,
-    /// A service holds its network here and serves no client now (Windows:
-    /// starting, stopping or paused). A run-as-me daemon counts it as
-    /// present; a client neither reads its record nor dials another node.
+    /// A service holds its network here and says it serves no client now.
+    /// A run-as-me daemon counts it as present; a client neither reads its
+    /// record nor dials another node.
     Held(Held),
+    /// A service is there and no more can be told now. A run-as-me daemon
+    /// does not start beside it; a running one does not stop for it; a
+    /// client neither reads its record nor dials another node.
+    Unconfirmed(Unconfirmed),
     /// The service is there and serving: its record may be read.
     Serving(Present),
 }
 
 impl Presence {
     /// Whether a service holds its network here: what a run-as-me daemon
-    /// refuses to start beside, and stops for.
+    /// refuses to start beside.
     #[must_use]
     pub fn is_present(&self) -> bool {
         !matches!(self, Self::Absent)
     }
 }
 
-/// What a service that serves no client now is doing.
+/// What a service that serves no client now says it is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
-    /// Starting (`SERVICE_START_PENDING`, `SERVICE_CONTINUE_PENDING`).
+    /// Starting: `SERVICE_START_PENDING`, or [`ServiceState::Starting`].
     Starting,
-    /// Stopping (`SERVICE_STOP_PENDING`).
+    /// Stopping: `SERVICE_STOP_PENDING`, or [`ServiceState::Stopping`].
     Stopping,
-    /// Paused, or pausing (`SERVICE_PAUSED`, `SERVICE_PAUSE_PENDING`).
-    Paused,
+    /// Any other Windows state but stopped and running.
+    NotServing,
 }
 
 impl Held {
-    /// The state in the words a person reads: "starting", "stopping" or
-    /// "paused".
+    /// The state in the words a person reads.
     #[must_use]
     pub const fn words(self) -> &'static str {
         match self {
             Self::Starting => "starting",
             Self::Stopping => "stopping",
-            Self::Paused => "paused",
+            Self::NotServing => "not serving clients",
+        }
+    }
+}
+
+/// Why a present service could not be confirmed now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unconfirmed {
+    /// The presence socket's accept queue is full (`EAGAIN`).
+    QueueFull(String),
+    /// The service took the connection and said no state in time, or
+    /// closed it without one.
+    NoState(String),
+    /// This computer is shutting down (Windows,
+    /// `ERROR_SHUTDOWN_IN_PROGRESS`): the normal stop path.
+    ShuttingDown,
+    /// Any other error: what failed.
+    Error(String),
+}
+
+impl Unconfirmed {
+    /// The outcome's code, the same in a refusal and in the watch's log.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::QueueFull(_) => "presence.queue-full",
+            Self::NoState(_) => "presence.no-state",
+            Self::ShuttingDown => "presence.shutting-down",
+            Self::Error(_) => "presence.error",
+        }
+    }
+}
+
+impl std::fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::QueueFull(what) | Self::NoState(what) | Self::Error(what) => f.write_str(what),
+            Self::ShuttingDown => f.write_str("this computer is shutting down"),
         }
     }
 }
@@ -308,21 +406,37 @@ impl Present {
     }
 }
 
-/// Why a presence check found neither presence nor absence. A caller
-/// treats it as it treats a failed peer check: a run-as-me daemon does not
-/// start, or stops; a client tries no other node.
+/// A presence check that found something wrong at the service's place. A
+/// caller treats it as it treats a failed peer check: a run-as-me daemon
+/// does not start, or stops; a client tries no other node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PresenceFault {
-    /// Something other than the service answers at its place: what it is.
+    /// Access to the place was denied: what was denied.
+    AccessDenied(String),
+    /// An account other than the service's is at its place: what it is.
     NotTheService(String),
-    /// The place could not be read: what failed.
-    Unreadable(String),
+    /// The service's state byte is one this build does not know.
+    UnknownState(String),
+}
+
+impl PresenceFault {
+    /// The fault's code, the same in a refusal and in the watch's stop.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::AccessDenied(_) => "presence.denied",
+            Self::NotTheService(_) => "presence.owner",
+            Self::UnknownState(_) => "presence.state",
+        }
+    }
 }
 
 impl std::fmt::Display for PresenceFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotTheService(what) | Self::Unreadable(what) => f.write_str(what),
+            Self::AccessDenied(what) | Self::NotTheService(what) | Self::UnknownState(what) => {
+                f.write_str(what)
+            }
         }
     }
 }
@@ -334,7 +448,8 @@ impl PresenceAt {
     ///
     /// # Errors
     ///
-    /// [`PresenceFault`]: anything but presence, "refused" or "not found".
+    /// [`PresenceFault`]: a denied access, another account at the
+    /// service's place, or a state this build does not know.
     pub fn check(&self) -> Result<Presence, PresenceFault> {
         match &self.0 {
             #[cfg(unix)]
@@ -350,93 +465,145 @@ impl PresenceAt {
 /// The presence socket at `socket`, which the owner of `dir` must answer.
 #[cfg(unix)]
 fn check_socket(dir: &Path, socket: &Path) -> Result<Presence, PresenceFault> {
+    use std::io::ErrorKind;
     use std::os::unix::fs::MetadataExt;
 
     let owner = match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => meta.uid(),
-        Ok(_) => {
-            return Err(PresenceFault::NotTheService(format!(
-                "{} is not a directory",
-                dir.display()
-            )))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Presence::Absent),
-        Err(e) => {
-            return Err(PresenceFault::Unreadable(format!(
+        // No directory, or something else at its name: no file.
+        Ok(_) => return Ok(Presence::Absent),
+        Err(e) if is_no_file(&e) => return Ok(Presence::Absent),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            return Err(PresenceFault::AccessDenied(format!(
                 "{} cannot be read: {e}",
                 dir.display()
             )))
+        }
+        Err(e) => {
+            return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+                "{} cannot be read: {e}",
+                dir.display()
+            ))))
         }
     };
     check_socket_of(owner, socket)
 }
 
+/// "No file": the place, or a directory on its path, is not there.
+#[cfg(unix)]
+fn is_no_file(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
 /// The presence socket at `socket`, which the account `owner` must answer.
 #[cfg(unix)]
 fn check_socket_of(owner: u32, socket: &Path) -> Result<Presence, PresenceFault> {
-    use std::io::ErrorKind;
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    use std::io::{ErrorKind, Read};
+    use std::os::unix::fs::MetadataExt;
 
+    let place = socket.display();
     let meta = match std::fs::symlink_metadata(socket) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Presence::Absent),
-        Err(e) => {
-            return Err(PresenceFault::Unreadable(format!(
-                "{} cannot be read: {e}",
-                socket.display()
+        Err(e) if is_no_file(&e) => return Ok(Presence::Absent),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            return Err(PresenceFault::AccessDenied(format!(
+                "{place} cannot be read: {e}"
             )))
         }
+        Err(e) => {
+            return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+                "{place} cannot be read: {e}"
+            ))))
+        }
     };
-    if !meta.file_type().is_socket() {
-        return Err(PresenceFault::NotTheService(format!(
-            "{} is not a socket",
-            socket.display()
-        )));
-    }
     if meta.uid() != owner {
         return Err(PresenceFault::NotTheService(format!(
-            "{} belongs to uid {}, not the service's account (uid {owner})",
-            socket.display(),
+            "{place} belongs to uid {}, not the service's account (uid {owner})",
             meta.uid()
         )));
     }
+    // One connect that does not wait. A Unix socket's connect completes or
+    // fails at once: a full queue is `EAGAIN` on Linux rather than a wait
+    // (socket2's `connect_timeout` would poll on it and read the hang-up as
+    // an unnamed error). A file of the owner's that is not a listening
+    // socket refuses the connection: absent, as a socket a crash left is.
     let connected = socket2::SockAddr::unix(socket).and_then(|address| {
         let stream = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
-        stream.connect_timeout(&address, PRESENCE_CONNECT_WITHIN)?;
+        stream.set_nonblocking(true)?;
+        stream.connect(&address)?;
+        stream.set_nonblocking(false)?;
         Ok(stream)
     });
     let stream = match connected {
         Ok(stream) => stream,
-        Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) => {
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused || is_no_file(&e) => {
             return Ok(Presence::Absent)
         }
-        Err(e) if e.kind() == ErrorKind::TimedOut => {
-            return Err(PresenceFault::Unreadable(format!(
-                "{} took no connection within {} s",
-                socket.display(),
-                PRESENCE_CONNECT_WITHIN.as_secs()
+        // Linux's answer to a full accept queue: the service is there.
+        Err(e) if e.kind() == ErrorKind::WouldBlock => {
+            return Ok(Presence::Unconfirmed(Unconfirmed::QueueFull(format!(
+                "{place} has a full queue of connections waiting"
+            ))))
+        }
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            return Err(PresenceFault::AccessDenied(format!(
+                "connecting to {place} was denied: {e}"
             )))
         }
         Err(e) => {
-            return Err(PresenceFault::Unreadable(format!(
-                "{} cannot be reached: {e}",
-                socket.display()
-            )))
+            return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+                "{place} cannot be reached: {e}"
+            ))))
         }
     };
-    let peer = shekyl_os_account::peer_uid(&stream).map_err(|e| {
-        PresenceFault::Unreadable(format!(
-            "the account answering at {} cannot be read: {e}",
-            socket.display()
-        ))
-    })?;
+    let peer = match shekyl_os_account::peer_uid(&stream) {
+        Ok(peer) => peer,
+        Err(e) => {
+            return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+                "the account answering at {place} cannot be read: {e}"
+            ))))
+        }
+    };
     if peer != owner {
         return Err(PresenceFault::NotTheService(format!(
-            "the process answering at {} runs as uid {peer}, not the service's account (uid {owner})",
-            socket.display()
+            "the process answering at {place} runs as uid {peer}, not the service's account (uid {owner})"
         )));
     }
-    Ok(Presence::Serving(Present(())))
+    // The state, read only from the service's own account.
+    let mut stream = std::os::unix::net::UnixStream::from(std::os::fd::OwnedFd::from(stream));
+    let no_state = |what: String| Ok(Presence::Unconfirmed(Unconfirmed::NoState(what)));
+    if let Err(e) = stream.set_read_timeout(Some(PRESENCE_ANSWER_WITHIN)) {
+        return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+            "the answer from {place} cannot be waited for: {e}"
+        ))));
+    }
+    let mut byte = [0u8; 1];
+    match stream.read(&mut byte) {
+        Ok(1) => match ServiceState::from_byte(byte[0]) {
+            Some(ServiceState::Starting) => Ok(Presence::Held(Held::Starting)),
+            Some(ServiceState::Running) => Ok(Presence::Serving(Present(()))),
+            Some(ServiceState::Stopping) => Ok(Presence::Held(Held::Stopping)),
+            None => Err(PresenceFault::UnknownState(format!(
+                "the service at {place} says state {}, which this build does not know",
+                byte[0]
+            ))),
+        },
+        Ok(_) => no_state(format!(
+            "the service at {place} closed without saying its state"
+        )),
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            no_state(format!(
+                "the service at {place} said no state within {} s",
+                PRESENCE_ANSWER_WITHIN.as_secs()
+            ))
+        }
+        Err(e) => Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+            "the answer from {place} cannot be read: {e}"
+        )))),
+    }
 }
 
 /// The Windows service `name`'s state, read with the right to query its
@@ -445,27 +612,33 @@ fn check_socket_of(owner: u32, socket: &Path) -> Result<Presence, PresenceFault>
 fn check_service(name: &str) -> Result<Presence, PresenceFault> {
     use shekyl_win_sec::service::{Manager, State};
 
-    let unreadable = |e: std::io::Error| {
-        PresenceFault::Unreadable(format!("the service {name} cannot be read: {e}"))
+    /// `ERROR_ACCESS_DENIED`: the one fault.
+    const ACCESS_DENIED: i32 = 5;
+    /// `ERROR_SHUTDOWN_IN_PROGRESS`: the normal stop path.
+    const SHUTDOWN_IN_PROGRESS: i32 = 1115;
+
+    let failed = |e: std::io::Error| match e.raw_os_error() {
+        Some(ACCESS_DENIED) => Err(PresenceFault::AccessDenied(format!(
+            "the service {name} cannot be read: {e}"
+        ))),
+        Some(SHUTDOWN_IN_PROGRESS) => Ok(Presence::Unconfirmed(Unconfirmed::ShuttingDown)),
+        _ => Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+            "the service {name} cannot be read: {e}"
+        )))),
     };
-    let Some(service) = Manager::to_query()
-        .and_then(|manager| manager.open_to_query(name))
-        .map_err(unreadable)?
-    else {
-        return Ok(Presence::Absent);
+    let service = match Manager::to_query().and_then(|manager| manager.open_to_query(name)) {
+        Ok(Some(service)) => service,
+        Ok(None) => return Ok(Presence::Absent),
+        Err(e) => return failed(e),
     };
-    Ok(match service.state().map_err(unreadable)? {
-        State::Stopped { .. } => Presence::Absent,
-        State::Running => Presence::Serving(Present(())),
-        State::StartPending(_) | State::ContinuePending => Presence::Held(Held::Starting),
-        State::StopPending(_) => Presence::Held(Held::Stopping),
-        State::PausePending | State::Paused => Presence::Held(Held::Paused),
-        State::Other(state) => {
-            return Err(PresenceFault::Unreadable(format!(
-                "the service {name} is in state {state}, which this build does not name"
-            )))
-        }
-    })
+    match service.state() {
+        Ok(State::Stopped { .. }) => Ok(Presence::Absent),
+        Ok(State::Running) => Ok(Presence::Serving(Present(()))),
+        Ok(State::StartPending(_)) => Ok(Presence::Held(Held::Starting)),
+        Ok(State::StopPending(_)) => Ok(Presence::Held(Held::Stopping)),
+        Ok(_) => Ok(Presence::Held(Held::NotServing)),
+        Err(e) => failed(e),
+    }
 }
 
 #[cfg(test)]
@@ -546,18 +719,39 @@ mod tests {
             socket
         }
 
-        /// The directory's owner answering is presence, and only then is
-        /// the record read. Red edit: return `Absent` after the peer
-        /// check, and a running service is missed.
+        /// A service at `at` that answers each connection with `answer`
+        /// (nothing, when `None`) and holds it `hold` before closing.
+        fn service(
+            at: &PresenceAt,
+            answer: Option<u8>,
+            hold: std::time::Duration,
+        ) -> std::thread::JoinHandle<()> {
+            use std::io::Write;
+            let listener = UnixListener::bind(socket(at)).unwrap();
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                if let Some(byte) = answer {
+                    stream.write_all(&[byte]).unwrap();
+                }
+                std::thread::sleep(hold);
+            })
+        }
+
+        /// The directory's owner answering "running" is presence, and only
+        /// then is the record read. Red edit: return `Absent` after the
+        /// peer check, and a running service is missed.
         #[test]
-        fn the_owner_answering_is_presence() {
+        fn the_owner_answering_running_is_presence() {
             let (dir, at) = place();
-            let listener = UnixListener::bind(socket(&at)).unwrap();
-            let accept = std::thread::spawn(move || drop(listener.accept()));
+            let answered = service(
+                &at,
+                Some(ServiceState::Running.byte()),
+                std::time::Duration::ZERO,
+            );
             let Ok(Presence::Serving(present)) = at.check() else {
-                panic!("a socket of the directory's owner that answers is presence");
+                panic!("the directory's owner answering running is presence");
             };
-            accept.join().unwrap();
+            answered.join().unwrap();
             let record = ServiceRecordAt::File(dir.path().join("shekyl-test"));
             assert_eq!(present.record(&record).unwrap(), None);
             std::fs::write(dir.path().join("shekyl-test"), b"record").unwrap();
@@ -567,53 +761,153 @@ mod tests {
             );
         }
 
-        /// Nothing there, a socket left by a crash (refused), and no
-        /// directory at all are each absence. Red edit: read a refused
-        /// connection as a fault, and a crash blocks every run-as-me start.
+        /// "Starting" and "stopping" are the service's own words: each
+        /// state byte is read as itself, and a byte this build does not
+        /// know is its own fault. Red edits: read `Starting` as serving,
+        /// and a client reads a record not yet published; read an unknown
+        /// byte as absence, and a newer service is started beside.
         #[test]
-        fn nothing_there_and_a_dead_socket_are_absent() {
+        fn each_state_is_the_service_s_own_word() {
+            for (byte, want) in [
+                (
+                    ServiceState::Starting.byte(),
+                    Ok(Presence::Held(Held::Starting)),
+                ),
+                (
+                    ServiceState::Stopping.byte(),
+                    Ok(Presence::Held(Held::Stopping)),
+                ),
+            ] {
+                let (_dir, at) = place();
+                let answered = service(&at, Some(byte), std::time::Duration::ZERO);
+                assert_eq!(at.check(), want, "byte {byte}");
+                answered.join().unwrap();
+            }
+            for byte in [0, 4, 255] {
+                assert_eq!(ServiceState::from_byte(byte), None);
+                let (_dir, at) = place();
+                let answered = service(&at, Some(byte), std::time::Duration::ZERO);
+                let fault = at.check().expect_err("an unknown state is a fault");
+                assert!(matches!(fault, PresenceFault::UnknownState(_)), "{fault:?}");
+                assert_eq!(fault.code(), "presence.state");
+                answered.join().unwrap();
+            }
+        }
+
+        /// A service that takes the connection and says nothing is present
+        /// and unconfirmed: one that closes at once, and one that holds the
+        /// connection past [`PRESENCE_ANSWER_WITHIN`], which bounds the
+        /// check. Red edit: read the byte with no timeout, and the second
+        /// check hangs.
+        #[test]
+        fn an_answer_with_no_state_is_unconfirmed_in_time() {
             let (_dir, at) = place();
+            let answered = service(&at, None, std::time::Duration::ZERO);
+            assert!(matches!(
+                at.check(),
+                Ok(Presence::Unconfirmed(Unconfirmed::NoState(_)))
+            ));
+            answered.join().unwrap();
+
+            let (_dir, at) = place();
+            let answered = service(&at, None, PRESENCE_ANSWER_WITHIN * 3);
+            let started = std::time::Instant::now();
+            let found = at.check();
+            assert!(
+                matches!(found, Ok(Presence::Unconfirmed(Unconfirmed::NoState(_)))),
+                "{found:?}"
+            );
+            assert!(started.elapsed() < PRESENCE_ANSWER_WITHIN * 2);
+            answered.join().unwrap();
+        }
+
+        /// Absent is exactly "refused" or "no file": nothing there, a
+        /// socket left by a crash, a file of the owner's that is not a
+        /// socket, no directory, and a file where the directory would be.
+        /// Red edit: read a refused connection as a fault, and a crash
+        /// blocks every run-as-me start.
+        #[test]
+        fn refused_and_no_file_are_absent() {
+            let (dir, at) = place();
             assert_eq!(at.check(), Ok(Presence::Absent));
             drop(UnixListener::bind(socket(&at)).unwrap());
             assert!(socket(&at).exists(), "the dead socket's file stays");
             assert_eq!(at.check(), Ok(Presence::Absent));
+            std::fs::remove_file(socket(&at)).unwrap();
+            std::fs::write(socket(&at), b"not a socket").unwrap();
+            assert_eq!(at.check(), Ok(Presence::Absent));
+
             let gone = PresenceAt(Place::Socket {
                 dir: PathBuf::from("/nonexistent-shekyl-rendezvous"),
                 socket: PathBuf::from("/nonexistent-shekyl-rendezvous/shekyl-test.presence"),
             });
             assert_eq!(gone.check(), Ok(Presence::Absent));
+            let file = dir.path().join("a-file");
+            std::fs::write(&file, b"").unwrap();
+            let under_a_file = PresenceAt(Place::Socket {
+                socket: file.join("shekyl-test.presence"),
+                dir: file,
+            });
+            assert_eq!(under_a_file.check(), Ok(Presence::Absent));
         }
 
-        /// Something other than the service's socket is a fault, never
-        /// absence: a file, and a socket of an account other than the
-        /// directory's owner. Red edit: drop the owner check, and any
-        /// account that can place a socket there passes for the service.
+        /// An account other than the directory's owner at the service's
+        /// place is a fault, never absence. Red edit: drop the owner check,
+        /// and any account that can place a socket there passes for the
+        /// service.
         #[test]
-        fn anything_but_the_owners_socket_is_a_fault() {
+        fn another_account_at_the_place_is_a_fault() {
             let (_dir, at) = place();
-            std::fs::write(socket(&at), b"not a socket").unwrap();
-            assert!(matches!(at.check(), Err(PresenceFault::NotTheService(_))));
-            std::fs::remove_file(socket(&at)).unwrap();
-
             let listener = UnixListener::bind(socket(&at)).unwrap();
             let other = shekyl_os_account::effective_uid().wrapping_add(1);
-            assert!(matches!(
-                check_socket_of(other, socket(&at)),
-                Err(PresenceFault::NotTheService(_))
-            ));
+            let fault = check_socket_of(other, socket(&at)).expect_err("a fault");
+            assert!(
+                matches!(fault, PresenceFault::NotTheService(_)),
+                "{fault:?}"
+            );
+            assert_eq!(fault.code(), "presence.owner");
             drop(listener);
         }
 
-        /// A socket that takes no connection ends the check within
-        /// [`PRESENCE_CONNECT_WITHIN`] as a fault. Linux queues a
-        /// connection until the listener's backlog is full; the test fills
-        /// it. Red edit: connect without the bound, and the check hangs.
+        /// A denied access is a fault: the socket in a directory this
+        /// account may not search. Red edit: read a denied stat as
+        /// absence, and a run-as-me node starts beside a service it cannot
+        /// see.
+        #[test]
+        fn a_denied_access_is_a_fault() {
+            use std::os::unix::fs::PermissionsExt;
+            assert_ne!(
+                shekyl_os_account::effective_uid(),
+                0,
+                "run as an account a denied directory denies (root is denied nothing)"
+            );
+            let (dir, at) = place();
+            let listener = UnixListener::bind(socket(&at)).unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+            let found = at.check();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let fault = found.expect_err("a fault");
+            assert!(matches!(fault, PresenceFault::AccessDenied(_)), "{fault:?}");
+            assert_eq!(fault.code(), "presence.denied");
+            drop(listener);
+        }
+
+        /// **A full accept queue is presence** (Rick, 2026-12-14): never a
+        /// fault, never absence, and quick. Linux answers a connection to a
+        /// listener whose queue is full with `EAGAIN`; the test fills the
+        /// queue of a listener that never accepts. Red edits: read
+        /// `EAGAIN` as absence, and a flood of connections lets a run-as-me
+        /// node start beside the service; read it as a fault, and the flood
+        /// stops a running node.
         #[cfg(target_os = "linux")]
         #[test]
-        fn a_socket_that_takes_no_connection_is_a_fault_in_time() {
+        fn a_full_queue_is_presence() {
             let (_dir, at) = place();
-            let listener = UnixListener::bind(socket(&at)).unwrap();
             let address = socket2::SockAddr::unix(socket(&at)).unwrap();
+            let listener =
+                socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None).unwrap();
+            listener.bind(&address).unwrap();
+            listener.listen(1).unwrap();
             let mut queued = Vec::new();
             loop {
                 let stream =
@@ -623,13 +917,17 @@ mod tests {
                 match stream.connect(&address) {
                     Ok(()) => queued.push(stream),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                    Err(e) => panic!("filling the backlog: {e}"),
+                    Err(e) => panic!("filling the queue: {e}"),
                 }
-                assert!(queued.len() < 100_000, "the backlog never filled");
+                assert!(queued.len() < 1_000, "the queue never filled");
             }
             let started = std::time::Instant::now();
-            assert!(matches!(at.check(), Err(PresenceFault::Unreadable(_))));
-            assert!(started.elapsed() < PRESENCE_CONNECT_WITHIN * 3);
+            let found = at.check();
+            let Ok(Presence::Unconfirmed(why)) = found else {
+                panic!("a full queue is presence, unconfirmed: {found:?}");
+            };
+            assert_eq!(why.code(), "presence.queue-full");
+            assert!(started.elapsed() < PRESENCE_ANSWER_WITHIN);
             drop(listener);
         }
     }

@@ -57,22 +57,48 @@ pub struct Running {
     service_rendezvous: Option<crate::channel::rendezvous::ServiceRendezvous>,
     /// A service's data directory, whose console leg is removed on stop.
     console_dir: Option<std::path::PathBuf>,
-    /// A service's presence socket, closed last.
+    /// A service's presence state, "running" once the record is
+    /// published.
     #[cfg(unix)]
-    presence: Option<crate::channel::rendezvous::ServicePresence>,
+    presence: Option<crate::channel::rendezvous::PresenceState>,
 }
 
 /// The server's runtime, and the owner's leg bound on it, before the node
 /// opens ([`prepare`]). A pipe registers with the runtime that serves it,
 /// so the runtime exists from here. A service's presence socket is bound
-/// here too, so a run-as-me daemon finds the service from the start of its
-/// store's open, a repair included.
+/// here too ([`PresenceHold`]), so a run-as-me daemon finds the service
+/// from the start of its store's open, a repair included.
 pub struct Prepared {
     rt: Pool,
     owner: Option<crate::owner::OwnerSocket>,
     channel: Option<std::sync::Arc<crate::channel::Channel>>,
     #[cfg(unix)]
+    presence: Option<crate::channel::rendezvous::PresenceState>,
+}
+
+/// A service's presence (`RPC_CHANNEL_RT_W14_PREFLIGHT.md` §3.1), which
+/// the daemon holds until its store has closed: dropping it releases the
+/// presence, the last thing a service releases (Rick, 2026-12-14). It
+/// holds nothing for a daemon that is not a service, nor on Windows, where
+/// the service manager's state is the presence.
+#[must_use = "dropping it releases the service's presence: hold it until the store has closed"]
+#[derive(Debug, Default)]
+pub struct PresenceHold {
+    #[cfg(unix)]
     presence: Option<crate::channel::rendezvous::ServicePresence>,
+}
+
+impl PresenceHold {
+    /// Say "stopping" from now on: the start of the daemon's teardown,
+    /// before the record is removed.
+    pub fn stopping(&self) {
+        #[cfg(unix)]
+        if let Some(presence) = &self.presence {
+            presence
+                .state()
+                .set(shekyl_rpc_rendezvous::ServiceState::Stopping);
+        }
+    }
 }
 
 /// Why [`prepare`] refused.
@@ -184,12 +210,12 @@ impl StartFault {
 ///
 /// # Errors
 ///
-/// The runtime could not start, the owner's leg refused, or the channel's
-/// files could not be used.
+/// The runtime could not start, the owner's leg refused, the channel's
+/// files could not be used, or a service's presence could not be bound.
 pub fn prepare(
     owner: Option<(&shekyl_daemon_config::OwnerSocketPlan, &str)>,
     channel: Option<&crate::channel::ChannelSetup>,
-) -> Result<Prepared, PrepareError> {
+) -> Result<(Prepared, PresenceHold), PrepareError> {
     let name = ThreadName::new("daemon-rpc")
         .map_err(|e| PrepareError::Runtime(format!("thread name refused: {e}")))?;
     let rt = runtime(daemon_rpc_budget(), &name)
@@ -212,26 +238,31 @@ pub fn prepare(
             channel.service_rendezvous.as_ref()?,
         ))
     }) {
-        Some((path, record)) => {
-            let _in_runtime = rt.enter();
-            Some(
-                crate::channel::rendezvous::ServicePresence::bind(path, record).map_err(|e| {
-                    PrepareError::Presence(format!(
-                        "the service's presence socket {} could not be bound: {e}",
-                        path.display()
-                    ))
-                })?,
-            )
-        }
+        Some((path, record)) => Some(
+            crate::channel::rendezvous::ServicePresence::bind(path, record).map_err(|e| {
+                PrepareError::Presence(format!(
+                    "the service's presence socket {} could not be bound: {e}",
+                    path.display()
+                ))
+            })?,
+        ),
         None => None,
     };
-    Ok(Prepared {
-        rt,
-        owner,
-        channel,
-        #[cfg(unix)]
-        presence,
-    })
+    Ok((
+        Prepared {
+            rt,
+            owner,
+            channel,
+            #[cfg(unix)]
+            presence: presence
+                .as_ref()
+                .map(crate::channel::rendezvous::ServicePresence::state),
+        },
+        PresenceHold {
+            #[cfg(unix)]
+            presence,
+        },
+    ))
 }
 
 impl Prepared {
@@ -355,6 +386,11 @@ pub fn start(
         }
         None => None,
     };
+    // Published: the presence says "running" from here.
+    #[cfg(unix)]
+    if let (Some(state), Some(_)) = (&presence, &service_rendezvous) {
+        state.set(shekyl_rpc_rendezvous::ServiceState::Running);
+    }
     let config = ServerConfig {
         cors_origins: section.cors_origins.clone(),
         conn_limits,
@@ -461,8 +497,9 @@ impl Running {
         if let Some(dir) = console_dir {
             crate::channel::console_leg::retire(&dir);
         }
-        // The presence last, once the record is gone and the server has
-        // drained (RT-W14 §3.1): a run-as-me daemon starts only after.
+        // The presence said "stopping" before this stop began
+        // ([`PresenceHold::stopping`]), and is the daemon's to release,
+        // after the store has closed.
         #[cfg(unix)]
         drop(presence);
         drop(rt);

@@ -28,6 +28,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+#[cfg(unix)]
+use shekyl_rpc_rendezvous::ServiceState;
 use shekyl_rpc_rendezvous::{ServiceChannel, ServiceRecord, ServiceRecordAt};
 
 use shekyl_os_account::private_file::{Access, Replace, StagedWrite};
@@ -148,37 +150,79 @@ impl Drop for ServiceRendezvous {
 /// (`RPC_CHANNEL_RT_W14_PREFLIGHT.md` §3.1): `shekyl-<name>.presence` in
 /// the service's rendezvous directory, which only the service account can
 /// write, so its answering is what a run-as-me daemon and every client read
-/// as the service being there ([`shekyl_rpc_rendezvous::PresenceAt`]). It
-/// accepts and closes at once, speaks nothing and holds no state. On
-/// Windows the service manager's state is the presence, and nothing is
-/// bound.
+/// as the service being there ([`shekyl_rpc_rendezvous::PresenceAt`]). At
+/// each connection it sends one byte, the service's own state
+/// ([`ServiceState`]: starting, running, stopping), and closes. On Windows
+/// the service manager's state is the presence, and nothing is bound.
 ///
-/// Bound before the node opens its store and before the record is
-/// published; dropped only after the record is removed and the server has
-/// drained. Dropping it stops the accept and removes the socket, only
-/// while it is still this one.
+/// It answers from a runtime of its own, one thread that does nothing
+/// else, so it outlives the RPC's runtime and drains its queue while the
+/// node is busy. Bound before the node opens its store and before the
+/// record is published, saying "starting"; "running" once the record is
+/// published; "stopping" from the start of a stop. Dropped last, after the
+/// record is removed and the store has closed (Rick, 2026-12-14): dropping
+/// it stops the accept and removes the socket, only while it is still this
+/// one.
 #[cfg(unix)]
-#[derive(Debug)]
 pub struct ServicePresence {
     path: std::path::PathBuf,
     /// The socket's device and inode, so a drop removes only this one.
     identity: (u64, u64),
+    state: PresenceState,
     accept: tokio::task::JoinHandle<()>,
+    /// The answering runtime; taken by the drop.
+    pool: Option<shekyl_runtime::Pool>,
+}
+
+#[cfg(unix)]
+impl std::fmt::Debug for ServicePresence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServicePresence")
+            .field("path", &self.path)
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The state a service's presence socket says ([`ServicePresence`]),
+/// shared with what moves it on.
+#[cfg(unix)]
+#[derive(Clone, Debug)]
+pub struct PresenceState(std::sync::Arc<std::sync::atomic::AtomicU8>);
+
+#[cfg(unix)]
+impl PresenceState {
+    fn new(state: ServiceState) -> Self {
+        Self(std::sync::Arc::new(std::sync::atomic::AtomicU8::new(
+            state.byte(),
+        )))
+    }
+
+    /// Say `state` from the next connection on.
+    pub fn set(&self, state: ServiceState) {
+        self.0
+            .store(state.byte(), std::sync::atomic::Ordering::Release);
+    }
+
+    fn byte(&self) -> u8 {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 #[cfg(unix)]
 impl ServicePresence {
-    /// Bind the presence socket at `path`, on the current runtime. A record
-    /// a crash left at `record` is removed first: a client that finds the
-    /// service present and no record reads it as starting, never a crash's
-    /// address as the service's. The socket is bound under a staging name
-    /// beside it, opened to every account (`0666`) before it takes its
-    /// name, and renamed into place, replacing a socket a crash left.
+    /// Bind the presence socket at `path`, saying "starting", on a runtime
+    /// of its own. A record a crash left at `record` is removed first: a
+    /// client never reads a crash's address as the service's. The socket is
+    /// bound under a staging name beside it, opened to every account
+    /// (`0666`) before it takes its name, and renamed into place, replacing
+    /// a socket a crash left.
     ///
     /// # Errors
     ///
-    /// The I/O error: the stale record could not be removed, or the socket
-    /// could not be bound, opened or renamed.
+    /// The I/O error: the stale record could not be removed, the socket
+    /// could not be bound, opened or renamed, or its runtime could not
+    /// start.
     pub fn bind(path: &std::path::Path, record: &ServiceRecordAt) -> std::io::Result<Self> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
@@ -194,33 +238,61 @@ impl ServicePresence {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
+        let name = shekyl_runtime::ThreadName::new(PRESENCE_THREAD)
+            .map_err(|e| std::io::Error::other(format!("thread name refused: {e}")))?;
+        let pool = shekyl_runtime::runtime(
+            shekyl_runtime::RuntimeBudget {
+                workers: std::num::NonZeroUsize::MIN,
+                blocking: std::num::NonZeroUsize::MIN,
+            },
+            &name,
+        )?;
         let mut staging = path.as_os_str().to_owned();
         staging.push(format!(".staging-{}", std::process::id()));
         let staging = std::path::PathBuf::from(staging);
         match std::fs::remove_file(&staging) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-        let listener = std::os::unix::net::UnixListener::bind(&staging)?;
-        let placed = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o666))
-            .and_then(|()| place_socket(&staging, path))
-            .and_then(|()| std::fs::symlink_metadata(path));
-        let meta = match placed {
-            Ok(meta) => meta,
             Err(e) => {
-                drop(std::fs::remove_file(&staging));
+                pool.shutdown_background();
+                return Err(e);
+            }
+        }
+        let listener = match std::os::unix::net::UnixListener::bind(&staging) {
+            Ok(listener) => listener,
+            Err(e) => {
+                pool.shutdown_background();
                 return Err(e);
             }
         };
-        listener.set_nonblocking(true)?;
-        let listener = tokio::net::UnixListener::from_std(listener)?;
-        let accept = tokio::spawn(async move {
+        let placed = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o666))
+            .and_then(|()| place_socket(&staging, path))
+            .and_then(|()| std::fs::symlink_metadata(path))
+            .and_then(|meta| {
+                listener.set_nonblocking(true)?;
+                let _in_runtime = pool.enter();
+                Ok((meta, tokio::net::UnixListener::from_std(listener)?))
+            });
+        let (meta, listener) = match placed {
+            Ok(placed) => placed,
+            Err(e) => {
+                drop(std::fs::remove_file(&staging));
+                pool.shutdown_background();
+                return Err(e);
+            }
+        };
+        let state = PresenceState::new(ServiceState::Starting);
+        let answering = state.clone();
+        let accept = pool.spawn(async move {
             loop {
                 match listener.accept().await {
-                    // Accepted and closed: the answer is the account the
-                    // connection reached.
-                    Ok((stream, _)) => drop(stream),
+                    // The state, then closed. A fresh connection's buffer
+                    // takes one byte; a peer already gone is its loss.
+                    Ok((stream, _)) => {
+                        if let Err(e) = stream.try_write(&[answering.byte()]) {
+                            tracing::debug!(target: "daemon-rpc", "the presence socket's answer was not sent: {e}");
+                        }
+                    }
                     Err(e) => {
                         tracing::debug!(target: "daemon-rpc", "the presence socket's accept failed: {e}");
                         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -231,10 +303,22 @@ impl ServicePresence {
         Ok(Self {
             path: path.to_path_buf(),
             identity: (meta.dev(), meta.ino()),
+            state,
             accept,
+            pool: Some(pool),
         })
     }
+
+    /// What moves the socket's state on.
+    #[must_use]
+    pub fn state(&self) -> PresenceState {
+        self.state.clone()
+    }
 }
+
+/// The presence socket's answering thread.
+#[cfg(unix)]
+const PRESENCE_THREAD: &str = "svc-presence";
 
 /// Move the bound socket at `staging` onto its name `path`, replacing a
 /// socket a crash left.
@@ -253,6 +337,11 @@ impl Drop for ServicePresence {
         use std::os::unix::fs::MetadataExt;
 
         self.accept.abort();
+        // Without waiting: the only task is aborted, and a drop may come
+        // from inside a runtime (`shekyl_runtime::Pool`).
+        if let Some(pool) = self.pool.take() {
+            pool.shutdown_background();
+        }
         if std::fs::symlink_metadata(&self.path)
             .is_ok_and(|meta| (meta.dev(), meta.ino()) == self.identity)
         {
@@ -282,6 +371,48 @@ pub fn local_address(bound: &[SocketAddr]) -> Option<SocketAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The presence socket says the service's own state** (Rick,
+    /// 2026-12-14): "starting" from its bind, then what the run moves it
+    /// to; its drop removes it, and the place reads absent. It answers from
+    /// its own runtime, so it outlives a runtime it was made inside. Red
+    /// edits: send nothing in the accept loop, and the check reads no
+    /// state; bind it on the caller's runtime, and it stops answering when
+    /// that runtime goes.
+    #[cfg(unix)]
+    #[test]
+    fn the_presence_socket_says_the_service_s_own_state() {
+        use shekyl_rpc_rendezvous::{Held, Instance, Presence, PresenceAt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let network = shekyl_network::Network::Regtest;
+        let path = shekyl_rpc_rendezvous::service_presence_path(
+            dir.path(),
+            &network.network_id(),
+            &Instance::Default,
+        );
+        let record = ServiceRecordAt::File(shekyl_rpc_rendezvous::service_record_path(
+            dir.path(),
+            &network.network_id(),
+            &Instance::Default,
+        ));
+        let at = PresenceAt::service_socket(dir.path().to_path_buf(), network);
+        let made_in = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let presence = made_in
+            .block_on(async { ServicePresence::bind(&path, &record) })
+            .unwrap();
+        drop(made_in);
+        assert_eq!(at.check(), Ok(Presence::Held(Held::Starting)));
+        presence.state().set(ServiceState::Running);
+        assert!(matches!(at.check(), Ok(Presence::Serving(_))));
+        presence.state().set(ServiceState::Stopping);
+        assert_eq!(at.check(), Ok(Presence::Held(Held::Stopping)));
+        drop(presence);
+        assert!(!path.exists());
+        assert_eq!(at.check(), Ok(Presence::Absent));
+    }
 
     /// A wildcard is named by its family's loopback address; a loopback
     /// listener by itself; with neither, the first listener.
