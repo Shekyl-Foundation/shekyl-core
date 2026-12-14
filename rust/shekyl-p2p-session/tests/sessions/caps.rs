@@ -173,8 +173,8 @@ async fn peers_timed_sync(rig: &mut Rig, wire: &mut Wire) {
 }
 
 // A tip that moves forward raises the caps from the next header on. Red
-// edit: drop the `set_tip` call before the session feeds its reader; the
-// block is then read at the lower caps the session opened with.
+// edit: drop the `set_tip` call in `refresh_tip_caps`; the block is then
+// read at the lower caps the session opened with.
 session_test!(the_tip_caps_rise_with_the_tip_watch, async {
     let mut rig = Rig::new(Settings::default());
     rig.tip.send_modify(|tip| tip.caps = LOWER);
@@ -184,6 +184,37 @@ session_test!(the_tip_caps_rise_with_the_tip_watch, async {
         .send_modify(|tip| tip.caps = TipCaps::of_empty_sections());
     admitted(&mut rig, &mut wire).await;
 });
+
+// One delivery carries two messages, and the tip moves while the owner
+// holds the first: the second header, already in the reader's cache, is
+// read at the caps in force when it is parsed, not those of the delivery.
+// Red edit: call `refresh_tip_caps` only where the session feeds its
+// reader; the second block is then read at the lower caps the delivery
+// arrived under and closes the session.
+session_test!(
+    a_cached_header_is_read_at_the_caps_when_it_is_parsed,
+    async {
+        let mut rig = Rig::new(Settings::default());
+        rig.tip.send_modify(|tip| tip.caps = LOWER);
+        let (mut wire, _gap) = rig.accept(inbound_clearnet(49));
+        let _session = rig.establish_inbound(&mut wire).await;
+        let mut delivery = notify(Command::NewCompactBlock.wire_id(), &[0x5a; 50]);
+        delivery.extend(compact_block());
+        wire.inject(delivery).await;
+        let Event::Sync(id, command, taken) = rig.event().await else {
+            panic!("the block within the lower caps reaches the sync owner");
+        };
+        assert_eq!((id, command), (wire.id, Command::NewCompactBlock));
+        rig.tip
+            .send_modify(|tip| tip.caps = TipCaps::of_empty_sections());
+        drop(taken);
+        let Event::Sync(id, command, taken) = rig.event().await else {
+            panic!("the cached block within the raised caps reaches the sync owner");
+        };
+        assert_eq!((id, command), (wire.id, Command::NewCompactBlock));
+        drop(taken);
+    }
+);
 
 /// Settings whose own 1002 is drawn `after` the session is established.
 fn timed_sync_after(after: Duration) -> Settings {

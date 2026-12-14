@@ -401,6 +401,9 @@ pub fn branch_span_section_sizes<'id, V: ChainView<'id>>(
     memo: &mut DrawableMemo,
 ) -> Result<DrawableSizes, BranchSizesFault<V::Fault>> {
     let schedule = rule_set.settlement_schedule();
+    // Evicted as `span_section_sizes` evicts: at the span's first block,
+    // which keeps every epoch the span names.
+    memo.evict(blocks.first(), schedule);
     let Some(epochs) = super::count::section_epochs(blocks, schedule) else {
         return Ok(DrawableSizes::ZERO);
     };

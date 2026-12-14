@@ -131,12 +131,14 @@ const _: () = assert!(RECEIVE_BUFFER_BEFORE_SESSION < receive_buffer_bytes(CAP_N
 /// hold their requests:
 ///
 /// - **A body response (2014)** has one slot. The asker holds one body
-///   request per session, and a request past its deadline is not withdrawn
-///   from the peer: a later request replaces it here as it does in the
-///   asker. So a request that is never answered leaves no cap behind for
-///   the next answer to be read against; its late answer, if one comes, is
-///   read against the request that replaced it, and the asker judges it
-///   against that request too.
+///   request per session in flight and sends the next only once the last
+///   is answered or past its deadline: a span in flight stays across a new
+///   selected chain until then. A request past its deadline is not
+///   withdrawn from the peer: the next request replaces it here as it does
+///   in the asker. So a request that is never answered leaves no cap
+///   behind for the next answer to be read against; a late answer, if one
+///   comes after the next request, is read against that request, and the
+///   asker judges it against that request too.
 /// - **A bundle body response (2017)** has a queue: several requests are
 ///   in flight, every one is answered, if only with nothing (`SCS-P27`),
 ///   and answers come in request order, so each delivered answer spends
@@ -574,12 +576,6 @@ impl BucketReader {
         body: core::ops::Range<usize>,
     ) -> Result<Option<Received>, Error> {
         let (head, payload) = if head.flags.intersects(Flags::REQUEST.union(Flags::RESPONSE)) {
-            // An answer this session awaited spends its cap. A train
-            // carries only a transaction notice, so only here.
-            if let (Some(caps), Some(answer)) = (&self.established, AnswerCommand::of(head.command))
-            {
-                caps.answered(answer);
-            }
             (head, self.cache[body].to_vec())
         } else {
             match self.absorb_noise_or_fragment(&head, body)? {
@@ -587,8 +583,18 @@ impl BucketReader {
                 None => return Ok(None),
             }
         };
-
-        Ok(Some(classify(&head, payload)))
+        let received = classify(&head, payload);
+        // An answer this session awaited spends its cap. Only a
+        // notification is an answer: a 2014 or 2017 framed as an invoke or
+        // a response is a form failure the session refuses, and must not
+        // spend the cap the real answer is read against.
+        if let (Some(caps), Received::Notification { command, .. }) = (&self.established, &received)
+        {
+            if let Some(answer) = AnswerCommand::of(*command) {
+                caps.answered(answer);
+            }
+        }
+        Ok(Some(received))
     }
 
     /// Noise / fragment class handler. `None` = dummy or non-final fragment

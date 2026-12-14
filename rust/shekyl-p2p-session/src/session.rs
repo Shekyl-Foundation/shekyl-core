@@ -271,13 +271,20 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         self.advertised.floor(self.shared.tip.borrow().caps)
     }
 
-    /// Hand the reader as much of [`Self::unread`] as the ceiling allows,
-    /// under [`Self::tip_caps`]. The bytes arrived after any claim a peer
-    /// sent them against.
-    fn feed_unread(&mut self) -> Result<(), shekyl_levin::Error> {
+    /// Set the reader's tip caps to [`Self::tip_caps`] before it parses a
+    /// header. Called before every parse, not only when bytes are fed: one
+    /// delivery can carry several messages, and the tip can move while an
+    /// owner holds the first, so the next header, already cached, must
+    /// still be read at the caps in force when it is parsed.
+    fn refresh_tip_caps(&self) {
         if let Some(caps) = &self.caps {
             caps.set_tip(self.tip_caps());
         }
+    }
+
+    /// Hand the reader as much of [`Self::unread`] as the ceiling allows.
+    /// The bytes arrived after any claim a peer sent them against.
+    fn feed_unread(&mut self) -> Result<(), shekyl_levin::Error> {
         self.reader.feed_pending(&mut self.unread)
     }
 
@@ -331,6 +338,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                 }
             };
             let received = loop {
+                self.refresh_tip_caps();
                 match self.reader.next_message() {
                     Ok(Some(received)) => break received,
                     Ok(None) => {}

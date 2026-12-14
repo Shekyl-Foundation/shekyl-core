@@ -19,13 +19,19 @@ use super::*;
 /// tip, whose window names epoch 2. The tip's sizes are epoch 2's roster;
 /// the next block's own are epoch 3's. A cold memo over a read snapshot,
 /// as the node reads them, rebuilds both epochs and agrees with the walk.
+/// The memo, kept across both reads as the node keeps it, holds both epochs
+/// after the tip's read and drops epoch 2 at the next block's, whose span
+/// no longer names it.
 ///
-/// Red edit: drop the reach-back from `tip_section_sizes` (span from
-/// `tip + 1` alone); its roster is then epoch 3's.
+/// Red edits: drop the reach-back from `tip_section_sizes` (span from
+/// `tip + 1` alone); its roster is then epoch 3's. Drop the `evict` call
+/// from `span_section_sizes`; the memo then still holds epoch 2.
 #[test]
 fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
     use shekyl_archival_retention::DrawableSizes;
-    use shekyl_chain_rules::{span_section_sizes, tip_section_sizes, DrawableMemo};
+    use shekyl_chain_rules::{
+        span_section_sizes, tip_section_sizes, AtHeight, DrawableMemo, HeaderView,
+    };
 
     let schedule = RULES.settlement_schedule();
     let window = schedule
@@ -58,6 +64,14 @@ fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
 
     let snap = chain.store.begin_read().expect("read");
     let view = SnapshotView::new(&snap);
+    let held = |memo: &DrawableMemo, epoch: u64| {
+        let opened = BlockHeight::from_raw(h_open(epoch));
+        let AtHeight::Recorded(header) = view.header_at(opened).expect("read") else {
+            panic!("epoch {epoch} is opened on the chain");
+        };
+        memo.get(SettlementEpoch::from_raw(epoch), &header.hash)
+            .is_some()
+    };
     let mut memo = DrawableMemo::new();
     let at_tip = tip_section_sizes(&view, BlockHeight::from_raw(tip), &RULES, &mut memo)
         .expect("the window's epochs rebuild from a cold memo");
@@ -68,6 +82,10 @@ fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
             support_members: two.support_members,
         }
     );
+    assert!(
+        held(&memo, shifted(2)) && held(&memo, shifted(3)),
+        "the tip's span names both epochs"
+    );
     let own = span_section_sizes(
         &view,
         shekyl_chain_rules::IncludingBlocks::one(connecting),
@@ -76,6 +94,10 @@ fn the_tip_section_sizes_reach_back_across_a_falling_roster() {
     )
     .expect("a warm memo answers");
     assert_eq!(own, three);
+    assert!(
+        !held(&memo, shifted(2)) && held(&memo, shifted(3)),
+        "the next block's span names epoch 3 alone, and the memo keeps it alone"
+    );
 }
 
 /// **The block above an epoch opening is inside the tip's sizes**
@@ -166,13 +188,19 @@ fn connect_claiming(
 /// branch blocks' claims, holds the branch's own sizes; without the claims
 /// it falls short, so they are what carries the branch's joins.
 ///
+/// The estimate evicts the memo it is given as a local span's read does: an
+/// epoch the span no longer names is dropped.
+///
 /// Red edits: skip the rewind in `held_at_fork` (the released tree is not
 /// counted), or drop the claims from the estimate: either one falls short.
+/// Drop the `evict` call from `branch_span_section_sizes`: the memo still
+/// holds the epoch below the span.
 #[test]
 fn a_branch_section_estimate_holds_the_branch_sizes() {
     use shekyl_archival_retention::DrawableSizes;
     use shekyl_chain_rules::{
-        branch_span_section_sizes, span_section_sizes, ClaimedJoins, DrawableMemo, IncludingBlocks,
+        branch_span_section_sizes, span_section_sizes, AtHeight, ClaimedJoins, DrawableMemo,
+        HeaderView, IncludingBlocks,
     };
 
     let open = h_open(shifted(2));
@@ -249,6 +277,41 @@ fn a_branch_section_estimate_holds_the_branch_sizes() {
         "without the claims {unclaimed:?} falls short of {truth:?}"
     );
     assert_ne!(truth, DrawableSizes::ZERO);
+    let held = |memo: &DrawableMemo, epoch: u64| {
+        let opened = BlockHeight::from_raw(h_open(epoch));
+        let AtHeight::Recorded(header) = view.header_at(opened).expect("read") else {
+            panic!("epoch {epoch} is opened on the chain");
+        };
+        memo.get(SettlementEpoch::from_raw(epoch), &header.hash)
+            .is_some()
+    };
+    // The local tip's block names epoch 1; the next opening's block names
+    // epoch 2 alone, which the branch opens.
+    let mut memo = DrawableMemo::new();
+    span_section_sizes(
+        &view,
+        IncludingBlocks::one(BlockHeight::from_raw(open - 1)),
+        &RULES,
+        &mut memo,
+    )
+    .expect("the local tip's own section");
+    assert!(
+        held(&memo, shifted(1)),
+        "the local read files the epoch it names"
+    );
+    branch_span_section_sizes(
+        &view,
+        BlockHeight::from_raw(fork),
+        &claims,
+        IncludingBlocks::one(BlockHeight::from_raw(h_open(shifted(3)))),
+        &RULES,
+        &mut memo,
+    )
+    .expect("the fork's state and the claims read");
+    assert!(
+        !held(&memo, shifted(1)),
+        "the branch span names no block that reads epoch 1, and the memo drops it"
+    );
     // The span a body request actually asks for runs from the opening to
     // the next one, a whole epoch above this tip. Its floors are the tip's
     // next block, so the epoch the opening's section names still rebuilds.

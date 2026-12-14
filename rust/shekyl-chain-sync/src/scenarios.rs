@@ -403,12 +403,15 @@ fn parted(defer: bool) {
     });
 }
 
-/// `H*` moves while a body request is out. The late response matches no
-/// request, and the session stays.
+/// `H*` moves while a body request is out. The span stays in flight until
+/// its answer: no second request goes to the session, the late answer is
+/// judged against the span it answers, and the session stays and is free
+/// for a span under the new `H*`.
 ///
 /// The body is asked only once that header run has its headers. A second
-/// session then outweighs the chain. Selection drops the span, and the
-/// first session's body is not a fault.
+/// session then outweighs the chain. Red edit: drop the span in
+/// `reselect`; the session is then free while its answer is owed, and the
+/// test fails at the span check.
 #[test]
 fn a_late_body_after_the_selected_chain_changes_is_not_a_fault() {
     let main = chain_of(8);
@@ -426,6 +429,7 @@ fn a_late_body_after_the_selected_chain_changes_is_not_a_fault() {
         block.header.previous = tip.hash;
         block.header.timestamp = timestamp + 120;
         block.header.nonce = 0;
+        let first_raw = serialized(&block);
         let first_pow = block.pow_blob();
         let first_hash = PowBlob::read(&first_pow).expect("preimage").identity();
         let out = drive(
@@ -512,16 +516,35 @@ fn a_late_body_after_the_selected_chain_changes_is_not_a_fault() {
             "the heavier header did not enter: {out:?}"
         );
         assert_eq!(sync.selected().hash, heavier_hash);
+        assert!(
+            request_for(&out).is_none_or(|(who, _)| who != 1),
+            "no second request while the first is owed: {out:?}"
+        );
+        let owed = |sync: &Sync<u8, _>| {
+            sync.peers
+                .get(&1)
+                .and_then(|peer| peer.span.as_ref())
+                .map(|span| span.hashes.clone())
+        };
+        assert_eq!(
+            owed(&sync),
+            Some(vec![first_hash]),
+            "the span in flight stays across the new H*"
+        );
         let out = drive(
             &mut sync,
             &view,
             Event::Bodies {
                 session: 1,
-                bytes: bodies(Vec::new(), Vec::new(), Vec::new()),
+                bytes: bodies(vec![coinbase(first_raw)], Vec::new(), Vec::new()),
             },
         );
         no_close(&out);
         assert!(sync.transit(1).is_some());
+        assert!(
+            owed(&sync).is_none_or(|hashes| hashes != vec![first_hash]),
+            "the answer ends the span it answers"
+        );
     });
 }
 

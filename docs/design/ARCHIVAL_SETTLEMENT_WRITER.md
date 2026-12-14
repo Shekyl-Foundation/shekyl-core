@@ -2457,7 +2457,13 @@ sender's.
   message over the cap is invalid, or from a sender that ignored the gate.
   The session is closed with a cause that carries no penalty, and the peer
   may reconnect.
-- **2014, the body span.** One span is in flight per session. Its cap comes
+- **2014, the body span.** One span is in flight per session, and the next
+  is planned only once the last is answered or past its deadline; a new
+  `H*` leaves a span in flight in place, so its answer is judged against
+  the span it answers and read at that span's cap. The reader holds one
+  slot for it. Only a notification is an answer and spends a cap; an
+  answer command framed as an invoke or a response is refused by the
+  session and spends none. Its cap comes
   from the sizes of the epochs its blocks can name, which the clip
   guarantees the node holds. `body_budget_bytes` charges each block's
   references and bodies against `BODIES_RESPONSE_BYTES`: the first block

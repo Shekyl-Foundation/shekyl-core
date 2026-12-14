@@ -1141,6 +1141,56 @@ fn awaited_answers_take_their_caps_in_order_and_spend_them() {
     );
 }
 
+/// Only a notification is an answer: a 2014 framed as an invoke, or as a
+/// response, is delivered for the session to refuse and spends no cap, so
+/// the real answer is still read at the cap its request registered.
+///
+/// Red edit: spend the cap in `finish_bucket` for any bucket whose command
+/// is an answer command. The notification after the misframed bucket is
+/// then held to the handshake's cap and refused.
+#[test]
+fn a_misframed_answer_spends_no_cap() {
+    let cap = 2 * CAP_BEFORE_SESSION;
+    let caps = caps::session();
+    let mut reader = BucketReader::new();
+    reader.complete_handshake(caps.clone());
+    caps.await_answer(shekyl_levin::AnswerCommand::Bodies, cap);
+    let size = usize::try_from(cap).unwrap();
+    let read_whole = |reader: &mut BucketReader, mut rest: Vec<u8>| {
+        let mut delivered = None;
+        while delivered.is_none() {
+            reader.feed_pending(&mut rest).unwrap();
+            delivered = reader.next_message().unwrap();
+        }
+        assert!(rest.is_empty());
+        delivered.expect("delivered")
+    };
+
+    let mut invoke = shekyl_levin::BucketHead::make(2014, cap, Flags::REQUEST, true)
+        .write()
+        .to_vec();
+    invoke.extend(vec![0u8; size]);
+    assert!(matches!(
+        read_whole(&mut reader, invoke),
+        Received::Request { command: 2014, .. }
+    ));
+    let mut response = shekyl_levin::BucketHead::make(2014, cap, Flags::RESPONSE, false)
+        .write()
+        .to_vec();
+    response.extend(vec![0u8; size]);
+    assert!(matches!(
+        read_whole(&mut reader, response),
+        Received::Response { command: 2014, .. }
+    ));
+    assert!(
+        matches!(
+            read_whole(&mut reader, notify(2014, &vec![0u8; size])),
+            Received::Notification { command: 2014, .. }
+        ),
+        "the answer at its request's cap"
+    );
+}
+
 /// Bundle body answers take their caps oldest first: with a small cap
 /// registered before a large one, an answer at the large size is refused
 /// against the small.

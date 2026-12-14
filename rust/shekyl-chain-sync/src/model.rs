@@ -708,7 +708,13 @@ where
                 }
             }
             for peer in self.peers.values_mut() {
-                peer.span = None;
+                // A body span in flight stays until its answer or its
+                // deadline: the answer is still owed, and arrives judged
+                // against the span it answers. A new span on the session
+                // before then would put a second request in flight, whose
+                // answer the first one's would be judged against (and the
+                // reader holds one body-answer cap a session, §18.5). The
+                // session is planned under the new `H*` once it is free.
                 peer.bodies = crate::peer::BodySource::Open;
                 // A new `H*` is a new locator: an answer that yielded
                 // nothing from the old one says nothing about this one,
