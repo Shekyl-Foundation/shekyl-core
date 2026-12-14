@@ -836,9 +836,15 @@ toml = { version = "1.2", default-features = false, features = ["std", "serde", 
 # PQC_HYBRID_V2_KAT.json, the SLH-DSA ACVP vectors; WALLET_MESSAGE_SIGNING.md
 # SM-R-8). Checked again at 0.5.0 (rule 17): `DummyRng` is unchanged in
 # all three (fips203 `traits.rs:313`, fips204 `traits.rs:391`, fips205
-# `traits.rs:163`); all three still build on rand_core 0.6.
+# `traits.rs:163`); all three still build on rand_core 0.6. Checked again
+# for fips204 at 0.5.1: its `traits.rs` is unchanged from 0.5.0, `DummyRng`
+# still at `traits.rs:391`. fips204 is the crates.io release with no
+# `[patch]`: 0.5.1 carries the fixes the Shekyl fork of 0.5.0 did
+# (GHSA-76g4-mq38-7mcv, no conditional branch on a secret coefficient under
+# `overflow-checks = true`; GHSA-qm6h-6xvj-x26r, inv_ntt reduces its own
+# input), so the fork is retired.
 fips203 = "=0.5.0"
-fips204 = "=0.5.0"
+fips204 = "=0.5.1"
 fips205 = "=0.5.0"
 
 # `kameo` actor framework — pinned per the 2026-04-27 *Engine binary
@@ -1020,13 +1026,3 @@ unused_async = "deny"
 unused_self = "deny"
 zero_sized_map_values = "deny"
 
-# fips204 0.5.0 with no conditional branch on a secret coefficient under
-# `overflow-checks = true`, and with the NTT path's range hardened (the record
-# is docs/benchmarks/ca3_pq_branch_sweep_20261123.md). The fork is the tag plus
-# that fix, at the same version: every value the tag returned is unchanged.
-# `[patch]` applies only in the root manifest being built: each fuzz workspace
-# with fips204 in its lock carries this same entry, and
-# scripts/ci/check_crypto_closure.py holds that one revision in every lock
-# and every patch.
-[patch.crates-io]
-fips204 = { git = "https://github.com/Shekyl-Foundation/fips204", rev = "54b76cf71430a406f3c96ab9c80c42b0d74ce2fd" }

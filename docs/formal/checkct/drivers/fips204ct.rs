@@ -9,12 +9,12 @@
 //
 // The helpers are `pub(crate)`. setup.sh compiles that revision's `helpers.rs`,
 // `high_low.rs` and `types.rs` unchanged, as the `fips204_coeff` crate, and
-// reads `Q`, `D` and `ZETA` from its `lib.rs`. The fork revision is the
-// `[patch]` in `rust/Cargo.toml`. The same driver runs on two revisions:
+// reads `Q`, `D` and `ZETA` from its `lib.rs`. The same driver runs on two
+// revisions:
 // - `fips204-tag`, the unpatched tag v0.5.0, is the control and must be insecure;
-// - `fips204-fix`, the Shekyl fork, must be secure.
+// - `fips204-fix`, the release tag of `rust/Cargo.toml`'s exact pin, must be secure.
 //
-// Every input is an unrestricted secret `i32`. On the fork these helpers have no
+// Every input is an unrestricted secret `i32`. In the release these helpers have no
 // branch on the value at all, so nothing needs to assume the valid range.
 use crate::rng::{PrivateRng, PublicRng};
 use checkct_macros::checkct;
