@@ -57,18 +57,26 @@ REPO=$(cd "$HERE/../../.." && pwd)
 BUILD=$HERE/.build
 mkdir -p "$BUILD"
 
+# A cached clone follows the repository this script records: its origin is
+# set to the recorded URL before any fetch, so a URL change here (fips204's
+# move from the retired fork to upstream) reaches an existing .build too.
+clone_from() {
+    local url=$1 dir=$2
+    if [ -d "$dir/.git" ]; then
+        git -C "$dir" remote set-url origin "$url"
+    else
+        git clone -q "$url" "$dir"
+    fi
+}
+
 # ---- tools -----------------------------------------------------------------
-if [ ! -d "$BUILD/cargo-checkct/.git" ]; then
-    git clone -q "$CHECKCT_REPO" "$BUILD/cargo-checkct"
-fi
+clone_from "$CHECKCT_REPO" "$BUILD/cargo-checkct"
 git -C "$BUILD/cargo-checkct" checkout -q "$CHECKCT_COMMIT"
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     docker build -t "$IMAGE" -f "$BUILD/cargo-checkct/Containerfile" "$BUILD/cargo-checkct"
 fi
 
-if [ ! -d "$BUILD/crypto-bigint/.git" ]; then
-    git clone -q "$CRYPTO_BIGINT_REPO" "$BUILD/crypto-bigint"
-fi
+clone_from "$CRYPTO_BIGINT_REPO" "$BUILD/crypto-bigint"
 git -C "$BUILD/crypto-bigint" cat-file -e "$CRYPTO_BIGINT_DRIVER_REV^{commit}" \
     || git -C "$BUILD/crypto-bigint" fetch -q origin "$CRYPTO_BIGINT_DRIVER_REV"
 if [ ! -d "$BUILD/cb-pre" ]; then
@@ -285,9 +293,7 @@ fips204_wanted() {
 }
 if fips204_wanted; then
     fips204_version=$(fips204_pinned_version)
-    if [ ! -d "$BUILD/fips204/.git" ]; then
-        git clone -q "$FIPS204_REPO" "$BUILD/fips204"
-    fi
+    clone_from "$FIPS204_REPO" "$BUILD/fips204"
     while read -r name want; do
         git -C "$BUILD/fips204" fetch -q origin tag "$name"
         tag=$(git -C "$BUILD/fips204" rev-parse "$name^{commit}")
