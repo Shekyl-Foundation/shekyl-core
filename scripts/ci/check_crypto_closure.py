@@ -18,9 +18,11 @@ therefore red until the record moves with it, in a reviewed change.
 The source is held too. An entry with a `source` (a pinned fork) must come
 from exactly that source in every lock, and an entry without one must come
 from crates.io, so neither a `[patch]` of a held crate nor a fork at another
-revision passes unseen. A manifest (the workspace's or a fuzz crate's) that
-patches a held package the record holds from crates.io fails too, naming the
-manifest, before any lock is read.
+revision passes unseen. A held name as a path package (no source in the lock)
+fails at any version, however the replacement was made. A manifest (the
+workspace's or a fuzz crate's) that patches a held package the record holds
+from crates.io fails too, naming the manifest, its `package =` alias
+resolved, before any lock is read.
 
 A different compatibility line of the same name is not the recorded
 package: `rand` 0.10 under the shard rasterizer is not `rand` 0.8 under the
@@ -117,11 +119,16 @@ def record_sources(text: str) -> dict[tuple[str, str], str]:
 
 
 def manifest_patches(text: str) -> set[str]:
-    """The package names any `[patch.<registry>]` table of a manifest replaces."""
+    """The package names any `[patch.<registry>]` table of a manifest replaces.
+
+    An entry's key is only its name in the manifest: `x = { package = "fips204", ... }`
+    replaces fips204, so the `package` field names what is patched when it is given.
+    """
     names: set[str] = set()
     for table in tomllib.loads(text).get("patch", {}).values():
         if isinstance(table, dict):
-            names.update(table)
+            for key, spec in table.items():
+                names.add(spec.get("package", key) if isinstance(spec, dict) else key)
     return names
 
 
@@ -153,11 +160,24 @@ def lock_packages(text: str) -> dict[str, set[str]]:
 
 def check_sources(label: str, text: str, held: dict[str, dict[str, str]],
                   sources: dict[tuple[str, str], str]) -> list[str]:
-    """Each held package a lock takes from anywhere but the recorded source."""
+    """Each held package a lock takes from anywhere but the recorded source.
+
+    A package with no source is a path package: a held name there, at any
+    version, is a replacement however it was made (a `[patch]` in a manifest
+    or in `.cargo/config.toml`, aliased or not, or a path dependency), and the
+    lock is what builds. No first-party crate carries a held name.
+    """
     errors = []
     for p in tomllib.loads(text).get("package", []):
         name, version, got = p["name"], p["version"], str(p.get("source", ""))
-        if not got or version not in held.get(name, {}):
+        if name not in held:
+            continue
+        if not got:
+            errors.append(f"{label}: {name} {version} is a path package; "
+                          "the crypto-closure record holds it from "
+                          + ("a pinned source" if any(n == name for n, _ in sources) else "crates.io"))
+            continue
+        if version not in held[name]:
             continue
         want = sources.get((name, version))
         if want is None:
@@ -426,6 +446,9 @@ def selftest() -> int:
         ("the registry copy of a pinned fork fails", entry("f", "0.5.0", registry), 1),
         ("a pinned fork at another revision fails", entry("f", "0.5.0", other), 1),
         ("a git source for a package held from crates.io fails", entry("g", "1.0.0", fork), 1),
+        ("a path package of a held crate fails", '[[package]]\nname = "g"\nversion = "1.0.0"\n', 1),
+        ("a path package of a held crate at another version fails", '[[package]]\nname = "g"\nversion = "9.9.9"\n', 1),
+        ("a path package the record does not hold passes", '[[package]]\nname = "app"\nversion = "0.1.0"\n', 0),
     ]:
         got = len(check_sources("planted", text, pin_held, pins))
         if got != want:
@@ -443,6 +466,8 @@ def selftest() -> int:
         ("a patch of a held crate held from crates.io fails", '[patch.crates-io]\ng = { git = "https://example.invalid/g", rev = "' + "a" * 40 + '" }\n', 1),
         ("a patch of a pinned fork passes to the lock check", '[patch.crates-io]\nf = { git = "https://example.invalid/f", rev = "' + "a" * 40 + '" }\n', 0),
         ("a patch of a crate the record does not hold passes", '[patch.crates-io]\nother = { path = "../other" }\n', 0),
+        ("an aliased patch of a held crate fails", '[patch.crates-io]\nlocal = { package = "g", path = "../g" }\n', 1),
+        ("an alias named like a held crate that patches another passes", '[patch.crates-io]\ng = { package = "other", path = "../other" }\n', 0),
     ]:
         got = len(patch_errors("planted", manifest, pin_held, pins))
         if got != count:
