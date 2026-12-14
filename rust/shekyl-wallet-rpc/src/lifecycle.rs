@@ -866,7 +866,7 @@ pub(crate) async fn stake(
     Ok(json!({
         "slot": outcome.p_slot,
         "funding_tx": hex::encode(outcome.funding_tx.as_bytes()),
-        "state": "pending_dispatch",
+        "state": "pending",
     }))
 }
 

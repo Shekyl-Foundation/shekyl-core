@@ -96,17 +96,22 @@ async fn refuse_unbondable(
     estimates: super::fee_policy::ValidatedFeeEstimates,
     amount: AtomicUnits,
 ) -> Result<(), StakeError> {
-    let unsynced = || StakeError::State("the curve tree has not ingested a block".into());
+    // A wallet that has ingested no block yet is the not-synced refusal,
+    // with its own remedy: let the wallet sync, then stake again (rule 82).
+    // A tree that cannot be read is a fault of this wallet, never that.
     let tip = curve_tree
         .ingested_tip_height()
         .await
-        .ok()
-        .flatten()
-        .ok_or_else(unsynced)?;
+        .map_err(|e| StakeError::State(format!("the curve tree's tip could not be read: {e:?}")))?
+        .ok_or(StakeError::NotSynced)?;
     let (_, depth) = curve_tree
         .reference_root_and_depth(tip)
         .await
-        .map_err(|_| unsynced())?;
+        .map_err(|e| {
+            StakeError::State(format!(
+                "the curve tree's root at its tip could not be read: {e:?}"
+            ))
+        })?;
     // With no spend depth yet, the requirement is the one-layer formula,
     // as the transfer quotes a fee before a spend depth: the post it prices
     // cannot be built until the tree has something to spend.
@@ -402,6 +407,11 @@ pub enum StakeError {
     /// next slot.
     #[error("the stake's funding was not sent: {0}")]
     FundingNotSent(#[source] SubmitError),
+    /// The wallet has not synced a block yet, so the stake cannot be priced
+    /// against the tree. A readiness state with its own remedy: let the
+    /// wallet sync, then stake again. Nothing was built.
+    #[error("the wallet has not synced a block yet")]
+    NotSynced,
     /// A wallet-state read failed before anything was built (the pending
     /// seal, persona id, tree depth): funding cannot fix it, so this arm
     /// keeps its own diagnosis (rule 82's misdiagnosis guard).
