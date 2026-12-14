@@ -80,9 +80,10 @@ pub enum OpenError {
     #[error("persistence failure during close: {0}")]
     Persistence(#[from] PersistenceError),
 
-    /// This computer's random-number source failed the check the stake engine
-    /// runs before it starts (S6), so the wallet did not open. Staking on a
-    /// source that fails the check could link the wallet's stakes.
+    /// This computer's random-number source failed the check the open runs
+    /// before it starts a staker's stake engine (S6), so the wallet did not
+    /// open. Staking on a source that fails the check could link the
+    /// wallet's stakes.
     ///
     /// A unit variant in every build, so an exhaustive match names it whether
     /// or not `conformance` is on. Only that build runs the check and returns
@@ -100,29 +101,6 @@ pub enum OpenError {
         /// The platform this binary was built for, as `<os> <arch>`.
         platform: String,
     },
-}
-
-/// Why the stake engine's startup random-number check failed (S6).
-///
-/// Conformance build only. Structured so the grade reaches the log instead
-/// of being stringified at the actor boundary. The open path logs this value
-/// and returns the unit [`OpenError::StakeRngSelfCertFailed`], which does
-/// not carry it.
-#[cfg(feature = "conformance")]
-#[derive(Debug, Clone, thiserror::Error)]
-pub(crate) enum StakeSelfCertFailure {
-    /// The OS CSPRNG graded **non-conformant** for the entry-gap timing draws.
-    /// Carries the full [`CertifyReport`](shekyl_standoff::conformance::CertifyReport)
-    /// (chi-square, the three property verdicts) — the data worth keeping.
-    #[error("the OS CSPRNG graded non-conformant for entry-gap timing draws: {0:?}")]
-    NonConformant(shekyl_standoff::conformance::CertifyReport),
-
-    /// `on_start` failed before the grade completed — typically a panic from the
-    /// OS entropy source failing mid-draw, or (future) another startup error.
-    /// A panic / foreign start error has no richer structure than its rendered
-    /// cause, so this case is honestly a string.
-    #[error("StakeEngine startup failed before the self-cert completed: {0}")]
-    StartupFailed(String),
 }
 
 // --- Persistence -----------------------------------------------------------

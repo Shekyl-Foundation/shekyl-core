@@ -71,8 +71,6 @@ pub(crate) use economics::EconomicsError;
 pub use io::IoError;
 pub(crate) use key::KeyEngineError;
 pub use key::KeyError;
-#[cfg(feature = "conformance")]
-pub(crate) use lifecycle::StakeSelfCertFailure;
 pub use lifecycle::{OpenError, PersistenceError};
 pub(crate) use pipeline_failure::{
     pipeline_detail, CarriedFailure, ClassifiedFailure, PipelineFailure,

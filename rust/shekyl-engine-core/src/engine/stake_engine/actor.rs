@@ -17,8 +17,6 @@ use kameo::error::{ActorStopReason, PanicError};
 use rand_core::RngCore as _;
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
-#[cfg(feature = "conformance")]
-use shekyl_standoff::draw::GapRng;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::{BroadcastTimelineObserver, TimelineEvent};
 use shekyl_types::{BlockCount, PCanonicalId};
@@ -503,8 +501,8 @@ pub(super) fn draw_gap_from_os() -> Result<u64, StakeEngineError> {
     // Entry-gap draw (S4/S5). The helper absorbs an equal pair and returns
     // `DegenerateDraw` only when the whole run collided. S6: the
     // session-level `certify_draw` self-cert (over `OsRngGapAdapter`, gated,
-    // at session start) is wired in `on_start` — see `run_session_self_cert`
-    // and the `conformance` feature.
+    // at session start) runs at the wallet open, before this actor exists —
+    // see `stake_timing::run_session_self_cert` and the `conformance` feature.
     let mut rng = OsRngGapAdapter;
     draw_entry_gap_guarded(DEFAULT_ENTRY_GAP.as_blocks(), &mut rng)
         .map_err(|DegenerateDraw| StakeEngineError::RngDegeneracy)
@@ -520,53 +518,14 @@ pub(crate) fn persona_canonical_id(
     Ok(p_canonical_id_from_hybrid_pubkey(&hybrid))
 }
 
-/// Failure surface of [`StakeEngine`]'s spawn ([`Actor::on_start`]).
-///
-/// The variant set is **designed for the failures known to be incoming, not just
-/// today's** (S6 plan §2.1 / F3): 2d-1's `P`-scan init (scan-store open, cursor
-/// recovery) will add **always-on** variants here, so it *adds a variant* rather
-/// than reshaping the type. Today the **only** variant is the conformance RNG
-/// self-cert, `#[cfg]`-compiled out by default — so in the default build this is
-/// an **empty enum**, `on_start` cannot construct an `Err`, and the failure
-/// branch is zero-cost.
-///
-/// `Debug` satisfies kameo's `ReplyError` bound (blanket `Debug + Send + 'static`);
-/// `Clone` is required by `ActorRef::wait_for_startup_result`, the eager
-/// observation path the spawn site uses (S6 plan §2.1).
-#[derive(Debug, Clone)]
-pub(crate) enum StakeEngineStartError {
-    /// The session RNG self-cert (S6, conformance build only) graded the
-    /// production `OsRng` adapter as **non-conformant**. A degenerate timing RNG
-    /// defeats the gate-6 decorrelation firewall, so the actor refuses to start
-    /// (fail-stop → wallet-open fails loudly with the grade in the report).
-    #[cfg(feature = "conformance")]
-    RngSelfCertFailed(shekyl_standoff::conformance::CertifyReport),
-}
-
-/// S6 — grade `rng` with the session self-cert and decide whether the actor may
-/// start: pass → `Ok(())`, non-conformant → `Err(RngSelfCertFailed(report))`.
-///
-/// Extracted from [`Actor::on_start`] so the **decision** is unit-testable with
-/// an injected degenerate RNG without spawning the actor (the *full* spawn →
-/// fail-stop → `OpenError` path with a degenerate source is the Round-2/`R0-D#`
-/// test). Conformance build only.
-#[cfg(feature = "conformance")]
-pub(super) fn run_session_self_cert<R: GapRng>(rng: &mut R) -> Result<(), StakeEngineStartError> {
-    let report = shekyl_standoff::conformance::certify_draw(
-        rng,
-        DEFAULT_ENTRY_GAP.as_blocks(),
-        crate::engine::stake_timing::CERTIFY_SAMPLE_N,
-    );
-    if report.passed() {
-        Ok(())
-    } else {
-        Err(StakeEngineStartError::RngSelfCertFailed(report))
-    }
-}
-
 impl Actor for StakeEngine {
     type Args = StakeEngineArgs;
-    type Error = StakeEngineStartError;
+    /// The start cannot fail. kameo logs every failed start as a panic
+    /// (`ActorStopReason::Panicked`, at `ERROR`), so a step that can refuse
+    /// runs before the actor exists: the open grades the session's random
+    /// source (S6, the `conformance` build) while it prepares the stake
+    /// engine, and the bundles and the body store are values by then.
+    type Error = std::convert::Infallible;
 
     /// Build the actor from the pre-derived bundles. Tag each bundle
     /// bonded/ephemeral from the `bonded` hint; no derivation happens here (the
@@ -589,34 +548,6 @@ impl Actor for StakeEngine {
         // Defensive: the orchestrator guarantees `active ∈ bundles`. Drop a
         // dangling cursor to idle rather than carry an unresolvable active slot.
         let active = args.active.filter(|slot| held.contains_key(slot));
-
-        // S6 — session RNG self-cert. Compiled in **only** under the `conformance`
-        // feature (`x86_64` enforced by the module-level `compile_error!`); the
-        // default build has no grade at all. Grade the real `OsRng` adapter before the
-        // actor accepts any work; a non-conformant CSPRNG fail-stops the spawn (and
-        // so wallet-open), so a degenerate timing RNG never reaches the gate-6
-        // decorrelation draw. This certifies the real adapter at the real
-        // session-start — stronger than the reference-RNG KAT (S6 §0). A
-        // **non-test `conformance`** build always grades; the **`test +
-        // conformance`** build selects via `args.self_cert` (default `Skip`, so
-        // unrelated tests are neither slowed nor flaked by the grade's α=1e-6
-        // false-positive).
-        #[cfg(all(feature = "conformance", not(test)))]
-        run_session_self_cert(&mut OsRngGapAdapter)?;
-        #[cfg(all(feature = "conformance", test))]
-        match args.self_cert {
-            TestSelfCert::Skip => {}
-            TestSelfCert::RealOsRng => run_session_self_cert(&mut OsRngGapAdapter)?,
-            TestSelfCert::Degenerate => {
-                struct ConstZeroRng;
-                impl GapRng for ConstZeroRng {
-                    fn next_u64(&mut self) -> u64 {
-                        0
-                    }
-                }
-                run_session_self_cert(&mut ConstZeroRng)?;
-            }
-        }
 
         Ok(Self {
             held,

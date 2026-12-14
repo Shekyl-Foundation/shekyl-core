@@ -324,9 +324,8 @@ impl Engine<SoloSigner> {
             file.base_path(),
         )?;
 
-        // Spawn only after the opens have succeeded. The conformance
-        // self-cert is the one fallible step left, and its failure awaits
-        // the same shutdown `Engine::release` does before returning.
+        // Spawn only after the opens have succeeded: nothing after this
+        // point fails, so no `?` drops a live actor.
         let curve_tree = crate::engine::curve_tree_actor::CurveTreeHandle::spawn(curve_tree_client);
         let operator_alarms = std::sync::Arc::new(shekyl_operator_alarm::OperatorAlarms::new());
         let stake = match stake_ready {
@@ -339,16 +338,7 @@ impl Engine<SoloSigner> {
                         reading.observation(),
                     );
                 }
-                let handle = Self::spawn_prepared_stake_engine(ready, serving);
-                // The self-cert is the only fallible step after the actors
-                // exist. Its failure awaits their shutdown before the error
-                // leaves this function, so the `?` does not drop a live
-                // `ActorRef`.
-                #[cfg(feature = "conformance")]
-                {
-                    observe_stake_self_cert(&handle, &curve_tree)?;
-                }
-                Some(handle)
+                Some(Self::spawn_prepared_stake_engine(ready, serving))
             }
         };
 
@@ -478,6 +468,15 @@ impl Engine<SoloSigner> {
             return Ok(None);
         }
 
+        // S6 (conformance build only): grade this computer's random source
+        // before the body store opens and before any actor exists, so a
+        // refusal leaves nothing open and no actor start to fail. A failed
+        // actor start is logged by kameo as a panic; this is not one. Test
+        // builds run the grade in its own tests (`assemble_tests.rs`), so its
+        // one-in-a-million false alarm cannot fail an unrelated staker open.
+        #[cfg(all(feature = "conformance", not(test)))]
+        certify_os_rng()?;
+
         // The blocking redb open stays here, off the actor's `on_start`.
         // A spawn without a key is an assemble bug: `file_kek` is already
         // wiped, so falling through to an ephemeral store would serve from
@@ -561,9 +560,8 @@ impl Engine<SoloSigner> {
 
     /// Spawn the stake actor over `ready`, active on `serving`: the one
     /// persona the sealed record names to serve (SV-Q4), or `None`. Cannot
-    /// fail: the body store and the bundles are already values. The
-    /// conformance self-cert, the one fallible step after this, is the
-    /// caller's.
+    /// fail: the body store and the bundles are already values, and the
+    /// conformance self-cert ran while they were prepared.
     fn spawn_prepared_stake_engine(
         ready: PreparedStakeEngine,
         serving: Option<PSlot>,
@@ -588,43 +586,30 @@ struct PreparedStakeEngine {
     network: shekyl_network::NetworkId,
 }
 
-/// S6 (conformance build only) — eager observation of the actor's
-/// `on_start` RNG self-cert. Block wallet-open until the grade completes;
-/// a non-conformant CSPRNG surfaces as `OpenError`, failing open loudly
-/// rather than staking on an RNG that cannot produce unlinkable timing.
-///
-/// On failure this awaits the stake actor, then the body-store actor, then
-/// the curve-tree actor: the same order [`Engine::release`] uses, so the
-/// files are closed before the error returns. No reopen timer.
-///
-/// This deliberately uses `block_in_place` directly rather than
-/// `drive_persistence`: the awaited work (the actor's `on_start`) runs on
-/// the *ambient* runtime, not inside the future, so `drive_persistence`'s
-/// current-thread fallback (a fresh runtime on a scope thread) would
-/// deadlock — the actor would never be polled while we wait. `block_in_place`
-/// on a multi-thread runtime releases this worker so the actor keeps
-/// running; on a current-thread runtime it *panics* loudly (the
-/// panic-not-deadlock signal). Production wallet-open runs on the
-/// `rt-multi-thread` ambient runtime; conformance tests must use
-/// `#[tokio::test(flavor = "multi_thread")]`.
+/// S6 (conformance build only): the session self-cert over this computer's
+/// OS random source. A source that cannot give bytes refuses before the
+/// grade draws from it, because the adapter's draw panics on a dead source
+/// and the open refuses rather than unwinds.
 #[cfg(feature = "conformance")]
-fn observe_stake_self_cert(
-    handle: &StakeEngineHandle,
-    curve_tree: &crate::engine::curve_tree_actor::CurveTreeHandle,
-) -> Result<(), OpenError> {
-    let rt = tokio::runtime::Handle::current();
-    let cert = tokio::task::block_in_place(|| rt.block_on(handle.wait_for_self_cert()));
-    if let Err(failure) = cert {
-        tracing::error!(%failure, "the stake RNG self-cert refused the open");
-        tokio::task::block_in_place(|| {
-            rt.block_on(async {
-                handle.shutdown().await;
-                curve_tree.shutdown().await;
-            })
-        });
+fn certify_os_rng() -> Result<(), OpenError> {
+    use rand_core::RngCore as _;
+    let mut probe = [0u8; 8];
+    if let Err(error) = rand_core::OsRng.try_fill_bytes(&mut probe) {
+        tracing::error!(%error, "the stake RNG self-cert refused the open: no OS entropy");
         return Err(OpenError::StakeRngSelfCertFailed);
     }
-    Ok(())
+    certify_session_rng(&mut crate::engine::stake_timing::OsRngGapAdapter)
+}
+
+/// S6 (conformance build only): grade `rng`, and refuse the open when it
+/// draws non-conformant entry gaps. The grade's report goes to the log; the
+/// refusal is the unit [`OpenError::StakeRngSelfCertFailed`].
+#[cfg(feature = "conformance")]
+fn certify_session_rng<R: shekyl_standoff::draw::GapRng>(rng: &mut R) -> Result<(), OpenError> {
+    crate::engine::stake_timing::run_session_self_cert(rng).map_err(|report| {
+        tracing::error!(?report, "the stake RNG self-cert refused the open");
+        OpenError::StakeRngSelfCertFailed
+    })
 }
 
 /// Sealed evidence the open-time SP-R0 reconcile consumes: arm #3's
