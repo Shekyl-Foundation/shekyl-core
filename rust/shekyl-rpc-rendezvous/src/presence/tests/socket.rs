@@ -238,10 +238,6 @@ fn another_account_at_the_place_is_a_fault() {
     drop(listener);
 }
 
-/// A denied access is a fault: the socket in a directory this
-/// account may not search. Red edit: read a denied stat as
-/// absence, and a run-as-me node starts beside a service it cannot
-/// see.
 /// A refusal while the service holds its live socket is its full
 /// queue, on every Unix: here the presence socket is one a crash
 /// left, so every connect to it is refused, and the live socket is
@@ -279,23 +275,78 @@ fn another_account_s_live_socket_is_a_fault() {
     assert_eq!(fault.code(), "presence.owner");
 }
 
+/// The directory a root run of [`a_denied_access_is_a_fault`] hands
+/// the child it runs the check in.
+const DENIED_DIR: &str = "SHEKYL_TEST_PRESENCE_DENIED_DIR";
+
+/// The account a root run drops to for the check: `nobody`'s uid and
+/// gid on Linux and FreeBSD. Any account but root is denied the
+/// directory; this one need not exist.
+const UNPRIVILEGED: u32 = 65_534;
+
+/// This test as libtest names it, for the child a root run starts.
+const DENIED_TEST: &str = "presence::tests::socket::a_denied_access_is_a_fault";
+
+/// A denied access is a fault: the socket in a directory this account
+/// may not search. Root is denied nothing, so a root run (CI's
+/// container) runs the check in a child dropped to another account: a
+/// copy of this test binary, so the build's own path cannot deny it
+/// first. Red edits: read a denied stat as absence, and a run-as-me
+/// node starts beside a service it cannot see; run the check as root,
+/// and the root run finds the service instead.
 #[test]
 fn a_denied_access_is_a_fault() {
     use std::os::unix::fs::PermissionsExt;
-    assert_ne!(
-        shekyl_os_account::effective_uid(),
-        0,
-        "run as an account a denied directory denies (root is denied nothing)"
-    );
+    use std::os::unix::process::CommandExt;
+
+    if let Some(dir) = std::env::var_os(DENIED_DIR) {
+        let dir = PathBuf::from(dir);
+        let at = PresenceAt(Place::Socket {
+            socket: dir.join("shekyl-test.presence"),
+            dir,
+        });
+        assert_ne!(
+            shekyl_os_account::effective_uid(),
+            0,
+            "the child is not root"
+        );
+        assert_denied(at.check());
+        return;
+    }
     let (dir, at) = place();
     let listener = UnixListener::bind(socket(&at)).unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
-    let found = at.check();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let deny = || std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000));
+    let restore = || std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700));
+    if shekyl_os_account::effective_uid() == 0 {
+        let copy = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(copy.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let test = copy.path().join("presence-test");
+        std::fs::copy(std::env::current_exe().unwrap(), &test).unwrap();
+        std::fs::set_permissions(&test, std::fs::Permissions::from_mode(0o755)).unwrap();
+        deny().unwrap();
+        let ran = std::process::Command::new(&test)
+            .args(["--exact", DENIED_TEST, "--nocapture"])
+            .env(DENIED_DIR, dir.path())
+            .uid(UNPRIVILEGED)
+            .gid(UNPRIVILEGED)
+            .status();
+        restore().unwrap();
+        let ran = ran.unwrap();
+        assert!(ran.success(), "the check as another account: {ran}");
+    } else {
+        deny().unwrap();
+        let found = at.check();
+        restore().unwrap();
+        assert_denied(found);
+    }
+    drop(listener);
+}
+
+/// What [`a_denied_access_is_a_fault`]'s check must find.
+fn assert_denied(found: Result<Presence, PresenceFault>) {
     let fault = found.expect_err("a fault");
     assert!(matches!(fault, PresenceFault::AccessDenied(_)), "{fault:?}");
     assert_eq!(fault.code(), "presence.denied");
-    drop(listener);
 }
 
 /// **A full accept queue is presence** (Rick, 2026-12-14): never a
