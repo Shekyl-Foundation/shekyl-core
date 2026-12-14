@@ -24,8 +24,8 @@ use shekyl_chain_store::store::SnapshotView;
 use shekyl_chain_sync::SyncState;
 use shekyl_levin::{Command, RequestBodies, ResponseBodies, ResponseHeaders};
 use shekyl_p2p_harness::sync::{
-    announcement, fork_headers, frame, own_hasher, request_headers, Bodies, HeaderChainPeer, Node,
-    ServingPeer, Silent, Step, SyncPeer,
+    announcement, fork_headers, frame, own_hasher, request_headers, Bodies, Corpus,
+    HeaderChainPeer, Node, ServingPeer, Silent, Step, SyncPeer,
 };
 use shekyl_p2p_session::harness::new_transactions;
 use shekyl_transport_layer::CloseKind;
@@ -320,6 +320,58 @@ async fn a_low_work_fork_is_never_asked_for() {
     assert_eq!(node.closed(id), None);
     assert_eq!(node.state(), SyncState::Synced);
     node.stop().await;
+}
+
+/// A heavier branch below this node's tip is fetched and switched to
+/// (`SO-D12u`, `ARCHIVAL_SETTLEMENT_WRITER.md` §18.4). The node holds the
+/// spend corpus (tip 81); the peer holds the bond-post corpus (tip 108).
+/// Both leave the same genesis, so the peer's chain is a branch from
+/// height 0 that stays lighter than the node's for its first 81 blocks.
+/// The door's window seats at most 32 blocks a span, so the node asks for
+/// that branch in at least three spans below its own tip, each capped
+/// from the fork and the branch blocks its entry already holds, before the
+/// branch outweighs its chain and the node switches.
+///
+/// Red edit: answer `None` for `SpanOn::Branch` in the owner's
+/// `bodies_cap`. No body request on the branch is sent and the node never
+/// leaves its own chain.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_heavier_branch_below_the_tip_is_fetched_and_switched_to() {
+    logs();
+    let (corpus, steps) = spend();
+    let branch = Corpus::open("bond-post");
+    let branch_steps = branch.steps();
+    assert_eq!(steps[0].block, branch_steps[0].block, "one genesis");
+    assert_ne!(
+        steps[1].block, branch_steps[1].block,
+        "the chains part above genesis"
+    );
+    let held = source("branch-src", &branch, &branch_steps).await;
+    let (count, _, top) = held.tip().expect("a chain");
+    let mut node = Node::start("branch", corpus.rules(), &steps, 2, rng(), session_rng()).await;
+    let (own_count, own_work, _) = node.chain.tip().expect("a chain");
+    let (_, branch_work, _) = held.tip().expect("a chain");
+    // The branch outweighs the node's chain only once the node holds more
+    // of it than the node's own blocks above genesis: more than two spans
+    // of 32 at fixed difficulty, so at least three are asked below the tip.
+    assert!(
+        own_count - 1 > 2 * 32 && count > own_count && own_work < branch_work,
+        "the node's own chain is longer than two spans and lighter than the branch"
+    );
+    let (peer, seen) = ServingPeer::new(Arc::clone(&held.store), Bodies::Honest);
+    let id = node.connect(Box::new(peer), Some(claim_of(&held))).await;
+    wait_synced(&node, count).await;
+    let (_, _, now_top) = node.chain.tip().expect("a chain");
+    assert_eq!(now_top, top, "the node switched to the branch");
+    assert!(
+        seen.bodies() >= 3,
+        "{} body requests: the branch below the tip spans at least three",
+        seen.bodies()
+    );
+    assert_eq!(node.closed(id), None);
+    assert!(model_closes("branch").is_empty());
+    node.stop().await;
+    held.stop().await;
 }
 
 /// A heavier fork past the reorg cap raises the alarm: the latch is

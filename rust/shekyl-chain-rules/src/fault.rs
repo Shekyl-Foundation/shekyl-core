@@ -554,6 +554,11 @@ pub enum DrawableEpochFault {
         /// The epoch the snapshot is for.
         held: SettlementEpoch,
     },
+    /// The set holds more pairs, or its roster more members, than bonds
+    /// can lock under the floor (`SO-D12u`, ruled 2026-12-13): the records
+    /// contradict consensus, since every pair and every complete tree locks
+    /// at least a floor and every amount is a `u64`.
+    PastBondable(shekyl_archival_retention::PastBondable),
 }
 
 impl fmt::Display for DrawableEpochFault {
@@ -581,6 +586,9 @@ impl fmt::Display for DrawableEpochFault {
                 f,
                 "the snapshot read for this epoch's support seats is epoch {held}'s"
             ),
+            Self::PastBondable(past) => {
+                write!(f, "the set's size {past}; the records contradict consensus")
+            }
         }
     }
 }

@@ -69,11 +69,14 @@ impl SessionPool for EmptyPool {
 /// An offline network whose Tor link the supervisor feeds.
 pub(super) fn network(dir: &std::path::Path, feeds: SupervisorFeeds) -> Network {
     let (_, node_sync) = watch::channel(NodeSync::Unsynchronised);
-    let (_, tip) = watch::channel(CoreSyncData {
-        current_height: 1,
-        cumulative_difficulty: 1,
-        cumulative_difficulty_top64: 0,
-        top_id: [1; 32],
+    let (_, tip) = watch::channel(shekyl_p2p::AdvertisedTip {
+        sync: CoreSyncData {
+            current_height: 1,
+            cumulative_difficulty: 1,
+            cumulative_difficulty_top64: 0,
+            top_id: [1; 32],
+        },
+        caps: shekyl_levin::TipCaps::of_empty_sections(),
     });
     Network::start(NetworkParts {
         plan: NetworkPlan {

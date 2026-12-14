@@ -35,7 +35,10 @@ use std::hint::black_box;
 
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use shekyl_chain_sync_runtime::serve::serve_bodies;
-use shekyl_levin::{notify, BucketReader, PortableMap, Received, RequestBodies, ResponseBodies};
+use shekyl_levin::{
+    notify, AnswerCommand, BucketReader, PortableMap, ReceiveCaps, Received, RequestBodies,
+    ResponseBodies, TipCaps,
+};
 
 #[path = "support/tail.rs"]
 mod tail;
@@ -71,7 +74,14 @@ fn served(corpus: &[u8]) -> (Vec<[u8; 32]>, Vec<u8>) {
 fn framed(corpus: &[u8]) -> (BucketReader, Vec<u8>) {
     let (_, payload) = served(corpus);
     let mut reader = BucketReader::new();
-    reader.complete_handshake();
+    let caps = ReceiveCaps::new(TipCaps::of_empty_sections());
+    reader.complete_handshake(caps.clone());
+    // The answer this reader awaits, at its own size: the bench reads the
+    // frame, not the cap.
+    caps.await_answer(
+        AnswerCommand::Bodies,
+        u64::try_from(payload.len()).expect("a payload length fits u64"),
+    );
     (reader, notify(RESPONSE_BODIES, &payload))
 }
 

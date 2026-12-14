@@ -1,7 +1,8 @@
 // Copyright (c) 2026, The Shekyl Foundation
 // SPDX-License-Identifier: BSD-3-Clause
 
-//! What a branch block's posts claim, and the clamp (`SO-D12u` §18.4). The
+//! What a branch block's posts claim, and the claims no valid block makes
+//! (`SO-D12u` §18.4). The
 //! estimate over a store is `shekyl-chain-store`'s
 //! `a_branch_section_estimate_holds_the_branch_sizes`.
 
@@ -9,7 +10,11 @@ use shekyl_types::archival::{ReceiptSignPk, RECEIPT_SIGN_PK_LEN};
 use shekyl_types::PCanonicalId;
 use shekyl_wire::{BondPost, BondPostKind, Holdings as WireHoldings, Input};
 
-use super::ClaimedJoins;
+use shekyl_types::archival::MAX_HOLDINGS_SHARDS;
+use shekyl_wire::transaction::weight::MAX_BLOCK_TXS;
+use shekyl_wire::Transaction;
+
+use super::{ClaimRefused, ClaimedJoins};
 
 fn post(kind: BondPostKind, holdings: WireHoldings) -> Input {
     Input::BondPost(Box::new(BondPost {
@@ -51,39 +56,164 @@ fn the_ceiling_is_a_full_block_of_widest_posts() {
     );
 }
 
+/// A transaction listing a spend and then `posts`.
+fn tx(posts: impl IntoIterator<Item = Input>) -> Transaction {
+    let mut tx = crate::harness::fixture::listed([7; 32]);
+    tx.prefix.inputs.extend(posts);
+    tx
+}
+
 /// A JoinMarket post claims its shards or one tree; a post of another kind
-/// claims nothing.
+/// claims nothing; a transaction with no post claims nothing.
 ///
-/// Red edit: drop the kind filter in `of_inputs`; the Release-shaped post
-/// is then counted.
+/// Red edit: drop the kind filter in `of_block`; the Release-shaped posts
+/// are then counted.
 #[test]
 fn only_joins_claim() {
-    let inputs = [
-        join(shards(3)),
-        join(WireHoldings::CompleteTree),
-        join(shards(2)),
-        post(BondPostKind::Other(2), shards(7)),
-        post(BondPostKind::Other(2), WireHoldings::CompleteTree),
+    let block = [
+        tx([join(shards(3))]),
+        tx([join(WireHoldings::CompleteTree)]),
+        tx([join(shards(2))]),
+        tx([post(BondPostKind::Other(2), shards(7))]),
+        tx([post(BondPostKind::Other(2), WireHoldings::CompleteTree)]),
+        tx([]),
     ];
     assert_eq!(
-        ClaimedJoins::of_inputs(&inputs),
-        ClaimedJoins {
+        ClaimedJoins::of_block(&block),
+        Ok(ClaimedJoins {
             shards: 5,
             trees: 1,
-        }
+        })
     );
 }
 
-/// A claim past what a valid block carries is held to the ceiling, so the
-/// estimate does not depend on an arrival check having refused the block.
+/// A block at the legal maximum is taken with its exact claim: every one
+/// of [`MAX_BLOCK_TXS`] transactions a widest post, or a complete tree.
 ///
-/// Red edit: return the unclamped sums from `of_inputs`.
+/// Red edit: refuse at `>=` in either of `of_block`'s two count checks;
+/// the block at the maximum is then refused.
 #[test]
-fn an_overweight_claim_is_clamped() {
-    let wide = join(shards(ClaimedJoins::CEILING.shards + 1));
-    let trees: Vec<Input> = (0..=ClaimedJoins::CEILING.trees)
-        .map(|_| join(WireHoldings::CompleteTree))
+fn a_block_at_the_legal_maximum_is_taken_exactly() {
+    let widest: Vec<Transaction> = (0..MAX_BLOCK_TXS)
+        .map(|_| tx([join(shards(MAX_HOLDINGS_SHARDS as u64))]))
         .collect();
-    let claimed = ClaimedJoins::of_inputs(std::iter::once(&wide).chain(&trees));
-    assert_eq!(claimed, ClaimedJoins::CEILING);
+    assert_eq!(
+        ClaimedJoins::of_block(&widest),
+        Ok(ClaimedJoins {
+            shards: ClaimedJoins::CEILING.shards,
+            trees: 0,
+        })
+    );
+    let trees: Vec<Transaction> = (0..MAX_BLOCK_TXS)
+        .map(|_| tx([join(WireHoldings::CompleteTree)]))
+        .collect();
+    assert_eq!(
+        ClaimedJoins::of_block(&trees),
+        Ok(ClaimedJoins {
+            shards: 0,
+            trees: ClaimedJoins::CEILING.trees,
+        })
+    );
+}
+
+/// A block one transaction over is refused, never clamped: no valid block
+/// lists it (CEN-F14 over CEN-H3's lightest transaction).
+///
+/// Red edit: drop the transaction count check from `of_block`; the block
+/// is then taken.
+#[test]
+fn a_block_one_transaction_over_is_refused() {
+    let over: Vec<Transaction> = (0..=MAX_BLOCK_TXS).map(|_| tx([])).collect();
+    assert_eq!(
+        ClaimedJoins::of_block(&over),
+        Err(ClaimRefused::TooManyTransactions {
+            listed: MAX_BLOCK_TXS + 1
+        })
+    );
+}
+
+/// A post one shard over [`MAX_HOLDINGS_SHARDS`] is refused, as is a
+/// compact post of no shard (CEN-J14) and a second post in one transaction
+/// (CEN-H6), each at its slot and the post's input.
+///
+/// Red edits: drop the shard cap from `of_block` (the wide post is
+/// counted); drop the empty check (the empty post claims nothing); keep
+/// only the first post (the second is ignored).
+#[test]
+fn a_post_no_valid_block_carries_is_refused() {
+    let input = tx([]).prefix.inputs.len();
+    let wide = [tx([]), tx([join(shards(MAX_HOLDINGS_SHARDS as u64 + 1))])];
+    assert_eq!(
+        ClaimedJoins::of_block(&wide),
+        Err(ClaimRefused::TooManyShards {
+            slot: 1,
+            input,
+            named: MAX_HOLDINGS_SHARDS + 1
+        })
+    );
+    let empty = [tx([join(shards(0))])];
+    assert_eq!(
+        ClaimedJoins::of_block(&empty),
+        Err(ClaimRefused::NoShards { slot: 0, input })
+    );
+    let two = [tx([join(shards(1)), join(WireHoldings::CompleteTree)])];
+    assert_eq!(
+        ClaimedJoins::of_block(&two),
+        Err(ClaimRefused::TwoBondPosts { slot: 0 })
+    );
+}
+
+/// Each refusal is the consensus refusal of the block, at the place the
+/// block's own judgment names: CEN-F14 at the block for too many
+/// transactions (its limit is at most the shipped maximum, which
+/// `MAX_BLOCK_TXS` transactions of the lightest weight already reach);
+/// CEN-H6 at the transaction (`TxClass::derive`); CEN-J14 at the post's
+/// input (`judge_bond_post`'s locus) for a compact set of no shard, and for
+/// one past the cap, whose post does not convert to the vin J14 verifies
+/// (`retention_vin`). The verdict is what marks the block invalid, so a
+/// stricter or a wrong row would invalidate a block on a rule it passes.
+///
+/// Red edit: name CEN-J15 for an empty set (a holding's admissibility, a
+/// row the empty set never reaches), or the transaction rather than the
+/// input; this fails.
+#[test]
+fn each_refusal_is_the_blocks_consensus_refusal() {
+    use crate::census::CenRow;
+    use crate::verdict::{InvalidBlock, Locus, TxSlot};
+    let input = |slot, input| Locus::Input {
+        slot: TxSlot::Listed(slot),
+        input,
+    };
+    assert_eq!(
+        ClaimRefused::TooManyTransactions { listed: 304 }.verdict(),
+        InvalidBlock::new(CenRow::F14, Locus::Block)
+    );
+    assert_eq!(
+        ClaimRefused::TwoBondPosts { slot: 4 }.verdict(),
+        InvalidBlock::new(
+            CenRow::H6,
+            Locus::Tx {
+                slot: TxSlot::Listed(4)
+            }
+        )
+    );
+    assert_eq!(
+        ClaimRefused::NoShards { slot: 2, input: 1 }.verdict(),
+        InvalidBlock::new(CenRow::J14, input(2, 1))
+    );
+    assert_eq!(
+        ClaimRefused::TooManyShards {
+            slot: 3,
+            input: 1,
+            named: MAX_HOLDINGS_SHARDS + 1
+        }
+        .verdict(),
+        InvalidBlock::new(CenRow::J14, input(3, 1))
+    );
+    // 304 of the lightest transactions weigh past the shipped maximum, so
+    // F14 refuses whatever the median.
+    let lightest =
+        u64::try_from(shekyl_wire::transaction::weight::MIN_TX_WEIGHT).expect("a weight fits u64");
+    let listed = u64::try_from(MAX_BLOCK_TXS + 1).expect("a count fits u64");
+    assert!(lightest * listed > shekyl_economics::BLOCK_WEIGHT_MAX_BYTES);
 }

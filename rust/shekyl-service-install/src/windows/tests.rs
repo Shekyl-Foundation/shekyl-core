@@ -105,9 +105,12 @@ fn a_service_that_keeps_failing_ends_stopped() {
 
 /// An install registers the service as D2 says and reads every setting
 /// back; its data home and subkey carry exactly their descriptors; every
-/// account may read its state; and a removal takes the service, the subkey
-/// and, asked to, the data away. Red edit: drop `set_delayed_start`, and
-/// the read-back refuses the install and undoes it.
+/// account may read its state; an installed service that is not started
+/// reads as absent to the side-by-side check (RT-W14 D5); and a removal
+/// takes the service, the subkey and, asked to, the data away. Red edits:
+/// drop `set_delayed_start`, and the read-back refuses the install and
+/// undoes it; map `SERVICE_STOPPED` to a fault in the presence check, and
+/// the stopped service is not absent.
 #[test]
 fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     let scratch = Scratch::new("full");
@@ -141,6 +144,11 @@ fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
         "a service that keeps failing ends stopped"
     );
     assert_eq!(with_status_for_all(&service.dacl_sddl().unwrap()), None);
+    assert_eq!(
+        shekyl_rpc_rendezvous::PresenceAt::service(plan.name.clone()).check(),
+        Ok(shekyl_rpc_rendezvous::Presence::Absent),
+        "a stopped service is absent: a node run as its user may start"
+    );
 
     let sid = account_sid(&plan.account())
         .unwrap()
@@ -160,21 +168,34 @@ fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     drop(service);
 
     remove(plan, true).expect("the removal");
-    assert!(manager.open(&plan.name).unwrap().is_none() || service_marked_deleted(plan));
+    assert!(service_gone(plan), "the removal takes the service away");
     assert!(!key_exists(&plan.network_key()).unwrap());
     assert!(!plan.data_dir.exists());
     assert!(plan.root.exists(), "the root stays");
 }
 
-/// `DeleteService` marks a service; the manager removes it once the last
-/// handle closes, which may lag the call.
-fn service_marked_deleted(plan: &Plan) -> bool {
-    std::thread::sleep(Duration::from_secs(2));
-    Manager::to_install()
-        .unwrap()
-        .open(&plan.name)
-        .unwrap()
-        .is_none()
+/// The longest a removed service may stay registered here. `DeleteService`
+/// marks a service; the manager removes it once the last handle closes,
+/// which lags the call by an amount nothing bounds (a Windows host's run of
+/// `a_foreign_home_held_open_stops_the_install` saw it still registered at
+/// once). Generous: a service that is never removed fails the test at this
+/// bound instead of passing.
+const REMOVED_WITHIN: Duration = Duration::from_secs(30);
+
+/// Whether the service the plan names is gone within [`REMOVED_WITHIN`],
+/// asked of the manager every 100 ms.
+fn service_gone(plan: &Plan) -> bool {
+    let manager = Manager::to_install().unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        if manager.open(&plan.name).unwrap().is_none() {
+            return true;
+        }
+        if start.elapsed() >= REMOVED_WITHIN {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// A second install after a removal that kept the data keeps the network's
@@ -234,11 +255,7 @@ fn a_foreign_home_held_open_stops_the_install() {
     assert!(failed.undone, "{failed}");
     assert_eq!(failed.left, Vec::<String>::new(), "{failed}");
     assert!(planted.exists(), "the foreign folder is left as it was");
-    assert!(Manager::to_install()
-        .unwrap()
-        .open(&plan.name)
-        .unwrap()
-        .is_none());
+    assert!(service_gone(plan), "the undo takes the service away");
     drop(held);
 }
 
@@ -298,14 +315,7 @@ fn a_failed_start_undoes_the_install() {
         matches!(failed.refusal.code(), "service.os" | "service.start"),
         "{failed}"
     );
-    assert!(
-        Manager::to_install()
-            .unwrap()
-            .open(&plan.name)
-            .unwrap()
-            .is_none()
-            || service_marked_deleted(plan)
-    );
+    assert!(service_gone(plan), "the undo takes the service away");
     assert!(!key_exists(&plan.network_key()).unwrap());
     assert!(!plan.data_dir.exists());
 }

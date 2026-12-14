@@ -33,9 +33,10 @@ use std::time::{Duration, Instant};
 
 use shekyl_levin::{
     invoke, notify, response, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest,
-    HandshakeResponse, NewTransactions, PortableMap, Received, ResponseTxpoolComplement,
-    TimedSyncRequest, TimedSyncResponse, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC,
-    NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_TRANSACTIONS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    HandshakeResponse, NewTransactions, PortableMap, ReceiveCaps, Received,
+    ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse, TipCaps, COMMAND_HANDSHAKE,
+    COMMAND_TIMED_SYNC, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_TRANSACTIONS,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_p2p_transport::{Initiator, RecvHalf, Responder, SendHalf};
 
@@ -501,6 +502,10 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
         }
     }
     let mut reader = BucketReader::new();
+    // The peer keeps no chain, so it holds the caps of an empty section:
+    // the block part of a 2008 is capped at the largest block, and a
+    // regtest walk's sections are far inside that block's unused room.
+    let caps = ReceiveCaps::new(TipCaps::of_empty_sections());
     // A noise record can exceed one handshake bucket, and one record can
     // carry the handshake plus the start of a later notice. The suffix
     // stays here. The ceiling lifts when the handshake message is in
@@ -554,7 +559,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                         return Ended::WriteFailed;
                     }
                     shared.live.store(true, Ordering::SeqCst);
-                    reader.complete_handshake();
+                    reader.complete_handshake(caps.clone());
                 }
                 Ok(Some(Received::Request { command, .. })) if command == COMMAND_TIMED_SYNC => {
                     let body = TimedSyncResponse {
@@ -574,7 +579,7 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                         .unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(connected.elapsed());
                     shared.live.store(true, Ordering::SeqCst);
-                    reader.complete_handshake();
+                    reader.complete_handshake(caps.clone());
                 }
                 Ok(Some(Received::Response { command, .. })) if command == COMMAND_TIMED_SYNC => {
                     if let Some(sent) = timed_sync_sent.take() {

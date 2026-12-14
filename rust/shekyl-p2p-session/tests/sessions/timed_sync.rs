@@ -146,7 +146,7 @@ session_test!(the_tip_read_at_each_timed_sync_is_the_current_one, async {
     let _session = rig.establish_inbound(&mut wire).await;
     let mut tip = common::our_tip();
     tip.current_height = 99;
-    rig.tip.send(tip).expect("the layer holds the receiver");
+    rig.tip.send_modify(|advertised| advertised.sync = tip);
     let Received::Request { payload, .. } = wire.read().await else {
         panic!("our timed sync");
     };

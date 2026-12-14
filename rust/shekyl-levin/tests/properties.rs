@@ -14,6 +14,9 @@ use shekyl_levin::{
     fragmented_notify, invoke, noise_notify, notify, response, BucketReader, Received, HEADER_SIZE,
 };
 
+#[path = "support/caps.rs"]
+mod caps;
+
 /// After PWD-B3a, `notify` / `invoke` / `response` are dispatch (Q or S), so
 /// an arbitrary `u32` command is connection-fatal at ingress. Sample from
 /// defined commands whose table cap is above the generated payload sizes;
@@ -33,7 +36,7 @@ const WIDE_CAP_COMMANDS: &[u32] = &[2002, 2008, 2010, 2018];
 /// Any second message is a failure, not an extra element.
 fn read_chunked(stream: &[u8], chunk: usize) -> Option<Received> {
     let mut reader = BucketReader::new();
-    reader.complete_handshake();
+    reader.complete_handshake(caps::session());
     let mut got = None;
     for piece in stream.chunks(chunk) {
         reader.feed(piece).expect("stream within limits");

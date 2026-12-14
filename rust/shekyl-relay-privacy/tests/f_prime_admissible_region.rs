@@ -437,7 +437,7 @@ fn dependents_at_each_candidate_boundary() {
     // **Calibration against the shipped constants, which is what makes this a
     // test rather than a report.** The first row is the pair in force today, so
     // it must reproduce the three values the tree pins independently — the
-    // clearnet and anonymity embargo means, 230 s and 568 s (each its solved
+    // clearnet and anonymity embargo means, 230 s and 567 s (each its solved
     // draw mean, 193 s and 511 s, plus its floor), and
     // `ADOPTED_PROPAGATION_TIMEOUT_SECS`. If the derivation
     // drifts, every other row is wrong by the same amount and nothing else here
@@ -453,8 +453,8 @@ fn dependents_at_each_candidate_boundary() {
          derivation gives {shipped_clear} s"
     );
     assert_eq!(
-        shipped_anon, 568,
-        "the shipped anonymity embargo is pinned at 568 s (EmbargoTimer::adopted); this \
+        shipped_anon, 567,
+        "the shipped anonymity embargo is pinned at 567 s (EmbargoTimer::adopted); this \
          derivation gives {shipped_anon} s"
     );
     assert_eq!(

@@ -14,8 +14,8 @@ use std::ops::Range;
 use std::time::Duration;
 
 use shekyl_levin::{
-    ingress_payload_cap, notify, response, BucketHead, Flags, COMMAND_HANDSHAKE,
-    COMMAND_TIMED_SYNC, HEADER_SIZE, NOTIFY_NEW_COMPACT_BLOCK,
+    ingress_payload_cap, notify, response, BucketHead, CapsInForce, Flags, TipCaps,
+    COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, HEADER_SIZE, NOTIFY_NEW_COMPACT_BLOCK,
 };
 
 use crate::handshake::handshake;
@@ -359,9 +359,21 @@ pub fn timed_sync_relay() -> Vec<u8> {
     notify(COMMAND_TIMED_SYNC, b"relay")
 }
 
+/// The host's tip caps: those of an empty section. The seam host keeps no
+/// chain, so a script sized at a tip-capped command's cap is sized at
+/// these, the caps the host's reader applies.
+pub(crate) fn host_caps() -> TipCaps {
+    TipCaps::of_empty_sections()
+}
+
 fn payload_cap(command: u32) -> Result<usize, Error> {
-    let cap =
-        ingress_payload_cap(command, Flags::REQUEST).map_err(|err| Error::new(err.to_string()))?;
+    let caps = CapsInForce {
+        tip: host_caps(),
+        bodies: None,
+        bundle_bodies: None,
+    };
+    let cap = ingress_payload_cap(command, Flags::REQUEST, &caps)
+        .map_err(|err| Error::new(err.to_string()))?;
     usize::try_from(cap).map_err(|_| Error::new("cap"))
 }
 

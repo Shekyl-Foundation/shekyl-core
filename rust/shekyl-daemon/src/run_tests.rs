@@ -156,6 +156,9 @@ fn a_stop_request_runs_the_one_stop_path() {
     let d = shekyl_os_account::test_fixture::tempdir().unwrap();
     let data = d.path().join("data");
     let log = d.path().join("shekyld.log");
+    // The lock before the node, as a run takes it: it makes the data
+    // directory owner-only, whatever the umask.
+    let lock = Lock::take(&data).expect("the data directory's lock");
     let (config, node) = offline_node(d.path(), &data, &log);
     let budget = RuntimeBudget {
         workers: NonZeroUsize::MIN,
@@ -168,13 +171,17 @@ fn a_stop_request_runs_the_one_stop_path() {
         std::thread::sleep(std::time::Duration::from_millis(100));
         crate::stop::request_stop();
     });
+    let (prepared, presence) =
+        shekyl_daemon_rpc::run::prepare(None, None).expect("the RPC's runtime");
+    let held = HeldToTheEnd { lock, presence };
     let status = supervise(
         &config,
         &pool,
         Arc::new(shekyl_daemon_rpc::options::OptionsAbsent),
         node,
         crate::tor::prepare(None).0,
-        shekyl_daemon_rpc::run::prepare(None, None).expect("the RPC's runtime"),
+        prepared,
+        held,
         None,
         &crate::service::Starter::console(shekyl_process::stop::Inherited::none()),
     );
@@ -314,6 +321,9 @@ fn a_tor_supervisor_the_scheduler_refuses_stops_the_daemon_failed() {
     let d = shekyl_os_account::test_fixture::tempdir().unwrap();
     let data = d.path().join("data");
     let log = d.path().join("shekyld.log");
+    // The lock before the node, as a run takes it: it makes the data
+    // directory owner-only, whatever the umask.
+    let lock = Lock::take(&data).expect("the data directory's lock");
     let (config, node) = offline_node(d.path(), &data, &log);
     // Chain sync is asked to stop first, so the network's stop is not its
     // fault; then the network's stop closes the timing engine.
@@ -335,13 +345,17 @@ fn a_tor_supervisor_the_scheduler_refuses_stops_the_daemon_failed() {
             crate::stop::request_stop();
         }
     });
+    let (prepared, presence) =
+        shekyl_daemon_rpc::run::prepare(None, None).expect("the RPC's runtime");
+    let held = HeldToTheEnd { lock, presence };
     let status = supervise(
         &config,
         &pool,
         Arc::new(shekyl_daemon_rpc::options::OptionsAbsent),
         node,
         crate::tor::prepare(None).0,
-        shekyl_daemon_rpc::run::prepare(None, None).expect("the RPC's runtime"),
+        prepared,
+        held,
         None,
         &crate::service::Starter::console(shekyl_process::stop::Inherited::none()),
     );
@@ -504,6 +518,65 @@ fn an_asked_for_stop_is_announced_and_a_forced_one_is_an_error() {
                 .to_owned()
         )
     );
+}
+
+/// **Each side-by-side stop says its own code and words** (RT-W14 D5;
+/// Rick, 2026-12-14): a service that appears is a clean stand-down; the
+/// computer shutting down is the normal stop, clean; a fault at the
+/// service's place is an error that fails the exit, naming its code. Red
+/// edits: report a fault as an announcement, or make the shutdown fail the
+/// exit, and this fails.
+#[test]
+fn each_side_by_side_stop_says_its_own_code_and_words() {
+    use shekyl_rpc_rendezvous::PresenceFault;
+    use stop::StopCause;
+
+    let started = StopCause::ServiceStarted {
+        network: "regtest".to_owned(),
+        state: "starting",
+    };
+    assert!(!started.fails_the_exit());
+    assert_eq!(
+        stop_report(started),
+        StopReport::Announce(
+            "a service node for regtest is now starting on this computer; shutting down".to_owned()
+        )
+    );
+    assert!(!StopCause::ComputerShuttingDown.fails_the_exit());
+    assert_eq!(
+        stop_report(StopCause::ComputerShuttingDown),
+        StopReport::Announce(
+            "presence.shutting-down: this computer is shutting down; shutting down".to_owned()
+        )
+    );
+    for (fault, code, what) in [
+        (
+            PresenceFault::AccessDenied("the place: denied".to_owned()),
+            "presence.denied",
+            "the check for a service node for regtest on this computer was denied",
+        ),
+        (
+            PresenceFault::NotTheService("uid 0 answers".to_owned()),
+            "presence.owner",
+            "something other than this computer's service node for regtest is at its place",
+        ),
+        (
+            PresenceFault::UnknownState("says state 9".to_owned()),
+            "presence.state",
+            "this computer's service node for regtest says a state this build does not know",
+        ),
+    ] {
+        let detail = fault.to_string();
+        let cause = StopCause::ServiceFault {
+            network: "regtest".to_owned(),
+            fault,
+        };
+        assert!(cause.fails_the_exit());
+        assert_eq!(
+            stop_report(cause),
+            StopReport::Error(format!("{code}: {what}: {detail}; the daemon stops"))
+        );
+    }
 }
 
 /// A start fault of the RPC exits with its class's status (IG-11), whether

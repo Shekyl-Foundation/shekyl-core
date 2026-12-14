@@ -33,6 +33,9 @@ use shekyl_levin::{
     COMMAND_TIMED_SYNC,
 };
 
+#[path = "support/caps.rs"]
+mod caps;
+
 #[path = "support/owner_rpc.rs"]
 mod owner_rpc;
 
@@ -374,7 +377,7 @@ fn rust_client_handshakes_with_shekyld() {
     assert_eq!(hs.payload_data.current_height, tip.height);
     assert_eq!(hs.payload_data.top_id, tip.top_id);
 
-    session.reader.complete_handshake();
+    session.reader.complete_handshake(caps::session());
 
     let payload = session.invoke_map(
         COMMAND_TIMED_SYNC,

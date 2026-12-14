@@ -281,7 +281,9 @@ fn the_missing_tx_request_cap_is_a_request_for_a_full_block() {
     );
     assert_eq!(
         Command::from_wire(NOTIFY_REQUEST_COMPACT_MISSING_TX).map(Command::payload_cap),
-        Some(CAP_REQUEST_COMPACT_MISSING_TX)
+        Some(shekyl_levin::PayloadCap::Fixed(
+            CAP_REQUEST_COMPACT_MISSING_TX
+        ))
     );
     const { assert!(CAP_REQUEST_COMPACT_MISSING_TX <= 65_522, "one cell body") };
 }
@@ -338,6 +340,8 @@ fn the_complement_answer_counter_is_the_encoder() {
     }
     assert_eq!(
         Command::from_wire(NOTIFY_RESPONSE_TXPOOL_COMPLEMENT).map(Command::payload_cap),
-        Some(CAP_RESPONSE_TXPOOL_COMPLEMENT)
+        Some(shekyl_levin::PayloadCap::Fixed(
+            CAP_RESPONSE_TXPOOL_COMPLEMENT
+        ))
     );
 }
