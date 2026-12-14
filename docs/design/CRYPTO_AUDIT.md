@@ -894,7 +894,8 @@ above. None is chosen before then.
 ### 3.2 ML-DSA-65, transaction authorisation
 
 **CLOSED 2026-11-25 on the fork; revision 4, on fips204 0.5.1, registered
-2026-12-14 and not yet run.** Post-fork revision 3 passed the registered signing
+2026-12-14: PASSED on the floor device (pair 3.52, null 2.46, control 252.54,
+delta10 400 ns); the physical Windows desktop's run is owed.** Post-fork revision 3 passed the registered signing
 line on both devices. The floor recorded pair 3.57, null 2.16, control
 160.82 and delta10 657 ns. The physical Windows desktop recorded pair
 3.33, null 2.04, control 96.68 and delta10 139 ns. Both used 50,000

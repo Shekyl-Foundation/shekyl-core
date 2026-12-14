@@ -1,7 +1,8 @@
 # `CA-3`, ML-DSA-65: the transaction authorisation's signing time, registered 2026-11-22
 
-**State of this record: revision 4 (fips204 0.5.1) REGISTERED 2026-12-14,
-no run yet.** Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
+**State of this record: revision 4 (fips204 0.5.1) REGISTERED 2026-12-14;
+it PASSED on the floor device (2026-12-14); the Windows desktop's run is
+owed.** Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
 physical Windows desktop (2026-11-25), and closed CA-3; a version change of
 fips204 re-runs this line (`CRYPTO_AUDIT.md`, the standing checks). Revision 2 on published
 fips204 0.5.0 passed on the laptop and was inconclusive (7.55) on the
@@ -1413,7 +1414,7 @@ These results meet the registered signing criterion on both devices.
 
 ## Registered before the run: revision 4, fips204 0.5.1 (2026-12-14)
 
-**Status: REGISTERED; no revision-4 run has been made.** shekyl-core #1838
+**Status: REGISTERED; the floor device's run PASSED (below); the Windows desktop's run is owed.** shekyl-core #1838
 moves fips204 from the retired Shekyl fork of 0.5.0 (`54b76cf714`) to the
 crates.io release 0.5.1, which carries the fork's fixes in upstream's own
 form: masks in `infinity_norm`, wrapping arithmetic in the reductions and in
@@ -1468,3 +1469,51 @@ inconclusive is recorded and localised, not repeated as an attempt. A pass on
 both devices keeps CA-3's ML-DSA row closed on fips204 0.5.1; anything else
 reopens it and goes to the maintainer. Full outputs and SHA256SUMS go beside
 the earlier captures; operational conditions go in the private estate record.
+
+### Revision 4: the floor's shake-down and registered attempt 1 (2026-12-14): PASS
+
+**Status: PASS on the registered signing line.** A fresh recursive checkout
+of `90bc1e5c3274bd38fffada25d111ddc82a30dd8f` (#1838, fips204 0.5.1 from
+crates.io), clean, built natively on the floor device (the 8 GB Raspberry Pi 4
+Model B Rev 1.4) at two jobs, rustc 1.97.1, release with locked dependencies and
+no extra RUSTFLAGS, 02:03:53–02:15:31Z. Binary SHA-256:
+`818285c5a4f03b9db835b9de10bdc767bae2b1d4addf10347411e24afd3d65b5`. The
+testnet node was stopped for the session, and the governor was set to
+`performance` for both runs and restored to `ondemand` afterwards.
+
+**The shake-down, not an attempt:** explicit seed `2026121401`,
+02:40:10–02:57:57Z, exit 0, `inputs=NOT-REGISTERED`. Valid, and it passed:
+pair 1.82, null 1.97, control 225.74, delta10 446 ns. Its full output is
+`floor_reg4_shakedown.txt`.
+
+**Registered attempt 1:** 02:58:57–03:16:49Z, no seed argument,
+`inputs=registered`, exit 0. The two keys matched after 28 candidates, on
+2,487 ExpandS bytes and eight ExpandA rejections; both replicas agreed with the
+library. At both ends: 1.8 GHz, 49.7 and 55.5 °C, no throttling (`0x0`), no
+undervoltage, NTP synchronised, about 6.9 GiB available.
+
+```text
+pass-line=sign-fixed-a-vs-fixed-b max_abs_t=3.52 median_ns=2018382
+null=sign-fixed-a-vs-fixed-a-again max_abs_t=2.46
+control=sign-planted-leak planted_ns=10090 max_abs_t=252.54 delta10_ns=400
+result=PASS sign_pair=3.52 sign_null=2.46 sign_control=252.54 delta10_ns=400 information_composed_pair=16.60 information_keygen_pair=23.11
+```
+
+Read in the registered order: every check held in every comparison; the
+control exceeds 10; the null is below 4.5; the signing pair is below 4.5.
+**PASS.** Each comparison returned all 50,500 calls and verified all 790
+retained results, with no malformed hint sections.
+
+The stated sensitivity is delta10 400 ns, about 0.020 % of the signing median.
+The pass says nothing below that bound. Information, outside the registered
+line: the composed pair reads 16.60 and the key-generation pair 23.11 (revision
+3's floor run, on a different 4 GB device: 3.44 and 16.55). The two matched
+keys publish different hint counts (mean 39.28 against 38.08, chi-square z
+18.33), as matched keys may: the hint is public, and within equal hint counts
+the pair reads 2.17. No attribution is inferred from the information lines
+here.
+
+**Captures:** `floor_reg4_registered_attempt1.txt`, `floor_reg4_shakedown.txt`,
+`floor_reg4_rustc_vV.txt` and `floor_reg4_binary_sha256.txt`, with SHA256SUMS.
+The physical Windows desktop's revision-4 run is still owed; CA-3's ML-DSA row
+on fips204 0.5.1 is not closed by the floor result alone.

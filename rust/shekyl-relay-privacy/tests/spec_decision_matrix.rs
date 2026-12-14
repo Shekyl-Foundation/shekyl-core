@@ -66,10 +66,10 @@ use shekyl_relay_privacy::verify_cost::{
 /// Taken on 2026-11-27 at `4354a1cf1d`, with that day's floor session, on an
 /// x86-64 reference laptop (Core i9-11950H, Windows 11, MSVC toolchain, mains
 /// power, unused during the run). The floor cells this file reads were
-/// re-measured on 2026-12-07 at `8dbc70aef2` (`CEN_I4_INPUT_CAP_DERIVATION.md`
+/// measured on 2026-12-14 at `90bc1e5c32` (`CEN_I4_INPUT_CAP_DERIVATION.md`
 /// §8.1); this arm was not, so it times a build from before #1632's
-/// fiat-crypto field and the rustc 1.97.1 pin, and its "vs x86" column
-/// compares two builds.
+/// fiat-crypto field, the rustc 1.97.1 pin and fips204 0.5.1, and its "vs
+/// x86" column compares two builds.
 ///
 /// **Diagnostic, not spec (§84.2).** The x86 arm exists to detect a workload
 /// change. Nothing on the spec path derives from it.
@@ -177,18 +177,18 @@ const TRANSIT_MS: [f64; 3] = [25.0, 50.0, 100.0];
 /// is what §80.2 read as *"a scalar leaves ~56 s uncovered across the whole
 /// legal shape domain"*, and §80.3's choice of a per-shape table over a
 /// scalar rests on that gap being large. At the derived cap of 22 the gap is
-/// about 230 s (227 / 228 / 233 s): a modal-shape embargo leaves the largest
-/// legal spend's 421 s embargo less than half covered at the shipped transit.
+/// about 225 s (225 / 227 / 228 s): a modal-shape embargo leaves the largest
+/// legal spend's 420 s embargo less than half covered at the shipped transit.
 ///
-/// **Re-priced 2026-12-07 (`ICD-R5`)**: every cell is the floor session's,
-/// so the modal cell is 141.67 ms and the 22-input cell 1 267.36 ms (each the
+/// **Priced 2026-12-14 (`ICD-R5`)**: every cell is the floor session's,
+/// so the modal cell is 141.08 ms and the 22-input cell 1 264.06 ms (each the
 /// door's whole sequence, §72.2). The input landed with the floor session's
 /// fold and these pins moved with it: `derive_embargo` is high-gain near a
 /// step (`derive::next_embargo_step`), so a few milliseconds of hop can move
 /// the embargo by seconds, and the re-derivation calls it at the actual hop
 /// rather than interpolating (`DAEMON_RELAY_PRIVACY.md` §94.10).
 const DECIDED_SPEC_PRICE_LIST: [(f64, u64, u64); 3] =
-    [(25.0, 190, 417), (50.0, 193, 421), (100.0, 200, 433)];
+    [(25.0, 190, 415), (50.0, 193, 420), (100.0, 200, 428)];
 
 fn embargo_secs(hop_ms: u32) -> u64 {
     let mut p = DandelionParams::inherited();
@@ -372,7 +372,7 @@ fn the_table_covers_every_legal_shape_and_refuses_the_rest() {
 /// The floor session's capture, committed beside the other floor captures.
 /// Every operand in `verify_cost/door.rs` is a point estimate from this file.
 const FLOOR_CAPTURE: &str =
-    include_str!("../../../docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt");
+    include_str!("../../../docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt");
 
 /// Criterion's point estimates in a capture, in milliseconds, keyed by the
 /// benchmark id: the id line, then the first `time:` line after it (the
