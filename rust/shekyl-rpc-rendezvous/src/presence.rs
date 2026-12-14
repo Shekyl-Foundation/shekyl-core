@@ -511,11 +511,21 @@ impl PresenceAt {
             .map(|found| found.map_serving(|_| Present { at: record }))
     }
 
+    /// `within` bounds the socket's answer alone: the service manager's
+    /// query and a stand-in's marker have no wait to bound.
+    #[cfg_attr(
+        not(unix),
+        allow(
+            unused_variables,
+            reason = "only the Unix presence socket has an answer to wait for"
+        )
+    )]
     fn classify(&self, within: Duration) -> Result<Presence, PresenceFault> {
-        let within = within.min(PRESENCE_ANSWER_WITHIN);
         match &self.0 {
             #[cfg(unix)]
-            Place::Socket { dir, socket } => check_socket(dir, socket, within),
+            Place::Socket { dir, socket } => {
+                check_socket(dir, socket, within.min(PRESENCE_ANSWER_WITHIN))
+            }
             #[cfg(windows)]
             Place::Service(name) => check_service(name),
             #[cfg(feature = "test-override")]
