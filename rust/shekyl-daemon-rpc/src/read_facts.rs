@@ -139,9 +139,6 @@ pub struct ClaimantBond {
     /// cooldown's window (`release_last_served`); `None` for a record with
     /// no pass inside it.
     pub last_served: Option<u64>,
-    /// The slash scheduler's watermark; `None` before any slash epoch
-    /// settled.
-    pub last_settled_slash: Option<SettlementEpoch>,
 }
 
 /// What a persona's claim is built from: the chain count, the settled
