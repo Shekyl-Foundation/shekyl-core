@@ -718,17 +718,45 @@ fn mine_address(seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES]) -> String {
 
 /// The announcement sentence has three owners. This spawn checks it
 /// through `scripts/armed_lever.py --check-log`, the same check the
-/// shell harness uses, so the sentence is not copied here.
+/// shell harness uses, so the sentence is not copied here. The checker
+/// exits 0 when a log holds the sentence and 1 when it does not; any other
+/// end means it did not run, which fails here with what it said, never
+/// reads as "not announced".
 fn this_spawn_announced(logs: &[PathBuf]) -> bool {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/armed_lever.py");
     logs.iter().any(|path| {
-        std::process::Command::new("python3")
+        let mut checker = python();
+        let ran = checker
             .arg(&script)
             .arg("--check-log")
             .arg(path)
-            .status()
-            .is_ok_and(|status| status.success())
+            .output()
+            .unwrap_or_else(|e| panic!("the armed-lever checker did not start ({checker:?}): {e}"));
+        match ran.status.code() {
+            Some(0) => true,
+            Some(1) => false,
+            _ => panic!(
+                "the armed-lever checker did not run ({checker:?}, {}): {}{}",
+                ran.status,
+                String::from_utf8_lossy(&ran.stdout),
+                String::from_utf8_lossy(&ran.stderr)
+            ),
+        }
     })
+}
+
+/// A Python 3 interpreter: `python3` on Unix; on Windows the `py` launcher,
+/// which a Python install puts on the path, where `python3` may be the
+/// Microsoft Store's stand-in that only offers to install one.
+fn python() -> std::process::Command {
+    #[cfg(windows)]
+    {
+        let mut py = std::process::Command::new("py");
+        py.arg("-3");
+        py
+    }
+    #[cfg(not(windows))]
+    std::process::Command::new("python3")
 }
 
 /// Until the daemon answers its status. A daemon that exits first fails
