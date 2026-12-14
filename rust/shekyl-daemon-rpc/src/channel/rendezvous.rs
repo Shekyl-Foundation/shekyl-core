@@ -338,9 +338,7 @@ fn place_bound<S>(
 ) -> std::io::Result<(S, (u64, u64))> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-    let mut staging = path.as_os_str().to_owned();
-    staging.push(format!(".staging-{}", std::process::id()));
-    let staging = std::path::PathBuf::from(staging);
+    let staging = staging_path(path, std::process::id());
     match std::fs::remove_file(&staging) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -357,6 +355,15 @@ fn place_bound<S>(
             Err(e)
         }
     }
+}
+
+/// The name a socket for `path` is bound under by process `pid` before it
+/// takes its name: the longest path either service socket has.
+#[cfg(unix)]
+fn staging_path(path: &std::path::Path, pid: u32) -> std::path::PathBuf {
+    let mut staging = path.as_os_str().to_owned();
+    staging.push(format!(".staging-{pid}"));
+    std::path::PathBuf::from(staging)
 }
 
 /// Remove the socket file at `path` only while it is still the one with
@@ -460,6 +467,45 @@ mod tests {
         drop(presence);
         assert!(!path.exists());
         assert_eq!(at.check(), Ok(Presence::Absent));
+    }
+
+    /// **The service's sockets fit this platform's socket path**: a Unix
+    /// socket's path has `sun_path`'s room, 104 bytes on FreeBSD and
+    /// macOS (108 on Linux) with its terminating NUL, and a bind past it
+    /// fails, so a service would not start. The longest path either socket
+    /// is bound at, the presence socket's staging name for the largest
+    /// pid, fits the smallest of them in the service's directory, for
+    /// every network. Red edit: name the live socket after the presence
+    /// socket's whole name, staged, and a long enough directory refuses
+    /// it; lengthen a platform's directory past the room, and this fails
+    /// there.
+    #[cfg(unix)]
+    #[test]
+    fn the_service_s_sockets_fit_the_socket_path() {
+        use shekyl_rpc_rendezvous::Instance;
+
+        /// `sun_path`'s room on FreeBSD and macOS, the smallest of the
+        /// Unixes a service runs on, its NUL included.
+        const SUN_PATH: usize = 104;
+        let Some(dir) = shekyl_rpc_rendezvous::service_rendezvous() else {
+            panic!("a Unix platform has a service rendezvous directory");
+        };
+        for network in shekyl_network::Network::ALL {
+            let presence = shekyl_rpc_rendezvous::service_presence_path(
+                &dir,
+                &network.network_id(),
+                &Instance::Default,
+            );
+            let live = shekyl_rpc_rendezvous::service_live_path(&presence);
+            assert!(live.as_os_str().len() < presence.as_os_str().len());
+            let longest = staging_path(&presence, u32::MAX);
+            assert!(
+                longest.as_os_str().len() < SUN_PATH,
+                "{}: {} bytes",
+                longest.display(),
+                longest.as_os_str().len()
+            );
+        }
     }
 
     /// **The live socket is held for as long as the presence socket**:

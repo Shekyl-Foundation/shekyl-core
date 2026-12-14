@@ -133,7 +133,10 @@ pub fn service_presence_path(
 }
 
 /// The service's live socket beside its presence socket at `presence`:
-/// the presence socket's name with `.live` after it. A datagram socket the
+/// `shekyl-<name>.live`, the presence socket's name with `.live` for
+/// `.presence`. Shorter than the presence socket's own path, so a place
+/// whose presence socket fits the platform's socket path (104 bytes on
+/// FreeBSD and macOS) fits it too. A datagram socket the
 /// service binds before its presence socket and releases after it, and
 /// never reads. It has no queue to fill: a connect to it succeeds while
 /// the service holds it and is refused once the service is gone. A check
@@ -143,9 +146,7 @@ pub fn service_presence_path(
 #[cfg(unix)]
 #[must_use]
 pub fn service_live_path(presence: &Path) -> PathBuf {
-    let mut live = presence.as_os_str().to_owned();
-    live.push(".live");
-    PathBuf::from(live)
+    presence.with_extension("live")
 }
 
 /// Where this computer's service node for `network` shows its presence:

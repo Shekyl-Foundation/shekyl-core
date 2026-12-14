@@ -341,7 +341,7 @@ run.
   `ENOTSOCK`.
 - **The live socket beside it.** On FreeBSD and macOS a full queue
   refuses a connection, as a socket a crash left does. So the service
-  also binds a datagram socket, `shekyl-<name>.presence.live`, the same
+  also binds a datagram socket, `shekyl-<name>.live`, the same
   way (`0666`, renamed into place), before the presence socket, and
   releases it after. It is never read and has no queue: a connect to it
   succeeds while the service holds it, however full its buffer, and is
