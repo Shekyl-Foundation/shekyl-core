@@ -610,14 +610,50 @@ fn check_socket_of(owner: u32, socket: &Path) -> Result<Presence, PresenceFault>
 /// status alone, which the installer grants every signed-in account.
 #[cfg(windows)]
 fn check_service(name: &str) -> Result<Presence, PresenceFault> {
-    use shekyl_win_sec::service::{Manager, State};
+    use shekyl_win_sec::service::Manager;
 
-    /// `ERROR_ACCESS_DENIED`: the one fault.
+    let service = match Manager::to_query().and_then(|manager| manager.open_to_query(name)) {
+        Ok(Some(service)) => service,
+        Ok(None) => return Ok(Presence::Absent),
+        Err(e) => return service_failed(name, &e),
+    };
+    service_outcome(name, service.state())
+}
+
+/// What the service manager's answer for `name` means (Rick, 2026-12-14):
+/// stopped is absent; running serving; `START_PENDING` starting and
+/// `STOP_PENDING` stopping; every other state present and not serving,
+/// with no code of its own.
+#[cfg(windows)]
+fn service_outcome(
+    name: &str,
+    state: std::io::Result<shekyl_win_sec::service::State>,
+) -> Result<Presence, PresenceFault> {
+    use shekyl_win_sec::service::State;
+
+    match state {
+        Ok(State::Stopped { .. }) => Ok(Presence::Absent),
+        Ok(State::Running) => Ok(Presence::Serving(Present(()))),
+        Ok(State::StartPending(_)) => Ok(Presence::Held(Held::Starting)),
+        Ok(State::StopPending(_)) => Ok(Presence::Held(Held::Stopping)),
+        Ok(State::ContinuePending | State::PausePending | State::Paused | State::Other(_)) => {
+            Ok(Presence::Held(Held::NotServing))
+        }
+        Err(e) => service_failed(name, &e),
+    }
+}
+
+/// A service manager error for `name`: only `ERROR_ACCESS_DENIED` is a
+/// fault; `ERROR_SHUTDOWN_IN_PROGRESS` is the computer shutting down, the
+/// normal stop path; any other is present and unconfirmed.
+#[cfg(windows)]
+fn service_failed(name: &str, e: &std::io::Error) -> Result<Presence, PresenceFault> {
+    /// `ERROR_ACCESS_DENIED`.
     const ACCESS_DENIED: i32 = 5;
-    /// `ERROR_SHUTDOWN_IN_PROGRESS`: the normal stop path.
+    /// `ERROR_SHUTDOWN_IN_PROGRESS`.
     const SHUTDOWN_IN_PROGRESS: i32 = 1115;
 
-    let failed = |e: std::io::Error| match e.raw_os_error() {
+    match e.raw_os_error() {
         Some(ACCESS_DENIED) => Err(PresenceFault::AccessDenied(format!(
             "the service {name} cannot be read: {e}"
         ))),
@@ -625,19 +661,6 @@ fn check_service(name: &str) -> Result<Presence, PresenceFault> {
         _ => Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
             "the service {name} cannot be read: {e}"
         )))),
-    };
-    let service = match Manager::to_query().and_then(|manager| manager.open_to_query(name)) {
-        Ok(Some(service)) => service,
-        Ok(None) => return Ok(Presence::Absent),
-        Err(e) => return failed(e),
-    };
-    match service.state() {
-        Ok(State::Stopped { .. }) => Ok(Presence::Absent),
-        Ok(State::Running) => Ok(Presence::Serving(Present(()))),
-        Ok(State::StartPending(_)) => Ok(Presence::Held(Held::Starting)),
-        Ok(State::StopPending(_)) => Ok(Presence::Held(Held::Stopping)),
-        Ok(_) => Ok(Presence::Held(Held::NotServing)),
-        Err(e) => failed(e),
     }
 }
 
@@ -690,6 +713,77 @@ mod tests {
     fn no_such_service_is_absent() {
         let at = PresenceAt::service("shekyld-presence-test-none".to_owned());
         assert_eq!(at.check(), Ok(Presence::Absent));
+    }
+
+    /// **The service manager's answer, mapped as ruled** (Rick,
+    /// 2026-12-14): stopped is absent; `START_PENDING` and `STOP_PENDING`
+    /// are the service's own words; every other state but running is
+    /// present with no code of its own; only `ERROR_ACCESS_DENIED` is a
+    /// fault; `ERROR_SHUTDOWN_IN_PROGRESS` is the computer shutting down;
+    /// any other error is present and unconfirmed. Red edits: map
+    /// `Paused` to absent, or any error but access denied to a fault, and
+    /// its case fails.
+    #[cfg(windows)]
+    #[test]
+    fn the_service_manager_s_answer_is_mapped_as_ruled() {
+        use shekyl_win_sec::service::{Progress, State};
+
+        let progress = Progress {
+            checkpoint: 1,
+            hint: Duration::from_secs(1),
+        };
+        let name = "shekyld-regtest";
+        assert_eq!(
+            service_outcome(
+                name,
+                Ok(State::Stopped {
+                    win32: 0,
+                    specific: 0
+                })
+            ),
+            Ok(Presence::Absent)
+        );
+        assert!(matches!(
+            service_outcome(name, Ok(State::Running)),
+            Ok(Presence::Serving(_))
+        ));
+        assert_eq!(
+            service_outcome(name, Ok(State::StartPending(progress))),
+            Ok(Presence::Held(Held::Starting))
+        );
+        assert_eq!(
+            service_outcome(name, Ok(State::StopPending(progress))),
+            Ok(Presence::Held(Held::Stopping))
+        );
+        for state in [
+            State::ContinuePending,
+            State::PausePending,
+            State::Paused,
+            State::Other(99),
+        ] {
+            assert_eq!(
+                service_outcome(name, Ok(state)),
+                Ok(Presence::Held(Held::NotServing))
+            );
+        }
+        let error = std::io::Error::from_raw_os_error;
+        assert!(matches!(
+            service_outcome(name, Err(error(5))),
+            Err(PresenceFault::AccessDenied(_))
+        ));
+        assert_eq!(
+            service_outcome(name, Err(error(1115))),
+            Ok(Presence::Unconfirmed(Unconfirmed::ShuttingDown))
+        );
+        for other in [6, 1053, 1072] {
+            assert!(
+                matches!(
+                    service_outcome(name, Err(error(other))),
+                    Ok(Presence::Unconfirmed(Unconfirmed::Error(_)))
+                ),
+                "{other}"
+            );
+        }
     }
 
     #[cfg(unix)]
