@@ -69,6 +69,30 @@ fn the_owner_answering_running_is_presence() {
     assert_eq!(present.record().unwrap().as_deref(), Some(&b"record"[..]));
 }
 
+/// A service answers and closes at once, and its state is still read,
+/// every time. On macOS a socket whose peer has closed refuses a socket
+/// option (`EINVAL`), so the answer's timeout is set before the connect.
+/// Red edit: set it after the peer check, and on macOS some of these
+/// checks read an error instead of the service running.
+#[test]
+fn a_service_that_answers_and_closes_at_once_is_read() {
+    const ROUNDS: usize = 200;
+    let (_dir, at) = place();
+    let listener = UnixListener::bind(socket(&at)).unwrap();
+    let answering = std::thread::spawn(move || {
+        use std::io::Write;
+        for _ in 0..ROUNDS {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(&[ServiceState::Running.byte()]).unwrap();
+        }
+    });
+    for round in 0..ROUNDS {
+        let found = at.check();
+        assert_eq!(found, Ok(Presence::Serving(Seen)), "round {round}");
+    }
+    answering.join().unwrap();
+}
+
 /// "Starting" and "stopping" are the service's own words: each
 /// state byte is read as itself, and a byte this build does not
 /// know is its own fault. Red edits: read `Starting` as serving,

@@ -602,8 +602,18 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
     // (socket2's `connect_timeout` would poll on it and read the hang-up as
     // an unnamed error). A file of the owner's that is not a listening
     // socket refuses the connection: absent, as a socket a crash left is.
+    //
+    // The answer's timeout is set before the connect. A service answers
+    // and closes at once, and macOS refuses to set a socket option
+    // (`EINVAL`) on a socket whose peer has closed. That would turn a
+    // service's buffered state byte into an error. A zero bound is not
+    // set: a `0` socket timeout means "wait forever" on this platform,
+    // and a call with no time left reads no state.
     let connected = socket2::SockAddr::unix(socket).and_then(|address| {
         let stream = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
+        if !within.is_zero() {
+            stream.set_read_timeout(Some(within))?;
+        }
         stream.set_nonblocking(true)?;
         stream.connect(&address)?;
         stream.set_nonblocking(false)?;
@@ -644,20 +654,14 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
             "the process answering at {place} runs as uid {peer}, not the service's account (uid {owner})"
         )));
     }
-    // The state, read only from the service's own account. A zero bound
-    // does not become a blocking read: a `0` socket timeout means "wait
-    // forever" on this platform.
+    // The state, read only from the service's own account, within the
+    // timeout set before the connect.
     let mut stream = std::os::unix::net::UnixStream::from(std::os::fd::OwnedFd::from(stream));
     let no_state = |what: String| Ok(Presence::Unconfirmed(Unconfirmed::NoState(what)));
     if within.is_zero() {
         return no_state(format!(
             "the service at {place} was not waited on: the call had no time left"
         ));
-    }
-    if let Err(e) = stream.set_read_timeout(Some(within)) {
-        return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
-            "the answer from {place} cannot be waited for: {e}"
-        ))));
     }
     let mut byte = [0u8; 1];
     match stream.read(&mut byte) {
