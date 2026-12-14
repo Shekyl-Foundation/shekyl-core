@@ -165,8 +165,10 @@ async fn a_seed_enrols_unattended_and_serves_past_the_discard() {
     mine_until_pool_drains(&rig.daemon, "the stake's funding", 1).await;
     restart(&mut rig, logs.path(), "before-due");
     let entry = stake_in_flight(&rig);
+    // `staking_info`'s word for a stake planned and not yet sent
+    // (`staking.rs`, `InFlightState::Planned`).
     assert_eq!(
-        entry["state"], "pending_dispatch",
+        entry["state"], "pending",
         "the reopened wallet carries the stake to its due: {entry}"
     );
 
