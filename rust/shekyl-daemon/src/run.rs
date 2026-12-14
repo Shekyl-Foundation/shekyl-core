@@ -378,6 +378,17 @@ pub(crate) fn sequence(
         );
     }
 
+    // This computer's service node for the network, before anything opens:
+    // a run-as-me default daemon does not start beside one (RT-16; RT-W14
+    // D5), and once running it watches for one, below.
+    let beside = crate::side_by_side::presence_at(&config, platform);
+    if let Some(refusal) = beside
+        .as_ref()
+        .and_then(|at| crate::side_by_side::refusal(at, network))
+    {
+        return end.refuse(&[refusal]);
+    }
+
     // The RPC's runtime and the owner's leg, dialled and bound before the
     // node opens: a second daemon of this account, network and instance
     // refuses here, with nothing opened (`RPC_CHANNEL.md` §7.1). The RPC
@@ -406,6 +417,7 @@ pub(crate) fn sequence(
         Err(shekyl_daemon_rpc::run::PrepareError::Channel(e)) => {
             return end.rpc_fault(e, &config.data_dir, "the RPC channel cannot start");
         }
+        Err(shekyl_daemon_rpc::run::PrepareError::Presence(e)) => return end.fail(e),
     };
 
     starter.step();
@@ -486,6 +498,9 @@ pub(crate) fn sequence(
     if let Err(e) = stop::own(pool.handle(), inherited) {
         return end.fail(format!("the stop triggers could not be owned: {e}"));
     }
+    // The side-by-side watch, after the stop owner as the owning
+    // connection's is: `own` clears a latched stop. It ends with the pool.
+    let _beside_watch = beside.map(|at| crate::side_by_side::watch(&pool, at, network));
     // The options handle: the resolved values, the runtime rows' owners
     // behind the RPC's two methods (§2.7). The link rows reach the
     // network's gate.
@@ -764,6 +779,13 @@ fn stop_report(cause: stop::StopCause) -> StopReport {
         stop::StopCause::Fatal(end) => StopReport::Error(format!("{end}; the daemon stops")),
         stop::StopCause::TorEnded(end) => {
             StopReport::Error(format!("{end}; the daemon stops. {}", end.remedy()))
+        }
+        // RT-16's words: the run-as-me node stands down for the service.
+        started @ stop::StopCause::ServiceStarted { .. } => {
+            StopReport::Announce(format!("{started}; shutting down"))
+        }
+        unreadable @ stop::StopCause::ServiceUnreadable { .. } => {
+            StopReport::Error(format!("{unreadable}; the daemon stops"))
         }
     }
 }

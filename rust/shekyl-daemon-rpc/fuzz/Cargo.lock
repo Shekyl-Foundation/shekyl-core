@@ -1972,6 +1972,7 @@ dependencies = [
  "shekyl-network",
  "shekyl-os-account",
  "shekyl-win-sec",
+ "socket2",
 ]
 
 [[package]]

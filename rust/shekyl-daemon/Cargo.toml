@@ -56,7 +56,9 @@ shekyl-os-account = { path = "../shekyl-os-account" }
 # shared with the managed Tor's launcher.
 shekyl-spawn = { path = "../shekyl-spawn" }
 shekyl-timing-engine = { path = "../shekyl-timing-engine" }
-tokio = { version = "1", default-features = false, features = ["macros", "sync", "rt"] }
+# `time`: the side-by-side watch's sleep (RT-W14 D5), on the supervision
+# runtime, which enables its time driver.
+tokio = { version = "1", default-features = false, features = ["macros", "sync", "rt", "time"] }
 tracing = "0.1"
 
 # `GetSystemWindowsDirectoryW` for the notify command's `SystemRoot`

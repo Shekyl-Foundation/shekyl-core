@@ -105,9 +105,12 @@ fn a_service_that_keeps_failing_ends_stopped() {
 
 /// An install registers the service as D2 says and reads every setting
 /// back; its data home and subkey carry exactly their descriptors; every
-/// account may read its state; and a removal takes the service, the subkey
-/// and, asked to, the data away. Red edit: drop `set_delayed_start`, and
-/// the read-back refuses the install and undoes it.
+/// account may read its state; an installed service that is not started
+/// reads as absent to the side-by-side check (RT-W14 D5); and a removal
+/// takes the service, the subkey and, asked to, the data away. Red edits:
+/// drop `set_delayed_start`, and the read-back refuses the install and
+/// undoes it; map `SERVICE_STOPPED` to a fault in the presence check, and
+/// the stopped service is not absent.
 #[test]
 fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     let scratch = Scratch::new("full");
@@ -141,6 +144,11 @@ fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
         "a service that keeps failing ends stopped"
     );
     assert_eq!(with_status_for_all(&service.dacl_sddl().unwrap()), None);
+    assert_eq!(
+        shekyl_rpc_rendezvous::PresenceAt::service(plan.name.clone()).check(),
+        Ok(shekyl_rpc_rendezvous::Presence::Absent),
+        "a stopped service is absent: a node run as its user may start"
+    );
 
     let sid = account_sid(&plan.account())
         .unwrap()

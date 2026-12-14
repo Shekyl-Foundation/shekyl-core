@@ -21,6 +21,7 @@ pub mod notify;
 pub mod options;
 pub mod run;
 mod service;
+pub mod side_by_side;
 pub mod stop;
 pub mod tor;
 pub mod verify;

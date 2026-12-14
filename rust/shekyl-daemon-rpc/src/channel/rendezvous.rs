@@ -129,7 +129,7 @@ impl Drop for ServiceRendezvous {
     fn drop(&mut self) {
         if !self
             .at
-            .read()
+            .read_published()
             .is_ok_and(|held| held.as_ref() == Some(&self.record))
         {
             return;
@@ -140,6 +140,123 @@ impl Drop for ServiceRendezvous {
             ServiceRecordAt::Registry { key, value } => {
                 drop(shekyl_win_sec::registry::RendezvousKey::new(key).remove(value));
             }
+        }
+    }
+}
+
+/// A service's presence socket on Linux, FreeBSD and macOS
+/// (`RPC_CHANNEL_RT_W14_PREFLIGHT.md` §3.1): `shekyl-<name>.presence` in
+/// the service's rendezvous directory, which only the service account can
+/// write, so its answering is what a run-as-me daemon and every client read
+/// as the service being there ([`shekyl_rpc_rendezvous::PresenceAt`]). It
+/// accepts and closes at once, speaks nothing and holds no state. On
+/// Windows the service manager's state is the presence, and nothing is
+/// bound.
+///
+/// Bound before the node opens its store and before the record is
+/// published; dropped only after the record is removed and the server has
+/// drained. Dropping it stops the accept and removes the socket, only
+/// while it is still this one.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct ServicePresence {
+    path: std::path::PathBuf,
+    /// The socket's device and inode, so a drop removes only this one.
+    identity: (u64, u64),
+    accept: tokio::task::JoinHandle<()>,
+}
+
+#[cfg(unix)]
+impl ServicePresence {
+    /// Bind the presence socket at `path`, on the current runtime. A record
+    /// a crash left at `record` is removed first: a client that finds the
+    /// service present and no record reads it as starting, never a crash's
+    /// address as the service's. The socket is bound under a staging name
+    /// beside it, opened to every account (`0666`) before it takes its
+    /// name, and renamed into place, replacing a socket a crash left.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error: the stale record could not be removed, or the socket
+    /// could not be bound, opened or renamed.
+    pub fn bind(path: &std::path::Path, record: &ServiceRecordAt) -> std::io::Result<Self> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let ServiceRecordAt::File(record) = record;
+        match std::fs::remove_file(record) {
+            // A record is removed at a clean stop: one still there is a
+            // previous run's that did not stop cleanly.
+            Ok(()) => tracing::warn!(
+                target: "global",
+                "removed the service rendezvous record {} a previous run left: that run did not stop cleanly",
+                record.display()
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let mut staging = path.as_os_str().to_owned();
+        staging.push(format!(".staging-{}", std::process::id()));
+        let staging = std::path::PathBuf::from(staging);
+        match std::fs::remove_file(&staging) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let listener = std::os::unix::net::UnixListener::bind(&staging)?;
+        let placed = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o666))
+            .and_then(|()| place_socket(&staging, path))
+            .and_then(|()| std::fs::symlink_metadata(path));
+        let meta = match placed {
+            Ok(meta) => meta,
+            Err(e) => {
+                drop(std::fs::remove_file(&staging));
+                return Err(e);
+            }
+        };
+        listener.set_nonblocking(true)?;
+        let listener = tokio::net::UnixListener::from_std(listener)?;
+        let accept = tokio::spawn(async move {
+            loop {
+                match listener.accept().await {
+                    // Accepted and closed: the answer is the account the
+                    // connection reached.
+                    Ok((stream, _)) => drop(stream),
+                    Err(e) => {
+                        tracing::debug!(target: "daemon-rpc", "the presence socket's accept failed: {e}");
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            path: path.to_path_buf(),
+            identity: (meta.dev(), meta.ino()),
+            accept,
+        })
+    }
+}
+
+/// Move the bound socket at `staging` onto its name `path`, replacing a
+/// socket a crash left.
+#[cfg(unix)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a Unix socket moved onto its name, not a file replace: no scanner holds a socket"
+)]
+fn place_socket(staging: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::rename(staging, path)
+}
+
+#[cfg(unix)]
+impl Drop for ServicePresence {
+    fn drop(&mut self) {
+        use std::os::unix::fs::MetadataExt;
+
+        self.accept.abort();
+        if std::fs::symlink_metadata(&self.path)
+            .is_ok_and(|meta| (meta.dev(), meta.ino()) == self.identity)
+        {
+            drop(std::fs::remove_file(&self.path));
         }
     }
 }
@@ -252,11 +369,15 @@ mod tests {
         let at = ServiceRecordAt::registry(good.subkey(), &network_id, &instance);
         let published = ServiceRendezvous::publish(&at, None, &view).unwrap();
         assert_eq!(
-            at.read().unwrap().as_deref(),
+            at.read_published().unwrap().as_deref(),
             Some(&b"shekyl-service-rendezvous 2\nview 127.0.0.1:11030\n"[..])
         );
         drop(published);
-        assert_eq!(at.read().unwrap(), None, "a clean stop removes the value");
+        assert_eq!(
+            at.read_published().unwrap(),
+            None,
+            "a clean stop removes the value"
+        );
 
         let exposed = ScratchKey::new(
             "daemon-exposed",
@@ -269,7 +390,7 @@ mod tests {
         };
         assert_eq!(key, exposed.key().name());
         assert!(found.contains("S-1-5-32-545"), "{found}");
-        assert_eq!(at.read().unwrap(), None, "nothing was written");
+        assert_eq!(at.read_published().unwrap(), None, "nothing was written");
 
         let missing = r"SOFTWARE\Shekyl\Test-daemon-missing-never-created";
         let at = ServiceRecordAt::registry(missing, &network_id, &instance);

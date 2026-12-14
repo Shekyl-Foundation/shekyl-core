@@ -7,17 +7,22 @@
 //! words reach it (`RPC_CHANNEL.md` RT-15; RT-W10 step 5): one resolver.
 //!
 //! 1. **This computer's service** (RT-16: "this computer" is the service
-//!    when one runs): a service runs here when its machine-wide record is
-//!    published (§7.1), which every account can read; the service's data
+//!    when one runs; RT-W14 §3.4): the one order every client resolves
+//!    "this computer" in, `LocalTarget::service_here`'s, which the wallet's
+//!    resolver reads too: the service's presence, then its machine-wide
+//!    record (§7.1), read only once the service serves. The service's data
 //!    home is private, so nothing inside it says whether one runs. Then the
 //!    service's console leg, at its fixed name in the service's data
-//!    directory, as the console key beside it (RT-O37). The record's place,
-//!    the data home and the files' names are `shekyl-rpc-rendezvous`'s and
+//!    directory, as the console key beside it (RT-O37). The data home and
+//!    the files' names are `shekyl-rpc-rendezvous`'s and
 //!    `shekyl-daemon-config`'s, which the daemon uses too; none is restated
-//!    here. A record that cannot be read, or a console key that is missing,
-//!    unreadable or damaged, is a failure, and no other leg is tried.
-//! 2. **This computer's daemon, run as this account:** the owner's leg
-//!    (`LocalTarget`), whose failed peer check stays its own error.
+//!    here. A service that serves no client yet, a presence that cannot be
+//!    told, a record that cannot be read, or a console key that is
+//!    missing, unreadable or damaged, is a failure, and no other leg is
+//!    tried.
+//! 2. **This computer's daemon, run as this account,** only when no
+//!    service is there: the owner's leg (`LocalTarget`), whose failed peer
+//!    check stays its own error.
 //!
 //! A node on another host is not this module's: the enrollment words reach
 //! one over the channel, and the daemon words over a named address.
@@ -76,10 +81,14 @@ impl NodeLeg {
     ///
     /// §4.5's console-key failure, or the channel to the console leg.
     pub(crate) fn this_computer(network: Network, request: GrantSet) -> Result<Self, String> {
-        if let Some(leg) = service_console(network, request)? {
-            return Ok(leg);
+        let owner = LocalTarget::this_computer(network);
+        let platform = shekyl_process::platform::current();
+        let root = paths::root(&platform, RunMode::Service, "rpc").ok();
+        match service_dir(&owner, root, network)? {
+            // A service runs here: from now on, no other leg (§4.5).
+            Some(dir) => console_leg(&dir, network, request),
+            None => Ok(Self::Owner(owner)),
         }
-        Ok(Self::Owner(LocalTarget::this_computer(network)))
     }
 
     /// One call of method `M`.
@@ -107,46 +116,31 @@ impl NodeLeg {
 }
 
 /// The data directory of this computer's service for `network`, when one
-/// runs here: its record, read at `record`, is published. The service's
-/// data directory is under `root`, the service's data home, which is
-/// private: nothing in it is read to learn whether a service runs, so an
-/// installed package with no service running leaves the owner's leg.
+/// serves here (`LocalTarget::service_here`, the order every client reads):
+/// `None` when none is there, so `target`'s owner's leg is the door. The
+/// service's data directory is under `root`, the service's data home,
+/// which is private: nothing in it is read to learn whether a service
+/// runs, so an installed package with no service running leaves the
+/// owner's leg.
 ///
 /// # Errors
 ///
-/// A record that cannot be read (a denied read is not an absent service),
-/// or a service with no data home on this platform, which is §4.5's
-/// console-key failure. Either way no other leg is tried.
+/// The service's own failure in its words (it serves no client yet, its
+/// presence cannot be told, or its record cannot be read), or a service
+/// with no data home on this platform, which is §4.5's console-key failure.
+/// Either way no other leg is tried.
 fn service_dir(
-    record: Option<&shekyl_rpc_rendezvous::ServiceRecordAt>,
+    target: &LocalTarget,
     root: Option<PathBuf>,
     network: Network,
 ) -> Result<Option<PathBuf>, String> {
-    let Some(record) = record else {
-        return Ok(None);
-    };
-    match record.read() {
+    match target.service_here() {
         Ok(None) => Ok(None),
         Ok(Some(_)) => root
             .map(|root| Some(paths::data_dir_default(&root, network)))
             .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned()),
-        Err(error) => Err(format!("service record {record}: {error}")),
+        Err(fault) => Err(fault.to_string()),
     }
-}
-
-/// This computer's service's console leg, when a service runs here.
-fn service_console(network: Network, request: GrantSet) -> Result<Option<NodeLeg>, String> {
-    let record = shekyl_rpc_rendezvous::service_record_at(
-        network,
-        &shekyl_rpc_rendezvous::Instance::Default,
-    );
-    let platform = shekyl_process::platform::current();
-    let root = paths::root(&platform, RunMode::Service, "rpc").ok();
-    let Some(dir) = service_dir(record.as_ref(), root, network)? else {
-        return Ok(None);
-    };
-    // A service runs here: from now on, no other leg (§4.5).
-    console_leg(&dir, network, request).map(Some)
 }
 
 /// The console leg of the service whose data directory is `dir`, as the
@@ -212,22 +206,71 @@ fn read_console_key(path: &Path) -> Result<shekyl_rpc_channel::handshake::Static
 mod tests {
     use super::*;
 
-    /// Whether a service runs is its public record's answer, never the
-    /// private data home's: with no record, a home this account cannot
-    /// enter leaves the owner's leg (an installed package, no service); with
-    /// one, the home is the service's and its unreadable key is the
-    /// console-key failure; a record this account cannot read is a failure,
-    /// not "no service". Red edit: decide on the console leg's place under
-    /// `root` (`symlink_metadata`, not-found alone meaning no service), and
-    /// the first case is the console-key failure.
+    /// Whether a service runs is the shared order's answer (presence, then
+    /// the public record), never the private data home's: with no service,
+    /// a home this account cannot enter leaves the owner's leg (an
+    /// installed package, no service); with a serving one, the home is the
+    /// service's and its unreadable key is the console-key failure; a
+    /// service that serves no client yet, or whose record this account
+    /// cannot read, is a failure, not "no service". Red edit: decide on
+    /// the console leg's place under `root` (`symlink_metadata`, not-found
+    /// alone meaning no service), and the first case is the console-key
+    /// failure.
     #[test]
-    fn the_public_record_says_whether_a_service_runs() {
+    fn the_shared_order_says_whether_a_service_runs() {
+        use shekyl_rpc_rendezvous::{Held, Instance, StandIn};
+
         let network = Network::Testnet;
         let home = tempfile::tempdir().unwrap();
         let root = home.path().join("shekyl");
         std::fs::create_dir(&root).unwrap();
+        let owner = tempfile::tempdir().unwrap();
+        let rendezvous = tempfile::tempdir().unwrap();
+        let target = LocalTarget::test_override(
+            network,
+            &Instance::Default,
+            Some(owner.path()),
+            Some(rendezvous.path()),
+        );
+        let presence = target.service_presence().unwrap();
+        let record_file = shekyl_rpc_rendezvous::service_record_path(
+            rendezvous.path(),
+            &network.network_id(),
+            &Instance::Default,
+        );
+        std::fs::write(
+            &record_file,
+            shekyl_rpc_rendezvous::ServiceRecord {
+                channel: None,
+                view: None,
+            }
+            .bytes(),
+        )
+        .unwrap();
 
-        assert_eq!(service_dir(None, Some(root.clone()), network), Ok(None));
+        // A record and no presence: what a crash leaves, not a service.
+        assert_eq!(service_dir(&target, Some(root.clone()), network), Ok(None));
+
+        presence.stand(Some(StandIn::Held(Held::Starting)));
+        let starting = service_dir(&target, Some(root.clone()), network)
+            .expect_err("a starting service is no leg, and no other leg is tried");
+        assert!(starting.contains("is starting"), "{starting}");
+
+        presence.stand(Some(StandIn::Serving));
+        assert_eq!(
+            service_dir(&target, Some(root.clone()), network),
+            Ok(Some(paths::data_dir_default(&root, network)))
+        );
+        assert_eq!(
+            service_dir(&target, None, network).err().as_deref(),
+            Some(CONSOLE_KEY_FAILURE)
+        );
+
+        std::fs::remove_file(&record_file).unwrap();
+        std::fs::create_dir(&record_file).unwrap();
+        let unreadable = service_dir(&target, Some(root.clone()), network)
+            .expect_err("a record that cannot be read is not an absent service");
+        assert!(unreadable.contains("cannot be read"), "{unreadable}");
 
         #[cfg(unix)]
         {
@@ -235,32 +278,16 @@ mod tests {
             if shekyl_os_account::effective_uid() == 0 {
                 return;
             }
-            use shekyl_rpc_rendezvous::{Instance, ServiceRecordAt};
-
-            let rendezvous = tempfile::tempdir().unwrap();
-            let record =
-                ServiceRecordAt::file(rendezvous.path(), &network.network_id(), &Instance::Default);
-            let ServiceRecordAt::File(record_file) = &record;
+            presence.stand(None);
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
-            let no_service = service_dir(Some(&record), Some(root.clone()), network);
-            std::fs::write(record_file, b"record").unwrap();
-            let service = service_dir(Some(&record), Some(root.clone()), network);
+            let no_service = service_dir(&target, Some(root.clone()), network);
             let key = read_console_key(
                 &paths::data_dir_default(&root, network)
                     .join(shekyl_rpc_rendezvous::CONSOLE_KEY_FILE),
             );
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
             assert_eq!(no_service, Ok(None));
-            assert_eq!(service, Ok(Some(paths::data_dir_default(&root, network))));
             assert_eq!(key.err().as_deref(), Some(CONSOLE_KEY_FAILURE));
-
-            std::fs::set_permissions(rendezvous.path(), std::fs::Permissions::from_mode(0o000))
-                .unwrap();
-            let unreadable = service_dir(Some(&record), Some(root.clone()), network);
-            std::fs::set_permissions(rendezvous.path(), std::fs::Permissions::from_mode(0o755))
-                .unwrap();
-            let unreadable = unreadable.expect_err("a denied record is not an absent service");
-            assert!(unreadable.starts_with("service record "), "{unreadable}");
         }
     }
 }

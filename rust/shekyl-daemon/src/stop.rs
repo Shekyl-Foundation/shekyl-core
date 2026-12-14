@@ -50,6 +50,26 @@ pub enum StopCause {
     /// The Tor supervisor, which the daemon starts beside the node, ended
     /// on its own ([`crate::tor::Supervisor::ended`]).
     TorEnded(SupervisorEnd),
+    /// This computer's service node for the network appeared while this
+    /// run-as-me default daemon ran: "this computer" is the service, so
+    /// this one stands down (RT-16; RT-W14 D5). A clean stop.
+    ServiceStarted {
+        /// The network's name.
+        network: String,
+        /// What the service was doing when seen: "running", "starting",
+        /// "stopping" or "paused".
+        state: &'static str,
+    },
+    /// Whether this computer's service node for the network is there could
+    /// no longer be told while this run-as-me default daemon ran: what
+    /// failed. The daemon stops rather than run beside a service it cannot
+    /// rule out (RT-W14 §3.1), and the exit fails.
+    ServiceUnreadable {
+        /// The network's name.
+        network: String,
+        /// What the presence check found.
+        found: String,
+    },
 }
 
 impl StopCause {
@@ -58,11 +78,12 @@ impl StopCause {
     #[must_use]
     pub fn fails_the_exit(&self) -> bool {
         match self {
-            Self::Fatal(_) | Self::TorEnded(_) => true,
+            Self::Fatal(_) | Self::TorEnded(_) | Self::ServiceUnreadable { .. } => true,
             Self::Signal(_)
             | Self::Requested
             | Self::RendezvousGone
-            | Self::OwningConnectionClosed => false,
+            | Self::OwningConnectionClosed
+            | Self::ServiceStarted { .. } => false,
         }
     }
 }
@@ -78,6 +99,15 @@ impl fmt::Display for StopCause {
             }
             Self::Fatal(end) => write!(f, "{end}"),
             Self::TorEnded(end) => write!(f, "{end}"),
+            Self::ServiceStarted { network, state } => write!(
+                f,
+                "a service node for {network} is now {state} on this computer"
+            ),
+            Self::ServiceUnreadable { network, found } => write!(
+                f,
+                "whether a service node for {network} runs on this computer could not be told: \
+                 {found}"
+            ),
         }
     }
 }
@@ -136,6 +166,24 @@ pub fn request_stop() {
 /// ends (`RPC_CHANNEL.md` §7.1). A clean stop.
 pub fn rendezvous_gone() {
     latch(StopCause::RendezvousGone);
+}
+
+/// This computer's service node for `network` appeared, `state`: a
+/// run-as-me default daemon stands down (RT-W14 D5). A clean stop.
+pub fn service_started(network: shekyl_daemon_config::network::Network, state: &'static str) {
+    latch(StopCause::ServiceStarted {
+        network: network.name().to_owned(),
+        state,
+    });
+}
+
+/// Whether this computer's service node for `network` is there could not
+/// be told, as `found` says: the daemon stops, and the exit fails.
+pub fn service_unreadable(network: shekyl_daemon_config::network::Network, found: String) {
+    latch(StopCause::ServiceUnreadable {
+        network: network.name().to_owned(),
+        found,
+    });
 }
 
 /// The process that started this daemon closed its owning connection or

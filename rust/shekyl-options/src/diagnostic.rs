@@ -143,6 +143,15 @@ pub enum Code {
     /// Another daemon of this user, network and instance answers at the
     /// owner's socket.
     SocketRunning,
+    /// This computer's service node for the network is there, so a
+    /// run-as-me default daemon does not start beside it (RT-16;
+    /// `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D5).
+    ServicePresent,
+    /// Whether this computer's service node for the network is there could
+    /// not be told: something other than the service is at its place, or
+    /// the place cannot be read. A run-as-me default daemon does not start
+    /// (RT-W14 §3.1: only "refused" or "not found" is absence).
+    ServicePresence,
     /// Something that is not this user's daemon holds the owner's socket
     /// path.
     SocketImpostor,
@@ -212,6 +221,8 @@ impl Code {
             Self::ServiceRendezvousKey => "config.service.rendezvous-key",
             Self::SocketDirPlatform => "config.socket-dir.platform",
             Self::SocketRunning => "config.socket.running",
+            Self::ServicePresent => "config.service.present",
+            Self::ServicePresence => "config.service.presence",
             Self::SocketImpostor => "config.socket.impostor",
             Self::OwningConnectionUnusable => "config.owning-connection.unusable",
             Self::OnionKeyMissing => "config.onion-key.missing",
@@ -518,6 +529,16 @@ impl Diagnostic {
                 p("instance"),
                 p("path")
             ),
+            Code::ServicePresent => format!(
+                "a Shekyl node is already running on this computer as a service for {} ({}); this computer's node is the service, so a node run as this user starts beside it only as a named `--instance` with its own `--data-dir`",
+                p("network"),
+                p("state")
+            ),
+            Code::ServicePresence => format!(
+                "whether a Shekyl node runs on this computer as a service for {} could not be told: {}; a node run as this user does not start until it can be",
+                p("network"),
+                p("found")
+            ),
             Code::SocketImpostor => format!(
                 "the owner's socket path {} is held by something that is not this account's daemon ({}); remove it once you know what put it there",
                 p("path"),
@@ -655,6 +676,8 @@ mod tests {
             Code::ReplaceReadOnly,
             Code::ServiceRendezvousKey,
             Code::SocketRunning,
+            Code::ServicePresent,
+            Code::ServicePresence,
             Code::SocketImpostor,
             Code::OwningConnectionUnusable,
             Code::OnionKeyMissing,

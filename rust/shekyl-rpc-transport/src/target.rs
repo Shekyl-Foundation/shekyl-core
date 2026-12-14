@@ -101,6 +101,10 @@ pub enum ResolveFault {
     /// a wallet has no door to it: the fact [`local::LocalFault::Service`]
     /// says on the owner's leg, with the record's `view` as it names it.
     Service(Option<std::net::SocketAddr>),
+    /// This computer's service could not be resolved: it serves no client
+    /// yet, its presence could not be told, or its record cannot be read.
+    /// No other door is tried.
+    Local(local::LocalFault),
 }
 
 impl From<channel::ChannelFault> for ResolveFault {
@@ -114,6 +118,7 @@ impl From<ResolveFault> for RpcError {
         match fault {
             ResolveFault::Channel(fault) => fault.into(),
             ResolveFault::Service(view) => Self::Service(view),
+            ResolveFault::Local(fault) => local::rpc_error(fault),
         }
     }
 }
@@ -121,17 +126,20 @@ impl From<ResolveFault> for RpcError {
 /// The enrolled channel for a local service, or `None` when the owner
 /// rendezvous is the door.
 ///
-/// The owner socket wins when its path exists: the owner dial verifies the
-/// peer, including a stale socket. A service record is the door only when
-/// that path is absent. The record's channel must be loopback. An unreadable
-/// record is a refusal, so a caller cannot fall through to another transport.
+/// This computer's service comes first (RT-16; RT-W14 §3.4): its presence
+/// is checked, and a serving service's record is the door, whatever this
+/// account's own rendezvous holds; the owner's rendezvous is the door only
+/// when no service is there. The record's channel must be loopback. A
+/// service that cannot be resolved is a refusal, so a caller cannot fall
+/// through to another transport.
 ///
 /// # Errors
 ///
 /// [`ResolveFault::Service`] for a service that publishes no channel;
-/// otherwise [`ResolveFault::Channel`]: a malformed or unreadable service
-/// record, a channel that is not loopback, an unusable bundle, or an
-/// account identity that needs enrollment.
+/// [`ResolveFault::Local`] for a service that serves no client yet, whose
+/// presence could not be told, or whose record cannot be read; otherwise
+/// [`ResolveFault::Channel`]: a channel that is not loopback, an unusable
+/// bundle, or an account identity that needs enrollment.
 pub fn service_channel(
     local: &local::LocalTarget,
     network: shekyl_network::Network,
@@ -150,20 +158,7 @@ pub fn service_channel(
 fn service_leg(
     local: &local::LocalTarget,
 ) -> Result<Option<(channel::Leg, StaticPublic)>, ResolveFault> {
-    if let Some(owner) = local.path() {
-        match std::fs::symlink_metadata(owner) {
-            Ok(_) => return Ok(None),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(channel::ChannelFault::Local(format!(
-                    "cannot inspect the owner rendezvous {}: {error}",
-                    owner.display()
-                ))
-                .into())
-            }
-        }
-    }
-    let Some(record) = local.service()? else {
+    let Some(record) = local.service_here().map_err(ResolveFault::Local)? else {
         return Ok(None);
     };
     let Some(service) = record.channel else {
@@ -348,6 +343,11 @@ mod tests {
     /// [`ResolveFault::Service`], which every client says in the service's
     /// own words ([`RpcError::Service`], as the owner's leg says it). Red
     /// edit: refuse it as `ChannelFault::Local` again.
+    ///
+    /// **The service is the door whatever this account's rendezvous
+    /// holds** (RT-W14 §3.4): this account's own rendezvous is there too,
+    /// and the service still wins. Red edit: return the owner's door when
+    /// its path exists, before `service_here`, as the wallet did.
     #[test]
     fn a_service_with_no_channel_is_the_service_s_refusal() {
         let owner = tempfile::tempdir().unwrap();
@@ -358,6 +358,11 @@ mod tests {
             Some(owner.path()),
             Some(service.path()),
         );
+        std::fs::write(local.path().unwrap(), b"this account's rendezvous").unwrap();
+        local
+            .service_presence()
+            .unwrap()
+            .stand(Some(shekyl_rpc_rendezvous::StandIn::Serving));
         std::fs::write(
             shekyl_rpc_rendezvous::service_record_path(
                 service.path(),

@@ -118,7 +118,8 @@ pub fn network_key(rendezvous_key: &str, network: shekyl_network::Network) -> St
 /// under its network's subkey of [`RENDEZVOUS_KEY`] (Rick, 2026-11-18): a local
 /// account can hold a world-readable file open without delete sharing and
 /// so block the service's publish, and nothing holds a registry value.
-/// [`Self::read`] is the one reader over both.
+/// [`Self::read_published`] and [`crate::Present::record`] read both
+/// through one reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServiceRecordAt {
     /// A file.
@@ -159,13 +160,26 @@ impl ServiceRecordAt {
         }
     }
 
+    /// The record's bytes, or `None` when there is none, for the daemon
+    /// that published it: it removes the record on a clean stop only while
+    /// it is still the one it wrote. A client reads the record through
+    /// [`crate::Present::record`] alone, once a presence check has found
+    /// the service serving: a record a crash left is not a service.
+    ///
+    /// # Errors
+    ///
+    /// The record is there and could not be read.
+    pub fn read_published(&self) -> std::io::Result<Option<Vec<u8>>> {
+        self.read_through_presence()
+    }
+
     /// The record's bytes, or `None` when there is none.
     ///
     /// # Errors
     ///
     /// The record is there and could not be read (a denied read is not an
     /// absent node).
-    pub fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
+    pub(crate) fn read_through_presence(&self) -> std::io::Result<Option<Vec<u8>>> {
         match self {
             Self::File(path) => match std::fs::read(path) {
                 Ok(bytes) => Ok(Some(bytes)),
@@ -627,10 +641,13 @@ mod service_directories {
         std::fs::create_dir_all(&dir).unwrap();
         let network_id = [1u8; crate::NETWORK_ID_LEN];
         let at = ServiceRecordAt::file(&dir, &network_id, &Instance::Default);
-        assert_eq!(at.read().unwrap(), None);
+        assert_eq!(at.read_published().unwrap(), None);
         let path = super::service_record_path(&dir, &network_id, &Instance::Default);
         std::fs::write(&path, b"record").unwrap();
-        assert_eq!(at.read().unwrap().as_deref(), Some(&b"record"[..]));
+        assert_eq!(
+            at.read_published().unwrap().as_deref(),
+            Some(&b"record"[..])
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

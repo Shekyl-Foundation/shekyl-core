@@ -24,11 +24,19 @@
 //! failure type and no conversion into the HTTP transport's: a fold into a
 //! connection error would make the security failure retryable.
 //!
-//! When no node of this account is there, "this computer" may be a service
-//! (RT-16). A target that knows the service's rendezvous directory reads the
-//! service's record only to say so ([`LocalFault::Service`], with the view
-//! listener it names, if any). It dials nothing the record names: a wallet
-//! reaches a service over the channel, from RT-W12 (Rick, 2026-11-17).
+//! **"This computer" is the service when one is there** (RT-16; RT-W14
+//! §3.4): every dial checks the service's presence first
+//! ([`shekyl_rpc_rendezvous::PresenceAt`]), and only then reads the
+//! service's record or tries this account's own node. A serving service is
+//! said ([`LocalFault::Service`], with the view listener its record names,
+//! if any), and its record names nothing this leg dials: a wallet reaches a
+//! service over the channel, from RT-W12 (Rick, 2026-11-17). A service that
+//! holds its network and serves no client yet is
+//! [`LocalFault::ServiceNotServing`]; a presence check that finds neither
+//! presence nor absence is [`LocalFault::ServiceCheck`], a hard stop as a
+//! failed peer check is. Only an absent service lets the owner's leg be
+//! dialled, so a stale owner's socket never masks a service, and a record a
+//! crash left is never read.
 //!
 //! [`LocalRpc`] is the target behind the async [`Rpc`] trait, for the wallet
 //! engine: each call runs on the blocking pool, one connection each.
@@ -49,7 +57,10 @@ use std::sync::Arc;
 
 use shekyl_network::Network;
 use shekyl_rpc_client::{Rpc, RpcError};
-use shekyl_rpc_rendezvous::{rendezvous_name, Instance, ServiceRecord};
+use shekyl_rpc_rendezvous::{
+    rendezvous_name, Held, Instance, Presence, PresenceAt, PresenceFault, ServiceRecord,
+    ServiceRecordAt,
+};
 use shekyl_rpc_types::endpoint::JSON_RPC_PATH;
 use zeroize::Zeroizing;
 
@@ -93,15 +104,29 @@ pub enum LocalFault {
     /// Something other than this account's node is at the rendezvous: a
     /// peer that fails the check. A hard stop: never retried.
     PeerCheck(String),
-    /// No node of this account is there, and this computer's node is a
-    /// service: its record says so. `view` is the service's view listener
-    /// when it has one. Nothing was dialled.
+    /// This computer's node is a service, serving: its record says so.
+    /// `view` is the service's view listener when it has one. Nothing was
+    /// dialled.
     Service {
         /// The network and instance looked for.
         node: String,
         /// The service's view listener, as its record names it.
         view: Option<SocketAddr>,
     },
+    /// This computer's node is a service that holds its network and serves
+    /// no client now: starting (its store's repair can take minutes),
+    /// stopping or paused. No other node is tried.
+    ServiceNotServing {
+        /// The network looked for.
+        node: String,
+        /// What the service is doing.
+        held: Held,
+    },
+    /// Whether this computer's node is a service could not be told:
+    /// something other than the service is at its place, or the place
+    /// cannot be read. A hard stop, as a failed peer check: never retried,
+    /// and no other node is tried.
+    ServiceCheck(PresenceFault),
     /// The node did not answer: a timeout, a busy pipe, a broken exchange.
     Unreachable(String),
 }
@@ -111,7 +136,7 @@ impl LocalFault {
     /// failure and do not retry, here or on any other leg.
     #[must_use]
     pub fn is_security_failure(&self) -> bool {
-        matches!(self, Self::PeerCheck(_))
+        matches!(self, Self::PeerCheck(_) | Self::ServiceCheck(_))
     }
 }
 
@@ -147,6 +172,30 @@ impl fmt::Display for LocalFault {
                 )
             }
             Self::Service { view, .. } => f.write_str(&shekyl_rpc_client::service_refusal(*view)),
+            Self::ServiceNotServing { node, held } => match held {
+                Held::Paused => write!(
+                    f,
+                    "The Shekyl node on this computer for {node} runs as a service and is paused."
+                ),
+                Held::Starting | Held::Stopping => write!(
+                    f,
+                    "The Shekyl node on this computer for {node} runs as a service and is {}. \
+                     Try again shortly.",
+                    held.words()
+                ),
+            },
+            Self::ServiceCheck(fault) => match fault {
+                PresenceFault::NotTheService(detail) => write!(
+                    f,
+                    "Something other than this computer's Shekyl service node is at its place. \
+                     Not connecting. ({detail})"
+                ),
+                PresenceFault::Unreadable(detail) => write!(
+                    f,
+                    "Whether this computer runs its Shekyl node as a service could not be read. \
+                     Not connecting. ({detail})"
+                ),
+            },
         }
     }
 }
@@ -155,15 +204,22 @@ impl std::error::Error for LocalFault {}
 
 /// A run-as-me daemon's owner's leg: "this computer" (the default instance
 /// in the account's own directory), or an instance or a directory named by
-/// the caller; and, when given, the service's rendezvous directory, read
-/// only to say that this computer's node is a service.
+/// the caller; and, when given, this computer's service, checked first.
 #[derive(Clone, Debug)]
 pub struct LocalTarget {
     node: String,
     /// The owner's rendezvous; `None` when the account has no root for one.
     path: Option<PathBuf>,
-    /// The service's record for the same network and instance.
-    service_record: Option<shekyl_rpc_rendezvous::ServiceRecordAt>,
+    /// This computer's service for the same network.
+    service: Option<ServicePlace>,
+}
+
+/// Where this computer's service shows its presence, and its record, which
+/// is read only once the presence check finds it serving.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ServicePlace {
+    presence: PresenceAt,
+    record: ServiceRecordAt,
 }
 
 /// The stream the owner's leg is.
@@ -175,11 +231,12 @@ pub type LocalStream = std::os::unix::net::UnixStream;
 pub type LocalStream = shekyl_win_sec::VerifiedPipe;
 
 impl LocalTarget {
-    /// "This computer" for `network`: the default instance in this
-    /// account's rendezvous directory, and the service's record
-    /// (`shekyl_rpc_rendezvous::service_record_at`: the file in the
-    /// service's fixed rendezvous directory, or on Windows the registry
-    /// value), consulted only when no node of this account is there.
+    /// "This computer" for `network`: this computer's service, whose
+    /// presence ([`shekyl_rpc_rendezvous::presence_at`]) is checked first
+    /// and whose record (`shekyl_rpc_rendezvous::service_record_at`: the
+    /// file in the service's fixed rendezvous directory, or on Windows the
+    /// registry value) is read only when it serves; otherwise the default
+    /// instance in this account's rendezvous directory.
     ///
     /// The one way a client names "this computer" (Rick, 2026-11-18): the
     /// network is all it gives. The directories are this account's and
@@ -187,15 +244,21 @@ impl LocalTarget {
     /// leave the service's out.
     #[must_use]
     pub fn this_computer(network: Network) -> Self {
-        let service_record = shekyl_rpc_rendezvous::service_record_at(network, &Instance::Default);
-        Self::at(network, &Instance::Default, None, service_record)
+        let service = shekyl_rpc_rendezvous::presence_at(network)
+            .zip(shekyl_rpc_rendezvous::service_record_at(
+                network,
+                &Instance::Default,
+            ))
+            .map(|(presence, record)| ServicePlace { presence, record });
+        Self::at(network, &Instance::Default, None, service)
     }
 
     /// **A test's override.** `instance` of `network` in the directory
-    /// `dir` (a test host's `rpc-socket-dir`), with the service's record
-    /// looked for in `service_rendezvous`, each `None` for none: a test
-    /// node lives in directories of its own, which "this computer" does not
-    /// name. Behind the `test-override` feature, which
+    /// `dir` (a test host's `rpc-socket-dir`), with a service's record
+    /// looked for in `service_rendezvous` and its presence a stand-in there
+    /// ([`PresenceAt::stand_in`], set through [`Self::service_presence`]),
+    /// each `None` for none: a test node lives in directories of its own,
+    /// which "this computer" does not name. Behind the `test-override` feature, which
     /// `scripts/ci/check_test_only_features.py` holds to dev-dependency
     /// edges: a production client cannot name a directory, and so cannot
     /// name a wrong one.
@@ -207,21 +270,31 @@ impl LocalTarget {
         dir: Option<&Path>,
         service_rendezvous: Option<&Path>,
     ) -> Self {
-        let service_record = service_rendezvous.map(|dir| {
-            shekyl_rpc_rendezvous::ServiceRecordAt::file(dir, &network.network_id(), instance)
+        let network_id = network.network_id();
+        let service = service_rendezvous.map(|dir| ServicePlace {
+            presence: PresenceAt::stand_in(dir, &network_id, instance),
+            record: ServiceRecordAt::file(dir, &network_id, instance),
         });
-        Self::at(network, instance, dir, service_record)
+        Self::at(network, instance, dir, service)
+    }
+
+    /// **A test's override.** The stand-in for the service's presence a
+    /// [`Self::test_override`] target checks, when it has one.
+    #[cfg(any(test, feature = "test-override"))]
+    #[must_use]
+    pub fn service_presence(&self) -> Option<&PresenceAt> {
+        self.service.as_ref().map(|place| &place.presence)
     }
 
     /// `instance` of `network`, in `dir` when given, otherwise in this
-    /// account's rendezvous directory; and the service's record at
-    /// `service_record`, when given. An account with no root is
+    /// account's rendezvous directory; and this computer's service at
+    /// `service`, when given. An account with no root is
     /// [`LocalFault::NoPlace`] at the dial, unless a service is there.
     fn at(
         network: Network,
         instance: &Instance,
         dir: Option<&Path>,
-        service_record: Option<shekyl_rpc_rendezvous::ServiceRecordAt>,
+        service: Option<ServicePlace>,
     ) -> Self {
         let node = match instance {
             Instance::Default => network.name().to_owned(),
@@ -237,7 +310,7 @@ impl LocalTarget {
         Self {
             node,
             path: dir.map(|dir| dir.join(shekyl_rpc_rendezvous::file_name(&name))),
-            service_record,
+            service,
         }
     }
 
@@ -248,80 +321,78 @@ impl LocalTarget {
         self.path.as_deref()
     }
 
-    /// The service published for this local target. An unreadable record
-    /// is a refusal, so callers cannot fall through to another transport.
-    /// The choice between this record and the owner socket is
-    /// [`crate::service_channel`].
-    pub(crate) fn service(&self) -> Result<Option<ServiceRecord>, super::channel::ChannelFault> {
-        let Some(place) = &self.service_record else {
+    /// This computer's service, checked before anything of this account's
+    /// own node (RT-W14 §3.4): `None` when it is absent, so the owner's leg
+    /// is the door; its record when it serves. The record is read only
+    /// through the presence check's proof, so a record a crash left is not
+    /// a service. [`crate::service_channel`], the owner's dial and the
+    /// CLI's node words all read it here: one order for every client.
+    ///
+    /// # Errors
+    ///
+    /// [`LocalFault::ServiceNotServing`], [`LocalFault::ServiceCheck`], or
+    /// [`LocalFault::Unreachable`] for a serving service's record that
+    /// cannot be read or is not one this build reads. Each is a refusal:
+    /// no caller falls through to another node.
+    pub fn service_here(&self) -> Result<Option<ServiceRecord>, LocalFault> {
+        let Some(place) = &self.service else {
             return Ok(None);
         };
-        let bytes = place.read().map_err(|e| {
-            super::channel::ChannelFault::Local(format!("service record {place}: {e}"))
-        })?;
-        bytes
-            .map(|bytes| {
-                ServiceRecord::parse(&bytes).ok_or_else(|| {
-                    super::channel::ChannelFault::Local(format!(
-                        "invalid service record at {place}"
-                    ))
-                })
-            })
-            .transpose()
+        let present = match place.presence.check() {
+            Ok(Presence::Absent) => return Ok(None),
+            Ok(Presence::Held(held)) => return Err(self.not_serving(held)),
+            Ok(Presence::Serving(present)) => present,
+            Err(fault) => return Err(LocalFault::ServiceCheck(fault)),
+        };
+        let record = &place.record;
+        match present.record(record) {
+            Ok(Some(bytes)) => ServiceRecord::parse(&bytes).map(Some).ok_or_else(|| {
+                LocalFault::Unreachable(format!(
+                    "{record} is not a service's rendezvous record this build reads"
+                ))
+            }),
+            // Present and not yet published: a service binds its presence
+            // before it publishes its record.
+            Ok(None) => Err(self.not_serving(Held::Starting)),
+            Err(e) => Err(LocalFault::Unreachable(format!(
+                "the service's record {record} cannot be read: {e}"
+            ))),
+        }
+    }
+
+    fn not_serving(&self, held: Held) -> LocalFault {
+        LocalFault::ServiceNotServing {
+            node: self.node.clone(),
+            held,
+        }
     }
 
     /// Connect to the owner's leg and check its peer.
     ///
     /// # Errors
     ///
-    /// [`LocalFault`]: not running (or a service is), stale, another
-    /// session, a failed peer check, or a dial that failed otherwise.
+    /// [`LocalFault`]: a service is this computer's node (serving, or not
+    /// serving yet), its presence could not be told, or the owner's leg is
+    /// not running, stale, in another session, fails the peer check, or
+    /// did not answer.
     pub fn dial(&self) -> Result<LocalStream, LocalFault> {
         self.dial_by(None)
     }
 
-    /// The dial, bounded by `deadline` when given. No node of this account
-    /// at the rendezvous is the service's record's question.
+    /// The dial, bounded by `deadline` when given: this computer's service
+    /// first, and the owner's leg only when no service is there.
     fn dial_by(&self, deadline: Option<Instant>) -> Result<LocalStream, LocalFault> {
+        if let Some(record) = self.service_here()? {
+            return Err(LocalFault::Service {
+                node: self.node.clone(),
+                view: record.view,
+            });
+        }
         match &self.path {
-            Some(path) => match dial(&self.node, path, deadline) {
-                Err(LocalFault::NotRunning { .. }) => Err(self.nothing_here(false)),
-                other => other,
-            },
-            None => Err(self.nothing_here(true)),
-        }
-    }
-
-    /// No node of this account: a service, if its record is there, or
-    /// [`LocalFault::NotRunning`] ([`LocalFault::NoPlace`] when the account
-    /// has no root). The record is read and nothing it names is dialled.
-    fn nothing_here(&self, no_place: bool) -> LocalFault {
-        if let Some(record) = &self.service_record {
-            match record.read() {
-                Ok(Some(bytes)) => {
-                    return match ServiceRecord::parse(&bytes) {
-                        Some(found) => LocalFault::Service {
-                            node: self.node.clone(),
-                            view: found.view,
-                        },
-                        None => LocalFault::Unreachable(format!(
-                            "{record} is not a service's rendezvous record this build reads"
-                        )),
-                    };
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    return LocalFault::Unreachable(format!(
-                        "the service's record {record} cannot be read: {e}"
-                    ))
-                }
-            }
-        }
-        let node = self.node.clone();
-        if no_place {
-            LocalFault::NoPlace { node }
-        } else {
-            LocalFault::NotRunning { node }
+            Some(path) => dial(&self.node, path, deadline),
+            None => Err(LocalFault::NoPlace {
+                node: self.node.clone(),
+            }),
         }
     }
 
@@ -938,11 +1009,13 @@ impl Rpc for LocalRpc {
 pub fn rpc_error(fault: LocalFault) -> RpcError {
     match fault {
         LocalFault::PeerCheck(detail) => RpcError::PeerCheck(detail),
+        check @ LocalFault::ServiceCheck(_) => RpcError::PeerCheck(check.to_string()),
         LocalFault::Service { view, .. } => RpcError::Service(view),
         other @ (LocalFault::NoPlace { .. }
         | LocalFault::NotRunning { .. }
         | LocalFault::Stale { .. }
         | LocalFault::OtherSession
+        | LocalFault::ServiceNotServing { .. }
         | LocalFault::Unreachable(_)) => RpcError::ConnectionError(other.to_string()),
     }
 }
@@ -951,28 +1024,34 @@ pub fn rpc_error(fault: LocalFault) -> RpcError {
 mod tests {
     use super::*;
 
-    /// **"This computer" names the service's record itself** (Rick,
-    /// 2026-11-18). A client gives its network and nothing else, and the
-    /// target it gets looks for the service's record where this platform
-    /// keeps it (the file, or on Windows the registry value), under this
-    /// network's name for the default instance. Pure: nothing is dialled and no host is needed.
-    /// Red edit: have `this_computer` pass `None` for the service
-    /// directory; every client then stops seeing a service, silently.
+    /// **"This computer" names the service itself** (Rick, 2026-11-18;
+    /// RT-W14 §3.1). A client gives its network and nothing else, and the
+    /// target it gets checks the service's presence where this platform
+    /// shows it (the socket, or on Windows the service manager's entry) and
+    /// reads the record where this platform keeps it (the file, or on
+    /// Windows the registry value), under this network's name for the
+    /// default instance. Pure: nothing is dialled and no host is needed.
+    /// Red edit: have `this_computer` pass `None` for the service; every
+    /// client then stops seeing a service, silently.
     #[test]
-    fn this_computer_names_the_service_s_directory_itself() {
+    fn this_computer_names_the_service_itself() {
         let target = LocalTarget::this_computer(Network::Regtest);
-        let expected =
-            shekyl_rpc_rendezvous::service_record_at(Network::Regtest, &Instance::Default);
-        assert_eq!(target.service_record, expected);
-        // Every platform with a row, and Windows' registry value, is a
-        // place, so this is not a comparison of two absences there.
+        let expected = shekyl_rpc_rendezvous::presence_at(Network::Regtest)
+            .zip(shekyl_rpc_rendezvous::service_record_at(
+                Network::Regtest,
+                &Instance::Default,
+            ))
+            .map(|(presence, record)| ServicePlace { presence, record });
+        assert_eq!(target.service, expected);
+        // Every platform with a row, and Windows, is a place, so this is
+        // not a comparison of two absences there.
         if cfg!(any(
             target_os = "linux",
             target_os = "freebsd",
             target_os = "macos",
             windows
         )) {
-            assert!(target.service_record.is_some());
+            assert!(target.service.is_some());
         }
     }
 
@@ -1048,13 +1127,13 @@ mod tests {
         );
     }
 
-    /// No node of this account here, and a service's record beside it
-    /// (Rick, 2026-11-17): a record with a view listener names it as the
-    /// `daemon-address` to set; one without says the node serves no wallet
-    /// leg and names `rpc-view-listen`; no record is "not running"; and a
-    /// record this build does not read is not taken for a service. Nothing
-    /// the record names is dialled. Red edit: drop the record read in
-    /// `nothing_here`, and both service cases are "not running".
+    /// A serving service here (Rick, 2026-11-17): a record with a view
+    /// listener names it as the `daemon-address` to set; one without says
+    /// the node serves no wallet leg and names `rpc-view-listen`; no
+    /// service is "not running"; and a record this build does not read is
+    /// not taken for a service. Nothing the record names is dialled. Red
+    /// edit: return `Ok(None)` from `service_here` for a serving service,
+    /// and both service cases are "not running".
     #[test]
     fn a_service_here_is_named_by_its_record_and_nothing_is_dialled() {
         let owner = tempfile::tempdir().unwrap();
@@ -1070,6 +1149,10 @@ mod tests {
             "{:?}",
             target.dial().err()
         );
+        target
+            .service_presence()
+            .unwrap()
+            .stand(Some(shekyl_rpc_rendezvous::StandIn::Serving));
 
         // Listeners at the addresses the record names: neither is dialled.
         let view = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1143,6 +1226,169 @@ mod tests {
             "{:?}",
             target.dial().err()
         );
+    }
+
+    /// A target with its own owner's directory and a stand-in service in
+    /// `service`.
+    fn with_service(owner: &Path, service: &Path) -> LocalTarget {
+        LocalTarget::test_override(
+            Network::Regtest,
+            &Instance::Default,
+            Some(owner),
+            Some(service),
+        )
+    }
+
+    /// A service's record in `service`, naming no listener.
+    fn write_record(service: &Path) {
+        std::fs::write(
+            shekyl_rpc_rendezvous::service_record_path(
+                service,
+                &Network::Regtest.network_id(),
+                &Instance::Default,
+            ),
+            ServiceRecord {
+                channel: None,
+                view: None,
+            }
+            .bytes(),
+        )
+        .unwrap();
+    }
+
+    /// **A record a crash left is not a service** (RT-W14 §3.1): with no
+    /// presence the record is not read, and this computer's node is "not
+    /// running". Red edit: read the record in `service_here` before the
+    /// presence check, and a crash's record reads as a running service.
+    #[test]
+    fn a_record_without_presence_is_not_a_service() {
+        let owner = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        let target = with_service(owner.path(), service.path());
+        write_record(service.path());
+        assert!(
+            matches!(target.dial(), Err(LocalFault::NotRunning { .. })),
+            "{:?}",
+            target.dial().err()
+        );
+    }
+
+    /// A service that holds its network and serves no client is said as
+    /// such, and no other node is tried: starting, stopping, paused, and
+    /// present with no record yet (a service binds its presence before it
+    /// publishes). Not a security failure, and to the wallet a connection
+    /// error it may retry. Red edit: return `Ok(None)` for
+    /// `Presence::Held` in `service_here`, and this computer's node reads
+    /// as "not running" while its service repairs its store.
+    #[test]
+    fn a_service_that_serves_no_client_yet_is_said_and_nothing_else_is_tried() {
+        use shekyl_rpc_rendezvous::StandIn;
+
+        let owner = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        let target = with_service(owner.path(), service.path());
+        write_record(service.path());
+        let presence = target.service_presence().unwrap();
+        for held in [Held::Starting, Held::Stopping, Held::Paused] {
+            presence.stand(Some(StandIn::Held(held)));
+            let Err(fault) = target.dial() else {
+                panic!("a service that serves no client is not dialled");
+            };
+            assert_eq!(
+                fault,
+                LocalFault::ServiceNotServing {
+                    node: "regtest".to_owned(),
+                    held
+                }
+            );
+            assert!(!fault.is_security_failure());
+            assert!(matches!(rpc_error(fault), RpcError::ConnectionError(_)));
+        }
+        std::fs::remove_file(shekyl_rpc_rendezvous::service_record_path(
+            service.path(),
+            &Network::Regtest.network_id(),
+            &Instance::Default,
+        ))
+        .unwrap();
+        presence.stand(Some(StandIn::Serving));
+        let Err(fault) = target.dial() else {
+            panic!("a service with no record yet is not dialled");
+        };
+        assert_eq!(
+            fault,
+            LocalFault::ServiceNotServing {
+                node: "regtest".to_owned(),
+                held: Held::Starting
+            }
+        );
+        let text = fault.to_string();
+        assert!(
+            text.contains("runs as a service and is starting") && text.contains("Try again"),
+            "{text}"
+        );
+    }
+
+    /// **A stale owner's socket does not mask a serving service** (RT-W14
+    /// §3.4): this account's socket, left by a node that stopped
+    /// unexpectedly, beside a serving service; the service is said. Red
+    /// edit: dial the owner's leg before `service_here`, and the client
+    /// says the node "stopped unexpectedly".
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_owner_socket_does_not_mask_a_service() {
+        let owner = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        let target = with_service(owner.path(), service.path());
+        drop(std::os::unix::net::UnixListener::bind(target.path().unwrap()).unwrap());
+        assert!(
+            matches!(target.dial(), Err(LocalFault::Stale { .. })),
+            "{:?}",
+            target.dial().err()
+        );
+        write_record(service.path());
+        target
+            .service_presence()
+            .unwrap()
+            .stand(Some(shekyl_rpc_rendezvous::StandIn::Serving));
+        assert!(
+            matches!(target.dial(), Err(LocalFault::Service { view: None, .. })),
+            "{:?}",
+            target.dial().err()
+        );
+    }
+
+    /// A presence check that finds something other than the service at
+    /// its place is a hard stop: a security failure the wallet reads as a
+    /// failed peer check, and no other node is tried. Red edit: map
+    /// `ServiceCheck` to a connection error in `rpc_error`, and the wallet
+    /// retries past it.
+    #[test]
+    fn a_failed_presence_check_is_a_hard_stop() {
+        let owner = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        let target = with_service(owner.path(), service.path());
+        std::fs::write(
+            shekyl_rpc_rendezvous::service_presence_path(
+                service.path(),
+                &Network::Regtest.network_id(),
+                &Instance::Default,
+            ),
+            b"impostor",
+        )
+        .unwrap();
+        let Err(fault) = target.dial() else {
+            panic!("a failed presence check dials nothing");
+        };
+        assert!(
+            matches!(
+                fault,
+                LocalFault::ServiceCheck(PresenceFault::NotTheService(_))
+            ),
+            "{fault:?}"
+        );
+        assert!(fault.is_security_failure());
+        assert!(fault.to_string().contains("Not connecting"), "{fault}");
+        assert!(matches!(rpc_error(fault), RpcError::PeerCheck(_)));
     }
 
     /// The failed peer check reaches the async client as its own error,
