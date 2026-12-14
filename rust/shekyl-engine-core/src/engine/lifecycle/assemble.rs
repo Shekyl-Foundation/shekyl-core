@@ -322,6 +322,8 @@ impl Engine<SoloSigner> {
             stake_intent,
             p_store_key,
             file.base_path(),
+            #[cfg(feature = "conformance")]
+            SessionRngCheck::for_open(),
         )?;
 
         // Spawn only after the opens have succeeded: nothing after this
@@ -454,6 +456,7 @@ impl Engine<SoloSigner> {
         stake_intent: Option<StakeIntent>,
         p_store_key: Option<shekyl_p_store::StoreKey>,
         wallet_path: &std::path::Path,
+        #[cfg(feature = "conformance")] rng_check: SessionRngCheck,
     ) -> Result<Option<PreparedStakeEngine>, OpenError> {
         // SA-R1-a (ARCHIVAL_STAKE_ACTIVATION_PLAN.md §5.6/§5.7, RATIFIED):
         // first-stake needs a spawned StakeEngine to assemble against BEFORE
@@ -468,14 +471,13 @@ impl Engine<SoloSigner> {
             return Ok(None);
         }
 
-        // S6 (conformance build only): grade this computer's random source
-        // before the body store opens and before any actor exists, so a
-        // refusal leaves nothing open and no actor start to fail. A failed
-        // actor start is logged by kameo as a panic; this is not one. Test
-        // builds run the grade in its own tests (`assemble_tests.rs`), so its
-        // one-in-a-million false alarm cannot fail an unrelated staker open.
-        #[cfg(all(feature = "conformance", not(test)))]
-        certify_os_rng()?;
+        // S6 (conformance build only): grade the random source before the
+        // body store opens and before any actor exists, so a refusal leaves
+        // nothing open and no actor start to fail. A failed actor start is
+        // logged by kameo as a panic; this is not one. Which source is the
+        // caller's ([`SessionRngCheck::for_open`]).
+        #[cfg(feature = "conformance")]
+        rng_check.run()?;
 
         // The blocking redb open stays here, off the actor's `on_start`.
         // A spawn without a key is an assemble bug: `file_kek` is already
@@ -586,27 +588,107 @@ struct PreparedStakeEngine {
     network: shekyl_network::NetworkId,
 }
 
-/// S6 (conformance build only): the session self-cert over this computer's
-/// OS random source. A source that cannot give bytes refuses before the
-/// grade draws from it, because the adapter's draw panics on a dead source
-/// and the open refuses rather than unwinds.
+/// S6 (conformance build only): a random source whose every read can fail.
+/// The self-cert draws through it, so a source that dies during the grade
+/// refuses the open instead of unwinding it.
 #[cfg(feature = "conformance")]
-fn certify_os_rng() -> Result<(), OpenError> {
-    use rand_core::RngCore as _;
-    let mut probe = [0u8; 8];
-    if let Err(error) = rand_core::OsRng.try_fill_bytes(&mut probe) {
-        tracing::error!(%error, "the stake RNG self-cert refused the open: no OS entropy");
-        return Err(OpenError::StakeRngSelfCertFailed);
-    }
-    certify_session_rng(&mut crate::engine::stake_timing::OsRngGapAdapter)
+pub(super) trait EntropySource: Send {
+    /// The next 64-bit word, or why the source gave none.
+    fn try_next_u64(&mut self) -> Result<u64, rand_core::Error>;
 }
 
-/// S6 (conformance build only): grade `rng`, and refuse the open when it
-/// draws non-conformant entry gaps. The grade's report goes to the log; the
-/// refusal is the unit [`OpenError::StakeRngSelfCertFailed`].
+/// This computer's OS random source, read fallibly.
 #[cfg(feature = "conformance")]
-fn certify_session_rng<R: shekyl_standoff::draw::GapRng>(rng: &mut R) -> Result<(), OpenError> {
-    crate::engine::stake_timing::run_session_self_cert(rng).map_err(|report| {
+struct OsEntropy;
+
+#[cfg(feature = "conformance")]
+impl EntropySource for OsEntropy {
+    fn try_next_u64(&mut self) -> Result<u64, rand_core::Error> {
+        use rand_core::RngCore as _;
+        let mut word = [0u8; 8];
+        rand_core::OsRng.try_fill_bytes(&mut word)?;
+        Ok(u64::from_le_bytes(word))
+    }
+}
+
+/// S6 (conformance build only): the random-source check a staker's open
+/// runs before it prepares the stake engine.
+#[cfg(feature = "conformance")]
+pub(super) enum SessionRngCheck {
+    /// Grade this computer's OS random source: every open outside unit
+    /// tests.
+    Os,
+    /// Grade nothing: unit-test opens, so the grade's one-in-a-million false
+    /// alarm cannot fail an unrelated test. The grade has its own tests.
+    #[cfg(test)]
+    Skip,
+    /// Grade this source: a test's.
+    #[cfg(test)]
+    Source(Box<dyn EntropySource>),
+}
+
+#[cfg(feature = "conformance")]
+impl SessionRngCheck {
+    /// The check a wallet open runs.
+    fn for_open() -> Self {
+        #[cfg(not(test))]
+        {
+            Self::Os
+        }
+        #[cfg(test)]
+        {
+            Self::Skip
+        }
+    }
+
+    fn run(self) -> Result<(), OpenError> {
+        match self {
+            Self::Os => certify_entropy(&mut OsEntropy),
+            #[cfg(test)]
+            Self::Skip => Ok(()),
+            #[cfg(test)]
+            Self::Source(mut source) => certify_entropy(source.as_mut()),
+        }
+    }
+}
+
+/// The grade's view of an [`EntropySource`]: each draw reads the source,
+/// and after its first failure the draws read nothing and give zero. The
+/// failure is kept, and a grade over it is discarded.
+#[cfg(feature = "conformance")]
+struct Graded<'a, S: EntropySource + ?Sized> {
+    source: &'a mut S,
+    failed: Option<rand_core::Error>,
+}
+
+#[cfg(feature = "conformance")]
+impl<S: EntropySource + ?Sized> shekyl_standoff::draw::GapRng for Graded<'_, S> {
+    fn next_u64(&mut self) -> u64 {
+        if self.failed.is_some() {
+            return 0;
+        }
+        self.source.try_next_u64().unwrap_or_else(|error| {
+            self.failed = Some(error);
+            0
+        })
+    }
+}
+
+/// S6 (conformance build only): grade `source`, and refuse the open, with
+/// the unit [`OpenError::StakeRngSelfCertFailed`], when it fails a read or
+/// draws non-conformant entry gaps. What failed goes to the log.
+#[cfg(feature = "conformance")]
+fn certify_entropy<S: EntropySource + ?Sized>(source: &mut S) -> Result<(), OpenError> {
+    let mut graded = Graded {
+        source,
+        failed: None,
+    };
+    let verdict = crate::engine::stake_timing::run_session_self_cert(&mut graded);
+    if let Some(error) = graded.failed {
+        tracing::error!(%error, "the stake RNG self-cert refused the open: the random source failed a read");
+        return Err(OpenError::StakeRngSelfCertFailed);
+    }
+    verdict.map_err(|report| {
         tracing::error!(?report, "the stake RNG self-cert refused the open");
         OpenError::StakeRngSelfCertFailed
     })

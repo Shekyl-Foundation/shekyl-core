@@ -500,9 +500,10 @@ pub(super) fn draw_gap_from_os() -> Result<u64, StakeEngineError> {
 
     // Entry-gap draw (S4/S5). The helper absorbs an equal pair and returns
     // `DegenerateDraw` only when the whole run collided. S6: the
-    // session-level `certify_draw` self-cert (over `OsRngGapAdapter`, gated,
-    // at session start) runs at the wallet open, before this actor exists —
-    // see `stake_timing::run_session_self_cert` and the `conformance` feature.
+    // session-level `certify_draw` self-cert (over the OS random source read
+    // fallibly, gated, at session start) runs at the wallet open, before this
+    // actor exists — see `stake_timing::run_session_self_cert` and the
+    // `conformance` feature.
     let mut rng = OsRngGapAdapter;
     draw_entry_gap_guarded(DEFAULT_ENTRY_GAP.as_blocks(), &mut rng)
         .map_err(|DegenerateDraw| StakeEngineError::RngDegeneracy)
