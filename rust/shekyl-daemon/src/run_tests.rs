@@ -156,6 +156,9 @@ fn a_stop_request_runs_the_one_stop_path() {
     let d = shekyl_os_account::test_fixture::tempdir().unwrap();
     let data = d.path().join("data");
     let log = d.path().join("shekyld.log");
+    // The lock before the node, as a run takes it: it makes the data
+    // directory owner-only, whatever the umask.
+    let lock = Lock::take(&data).expect("the data directory's lock");
     let (config, node) = offline_node(d.path(), &data, &log);
     let budget = RuntimeBudget {
         workers: NonZeroUsize::MIN,
@@ -170,10 +173,7 @@ fn a_stop_request_runs_the_one_stop_path() {
     });
     let (prepared, presence) =
         shekyl_daemon_rpc::run::prepare(None, None).expect("the RPC's runtime");
-    let held = HeldToTheEnd {
-        lock: Lock::take(&data).expect("the data directory's lock"),
-        presence,
-    };
+    let held = HeldToTheEnd { lock, presence };
     let status = supervise(
         &config,
         &pool,
@@ -321,6 +321,9 @@ fn a_tor_supervisor_the_scheduler_refuses_stops_the_daemon_failed() {
     let d = shekyl_os_account::test_fixture::tempdir().unwrap();
     let data = d.path().join("data");
     let log = d.path().join("shekyld.log");
+    // The lock before the node, as a run takes it: it makes the data
+    // directory owner-only, whatever the umask.
+    let lock = Lock::take(&data).expect("the data directory's lock");
     let (config, node) = offline_node(d.path(), &data, &log);
     // Chain sync is asked to stop first, so the network's stop is not its
     // fault; then the network's stop closes the timing engine.
@@ -344,10 +347,7 @@ fn a_tor_supervisor_the_scheduler_refuses_stops_the_daemon_failed() {
     });
     let (prepared, presence) =
         shekyl_daemon_rpc::run::prepare(None, None).expect("the RPC's runtime");
-    let held = HeldToTheEnd {
-        lock: Lock::take(&data).expect("the data directory's lock"),
-        presence,
-    };
+    let held = HeldToTheEnd { lock, presence };
     let status = supervise(
         &config,
         &pool,
