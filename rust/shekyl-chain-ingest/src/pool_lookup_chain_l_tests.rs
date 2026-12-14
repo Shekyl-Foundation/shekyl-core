@@ -376,7 +376,8 @@ async fn over_chain_l_a_reconcile_by_lookup_leaves_the_pool_the_door_does() {
         Arc::clone(&pow),
         ServiceConfig::default(),
         Follow::default(),
-    );
+    )
+    .expect("the service starts");
     let door = service.door();
     let mut source = CorpusSource::open(BufReader::new(
         File::open(at.corpus()).expect("the fetched corpus opens"),

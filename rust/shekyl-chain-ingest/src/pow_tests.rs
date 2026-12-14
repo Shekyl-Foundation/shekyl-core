@@ -295,7 +295,8 @@ async fn a_form_on_a_job_for_another_seed_ends_the_service_and_refuses_nothing()
         }),
         ServiceConfig::default(),
         crate::service::Follow::default(),
-    );
+    )
+    .expect("the service starts");
     let reply = service
         .door()
         .offer(arrival(1, 1, &blocks[0]))

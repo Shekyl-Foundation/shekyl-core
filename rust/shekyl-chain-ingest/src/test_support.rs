@@ -72,7 +72,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::{Block, BlockHeader, Input, Transaction};
 
 #[cfg(feature = "pipeline")]
-use crate::connector::{Connector, ConnectorArgs};
+use crate::connector::{Connector, ConnectorArgs, ConnectorTask, Launched};
 use crate::source::{IngestEvent, SequenceNo, Sequenced, Source};
 use crate::trace::{Digest, Facts, Trace, TraceWriter};
 use shekyl_corpus::CorpusWriter;
@@ -692,17 +692,14 @@ pub fn open_store_under(
 #[cfg(feature = "pipeline")]
 pub struct JoinedConnector {
     pub actor: kameo::actor::ActorRef<Connector>,
-    task: tokio::task::JoinHandle<
-        Result<(Connector, kameo::error::ActorStopReason), kameo::error::PanicError>,
-    >,
+    task: ConnectorTask,
 }
 
 #[cfg(feature = "pipeline")]
 impl JoinedConnector {
     pub fn spawn(args: ConnectorArgs) -> Self {
-        let prepared = kameo::actor::PreparedActor::<Connector>::new(kameo::mailbox::unbounded());
-        let actor = prepared.actor_ref().clone();
-        let task = prepared.spawn(args);
+        let Launched { actor, task } =
+            Connector::launch(args).expect("a test store starts a connector");
         Self { actor, task }
     }
 

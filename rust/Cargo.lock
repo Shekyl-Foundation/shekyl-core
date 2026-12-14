@@ -2939,6 +2939,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "zeroize",
 ]
 
