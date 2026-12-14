@@ -603,6 +603,7 @@ cleared = [
   { through = "be825c7191c60a5986d061d8b9e3f6a3ad8fb21f", reason = "#1543's review round moves the embargo rows out of verify_cost.rs into verify_cost/rows.rs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, which no code here changes, so the throughput this row prices does not move." },
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", reason = "rustc 1.97.1 pin (#1628): one comment in verify_cost.rs (`?` in a const fn, now naming rustc 1.97). The rate is the floor device's distribution OpenSSL, which no compiler of this tree builds, so the throughput this row prices does not move." },
   { through = "5fc229d4a1e238b273511dd628253d639052035a", reason = "The door's floor re-measure: verify_cost.rs's doc figures and test pins restate the new cells, and node_crypto_ms's worst-fraction pin moves to 8 inputs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, so the throughput this row prices does not move." },
+  { through = "d49118068dd2dbf166e7bf2c78d9b642fbc967b3", reason = "d49118068d: the door's floor session on fips204 0.5.1 re-cites the cells' capture in verify_cost.rs's module doc and moves the modal-hop and node-crypto-fraction test pins and comments with the cells. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
 ]
 
 [[constant]]
