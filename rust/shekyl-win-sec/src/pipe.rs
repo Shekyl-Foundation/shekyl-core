@@ -380,11 +380,9 @@ impl fmt::Display for DialError {
         match self {
             Self::Sid(e) => write!(f, "could not identify this process for the peer check: {e}"),
             Self::NotFound => f.write_str("no wallet RPC pipe is listening at the expected name"),
-            Self::Busy => write!(
-                f,
-                "the wallet RPC pipe stayed busy for as long as the dial could wait (at most {} s)",
-                BUSY_WAIT.as_secs()
-            ),
+            Self::Busy => {
+                f.write_str("the wallet RPC pipe stayed busy for as long as the dial could wait")
+            }
             Self::Open(e) => write!(f, "could not open the wallet RPC pipe: {e}"),
             // The peer check's own message already names the property and
             // the remedy (rule 82); wrapping it would bury that.
