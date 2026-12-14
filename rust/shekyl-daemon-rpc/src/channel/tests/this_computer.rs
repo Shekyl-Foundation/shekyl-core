@@ -17,7 +17,7 @@ use shekyl_rpc_rendezvous::{service_record_path, Instance, ServiceChannel, Servi
 use shekyl_rpc_transport::local::LocalTarget;
 use shekyl_rpc_transport::DaemonTransport;
 
-use super::{client, CeilingWord, Duration, Served, Value};
+use super::{client, code, CeilingWord, Duration, Served, Value};
 
 const NETWORK: Network = Network::Regtest;
 
@@ -121,10 +121,13 @@ fn on_the_channel(transport: &DaemonTransport) -> bool {
     door.on_the_channel()
 }
 
-/// A reply the node gave: a JSON-RPC `result`.
+/// A reply the node gave over the admitted channel. The served node has no
+/// node handles, so `version` reaches its handler and answers with that
+/// handler's typed refusal, as in `wallet_client`: only an admitted call
+/// gets it.
 fn answered(reply: &[u8]) {
     let reply: Value = serde_json::from_slice(reply).expect("a JSON reply");
-    assert!(reply.get("result").is_some(), "{reply}");
+    assert_eq!(code(&reply), Some("daemon.unready"), "{reply}");
 }
 
 /// **(a) The wallet first, the service later.** A wallet opened with no
@@ -198,10 +201,10 @@ async fn a_failed_peer_check_with_a_record_present_never_switches() {
 
 /// **(b) A record naming another node is refused for good.** The record
 /// names the node's address with another node's bundle: the switch is
-/// made, and the channel's handshake refuses the node as not the one the
-/// record named. The record put right does not undo it: once on the
-/// channel, the transport never reads the record again, and the channel's
-/// own refusal stands. Red edit: in `OwnerUntilService::post`, clear the
+/// made, and the node cannot read a handshake sealed to another node's key,
+/// so the channel is refused as `NotRecognised`, which stops it. The record
+/// put right does not undo it: once on the channel, the transport never
+/// reads the record again, and the channel's own refusal stands. Red edit: in `OwnerUntilService::post`, clear the
 /// door's channel when its post fails, so the next call reads the record
 /// again; the corrected record is then admitted and this fails.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -217,7 +220,7 @@ async fn a_record_naming_another_node_is_refused_and_stays_refused() {
     assert!(
         matches!(
             refused,
-            RpcError::Channel(WalletChannelFault::NotTheDaemon, _)
+            RpcError::Channel(WalletChannelFault::NotRecognised, _)
         ),
         "{refused:?}"
     );
@@ -228,7 +231,7 @@ async fn a_record_naming_another_node_is_refused_and_stays_refused() {
     assert!(
         matches!(
             again,
-            RpcError::Channel(WalletChannelFault::NotTheDaemon, _)
+            RpcError::Channel(WalletChannelFault::NotRecognised, _)
         ),
         "the channel's refusal stands; the record is not read again: {again:?}"
     );
