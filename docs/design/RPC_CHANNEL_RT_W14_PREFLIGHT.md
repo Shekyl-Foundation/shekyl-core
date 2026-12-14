@@ -61,8 +61,8 @@ library (§2, D2).
   run-as-me refusal and the watch. Both clients resolve through
   `LocalTarget::service_here`, and only a `Present` token reads the
   service's record.
-- **RT-P8 items 5, 6 and 8** ran on a Windows host in step 2 (`RPC_CHANNEL.md`
-  §9.1).
+- **RT-P8 items 5, 6 and 8** ran on a Windows host in step 2, and item 7
+  in step 3 on a Windows host and a Linux host (`RPC_CHANNEL.md` §9.1).
 
 **Not built (RT-W14's job):**
 - **The NSIS section.** The NSIS installer copies binaries and Tor and
@@ -73,7 +73,6 @@ library (§2, D2).
 - **The GUI's side of step 3** (§3.4), a paired GUI pull request.
 - **The tunnel's own account on Windows and macOS.** On Windows the tunnel
   serves consumers on loopback TCP only.
-- **RT-P8 item 7** is unrun on a real Windows host.
 - **Stale text** describing a Windows service rendezvous *directory*,
   which the registry replaced: `shekyl-daemon-config/src/platform.rs`,
   the `RENDEZVOUS_DIR` and `SERVICE_DATA_HOME` docs in
