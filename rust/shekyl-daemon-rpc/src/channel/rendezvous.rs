@@ -427,6 +427,18 @@ pub fn local_address(bound: &[SocketAddr]) -> Option<SocketAddr> {
 mod tests {
     use super::*;
 
+    /// A directory for a test's service sockets. Under `/tmp`, which is
+    /// short on every Unix: macOS's per-user temporary directory is long
+    /// enough that a socket's staging name in it passes `sun_path`'s
+    /// room (104 bytes), and the bind fails. The service's own directory
+    /// fits (`the_service_s_sockets_fit_the_socket_path`).
+    #[cfg(unix)]
+    fn socket_dir() -> tempfile::TempDir {
+        /// Short on every Unix the service runs on.
+        const SHORT_TMP: &str = "/tmp";
+        tempfile::tempdir_in(SHORT_TMP).unwrap()
+    }
+
     /// **The presence socket says the service's own state** (Rick,
     /// 2026-12-14): "starting" from its bind, then what the run moves it
     /// to; its drop removes it, and the place reads absent. It answers from
@@ -439,7 +451,7 @@ mod tests {
     fn the_presence_socket_says_the_service_s_own_state() {
         use shekyl_rpc_rendezvous::{Held, Instance, Presence, PresenceAt};
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = socket_dir();
         let network = shekyl_network::Network::Regtest;
         let path = shekyl_rpc_rendezvous::service_presence_path(
             dir.path(),
@@ -523,7 +535,7 @@ mod tests {
 
         use shekyl_rpc_rendezvous::Instance;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = socket_dir();
         let network = shekyl_network::Network::Regtest;
         let path = shekyl_rpc_rendezvous::service_presence_path(
             dir.path(),
