@@ -2712,9 +2712,9 @@ codes).
 - **The tests on the host.** On Linux, `shekyl-daemon`'s `side_by_side`
   integration tests passed 6 of 6 as the login, and
   `a_service_binds_its_presence_and_removes_it_after_its_record` passed as
-  root. On Windows, the rendezvous, options and RPC transport tests
-  passed, and so did the service-install tests except one, which failed
-  once. That test checked at once that
+  root. On Windows, the rendezvous, options, RPC transport, daemon,
+  daemon-rpc and cli tests passed, and so did the service-install tests
+  except one, which failed once. That test checked at once that
   an undone install's service was gone, and the service manager's
   deletion lags. The test now asks again until the service is gone.
 - **After.** Both hosts were left as they were found: no service, no
