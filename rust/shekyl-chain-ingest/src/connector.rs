@@ -56,10 +56,11 @@
 //! data on the reply; a fault is the reply's error; the two never meet.
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use kameo::actor::{Actor, ActorRef, WeakActorRef};
+use kameo::actor::{Actor, ActorRef, PreparedActor, WeakActorRef};
 use kameo::error::{ActorStopReason, PanicError};
 use kameo::message::{Context, Message};
 use shekyl_chain_rules::{
@@ -426,7 +427,7 @@ fn chain_tip(store: &ChainStore) -> Result<Option<ChainTip>, StoreError> {
     }))
 }
 
-/// What the actor is built from.
+/// What [`Connector::launch`] opens the actor from.
 pub struct ConnectorArgs {
     /// The store this actor alone writes. Shared, so the readers that place
     /// arrivals and answer the RPC take their snapshots off the same file
@@ -534,30 +535,28 @@ pub struct Connector {
     memo: DrawableMemo,
 }
 
-impl Actor for Connector {
-    type Args = ConnectorArgs;
-    type Error = RunFault;
+/// The connector actor's task. It ends when the actor has stopped and
+/// dropped the [`ChainStore`] it owns, so a caller that reopens the file
+/// joins it first (redb's lock is the writer's until then).
+pub type ConnectorTask = tokio::task::JoinHandle<Result<(Connector, ActorStopReason), PanicError>>;
 
-    async fn on_start(args: ConnectorArgs, _actor_ref: ActorRef<Self>) -> Result<Self, RunFault> {
-        let tip = chain_tip(&args.store)?;
-        let degraded = args
-            .store
-            .begin_read()?
-            .get_property::<FollowingDegradedCell>()?;
-        let mut connector = Self {
-            tip: tokio::sync::watch::Sender::new(TipChanged { seq: 0, tip }),
-            degraded: tokio::sync::watch::Sender::new(degraded),
-            deep_reorg: tokio::sync::watch::Sender::new(None),
-            writer: Writer::live(args.store),
-            rules: args.rules,
-            bundle_queued: args.bundle_queued,
-            ranked: args.ranked,
-            pool: args.pool,
-            memo: DrawableMemo::new(),
-        };
-        // The bundle queue and the body store are reconciled at open
-        // (SI-41): what has no holder is dropped and logged.
-        connector.reconcile_queue()?;
+/// A connector [`Connector::launch`] started: its address and its task.
+pub struct Launched {
+    /// The actor's address.
+    pub actor: ActorRef<Connector>,
+    /// The actor's task ([`ConnectorTask`]).
+    pub task: ConnectorTask,
+}
+
+impl Actor for Connector {
+    /// The connector [`Connector::launch`] built, the only way to one.
+    type Args = Self;
+    /// A start cannot fail: kameo 0.20 logs every error a start returns as
+    /// `ActorStopReason::Panicked` at ERROR, so start work that can fail
+    /// belongs in [`Connector::launch`], never in `on_start`.
+    type Error = Infallible;
+
+    async fn on_start(connector: Self, _actor_ref: ActorRef<Self>) -> Result<Self, Infallible> {
         Ok(connector)
     }
 
@@ -568,12 +567,54 @@ impl Actor for Connector {
         &mut self,
         _actor_ref: WeakActorRef<Self>,
         err: PanicError,
-    ) -> Result<ControlFlow<ActorStopReason>, RunFault> {
+    ) -> Result<ControlFlow<ActorStopReason>, Infallible> {
         Ok(ControlFlow::Break(ActorStopReason::Panicked(err)))
     }
 }
 
 impl Connector {
+    /// Open the connector over `args.store` and spawn it on the current
+    /// Tokio runtime.
+    ///
+    /// Every step of the start that can fail runs here, before the actor
+    /// exists: the tip and the `following_degraded` latch are read, and the
+    /// bundle queue is reconciled with the body store (SI-41: what has no
+    /// holder is dropped and logged). A fault comes back to the caller as
+    /// the store's error. In the actor's start kameo would have logged it as
+    /// a panic.
+    ///
+    /// # Errors
+    ///
+    /// The store's fault reading the tip or the latch, or writing the
+    /// reconcile: a store opened read-only refuses that write.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime, where the actor's task cannot be spawned.
+    pub fn launch(args: ConnectorArgs) -> Result<Launched, StoreError> {
+        let tip = chain_tip(&args.store)?;
+        let degraded = args
+            .store
+            .begin_read()?
+            .get_property::<FollowingDegradedCell>()?;
+        Self::reconcile_queue(&args.store)?;
+        let connector = Self {
+            tip: tokio::sync::watch::Sender::new(TipChanged { seq: 0, tip }),
+            degraded: tokio::sync::watch::Sender::new(degraded),
+            deep_reorg: tokio::sync::watch::Sender::new(None),
+            writer: Writer::live(args.store),
+            rules: args.rules,
+            bundle_queued: args.bundle_queued,
+            ranked: args.ranked,
+            pool: args.pool,
+            memo: DrawableMemo::new(),
+        };
+        let prepared = PreparedActor::<Self>::new(kameo::mailbox::unbounded());
+        let actor = prepared.actor_ref().clone();
+        let task = prepared.spawn(connector);
+        Ok(Launched { actor, task })
+    }
+
     /// Write the `following_degraded` latch if it is clear, and publish
     /// the evidence on the watch. `true` when this call set it. One
     /// writer: the connector's own transaction (DX-Q2 item 8).

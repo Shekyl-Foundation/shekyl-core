@@ -154,6 +154,12 @@ forge = [
     "dep:tempfile",
 ]
 
+# A refused connector start is logged as the caller's fault, not as a
+# panic. Its own binary: it sets the process's log subscriber.
+[[test]]
+name = "connector_launch_log"
+required-features = ["pipeline"]
+
 # The block path's instruction counts (BENCHMARK_ALIGNMENT.md BA-T2,
 # BA-T41): form, connect with its commit, pop and three store reads, over
 # committed blocks of four transactions. The per-PR capture.
@@ -382,6 +388,10 @@ shekyl-levin = { path = "../shekyl-levin" }
 # Each test store's own directory (`test_support::tmp`), which takes the
 # store's sidecar files with it when the test ends.
 tempfile = { workspace = true }
+# The process's log, captured by `tests/connector_launch_log.rs` to show
+# a refused connector start is not logged as a panic. Already a dependency
+# of shekyl-daemon and shekyl-logging (rule 17); test-only here.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 # Its workers' ledger rows, counted by the same tests.
 shekyl-thread-ledger = { path = "../shekyl-thread-ledger" }
 # `BoundTx::modify` for the below-horizon test's edited body (TEST_ONLY,

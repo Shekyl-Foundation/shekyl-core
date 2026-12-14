@@ -315,7 +315,8 @@ pub(crate) fn service(name: &str, substrate: Arc<Gated>, config: ServiceConfig) 
             substrate,
             config,
             super::Follow::default(),
-        ),
+        )
+        .expect("the service starts"),
         _path: path,
     }
 }
@@ -341,7 +342,8 @@ pub(crate) fn service_under(
             substrate,
             config,
             super::Follow::default(),
-        ),
+        )
+        .expect("the service starts"),
         _path: path,
     }
 }
@@ -513,7 +515,8 @@ async fn a_form_that_faults_fails_the_service_before_the_run_lands() {
         }),
         ServiceConfig::default(),
         super::Follow::default(),
-    );
+    )
+    .expect("the service starts");
     let door = service.door();
     let span = blocks
         .iter()
@@ -1004,7 +1007,8 @@ fn service_with_clock(
                 config,
                 super::Follow::default(),
                 clock,
-            ),
+            )
+            .expect("the service starts"),
             _path: path,
         },
         millis,
@@ -1390,7 +1394,8 @@ async fn the_follower_posts_while_synced_and_withdraws_while_behind() {
             pool: None,
             ..Default::default()
         },
-    );
+    )
+    .expect("the service starts");
     let mut followed = service.followed();
     let until_followed = |followed: &mut tokio::sync::watch::Receiver<u64>, seq: u64| {
         let mut followed = followed.clone();
@@ -1674,7 +1679,8 @@ fn service_mining(
                 pool: None,
                 ..Default::default()
             },
-        ),
+        )
+        .expect("the service starts"),
         _path: path,
     };
     (service, posting)
@@ -1800,7 +1806,8 @@ impl SeatedPool {
                 pool: Some(super::PoolWiring { node: owner.node() }),
                 ..Default::default()
             },
-        );
+        )
+        .expect("the service starts");
         Self {
             service,
             board,
@@ -2340,6 +2347,7 @@ fn miner_follow(
             ..Default::default()
         },
     )
+    .expect("the service starts")
 }
 
 fn report(done: &std::sync::mpsc::Sender<bool>, stopped: bool) {
@@ -3073,7 +3081,8 @@ async fn a_closed_frontier_ranks_without_it_and_the_service_keeps_serving() {
             frontier: Some(listening),
             ..Default::default()
         },
-    );
+    )
+    .expect("the service starts");
     offer_all(&service, 1, &blocks[..2]).await;
     frontier.send_replace(Some(Frontier {
         seed: ahead,

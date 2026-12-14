@@ -328,11 +328,11 @@ mod vectors_tests;
 
 #[cfg(feature = "pipeline")]
 pub use connector::{
-    AltBlocksHeld, Applied, Apply, ChainFacts, ChainTip, Connector, ConnectorArgs, Digest, HashAt,
-    OfferAlt, Offered, PlanMismatchReason, PlannedBlock, PlannedDemotion, PlannedPromotion,
-    PopBeyondReorgCap, PopBlocks, RaiseAlarm, RefusePromotion, Reorganize, Rewind, Rewound, RunEnd,
-    RunFault, SwitchDone, SwitchPlan, Switched, TableRows, TemplateFacts, TipChanged,
-    WatchDeepReorg, WatchLatch, WatchTip,
+    AltBlocksHeld, Applied, Apply, ChainFacts, ChainTip, Connector, ConnectorArgs, ConnectorTask,
+    Digest, HashAt, Launched, OfferAlt, Offered, PlanMismatchReason, PlannedBlock, PlannedDemotion,
+    PlannedPromotion, PopBeyondReorgCap, PopBlocks, RaiseAlarm, RefusePromotion, Reorganize,
+    Rewind, Rewound, RunEnd, RunFault, SwitchDone, SwitchPlan, Switched, TableRows, TemplateFacts,
+    TipChanged, WatchDeepReorg, WatchLatch, WatchTip,
 };
 pub use corpus::CorpusSource;
 #[cfg(feature = "fetch")]
