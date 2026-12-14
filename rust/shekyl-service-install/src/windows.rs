@@ -81,7 +81,10 @@ fn prepare(plan: &Plan, made: &mut Vec<Made>, report: &mut Report) -> Result<(),
         .map_err(os("reading the services"))?
         .is_some()
     {
-        return Err(Refusal::Installed(plan.name.clone()));
+        return Err(Refusal::Installed {
+            name: plan.name.clone(),
+            network: plan.network,
+        });
     }
     check_keys(plan)?;
     make(plan, &manager, &command_line, made, report)
@@ -103,7 +106,10 @@ fn make(
             account: &account,
         })
         .map_err(|fault| match fault {
-            scm::CreateFault::Exists => Refusal::Installed(plan.name.clone()),
+            scm::CreateFault::Exists => Refusal::Installed {
+                name: plan.name.clone(),
+                network: plan.network,
+            },
             scm::CreateFault::Os(error) => os("registering the service")(error),
         })?;
     made.push(Made::Service(plan.name.clone()));

@@ -628,7 +628,12 @@ pub enum Refusal {
         writers: Vec<String>,
     },
     /// The service is already installed.
-    Installed(String),
+    Installed {
+        /// The service's name.
+        name: String,
+        /// Its network, whose removal the refusal names.
+        network: Network,
+    },
     /// No service of that name is installed, and nothing of it is left.
     NotInstalled(String),
     /// A registry key this install would create already exists.
@@ -675,7 +680,7 @@ impl Refusal {
             Self::NotElevated => "service.elevation",
             Self::NoExecutable(_) => "service.executable",
             Self::Path { .. } | Self::Aside { .. } | Self::Writable { .. } => "service.path",
-            Self::Installed(_) => "service.installed",
+            Self::Installed { .. } => "service.installed",
             Self::NotInstalled(_) => "service.not-installed",
             Self::KeyExists(_) | Self::KeyDescriptor(_) => "service.registry",
             Self::Mismatch { .. } => "service.read-back",
@@ -720,10 +725,11 @@ impl fmt::Display for Refusal {
                 path.display(),
                 writers.join(", ")
             ),
-            Self::Installed(name) => write!(
+            Self::Installed { name, network } => write!(
                 f,
                 "The service {name} is already installed. To install it again, remove it \
-                 first with: shekyl-cli service daemon remove"
+                 first with: {}",
+                remove_command(*network)
             ),
             Self::NotInstalled(name) => write!(f, "No service {name} is installed."),
             Self::KeyExists(key) => write!(

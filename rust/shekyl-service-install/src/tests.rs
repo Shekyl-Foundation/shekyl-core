@@ -491,7 +491,10 @@ fn each_refusal_kind_has_its_own_code() {
             path: PathBuf::new(),
             writers: Vec::new(),
         },
-        Refusal::Installed(String::new()),
+        Refusal::Installed {
+            name: String::new(),
+            network: Network::Testnet,
+        },
         Refusal::NotInstalled(String::new()),
         Refusal::KeyExists(String::new()),
         Refusal::Mismatch {
@@ -518,6 +521,23 @@ fn each_refusal_kind_has_its_own_code() {
     let before = codes.len();
     codes.dedup();
     assert_eq!(codes.len(), before);
+}
+
+/// A service already installed names the removal on its own network: the
+/// CLI's default is mainnet, so a bare removal after a testnet refusal
+/// would remove mainnet's service. Red edit: spell the removal without the
+/// network, and every network but mainnet fails here.
+#[test]
+fn an_installed_service_names_its_networks_removal() {
+    for network in Network::ALL {
+        let refusal = Refusal::Installed {
+            name: shekyl_rpc_rendezvous::daemon_service_name(network),
+            network,
+        };
+        let text = refusal.to_string();
+        assert!(text.ends_with(&remove_command(network)), "{text}");
+        assert!(text.contains(&format!("--network {network} ")), "{text}");
+    }
 }
 
 /// A failed install says what the person must do about what is left: a
