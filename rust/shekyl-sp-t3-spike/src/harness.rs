@@ -93,7 +93,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kameo::actor::Spawn as _;
 use shekyl_archival_retention::PASS_ANCHOR_DEPTH_BLOCKS;
 use shekyl_crypto_pq::account::Network;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
@@ -253,7 +252,7 @@ impl ManagedInstance {
         let (readiness, mut ready_rx) = BootstrapReadiness::new();
         let verified = shekyl_tor_control_client::binary::discover_and_verify_at(tor_binary)
             .map_err(|e| ApparatusError::Control(e.to_string()))?;
-        let control = TorControlClient::spawn(TorControlClientConfig {
+        let control = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 tor_binary: verified,
                 data_dir,
@@ -266,7 +265,9 @@ impl ManagedInstance {
             }),
             events,
             readiness,
-        });
+        })
+        .await
+        .map_err(|e| ApparatusError::Control(e.to_string()))?;
 
         match wait_until_ready(&control, &mut ready_rx, BOOTSTRAP_TIMEOUT).await {
             Ok(()) => {}

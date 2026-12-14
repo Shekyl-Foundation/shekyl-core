@@ -109,6 +109,9 @@ shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = 
 # The same stand-in reaches the instance as `PinSource::Unchecked`. Dev edge
 # only (`check_test_only_features.py`).
 shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor", features = ["unpinned-tor-for-tests"] }
+# `tests/launch_refusal_log.rs`'s control: an actor whose start fails, which
+# kameo logs as a panic. The workspace's pin.
+kameo = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 # The notify tests plant a descriptor without close-on-exec. The loop
