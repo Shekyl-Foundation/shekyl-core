@@ -596,8 +596,8 @@ fn a_record_served_at_epoch_zero_is_refused_by_its_own_anchor() {
     let rendered = err.to_string();
     assert!(rendered.contains("last served epoch 0"), "{rendered}");
     assert!(
-        !rendered.contains("never"),
-        "a record served at epoch 0 must not read as never served: {rendered}"
+        !rendered.contains("outside"),
+        "a record served at epoch 0 must not read as outside the window: {rendered}"
     );
 }
 
@@ -624,15 +624,15 @@ fn the_cooldown_boundary_is_refused_below_and_allowed_at() {
         .expect("the boundary epoch itself is elapsed");
 }
 
-/// A never-served record exits immediately: the cooldown is vacuous, as
-/// there is no anchor to cover. The permissive branch is correct when the
-/// daemon asserts it — the producer must not be fail-closed on a fact not in
-/// doubt.
+/// A record with no pass inside the cooldown's window exits immediately:
+/// the cooldown is vacuous, as there is no anchor to cover. The permissive
+/// branch is correct when the daemon asserts it — the producer must not be
+/// fail-closed on a fact not in doubt.
 #[test]
-fn a_never_served_record_is_ready_at_any_epoch() {
+fn a_record_outside_the_window_is_ready_at_any_epoch() {
     let mut r = ready();
-    r.last_served = ServeAnchor::NeverServed;
+    r.last_served = ServeAnchor::OutsideWindow;
     r.current_settlement_epoch = 0;
     r.ensure_exit_ready()
-        .expect("nothing served means nothing whose settlement an exit could outrun");
+        .expect("no pass in the window means nothing whose settlement an exit could outrun");
 }

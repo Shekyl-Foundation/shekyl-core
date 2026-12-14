@@ -193,13 +193,11 @@ include!(concat!(
 // `ArchivalParams::validate`, which the shipped set is const-asserted to
 // pass (`params.rs`).
 
-/// Settlement epochs between a baseline epoch and the tip at which its slash
-/// pass runs. Epoch `E` is settled by the first block above
-/// `H_slash_deadline(E) = last_block(E + SLASH_GRACE_EPOCHS)`, which is the
-/// first block of epoch `E + 1 + k`, and the scheduler settles each epoch at
-/// that block (it advances its watermark on every connect, so it does not
-/// drift behind the tip). `2` at `k = 1` — **on every schedule**, since the
-/// grace is denominated in epochs.
+/// `1 + k`. The slash pass for epoch `E` connects in epoch `E + LAG − 1`,
+/// the block at [`crate::SettlementSchedule::slash_deadline_height`], the
+/// last block of epoch `E + k`. The scheduler advances its watermark on
+/// every connect, so a pass is not left behind the tip. `2` at `k = 1`,
+/// on every schedule, because the grace is denominated in epochs.
 pub const SLASH_SETTLEMENT_TIP_LAG_EPOCHS: u64 = 1 + SLASH_GRACE_EPOCHS;
 
 /// The largest failure window `n` the C++ gather can read whole at the
@@ -221,12 +219,12 @@ pub const FAILURE_WINDOW_N_GATHER_BOUND: u64 = {
 };
 
 // **Prune-horizon coupling — the C++ gather may not out-reach the
-// serve-credit ledger's retention.** At the moment epoch `E` is settled
-// the tip is `E + LAG`, so rows below `E + LAG − MAX_CLAIM_AGE_W` are
-// already deleted, while that gather's look-back reaches `E − (n − 1)`
-// because it stops at the first gap. Requiring
-// `n − 1 ≤ MAX_CLAIM_AGE_W − LAG` keeps every epoch **that** walk can read
-// on disk. At the shipped values: `13 ≤ 26 − 2 + 1 = 25`, a 12-epoch margin.
+// serve-credit ledger's retention.** The pass for epoch `E` connects in
+// epoch `E + LAG − 1`, so the prune floor at that block is
+// `E + LAG − 1 − MAX_CLAIM_AGE_W`. The gather stops at the first gap and
+// its deepest read is `E − (n − 1)`. The bound holds that read one epoch
+// inside the floor: `n − 1 ≤ MAX_CLAIM_AGE_W − LAG`. At the shipped
+// values: `13 ≤ 26 − 2 + 1 = 25`, a 12-epoch margin.
 //
 // This assert fires if Round-2 re-pins `n` upward past the retention
 // window, or if `MAX_CLAIM_AGE_W` is ever lowered. It is the C++ gather's
@@ -294,16 +292,14 @@ pub const fn settlement_retention_floor(
 }
 
 /// **Connect-order coupling — the slash pass must read what the close wrote.**
-/// At every connect the hooks run slash **then** close
-/// (`blockchain_db.cpp`: `process_archival_slash_at_height` before
-/// `process_archival_epoch_close_at_height`), so the height at which the
-/// slash pass settles epoch `E` (the first block above
-/// `H_slash_deadline(E) = (E+1)·SEB − 1 + k·SEB`, i.e. operand
-/// `(E+1+k)·SEB`) must be **strictly** greater than the height at which
-/// `E`'s close fires (operand `(E+1)·SEB`) — same-height is not enough,
-/// because within one connect the slash arm runs first. The difference is
-/// exactly `k·SEB`, so the coupling holds iff `k ≥ 1` (the epoch is nonzero
-/// by its own assert).
+/// At every connect the transition applies the block's inputs, then scans
+/// slashes, then closes (`archival::transition`), so the block that folds
+/// epoch `E` ([`crate::SettlementSchedule::slash_deadline_height`], the last
+/// block of epoch `E + k`) must be strictly after the block that closes `E`
+/// ([`crate::SettlementSchedule::last_block`]). The same block is not enough:
+/// the slash arm runs first and would read settlement state the close has
+/// not written. The difference is `k·SEB`, so the coupling holds iff `k ≥ 1`
+/// (the epoch is nonzero by its own assert).
 ///
 /// This can fire on a real re-pin: a future `W`-window redesign that sets the
 /// grace to zero ("settle immediately at close") silently inverts the order —

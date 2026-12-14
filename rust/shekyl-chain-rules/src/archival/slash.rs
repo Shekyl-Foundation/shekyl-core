@@ -144,20 +144,18 @@ fn in_standing(record: &BondRecord, epoch: SettlementEpoch) -> bool {
 }
 
 impl super::Transition {
-    /// The slash scheduler (`process_archival_slash_at_height`): every
-    /// epoch above the watermark whose deadline `count` passes, ascending.
+    /// The slash scheduler: every epoch above the watermark that
+    /// [`shekyl_archival_retention::SettlementSchedule::slash_due_at`] names
+    /// for this block, ascending.
     pub(super) fn scan_slashes<'id, V: ChainView<'id>>(
         &mut self,
         view: &V,
     ) -> Result<(), ViewRead<V::Fault>> {
-        // The schedule is `u64` at its edge (Phase 2g); the count crosses
-        // it as the count it is, decoded once here.
-        let count = self.count().to_raw();
         let mut next = view
             .last_settled_slash_epoch()
             .map_err(ViewRead::View)?
             .map_or(0, |last| last.to_raw().saturating_add(1));
-        while count > self.schedule.slash_deadline_height(next) {
+        while self.schedule.slash_due_at(self.connecting, next) {
             let epoch = SettlementEpoch::from_raw(next);
             self.scan_epoch(view, epoch)?;
             self.slash_watermark = Some(epoch);

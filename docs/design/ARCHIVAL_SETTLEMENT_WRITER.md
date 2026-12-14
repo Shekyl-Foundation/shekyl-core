@@ -333,18 +333,11 @@ pop round-trip.
 
 ## 6. `SO-D7` — CORRECTED 2026-08-24: the constraint was already ruled and const-asserted; only the *writer's home* was open
 
-**The opening draft presented this as a finding. It was a rediscovery, and the
-tree states it verbatim.** `constants.rs:190-199`:
-
-```rust
-// The slash fold for epoch E must not run before the response window of E's
-// last-issued challenge closes, or in-flight responses read as misses. The fold
-// runs strictly above the deadline (`failure_window.rs`), so `>=` is exact.
-const _: () = assert!(
-    CHALLENGE_RESOLUTION_BLOCKS >= CHALLENGE_RESPONSE_BLOCKS,
-    ...
-);
-```
+**The opening draft presented this as a finding. It was a rediscovery.**
+*Records-was, the tree at that round:* `constants.rs` then said the fold ran
+strictly above the deadline, so `grace >= response window` was exact.
+**Live:** epoch `E` folds in the block at `slash_deadline_height(E)`
+(`SettlementSchedule::slash_due_at`). The margin is the same one.
 
 *(Since 2026-09-30 the grace is `k · SEB` and W₂ is `SEB / 20` on
 `SettlementSchedule`, both from one epoch. **UPDATE 2026-10-01:** a window
@@ -379,9 +372,10 @@ writer lives**, and that was the genuinely open half.
 The opening draft answered it with a new event at `h_close + W₂`. Grounding
 says that is unnecessary and more expensive than the alternative:
 
-- The **slash fold already is** a scheduled per-epoch event
-  (`process_archival_slash_for_epoch`, `db_lmdb.cpp:5996`), gated on
-  `block_height > h_slash_deadline(E)` where
+- The **slash fold** is the scheduled per-epoch pass, in the block at
+  `h_slash_deadline(E)` (`SettlementSchedule::slash_due_at`). *Records-was,
+  the C++ hook:* `process_archival_slash_for_epoch` (`db_lmdb.cpp:5996`)
+  gated on `block_height > h_slash_deadline(E)` (records-was) where
   `h_slash_deadline(E) = h_close(E) + CHALLENGE_RESOLUTION_BLOCKS`.
 - It runs **20× past** `h_close + W₂`, so evidence is final by the
   const-asserted margin — the `SO-D7` requirement is met without asserting it

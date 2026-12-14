@@ -561,10 +561,10 @@ common standing-only form); the slash-EMPTIED single-shard cycle pair
 must therefore re-add its shard at FLOOR. Reinstate closes the bad interval
 at end_exclusive = E_reinstate + 1, so exclusion runs the slash epoch
 THROUGH the reinstate epoch inclusive — structural floor 2 epochs of
-FORGONE EARNINGS: the slash for epoch e folds only past H_close(e) +
-SLASH_GRACE_EPOCHS·SEB (one epoch of slash grace), writing the
-interval RETROACTIVELY at start = e, so the earliest reachable reinstate
-is in epoch e+2 and epochs e+1..=e+2 are voided (epoch e is the
+FORGONE EARNINGS: the slash for epoch e folds in the last block of
+epoch e+k (k = SLASH_GRACE_EPOCHS). A post in that block is judged
+against the parent, so the earliest reachable reinstate is the next
+block, epoch e+2, and epochs e+1..=e+2 are voided (epoch e is the
 absorbing miss — already unpaid; claim order enforces the retro void:
 e+1 claims open only at e+3, after the fold). The connect's validation
 admits a same-epoch close — probed, and MORE permissive than
