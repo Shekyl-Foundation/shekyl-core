@@ -417,19 +417,21 @@ crash or a sleep is the wrong one.
     (§4.2) and has its unit tests. The walk does not count onions inside
     the wallet: it reads each persona's onion from outside at each step,
     which is what the release is meant to show.
-  - **The tail is a long acceptance run on the five-daemon mesh** (Rick,
-    2026-12-12): unstake, the cooldown, the Release, the drain. On the
-    mesh block producers read the persona and it serves, so the CEN-J16
-    cooldown runs from a served epoch. The run asserts that the wallet
-    waits and posts the Release itself once J16 admits it: never before
-    the cooldown's end, and within one dispatch tick after it. Then the
-    pool is swept back to the principal and `collect_unstaked` reads it
-    empty. The serving walk's rig cannot show the wait: no producer reads
-    its persona, so the persona has no served epoch and its cooldown is
-    already run at the stop. The tail runs on a Foundation host under a
-    quiet claim (rule 38), after this round merges. It reports before
-    alpha.14 and does not hold the alpha.13 cut; its row is in
-    [`FOLLOWUPS.md`](../FOLLOWUPS.md).
+  - **The tail runs on the alpha.13 testnet** (Rick, 2026-12-14):
+    unstake, the cooldown, the Release, the drain, on the network itself
+    and not on a rig. There block producers read the persona and it
+    serves, so the CEN-J16 cooldown runs from a served epoch. The run
+    checks that the wallet waits and posts the Release itself once J16
+    admits it: never before the cooldown's end, and within one dispatch
+    tick after it. Then the pool is swept back to the principal and
+    `collect_unstaked` reads it empty. It runs through `shekyl-wallet-rpc`
+    and through the desktop wallet, whose cadence driver posts the same
+    Release. The serving walk's rig cannot show the wait: no producer
+    reads its persona, so the persona has no served epoch and its cooldown
+    is already run at the stop. A stake that serves the new chain's first
+    epoch is released from block 20 000, about 28 days after genesis at
+    the 120 s target, so the result comes after the deploy and does not
+    hold the alpha.13 cut; its row is in [`FOLLOWUPS.md`](../FOLLOWUPS.md).
 
 ## 6. Documents swept with the build
 

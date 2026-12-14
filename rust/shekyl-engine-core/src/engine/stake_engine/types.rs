@@ -606,8 +606,8 @@ pub(crate) enum ReleaseNotReady {
         /// epoch 0 and a record with no anchor at all, which is the exact
         /// collapse [`ServeAnchor`] exists to prevent, one layer further out.
         /// Carrying the anchor costs nothing and reports whatever was actually
-        /// read — so if the predicate's absent arm ever moves, the refusal says
-        /// `never` instead of quietly saying `0`.
+        /// read. The refusal quotes [`ServeAnchor`], so the absent arm cannot
+        /// render as epoch 0.
         last_served: ServeAnchor,
         /// The daemon's settled epoch at the read view.
         current_settlement_epoch: u64,

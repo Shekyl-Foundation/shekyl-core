@@ -419,13 +419,19 @@ mod tests {
     /// carries this process's descriptor, and a loosened list, a reparse
     /// point's stand-in (a file), or a missing home is `config.service.root`.
     /// A run-as-user daemon is not checked. Red edit: accept any existing
-    /// directory, and the loosened home passes.
+    /// directory, and the loosened home passes. It makes the installer's
+    /// home, owned by Administrators, so it needs an elevated session.
     #[cfg(windows)]
     #[test]
     fn a_windows_service_home_must_be_the_installers() {
         use shekyl_service_install::{network_dir_sddl, root_sddl};
-        use shekyl_win_sec::install::create_directory;
+        use shekyl_win_sec::install::{create_directory, is_elevated};
 
+        assert!(
+            is_elevated().expect("this process's token"),
+            "this test makes a directory owned by Administrators, as the installer does; run it \
+             from an elevated session (CI's runner is one)"
+        );
         let parent = tempfile::tempdir().unwrap();
         let platform = Platform {
             service_parent: Some(parent.path().to_path_buf()),
