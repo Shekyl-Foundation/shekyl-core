@@ -1,8 +1,8 @@
 # RT-W14 — service mode: design and rule-126 pre-flight
 
 **Status: OPEN** — RT-W14 (RT-16's service mode). Authorized 2026-12-10;
-the design's six questions ruled 2026-12-10 and the pre-flight's four
-on 2026-12-11 (Rick; §8). Step 1, the install library and
+the design's six questions ruled 2026-12-10, the pre-flight's four
+on 2026-12-11, and presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the install library and
 `shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
 #1823; step 3, side by side, is in progress. The steps are in §6; each is its own pull request,
 merged in order. The node's default data directory (§2.5),
@@ -326,42 +326,62 @@ run.
 - **Linux, FreeBSD and macOS: a presence socket.** The service binds a
   Unix socket in its rendezvous directory, beside the record, named for
   the network and instance (`shekyl-<name>.presence`). Only the service
-  account can write that directory (IG-Q105's checks). The socket accepts
-  and closes at once, speaks nothing and holds no state. Its mode is set to
+  account can write that directory (IG-Q105's checks). Its mode is set to
   `0666` before it takes its name (bind to a temporary name, set the mode,
-  rename into place). A client connects and reads the peer's credentials
-  (`SO_PEERCRED`, `getpeereid`): the owner of the rendezvous directory
-  answering means present; another uid is a hard stop (`PeerCheck`).
+  rename into place). At each connection it sends one byte, the service's
+  own state, and closes: starting (bound, the record not yet published),
+  running (the record published), stopping (from the start of a stop). It
+  answers from a runtime of its own, one thread, so it outlives the RPC's
+  runtime and drains its queue while the node is busy. A client connects
+  without waiting, reads the peer's credentials (`SO_PEERCRED`,
+  `getpeereid`), and only when the peer is the owner of the rendezvous
+  directory reads the byte, within `PRESENCE_ANSWER_WITHIN` (1 s).
 - **Windows: the service manager's state.** A client opens
   `shekyld-<network>` with `SERVICE_QUERY_STATUS` and reads
   `QueryServiceStatusEx`. Only an administrator can register a service, and
   D1 reports `SERVICE_RUNNING` only once the record is published, so
   `RUNNING` is the attestation and no name is added that anyone could
   squat. The installer grants Authenticated Users `SERVICE_QUERY_STATUS`
-  when the service's descriptor lacks it. For the run-as-me refusal and the
-  watch, `START_PENDING`, `RUNNING`, `CONTINUE_PENDING` and `PAUSED` count
-  as present, and so does `STOP_PENDING`: the service is still there. The
-  service accepts only stop and pre-shutdown, so it never pauses; the
-  pause states are classified only so that nothing it could report is
-  left out. A client uses `RUNNING` only: any other present state tells
-  the person the service is starting, stopping or paused, and the client
-  tries nothing else, so a run-as-me node about to stand down is never
-  dialled in the service's place.
-- **Absent** means only "refused" or "not found": connection refused or no
-  socket file on Unix; `ERROR_SERVICE_DOES_NOT_EXIST` or `SERVICE_STOPPED`
-  on Windows. Anything else, a permission error included, is a fault,
-  never absence. The Unix connect is bounded (`PRESENCE_CONNECT_WITHIN`,
-  1 s), so a socket whose backlog is full is a fault in time, not a hang.
-- **Order:** the presence socket is bound before the record is published
-  and closed only after a clean stop has removed it.
+  when the service's descriptor lacks it. `START_PENDING` is starting and
+  `STOP_PENDING` stopping; any other state but stopped and running is
+  present and not serving, with no code of its own (the service accepts
+  only stop and pre-shutdown, so it never pauses).
+- **What a check finds** (Rick, 2026-12-14):
+  - **Absent** is exactly "stopped" or "not found": a refused connection
+    or no file on Unix; `ERROR_SERVICE_DOES_NOT_EXIST` or `SERVICE_STOPPED`
+    on Windows.
+  - **Every other state is present.** "Starting" is read from the
+    service's own state (`START_PENDING`, or the byte), never inferred
+    from a missing record. Running with no record has its own words: the
+    service runs with its channel off.
+  - **Present and unconfirmed:** `EAGAIN` on the Unix connect (a full
+    queue), no state in time, or any other error the check cannot name.
+    Never a fault, never absence, and it never stops a node.
+  - **A fault** only for a denied access (on Windows only
+    `ERROR_ACCESS_DENIED`), an account other than the service's at its
+    place, or a state byte this build does not know.
+  - On Windows `ERROR_SHUTDOWN_IN_PROGRESS` takes the normal stop path.
+  - Every outcome has its own code and words: `presence.queue-full`,
+    `presence.no-state`, `presence.shutting-down`, `presence.error`,
+    `presence.denied`, `presence.owner`, `presence.state`; a refused start
+    prefixes them with `config.service.`.
+- **Order:** the presence socket is bound before the store opens and the
+  record is published. A stop says "stopping" first, then removes the
+  record, closes the store, releases the data directory's lock, and
+  releases the presence last.
+- **The start** of a run-as-me node refuses beside any present service:
+  `config.service.present` with the state it said, or the unconfirmed
+  outcome's or the fault's own code.
 - **The watch** polls the same check every 5 s (`PRESENCE_WATCH_EVERY`), on
-  every platform. A service seen present stops the node cleanly, with the
-  service's state in its words; a check that faults stops it as a failure,
-  with the fault's words, since a node that can no longer tell whether a
-  service runs beside it holds a place it may not hold. Both apply only to
-  a run-as-me node's default instance: a named instance has its own data
+  every platform. A service seen with its state known stops the node
+  cleanly, with that state in its words. The computer shutting down is
+  the normal stop, clean. An unconfirmed presence is logged once per
+  change, with its code, and the node keeps running. A fault stops it as
+  a failure, with the fault's code and words. All apply only to a
+  run-as-me node's default instance: a named instance has its own data
   directory and rendezvous names, and runs beside a service by design.
-- A client reads the record only after the check says "present".
+- A client reads the record only after the check says "running", and
+  tries no other node while a service is present in any state.
 
 ### 3.2 The names (Part N of `INPUT_GRAMMAR.md`, IG-Q123 onward)
 
@@ -420,8 +440,11 @@ service still runs.
 - **Two default nodes on one machine:** D5.
 - **A stale record read as a live service:** §3.1; the record is read only
   after the presence check.
-- **An access failure read as "no service":** §3.1; only refused or not
+- **An access failure read as "no service":** §3.1; only stopped or not
   found is absence.
+- **A flood of connections to the presence socket:** §3.1; a full queue is
+  present and unconfirmed, so it neither lets a second default node start
+  nor stops one that runs.
 - **A squatted name:** on Windows D5 adds no name; on Unix the presence
   socket lives where only the service account can write.
 - **One network's uninstall wiping another's record:** §3.5.
@@ -527,6 +550,13 @@ library; Tor runs as the service's child; the run-as-me home is per-user
 **Step 2 (Rick, 2026-12-12), verbatim:**
 
 > yes, Windows ships shekyl-cli.exe and shekyl-wallet-rpc.exe, through WP-W5 rather than a ship-list edit. Open WP-W5 as its own PR, per WINDOWS_WALLET_SUPPORT.md §8: the gate removed; both binaries in the Windows archive; the scouting job's continue-on-error flipped off, so the build and the pipe end-to-end tests gate; the doc's CMake text updated. Step 2's daemon half goes on. The NSIS service section lands after WP-W5. On failure actions: the schedule ends in "no action" after its last restart inside the reset period, so a refused start stops in the failed state with its exit code and doesn't loop. Pin that with a test; the service-specific exit code must be readable afterwards.
+
+**Step 3 (Rick, 2026-12-14), verbatim:**
+
+> (a) Absent is exactly STOPPED or not found. Every other state is present. Add no code for the pause states. On Unix, the presence socket is the last thing released, after the store closes and the record is removed.
+> (b) "Starting" is read from the service's own state, never inferred from a missing record. On Windows that's START_PENDING. On Unix, the presence socket sends one state byte (starting, running, stopping), read only after the uid check. An unknown byte is its own fault. Running with no record gets its own words: the service runs with its channel off.
+> (c) On Unix, EAGAIN on the presence connect counts as present. It is never a fault, never absent, and never stops the node. Connection refused or no file is absent. Only access denied and the wrong uid are faults. On Windows, only ERROR_ACCESS_DENIED is a fault. "Shutdown in progress" takes the normal stop path. Every error the watch can see gets its own code and words.
+> Each of these gets a test, including a test that fills the presence socket's queue.
 
 **A service refuses `data-dir` and `instance`** (Rick, 2026-12-11, in
 #1806).

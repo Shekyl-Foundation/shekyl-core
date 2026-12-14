@@ -1260,8 +1260,11 @@ internals); the log may be specific.
 | The node's handshake budget is spent (§4.3) | Yes — a busy reply, verified, in place of message 2. The client backs off and retries, and says so only when its handshake deadline expires | "The node is busy and did not accept the connection in time. Try again shortly." | Aggregated: "answered N handshakes busy in the last minute (budget: B a second)" |
 | Both a service and a run-as-me default daemon answer for one network (the overlap before the run-as-me daemon stands down) | Yes — the service is present and both rendezvous answer | Nothing: "this computer" resolves to the service (RT-16). A client enrolled only with the run-as-me node is told "The node answered but has not enrolled this client", as that row | Run-as-me daemon: "a service node for NETWORK is now running on this computer; shutting down" then a clean shutdown |
 | Starting a run-as-me default daemon while a service default instance is present for its network | Yes — presence | (Daemon, at start, `config.service.present`) "a Shekyl node is already running on this computer as a service for NETWORK (STATE); this computer's node is the service, so a node run as this user starts beside it only as a named `--instance` with its own `--data-dir`". Refuses to start, exit 2 | Same line |
-| The service is present but not yet serving (starting, stopping or paused) | Yes — presence | "This computer's Shekyl node runs as a service and is starting. Try again shortly." (or stopping, or paused). The client tries nothing else | — |
-| Whether a service runs cannot be told (a wrong owner at the presence socket, a denied or failed read) | Yes — presence | Client: "Something other than this computer's Shekyl service node is at its place. Not connecting." or "Whether this computer runs its Shekyl node as a service could not be read. Not connecting.", each with what was found. A run-as-me daemon at start refuses (`config.service.presence`) | A run-as-me daemon already running: "whether a service node for NETWORK runs on this computer could not be told: FOUND; the daemon stops", and its exit fails |
+| The service says it serves no client now (starting, stopping, or on Windows another state but stopped and running) | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service and is starting. Try again shortly." (or stopping, or not serving clients). The client tries nothing else | — |
+| The service is present and cannot be confirmed now (its presence socket's queue is full, it said no state in time, any other error the check cannot name) | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service, and whether it is serving cannot be told now: WHY. Try again shortly." The client tries nothing else. A run-as-me daemon at start refuses, each with its own code (`config.service.presence.queue-full`, `.no-state`, `.error`) | A run-as-me daemon already running logs "CODE: a service node for NETWORK is on this computer and cannot be confirmed now: WHY; this node keeps running" once per change, and never stops for it |
+| The service runs with no record | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service with its channel off: no wallet can reach it." `shekyl-cli` still reaches its console leg | — |
+| The computer is shutting down (Windows) | Yes — presence | A run-as-me daemon at start refuses (`config.service.presence.shutting-down`) | A run-as-me daemon already running takes the normal stop, clean: "presence.shutting-down: this computer is shutting down; shutting down" |
+| The check finds something wrong at the service's place (a denied check, another account at its place, a state this build does not know) | Yes — presence | Client, each with what was found: "This computer's Shekyl service node could not be checked: access was denied. Not connecting.", "Something other than this computer's Shekyl service node is at its place. Not connecting.", or "This computer's Shekyl service node says a state this build does not know. Not connecting." A run-as-me daemon at start refuses (`config.service.presence.denied`, `.owner`, `.state`) | A run-as-me daemon already running stops, and its exit fails: "CODE: WHAT: FOUND; the daemon stops" |
 | Session closed by revocation (§5) | Yes | "The node revoked this client's enrollment. Enroll it again on the node with: `shekyl-cli rpc client add FINGERPRINT wallet`." | "revoked FINGERPRINT; closed N open sessions" |
 
 **The local leg and target resolution (RT-15).**
@@ -2308,15 +2311,26 @@ client never reaches the wrong network's node.
   crash leaves one behind. So a client reads it only after a presence
   check says the service is there, and the check reads something only the
   service could produce. On Linux, FreeBSD and macOS it is a Unix socket
-  beside the record, `shekyl-<name>.presence`, bound before the record is
-  published and removed after it; it accepts and closes, speaks nothing,
-  and the client takes the peer's uid from the connection
-  (`SO_PEERCRED`, `getpeereid`) and requires it to be the directory's
-  owner, the service's account. On Windows it is the service manager's
-  state of `shekyld-<network>`, which only an administrator can register
-  and which D1 reports `RUNNING` only once the record is published.
-  Absent is only "refused" or "not found"; anything else, a wrong owner or
-  a denied read included, is a fault and a hard stop, never absence
+  beside the record, `shekyl-<name>.presence`, bound before the store
+  opens and the record is published, and released last, after the record
+  is removed and the store has closed (Rick, 2026-12-14). At each
+  connection it sends one byte, the service's own state (starting,
+  running once the record is published, stopping from the start of a
+  stop), and closes; it answers from a thread of its own. The client
+  connects without waiting, takes the peer's uid from the connection
+  (`SO_PEERCRED`, `getpeereid`), requires it to be the directory's owner,
+  the service's account, and only then reads the byte. On Windows it is
+  the service manager's state of `shekyld-<network>`, which only an
+  administrator can register and which D1 reports `RUNNING` only once the
+  record is published. Absent is exactly "stopped" or "not found" (a
+  refused connection or no file; `SERVICE_STOPPED` or no such service).
+  Every other state is present, and "starting" is only ever the service's
+  own word, never inferred from a missing record. A full queue (`EAGAIN`),
+  no state in time, or any other error is present and unconfirmed: never
+  a fault, never absence, and it never stops a node. Only a denied
+  access, another account at the place, or an unknown state byte is a
+  fault and a hard stop; on Windows only `ERROR_ACCESS_DENIED` is a
+  fault, and `ERROR_SHUTDOWN_IN_PROGRESS` takes the normal stop
   (`shekyl-rpc-rendezvous`'s `PresenceAt`, `Presence`).
 - **Named instances.** The rendezvous above is the **default
   instance**: one per user and network, or one per machine and network for
