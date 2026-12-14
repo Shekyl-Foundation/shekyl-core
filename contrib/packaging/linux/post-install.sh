@@ -39,6 +39,7 @@ if [ -d /run/systemd/system ]; then
 fi
 
 echo "shekyl: start a network's node with: sudo systemctl enable --now shekyld@<network>"
-echo "shekyl: a wallet prints its fingerprint with: shekyl-cli rpc key show"
+echo "shekyl: as the wallet's account, print its fingerprint with:" \
+    "shekyl-cli --network <network> rpc key show (rpc key create makes the key if there is none)"
 echo "shekyl: once the node runs, enroll it with:" \
     "sudo shekyl-cli --network <network> rpc client add <fingerprint> wallet"
