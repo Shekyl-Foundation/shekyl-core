@@ -440,17 +440,21 @@ regenerate it after any run.
 
 The guard recorded in [`ca3_pq_branch_sweep_20261123.md`](../../benchmarks/ca3_pq_branch_sweep_20261123.md). With `overflow-checks = true`, as the
 wallet ships, fips204 0.5.0 branches on secret coefficients in `infinity_norm`,
-`decompose` and `make_hint`. The Shekyl fork removes those branches.
+`decompose` and `make_hint`. The release 0.5.1, which `rust/Cargo.toml` pins
+from crates.io, removes those branches (GHSA-76g4-mq38-7mcv); until then a
+Shekyl fork of 0.5.0 did, and the 2026-11-23 to 2026-12-05 rows read it.
 
 - **What runs.** `drivers/fips204ct.rs`. The helpers are `pub(crate)`, so `setup.sh`
   compiles that revision's `helpers.rs`, `high_low.rs` and `types.rs` unchanged,
-  as their own crate, and reads `Q`, `D` and `ZETA` from its `lib.rs`. The fork
-  revision is the `[patch]` in `rust/Cargo.toml`, the same source the
-  crypto-closure record holds. The fork's public API is unchanged.
+  as their own crate, and reads `Q`, `D` and `ZETA` from its `lib.rs`. The
+  subject revision is the release tag of `rust/Cargo.toml`'s exact pin;
+  `setup.sh` refuses unless the crypto-closure record holds that version from
+  crates.io with no source, and unless the tag names the commit it records
+  (`FIPS204_RELEASE`).
 - **The control.** The same driver on the unpatched tag `v0.5.0` (`fips204-tag`)
   must be insecure, and is, on all five entrypoints. If it ever passes, the guard
   has stopped seeing the branch.
-- **The subject.** `fips204-fix`, at the revision `rust/Cargo.toml` pins, must be
+- **The subject.** `fips204-fix`, at the release `rust/Cargo.toml` pins, must be
   secure. Every input is an unrestricted secret `i32`, so the result does not
   assume the valid range.
 - **What it does not cover.** It runs on x86_64 with checkct's toolchain
@@ -481,6 +485,17 @@ The 2026-11-23 rows above compile a rewritten slice of the helpers. The
 | --- | --- | --- | --- | --- | --- | --- |
 | `2026-11-24/fips204-fix.nightly-2025-12-04.txt` | fips204-fix | nightly-2025-12-04 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
 | `2026-11-24/fips204-tag.nightly-2025-12-04.txt` | fips204-tag | nightly-2025-12-04 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+
+The 2026-12-14 rows read the release core pins: `fips204-fix` at tag v0.5.1
+(`b7d8647245`), the control at tag v0.5.0, run at #1838 on both nightlies the
+other rows use. Rendered by `python3 docs/formal/checkct/summarize.py docs/formal/checkct/results/2026-12-14`.
+
+| record | workspace | toolchain | options | target | secure / insecure / unknown | not secure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `2026-12-14/fips204-fix.nightly-2025-12-04.txt` | fips204-fix | nightly-2025-12-04 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `2026-12-14/fips204-fix.nightly-2026-06-13.txt` | fips204-fix | nightly-2026-06-13 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `2026-12-14/fips204-tag.nightly-2025-12-04.txt` | fips204-tag | nightly-2025-12-04 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+| `2026-12-14/fips204-tag.nightly-2026-06-13.txt` | fips204-tag | nightly-2026-06-13 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
 
 ## Record table 2026-12-05
 

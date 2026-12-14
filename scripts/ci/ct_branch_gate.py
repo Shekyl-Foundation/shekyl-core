@@ -138,9 +138,8 @@ SUBJECTS = {
     # ML-KEM (fips203): decapsulation's K-PKE decrypt/encrypt, NTT, compress/decompress, the compare.
     # The RPC tunnel carries it too (the connection's KEM).
     "fips203": Subject(re.compile(r"fips203[^ ]*/src/"), Role.ENFORCE, SHIPPED_BINARIES),
-    # ML-DSA (fips204): the coefficient helpers its fork made branch-free.
-    # A git dependency (the Shekyl fork) sits at `fips204-<hash>/<rev>/src/`, a registry one at
-    # `fips204-<version>/src/`.
+    # ML-DSA (fips204): the coefficient helpers, branch-free on secret coefficients since 0.5.1.
+    # A registry dependency sits at `fips204-<version>/src/`, a git one at `fips204-<hash>/<rev>/src/`.
     "fips204-helpers": Subject(
         re.compile(r"fips204[^ ]*/src/(?:helpers|high_low)\.rs"), Role.ENFORCE, CRYPTO_BINARIES
     ),
