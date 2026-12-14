@@ -132,6 +132,22 @@ pub fn service_presence_path(
     )))
 }
 
+/// The service's live socket beside its presence socket at `presence`:
+/// the presence socket's name with `.live` after it. A datagram socket the
+/// service binds before its presence socket and releases after it, and
+/// never reads. It has no queue to fill: a connect to it succeeds while
+/// the service holds it and is refused once the service is gone. A check
+/// reads it only when the presence socket refuses a connection, because
+/// on FreeBSD and macOS a full queue is a refusal, as a socket a crash
+/// left is (`RPC_CHANNEL_RT_W14_PREFLIGHT.md` §3.1).
+#[cfg(unix)]
+#[must_use]
+pub fn service_live_path(presence: &Path) -> PathBuf {
+    let mut live = presence.as_os_str().to_owned();
+    live.push(".live");
+    PathBuf::from(live)
+}
+
 /// Where this computer's service node for `network` shows its presence:
 /// the socket in the platform's service rendezvous directory, or on
 /// Windows the service manager's entry. `None` on a platform with neither.
@@ -375,7 +391,9 @@ impl Held {
 /// Why a present service could not be confirmed now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unconfirmed {
-    /// The presence socket's accept queue is full (`EAGAIN`).
+    /// The presence socket's accept queue is full: `EAGAIN` on Linux; on
+    /// FreeBSD and macOS a refusal while the service holds its live socket
+    /// (`service_live_path`, on Unix).
     QueueFull(String),
     /// The service took the connection and said no state in time, or
     /// closed it without one.
@@ -628,8 +646,11 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
     });
     let stream = match connected {
         Ok(stream) => stream,
-        Err(e) if e.kind() == ErrorKind::ConnectionRefused || is_no_file(&e) => {
-            return Ok(Presence::Absent)
+        Err(e) if is_no_file(&e) => return Ok(Presence::Absent),
+        // Nothing listens, or (FreeBSD, macOS) the queue is full: the
+        // service's live socket tells them apart.
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
+            return check_live_of(owner, socket, &service_live_path(socket))
         }
         // Linux's answer to a full accept queue: the service is there.
         Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -692,6 +713,58 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
         }
         Err(e) => Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
             "the answer from {place} cannot be read: {e}"
+        )))),
+    }
+}
+
+/// The service's live socket at `live`, read when the presence socket at
+/// `socket` refused a connection ([`service_live_path`]). Held by the
+/// account `owner`: the service is there and its queue is full. Refused,
+/// or no file: absent, as a crash leaves both sockets' files.
+#[cfg(unix)]
+fn check_live_of(owner: u32, socket: &Path, live: &Path) -> Result<Presence, PresenceFault> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    let place = live.display();
+    let meta = match std::fs::symlink_metadata(live) {
+        Ok(meta) => meta,
+        Err(e) if is_no_file(&e) => return Ok(Presence::Absent),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            return Err(PresenceFault::AccessDenied(format!(
+                "{place} cannot be read: {e}"
+            )))
+        }
+        Err(e) => {
+            return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+                "{place} cannot be read: {e}"
+            ))))
+        }
+    };
+    if meta.uid() != owner {
+        return Err(PresenceFault::NotTheService(format!(
+            "{place} belongs to uid {}, not the service's account (uid {owner})",
+            meta.uid()
+        )));
+    }
+    if !meta.file_type().is_socket() {
+        return Ok(Presence::Absent);
+    }
+    let connected =
+        std::os::unix::net::UnixDatagram::unbound().and_then(|datagram| datagram.connect(live));
+    match connected {
+        Ok(()) => Ok(Presence::Unconfirmed(Unconfirmed::QueueFull(format!(
+            "{} refuses connections while the service holds {place}: its queue is full",
+            socket.display()
+        )))),
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused || is_no_file(&e) => {
+            Ok(Presence::Absent)
+        }
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => Err(PresenceFault::AccessDenied(
+            format!("connecting to {place} was denied: {e}"),
+        )),
+        Err(e) => Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+            "{place} cannot be reached: {e}"
         )))),
     }
 }

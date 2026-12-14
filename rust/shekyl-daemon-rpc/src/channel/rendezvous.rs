@@ -162,11 +162,23 @@ impl Drop for ServiceRendezvous {
 /// record is removed and the store has closed (Rick, 2026-12-14): dropping
 /// it stops the accept and removes the socket, only while it is still this
 /// one.
+///
+/// Beside it, the live socket ([`shekyl_rpc_rendezvous::service_live_path`]):
+/// a datagram socket, never read, bound before the presence socket and
+/// released after it. On FreeBSD and macOS a full queue refuses a
+/// connection as a socket a crash left does, and a check tells the two
+/// apart by whether the live socket is still held.
 #[cfg(unix)]
 pub struct ServicePresence {
     path: std::path::PathBuf,
     /// The socket's device and inode, so a drop removes only this one.
     identity: (u64, u64),
+    /// The live socket, its place and its file's identity.
+    live: (
+        std::os::unix::net::UnixDatagram,
+        std::path::PathBuf,
+        (u64, u64),
+    ),
     state: PresenceState,
     accept: tokio::task::JoinHandle<()>,
     /// The answering runtime; taken by the drop.
@@ -211,20 +223,18 @@ impl PresenceState {
 #[cfg(unix)]
 impl ServicePresence {
     /// Bind the presence socket at `path`, saying "starting", on a runtime
-    /// of its own. A record a crash left at `record` is removed first: a
-    /// client never reads a crash's address as the service's. The socket is
-    /// bound under a staging name beside it, opened to every account
-    /// (`0666`) before it takes its name, and renamed into place, replacing
-    /// a socket a crash left.
+    /// of its own, and before it the live socket beside it. A record a
+    /// crash left at `record` is removed first: a client never reads a
+    /// crash's address as the service's. Each socket is bound under a
+    /// staging name beside its place, opened to every account (`0666`)
+    /// before it takes its name, and renamed into place, replacing a socket
+    /// a crash left.
     ///
     /// # Errors
     ///
-    /// The I/O error: the stale record could not be removed, the socket
-    /// could not be bound, opened or renamed, or its runtime could not
-    /// start.
+    /// The I/O error: the stale record could not be removed, a socket could
+    /// not be bound, opened or renamed, or the runtime could not start.
     pub fn bind(path: &std::path::Path, record: &ServiceRecordAt) -> std::io::Result<Self> {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
         let ServiceRecordAt::File(record) = record;
         match std::fs::remove_file(record) {
             // A record is removed at a clean stop: one still there is a
@@ -246,36 +256,34 @@ impl ServicePresence {
             },
             &name,
         )?;
-        let mut staging = path.as_os_str().to_owned();
-        staging.push(format!(".staging-{}", std::process::id()));
-        let staging = std::path::PathBuf::from(staging);
-        match std::fs::remove_file(&staging) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                pool.shutdown_background();
-                return Err(e);
-            }
-        }
-        let listener = match std::os::unix::net::UnixListener::bind(&staging) {
-            Ok(listener) => listener,
-            Err(e) => {
-                pool.shutdown_background();
-                return Err(e);
-            }
-        };
-        let placed = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o666))
-            .and_then(|()| place_socket(&staging, path))
-            .and_then(|()| std::fs::symlink_metadata(path))
-            .and_then(|meta| {
-                listener.set_nonblocking(true)?;
-                let _in_runtime = pool.enter();
-                Ok((meta, tokio::net::UnixListener::from_std(listener)?))
+        let live_path = shekyl_rpc_rendezvous::service_live_path(path);
+        let (live, live_identity) =
+            match place_bound(&live_path, |at| std::os::unix::net::UnixDatagram::bind(at)) {
+                Ok(placed) => placed,
+                Err(e) => {
+                    pool.shutdown_background();
+                    return Err(e);
+                }
+            };
+        let listening = place_bound(path, |at| std::os::unix::net::UnixListener::bind(at))
+            .and_then(|(listener, identity)| {
+                let in_runtime = listener.set_nonblocking(true).and_then(|()| {
+                    let _in_runtime = pool.enter();
+                    tokio::net::UnixListener::from_std(listener)
+                });
+                match in_runtime {
+                    Ok(listener) => Ok((listener, identity)),
+                    Err(e) => {
+                        remove_if_ours(path, identity);
+                        Err(e)
+                    }
+                }
             });
-        let (meta, listener) = match placed {
-            Ok(placed) => placed,
+        let (listener, identity) = match listening {
+            Ok(listening) => listening,
             Err(e) => {
-                drop(std::fs::remove_file(&staging));
+                drop(live);
+                remove_if_ours(&live_path, live_identity);
                 pool.shutdown_background();
                 return Err(e);
             }
@@ -301,7 +309,8 @@ impl ServicePresence {
         });
         Ok(Self {
             path: path.to_path_buf(),
-            identity: (meta.dev(), meta.ino()),
+            identity,
+            live: (live, live_path, live_identity),
             state,
             accept,
             pool: Some(pool),
@@ -319,6 +328,48 @@ impl ServicePresence {
 #[cfg(unix)]
 const PRESENCE_THREAD: &str = "svc-presence";
 
+/// Bind a socket with `bind` under a staging name beside `path`, open it
+/// to every account (`0666`), and move it onto its name, replacing a
+/// socket a crash left. The socket, and its file's device and inode.
+#[cfg(unix)]
+fn place_bound<S>(
+    path: &std::path::Path,
+    bind: impl FnOnce(&std::path::Path) -> std::io::Result<S>,
+) -> std::io::Result<(S, (u64, u64))> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let mut staging = path.as_os_str().to_owned();
+    staging.push(format!(".staging-{}", std::process::id()));
+    let staging = std::path::PathBuf::from(staging);
+    match std::fs::remove_file(&staging) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let bound = bind(&staging)?;
+    let placed = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o666))
+        .and_then(|()| place_socket(&staging, path))
+        .and_then(|()| std::fs::symlink_metadata(path));
+    match placed {
+        Ok(meta) => Ok((bound, (meta.dev(), meta.ino()))),
+        Err(e) => {
+            drop(std::fs::remove_file(&staging));
+            Err(e)
+        }
+    }
+}
+
+/// Remove the socket file at `path` only while it is still the one with
+/// `identity`: a service that took the place since keeps its own.
+#[cfg(unix)]
+fn remove_if_ours(path: &std::path::Path, identity: (u64, u64)) {
+    use std::os::unix::fs::MetadataExt;
+
+    if std::fs::symlink_metadata(path).is_ok_and(|meta| (meta.dev(), meta.ino()) == identity) {
+        drop(std::fs::remove_file(path));
+    }
+}
+
 /// Move the bound socket at `staging` onto its name `path`, replacing a
 /// socket a crash left.
 #[cfg(unix)]
@@ -333,19 +384,17 @@ fn place_socket(staging: &std::path::Path, path: &std::path::Path) -> std::io::R
 #[cfg(unix)]
 impl Drop for ServicePresence {
     fn drop(&mut self) {
-        use std::os::unix::fs::MetadataExt;
-
         self.accept.abort();
         // Without waiting: the only task is aborted, and a drop may come
         // from inside a runtime (`shekyl_runtime::Pool`).
         if let Some(pool) = self.pool.take() {
             pool.shutdown_background();
         }
-        if std::fs::symlink_metadata(&self.path)
-            .is_ok_and(|meta| (meta.dev(), meta.ino()) == self.identity)
-        {
-            drop(std::fs::remove_file(&self.path));
-        }
+        remove_if_ours(&self.path, self.identity);
+        // The live socket after the presence socket; its own socket closes
+        // with the struct, just after.
+        let (_, live, identity) = &self.live;
+        remove_if_ours(live, *identity);
     }
 }
 
@@ -411,6 +460,60 @@ mod tests {
         drop(presence);
         assert!(!path.exists());
         assert_eq!(at.check(), Ok(Presence::Absent));
+    }
+
+    /// **The live socket is held for as long as the presence socket**:
+    /// bound with it, replacing one a crash left, opened to every account
+    /// as the presence socket is, and removed with it. It is what tells a
+    /// full queue from a crash on FreeBSD and macOS
+    /// ([`shekyl_rpc_rendezvous::service_live_path`]). Red edits: bind no
+    /// live socket, and a connect to it is refused while the service runs;
+    /// leave its mode alone, and another account's check is denied; leave
+    /// it at the drop, and its file outlives the service.
+    #[cfg(unix)]
+    #[test]
+    fn the_live_socket_is_held_while_the_presence_socket_is() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use shekyl_rpc_rendezvous::Instance;
+
+        let dir = tempfile::tempdir().unwrap();
+        let network = shekyl_network::Network::Regtest;
+        let path = shekyl_rpc_rendezvous::service_presence_path(
+            dir.path(),
+            &network.network_id(),
+            &Instance::Default,
+        );
+        let record = ServiceRecordAt::File(shekyl_rpc_rendezvous::service_record_path(
+            dir.path(),
+            &network.network_id(),
+            &Instance::Default,
+        ));
+        let live = shekyl_rpc_rendezvous::service_live_path(&path);
+        // A crash's live socket, left at the place.
+        drop(std::os::unix::net::UnixDatagram::bind(&live).unwrap());
+        let connect = || std::os::unix::net::UnixDatagram::unbound()?.connect(&live);
+        assert_eq!(
+            connect().unwrap_err().kind(),
+            std::io::ErrorKind::ConnectionRefused
+        );
+        let made_in = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let presence = made_in
+            .block_on(async { ServicePresence::bind(&path, &record) })
+            .unwrap();
+        drop(made_in);
+        connect().expect("the live socket is held while the service runs");
+        for socket in [&path, &live] {
+            let mode = std::fs::symlink_metadata(socket)
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o666, "{}", socket.display());
+        }
+        drop(presence);
+        assert!(!live.exists(), "the live socket goes with the service");
     }
 
     /// A wildcard is named by its family's loopback address; a loopback

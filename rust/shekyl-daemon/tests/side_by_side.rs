@@ -123,9 +123,11 @@ fn presence_path(dir: &Path) -> PathBuf {
 }
 
 /// The test standing in for a service: its presence socket, bound where
-/// the service binds it.
+/// the service binds it, and its live socket beside it.
 struct StandInService {
     path: PathBuf,
+    /// The live socket, held while the stand-in is.
+    live: (std::os::unix::net::UnixDatagram, PathBuf),
     /// A listener that never accepts, held for the test's life.
     _held: Option<Box<dyn Send>>,
 }
@@ -135,30 +137,38 @@ impl StandInService {
     fn answering(dir: &Path, byte: u8) -> Self {
         use std::io::Write;
         let path = presence_path(dir);
+        let live = live_socket(&path);
         let listener = UnixListener::bind(&path).expect("the presence socket");
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 drop(stream.write_all(&[byte]));
             }
         });
-        Self { path, _held: None }
+        Self {
+            path,
+            live,
+            _held: None,
+        }
     }
 
     /// Taking connections into its queue and never answering.
     fn silent(dir: &Path) -> Self {
         let path = presence_path(dir);
+        let live = live_socket(&path);
         let listener = UnixListener::bind(&path).expect("the presence socket");
         Self {
             path,
+            live,
             _held: Some(Box::new(listener)),
         }
     }
 
     /// Its queue full: a backlog of one, filled, never accepted. Linux
-    /// answers one more connection with `EAGAIN`.
-    #[cfg(target_os = "linux")]
+    /// answers one more connection with `EAGAIN`; FreeBSD and macOS refuse
+    /// it, and the live socket says the service is there.
     fn full(dir: &Path) -> Self {
         let path = presence_path(dir);
+        let live = live_socket(&path);
         let address = socket2::SockAddr::unix(&path).expect("the address");
         let listener = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)
             .expect("a socket");
@@ -171,21 +181,38 @@ impl StandInService {
             stream.set_nonblocking(true).expect("non-blocking");
             match stream.connect(&address) {
                 Ok(()) => queued.push(stream),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    break
+                }
                 Err(e) => panic!("filling the queue: {e}"),
             }
             assert!(queued.len() < 1_000, "the queue never filled");
         }
         Self {
             path,
+            live,
             _held: Some(Box::new((listener, queued))),
         }
     }
 }
 
+/// The service's live socket beside the presence socket at `path`, bound
+/// as the service binds it.
+fn live_socket(path: &Path) -> (std::os::unix::net::UnixDatagram, PathBuf) {
+    let live = shekyl_rpc_rendezvous::service_live_path(path);
+    let socket = std::os::unix::net::UnixDatagram::bind(&live).expect("the live socket");
+    (socket, live)
+}
+
 impl Drop for StandInService {
     fn drop(&mut self) {
         drop(std::fs::remove_file(&self.path));
+        drop(std::fs::remove_file(&self.live.1));
     }
 }
 
@@ -327,8 +354,8 @@ fn a_run_as_me_daemon_does_not_start_beside_a_service() {
 
 /// **Every other outcome of the check refuses the start, each with its own
 /// code** (Rick, 2026-12-14): a state this build does not know, a service
-/// that says no state in time, a denied check, and (on Linux, where the
-/// kernel says `EAGAIN`) a full queue. Red edit: fold any of them into
+/// that says no state in time, a denied check, and a full queue (`EAGAIN`
+/// on Linux; on FreeBSD and macOS a refusal with the live socket held). Red edit: fold any of them into
 /// another code in `side_by_side::refusal`, or read it as absence, and its
 /// case fails.
 #[test]
@@ -354,17 +381,14 @@ fn each_outcome_refuses_the_start_with_its_own_code() {
     );
     drop(service);
 
-    #[cfg(target_os = "linux")]
-    {
-        let dir = workdir();
-        let service = StandInService::full(dir.path());
-        let stderr = refused(NAME, dir.path());
-        assert!(
-            stderr.contains("config.service.presence.queue-full"),
-            "{stderr}"
-        );
-        drop(service);
-    }
+    let dir = workdir();
+    let service = StandInService::full(dir.path());
+    let stderr = refused(NAME, dir.path());
+    assert!(
+        stderr.contains("config.service.presence.queue-full"),
+        "{stderr}"
+    );
+    drop(service);
 
     // Root reads past a directory's mode.
     if !running_as_root() {
@@ -383,14 +407,15 @@ fn each_outcome_refuses_the_start_with_its_own_code() {
     }
 }
 
-/// **A full queue never stops a running node** (Rick, 2026-12-14): `EAGAIN`
-/// on the presence connect is presence, never a fault and never absence.
+/// **A full queue never stops a running node** (Rick, 2026-12-14): a full
+/// queue on the presence connect (`EAGAIN` on Linux; on FreeBSD and macOS
+/// a refusal with the live socket held) is presence, never a fault and
+/// never absence.
 /// The running run-as-me daemon says so once, with its code, and keeps
 /// serving through two watch periods; a stop is still its own. Red edits:
 /// read an unconfirmed presence as a service that started in
 /// `side_by_side::seen`, and the daemon stands down; as a fault, and it
 /// stops failing.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_full_queue_never_stops_a_running_node() {
     const NAME: &str = "a_full_queue_never_stops_a_running_node";

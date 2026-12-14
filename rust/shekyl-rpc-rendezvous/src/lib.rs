@@ -47,6 +47,8 @@ pub use place::{
     CONSOLE_PIPE_PREFIX, CONSOLE_SOCKET_FILE, PIPE_PREFIX, RECORD_FORMAT, RENDEZVOUS_DIR,
     RENDEZVOUS_KEY, SERVICE_DATA_HOME, SERVICE_RECORD_FORMAT,
 };
+#[cfg(unix)]
+pub use presence::service_live_path;
 #[cfg(feature = "test-override")]
 pub use presence::StandIn;
 pub use presence::{

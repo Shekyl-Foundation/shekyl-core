@@ -334,7 +334,22 @@ run.
   runtime and drains its queue while the node is busy. A client connects
   without waiting, reads the peer's credentials (`SO_PEERCRED`,
   `getpeereid`), and only when the peer is the owner of the rendezvous
-  directory reads the byte, within `PRESENCE_ANSWER_WITHIN` (1 s).
+  directory reads the byte, within `PRESENCE_ANSWER_WITHIN` (1 s). The
+  timeout is set before the connect: macOS refuses a socket option on a
+  socket whose peer has closed. A file at the place that is not a socket
+  is read by its type, since Linux refuses that connect and macOS answers
+  `ENOTSOCK`.
+- **The live socket beside it.** On FreeBSD and macOS a full queue
+  refuses a connection, as a socket a crash left does. So the service
+  also binds a datagram socket, `shekyl-<name>.presence.live`, the same
+  way (`0666`, renamed into place), before the presence socket, and
+  releases it after. It is never read and has no queue: a connect to it
+  succeeds while the service holds it, however full its buffer, and is
+  refused once the service is gone. A check reads it only when the
+  presence socket refuses a connection: held by the directory's owner
+  means a full queue; refused or no file means absent. Measured on Linux
+  and on a macOS host (2026-12-14). Linux reads a full queue as `EAGAIN`
+  before it gets there; the code is the same on every Unix.
 - **Windows: the service manager's state.** A client opens
   `shekyld-<network>` with `SERVICE_QUERY_STATUS` and reads
   `QueryServiceStatusEx`. Only an administrator can register a service, and
@@ -346,15 +361,17 @@ run.
   present and not serving, with no code of its own (the service accepts
   only stop and pre-shutdown, so it never pauses).
 - **What a check finds** (Rick, 2026-12-14):
-  - **Absent** is exactly "stopped" or "not found": a refused connection
-    or no file on Unix; `ERROR_SERVICE_DOES_NOT_EXIST` or `SERVICE_STOPPED`
+  - **Absent** is exactly "stopped" or "not found": on Unix no file, a
+    file that is not a socket, or a refused connection with the live
+    socket not held; `ERROR_SERVICE_DOES_NOT_EXIST` or `SERVICE_STOPPED`
     on Windows.
   - **Every other state is present.** "Starting" is read from the
     service's own state (`START_PENDING`, or the byte), never inferred
     from a missing record. Running with no record has its own words: the
     service runs with its channel off.
-  - **Present and unconfirmed:** `EAGAIN` on the Unix connect (a full
-    queue), no state in time, or any other error the check cannot name.
+  - **Present and unconfirmed:** a full queue (`EAGAIN` on Linux; on
+    FreeBSD and macOS a refusal with the live socket held), no state in
+    time, or any other error the check cannot name.
     Never a fault, never absence, and it never stops a node.
   - **A fault** only for a denied access (on Windows only
     `ERROR_ACCESS_DENIED`), an account other than the service's at its
@@ -367,7 +384,7 @@ run.
 - **Order:** the presence socket is bound before the store opens and the
   record is published. A stop says "stopping" first, then removes the
   record, closes the store, releases the data directory's lock, and
-  releases the presence last.
+  releases the presence last: the presence socket, then the live socket.
 - **The start** of a run-as-me node refuses beside any present service:
   `config.service.present` with the state it said, or the unconfirmed
   outcome's or the fault's own code.

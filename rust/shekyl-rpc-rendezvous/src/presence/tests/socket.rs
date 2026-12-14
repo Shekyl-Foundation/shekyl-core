@@ -5,7 +5,7 @@
 
 //! The presence socket's checks, on Unix.
 
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixDatagram, UnixListener};
 
 use super::super::*;
 
@@ -179,8 +179,10 @@ fn an_answer_with_no_state_is_unconfirmed_in_time() {
 }
 
 /// Absent is exactly "refused" or "no file": nothing there, a
-/// socket left by a crash, a file of the owner's that is not a
-/// socket, no directory, and a file where the directory would be.
+/// socket left by a crash (with its live socket's file, or a file
+/// that is not a socket at that name), a file of the owner's that is
+/// not a socket, no directory, and a file where the directory would
+/// be.
 /// The file that is not a socket is read by its type: macOS answers a
 /// connect to it with `ENOTSOCK`, not a refusal. Red edits: read a
 /// refused connection as a fault, and a crash blocks every run-as-me
@@ -193,6 +195,13 @@ fn refused_and_no_file_are_absent() {
     drop(UnixListener::bind(socket(&at)).unwrap());
     assert!(socket(&at).exists(), "the dead socket's file stays");
     assert_eq!(at.check(), Ok(Presence::Absent));
+    // A crash leaves the live socket's file too.
+    drop(UnixDatagram::bind(service_live_path(socket(&at))).unwrap());
+    assert_eq!(at.check(), Ok(Presence::Absent));
+    std::fs::remove_file(service_live_path(socket(&at))).unwrap();
+    std::fs::write(service_live_path(socket(&at)), b"not a socket").unwrap();
+    assert_eq!(at.check(), Ok(Presence::Absent));
+    std::fs::remove_file(service_live_path(socket(&at))).unwrap();
     std::fs::remove_file(socket(&at)).unwrap();
     std::fs::write(socket(&at), b"not a socket").unwrap();
     assert_eq!(at.check(), Ok(Presence::Absent));
@@ -233,6 +242,43 @@ fn another_account_at_the_place_is_a_fault() {
 /// account may not search. Red edit: read a denied stat as
 /// absence, and a run-as-me node starts beside a service it cannot
 /// see.
+/// A refusal while the service holds its live socket is its full
+/// queue, on every Unix: here the presence socket is one a crash
+/// left, so every connect to it is refused, and the live socket is
+/// held. Red edit: read a refusal as absence without the live socket,
+/// and on FreeBSD and macOS a flood lets a run-as-me node start beside
+/// the service.
+#[test]
+fn a_refusal_with_the_live_socket_held_is_a_full_queue() {
+    let (_dir, at) = place();
+    drop(UnixListener::bind(socket(&at)).unwrap());
+    let live = UnixDatagram::bind(service_live_path(socket(&at))).unwrap();
+    let found = at.check();
+    let Ok(Presence::Unconfirmed(why)) = found else {
+        panic!("a refusal with the live socket held is presence: {found:?}");
+    };
+    assert_eq!(why.code(), "presence.queue-full");
+    drop(live);
+    assert_eq!(at.check(), Ok(Presence::Absent));
+}
+
+/// A live socket of another account's is a fault, as the presence
+/// socket's is. Red edit: skip the live socket's owner check, and a
+/// file another account placed there would read as the service.
+#[test]
+fn another_account_s_live_socket_is_a_fault() {
+    let (_dir, at) = place();
+    let live = service_live_path(socket(&at));
+    let _held = UnixDatagram::bind(&live).unwrap();
+    let other = shekyl_os_account::effective_uid().wrapping_add(1);
+    let fault = check_live_of(other, socket(&at), &live).expect_err("a fault");
+    assert!(
+        matches!(fault, PresenceFault::NotTheService(_)),
+        "{fault:?}"
+    );
+    assert_eq!(fault.code(), "presence.owner");
+}
+
 #[test]
 fn a_denied_access_is_a_fault() {
     use std::os::unix::fs::PermissionsExt;
@@ -253,16 +299,19 @@ fn a_denied_access_is_a_fault() {
 }
 
 /// **A full accept queue is presence** (Rick, 2026-12-14): never a
-/// fault, never absence, and quick. Linux answers a connection to a
-/// listener whose queue is full with `EAGAIN`; the test fills the
-/// queue of a listener that never accepts. Red edits: read
-/// `EAGAIN` as absence, and a flood of connections lets a run-as-me
-/// node start beside the service; read it as a fault, and the flood
-/// stops a running node.
-#[cfg(target_os = "linux")]
+/// fault, never absence, and quick. The test fills the queue of a
+/// listener that never accepts, with the service's live socket held
+/// beside it. Linux answers the next connection with `EAGAIN`;
+/// FreeBSD and macOS refuse it, as they refuse a socket a crash left,
+/// and the live socket tells the two apart. Red edits: read `EAGAIN`
+/// as absence, or a refusal as absence without the live socket, and a
+/// flood of connections lets a run-as-me node start beside the
+/// service; read either as a fault, and the flood stops a running
+/// node.
 #[test]
 fn a_full_queue_is_presence() {
     let (_dir, at) = place();
+    let _live = UnixDatagram::bind(service_live_path(socket(&at))).unwrap();
     let address = socket2::SockAddr::unix(socket(&at)).unwrap();
     let listener =
         socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None).unwrap();
@@ -275,7 +324,14 @@ fn a_full_queue_is_presence() {
         stream.set_nonblocking(true).unwrap();
         match stream.connect(&address) {
             Ok(()) => queued.push(stream),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                break
+            }
             Err(e) => panic!("filling the queue: {e}"),
         }
         assert!(queued.len() < 1_000, "the queue never filled");
