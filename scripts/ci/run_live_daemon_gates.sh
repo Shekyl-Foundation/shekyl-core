@@ -587,9 +587,21 @@ DECIDED_DARK=(
 #     launch standoff: hours.
 #     Red with a second persona let begin while another serves
 #     (stake_engine/persona.rs, BeginServing): B never names its wait.
+#   seed_enrol::a_seed_enrols_unattended_and_serves_past_the_discard — a
+#     Foundation seed's life, the alpha.13 seed gate (the release board's
+#     seed row; Rick, 2026-12-09 and 2026-12-13): the single-stake walk's
+#     rig; one `stake` while no shard is final; the wallet server stopped
+#     and started again opening the wallet at start (SWR-Q1, #1830), once
+#     before the due and once after the post; shard 0 closed and fetched
+#     from the seed's onion from outside; the chain mined past shard 0's
+#     discard boundary on the production schedule, where both daemons
+#     answer its bodies as archived; the seed still serves it. The tail is
+#     most of the run: about two seconds a block on a build VM, and the
+#     boundary is block 20,000 when shard 0 closes in epoch 0.
 ACCEPTANCE=(
   engine::regtest_e2e::e2e_emission_claim_accepted_and_applied
   engine::regtest_e2e::sv_walk::a_stake_serves_and_a_second_waits_its_turn
+  engine::regtest_e2e::seed_enrol::a_seed_enrols_unattended_and_serves_past_the_discard
 )
 
 for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do

@@ -42,7 +42,7 @@ use super::*;
 use crate::engine::stake_timing::{DEFAULT_ENTRY_GAP, DEFAULT_SERVING_LAUNCH_WINDOW};
 
 /// The walk's wallet, by name.
-const WALLET: &str = "sv-walk";
+pub(super) const WALLET: &str = "sv-walk";
 /// The shard the walk closes and both personas serve.
 const SHARD: u64 = 0;
 
@@ -108,13 +108,13 @@ const SCAN_BUDGET: Duration = Duration::from_secs(10 * 60);
 
 /// The blocks the persona scan trails the tip by: an unarmed process runs
 /// the genesis reorg depth, and so does the wallet server.
-fn scan_lag() -> u64 {
+pub(super) fn scan_lag() -> u64 {
     shekyl_archival_retention::effective_archival_reorg_depth_blocks()
 }
 
 /// The time a persona's post may take from its due: the launch standoff's
 /// whole window, the onion's publication, then the send.
-fn posted_at_due_budget() -> Duration {
+pub(super) fn posted_at_due_budget() -> Duration {
     DEFAULT_SERVING_LAUNCH_WINDOW
         .saturating_add(ONION_BUDGET)
         .saturating_add(SEND_AFTER_ONION)
@@ -202,34 +202,34 @@ impl Drop for OutsideTor {
 /// A persona as a requester names it: its slot, and where and under which
 /// key its shard is read.
 #[derive(Clone)]
-struct Persona {
-    slot: u32,
-    target: FetchTarget,
+pub(super) struct Persona {
+    pub(super) slot: u32,
+    pub(super) target: FetchTarget,
 }
 
 /// A bond post on the chain, with what its record carries for a requester.
-struct PostedBond {
-    height: u64,
-    target: FetchTarget,
+pub(super) struct PostedBond {
+    pub(super) height: u64,
+    pub(super) target: FetchTarget,
 }
 
 /// The walk's hosts.
-struct Rig {
+pub(super) struct Rig {
     seed: [u8; shekyl_crypto_pq::account::SEED_BYTES],
-    daemon: RegtestDaemon,
-    _partner: tip_gate::Partner,
-    server: WalletServer,
+    pub(super) daemon: RegtestDaemon,
+    pub(super) partner: tip_gate::Partner,
+    pub(super) server: WalletServer,
     /// The chain as the daemon serves it to any client.
-    chain: super::super::DaemonClient,
+    pub(super) chain: super::super::DaemonClient,
     outside: OutsideTor,
-    fetcher: PFetchClient,
-    address: String,
-    _wallets: tempfile::TempDir,
+    pub(super) fetcher: PFetchClient,
+    pub(super) address: String,
+    pub(super) wallets: tempfile::TempDir,
     _logs: tempfile::TempDir,
 }
 
 impl Rig {
-    async fn start(seed_byte: u8) -> Self {
+    pub(super) async fn start(seed_byte: u8) -> Self {
         let seed = [seed_byte; shekyl_crypto_pq::account::SEED_BYTES];
         let tor = RegtestDaemon::live_tor_binary();
         // A persona's host starts only under a daemon that follows the
@@ -251,18 +251,18 @@ impl Rig {
         Self {
             seed,
             daemon,
-            _partner: partner,
+            partner,
             server,
             chain,
             outside,
             fetcher,
             address,
-            _wallets: wallets,
+            wallets,
             _logs: logs,
         }
     }
 
-    fn fail(&self, what: &str) -> ! {
+    pub(super) fn fail(&self, what: &str) -> ! {
         panic!(
             "{what}\nstaking_info: {}\noperator_alarm: {}\nwallet server log tail:\n{}",
             self.server
@@ -276,13 +276,13 @@ impl Rig {
     }
 
     /// Mine `blocks` and bring the wallet to the new tip.
-    async fn round(&self, blocks: u64) {
+    pub(super) async fn round(&self, blocks: u64) {
         self.daemon.generate_blocks(blocks).await;
         refresh(&self.server);
         tokio::time::sleep(ROUND_PAUSE).await;
     }
 
-    fn staking_info(&self) -> Value {
+    pub(super) fn staking_info(&self) -> Value {
         self.server.ok("staking_info", json!({}))
     }
 
@@ -303,7 +303,7 @@ impl Rig {
     /// `get_staked_outputs` cannot say this. It lists what the persona scan
     /// holds, and a persona's funding is there, confirmed, before its bond
     /// is posted.
-    fn bonds_confirmed(&self) -> u64 {
+    pub(super) fn bonds_confirmed(&self) -> u64 {
         let info = self.staking_info();
         amount(&info["balance"], "bonded_principal_confirmed")
             / shekyl_archival_retention::archival_params().bond_floor_atomic
@@ -413,8 +413,22 @@ impl Rig {
     /// the target's key. A read that did not complete is tried again, since
     /// the onion's descriptor reaches the outside Tor on its own time; an
     /// answer that is not the shard fails at once.
-    async fn serves(&self, who: &str, target: &FetchTarget, expected: &ExpectedShard) {
-        let deadline = Instant::now() + FETCH_BUDGET;
+    pub(super) async fn serves(&self, who: &str, target: &FetchTarget, expected: &ExpectedShard) {
+        self.serves_within(who, target, expected, FETCH_BUDGET)
+            .await;
+    }
+
+    /// [`Self::serves`] with `budget` for the reads: longer where the onion
+    /// may not be up yet, as after the serving process restarts (its launch
+    /// standoff, then the onion's publication).
+    pub(super) async fn serves_within(
+        &self,
+        who: &str,
+        target: &FetchTarget,
+        expected: &ExpectedShard,
+        budget: Duration,
+    ) {
+        let deadline = Instant::now() + budget;
         loop {
             match self.read(target, expected).await {
                 Ok(served) => {
@@ -431,7 +445,7 @@ impl Rig {
                     if Instant::now() >= deadline {
                         self.fail(&format!(
                             "{who} did not serve shard {SHARD} to a read from outside within \
-                             {FETCH_BUDGET:?}; the last read: {e}"
+                             {budget:?}; the last read: {e}"
                         ));
                     }
                     eprintln!("{who}: a read from outside did not complete ({e}); again");
@@ -485,7 +499,7 @@ fn a_gap_line_gives_its_draw_and_nothing_else_does() {
 /// same batch, the same exit (the daemon's own listing). The wallet's byte
 /// count is not kept here, because a send's reply carries no bytes: the
 /// daemon's cumulative archival length says when the shard's end is passed.
-async fn close_shard_over_rpc(rig: &Rig) -> u64 {
+pub(super) async fn close_shard_over_rpc(rig: &Rig) -> u64 {
     let end = shekyl_types::archival::SHARD_LENGTH
         .to_raw()
         .checked_mul(SHARD + 1)
@@ -553,7 +567,7 @@ async fn close_shard_over_rpc(rig: &Rig) -> u64 {
 /// `stake` through the wallet server, as an operator who has read the
 /// foundation posture's terms: the amount is what the entry itself says a
 /// bond and its fees need. Returns the slot the entry took.
-async fn stake(rig: &Rig) -> u32 {
+pub(super) async fn stake(rig: &Rig) -> u32 {
     let request = |amount: &str| {
         json!({
             "amount": amount,
@@ -619,7 +633,7 @@ async fn stake(rig: &Rig) -> u32 {
 ///
 /// `not_before` is the height below which the post must not go out: the
 /// end of the gap after another persona's stop (SV-Q7).
-async fn from_funding_to_bond(rig: &Rig, slot: u32, not_before: Option<u64>) -> Persona {
+pub(super) async fn from_funding_to_bond(rig: &Rig, slot: u32, not_before: Option<u64>) -> Persona {
     let persona = rig.persona_from_seed(slot);
     let from = rig.daemon.height().await;
     let log_from = rig.server.log_text().len();

@@ -8844,6 +8844,11 @@ mod tip_gate;
 #[path = "regtest_e2e_sv_walk.rs"]
 mod sv_walk;
 
+// Unix only, as the walk whose rig it uses.
+#[cfg(unix)]
+#[path = "regtest_e2e_seed_enrol.rs"]
+mod seed_enrol;
+
 #[path = "regtest_e2e_tor.rs"]
 mod tor;
 

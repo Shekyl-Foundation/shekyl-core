@@ -40,6 +40,12 @@ pub(super) struct Partner {
 }
 
 impl Partner {
+    /// The partner's daemon, while it is there: a second node on the
+    /// wallet daemon's chain, read as any node is.
+    pub(super) fn daemon(&self) -> &RegtestDaemon {
+        self.daemon.as_ref().expect("the partner is there")
+    }
+
     /// The partner goes away. Returns once the wallet's daemon says it has
     /// no peer.
     pub(super) async fn leave(&mut self, wallet_daemon: &RegtestDaemon) {

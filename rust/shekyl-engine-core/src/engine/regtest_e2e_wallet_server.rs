@@ -52,7 +52,7 @@ impl WalletServer {
             config_dir.path(),
             shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
         );
-        Self::spawn_with(wallet_dir, &channel, config_dir, log_dir, tag, None)
+        Self::spawn_with(wallet_dir, &channel, config_dir, log_dir, tag, None, None)
     }
 
     /// [`Self::spawn`] with the pinned Tor named as an operator names it,
@@ -78,6 +78,37 @@ impl WalletServer {
             log_dir,
             tag,
             Some(tor_file),
+            None,
+        )
+    }
+
+    /// [`Self::spawn_serving`] that opens `wallet` at start, unattended, as a
+    /// seed's user unit does after a reboot or a restart: `wallet-file` names
+    /// `<wallet_dir>/<wallet>.wallet` and `wallet-password-file` a file only
+    /// this account can read, holding [`PASSWORD`] (SWR-Q1, #1830). No
+    /// `open_wallet` call follows: the server answers with the wallet open.
+    #[cfg(unix)]
+    pub(super) fn spawn_serving_opening(
+        wallet_dir: &Path,
+        daemon: &super::RegtestDaemon,
+        tor_file: &Path,
+        log_dir: &Path,
+        tag: &str,
+        wallet: &str,
+    ) -> Self {
+        let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        let channel = daemon.enrolled_client(
+            config_dir.path(),
+            shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
+        );
+        Self::spawn_with(
+            wallet_dir,
+            &channel,
+            config_dir,
+            log_dir,
+            tag,
+            Some(tor_file),
+            Some(wallet),
         )
     }
 
@@ -90,7 +121,7 @@ impl WalletServer {
         tag: &str,
     ) -> Self {
         let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
-        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag, None)
+        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag, None, None)
     }
 
     fn spawn_with(
@@ -100,6 +131,7 @@ impl WalletServer {
         log_dir: &Path,
         tag: &str,
         tor_file: Option<&Path>,
+        open_at_start: Option<&str>,
     ) -> Self {
         let bin = std::env::var_os("SHEKYL_WALLET_RPC_BIN").unwrap_or_else(|| {
             panic!(
@@ -131,6 +163,18 @@ impl WalletServer {
             .args(["--log-level", "info"]);
         if let Some(tor_file) = tor_file {
             cmd.arg("--tor-file").arg(tor_file);
+        }
+        if let Some(wallet) = open_at_start {
+            let password = config_dir.path().join("wallet-password");
+            shekyl_os_account::private_file::write_private(
+                &password,
+                format!("{PASSWORD}\n").as_bytes(),
+            )
+            .expect("the password file");
+            cmd.arg("--wallet-file")
+                .arg(wallet_dir.join(format!("{wallet}.wallet")))
+                .arg("--wallet-password-file")
+                .arg(&password);
         }
         cmd.stdout(out.try_clone().expect("dup")).stderr(out);
         let child = shekyl_spawn::spawn_lock::spawn(&mut cmd).expect("spawn shekyl-wallet-rpc");
