@@ -343,9 +343,9 @@ esac
 # An empty value was still given, so it is refused rather than skipped.
 if [ "$given" -eq 1 ]; then
 	case "$fingerprint" in
-	*[!0-9a-fA-F]*) die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli rpc key show prints" ;;
+	*[!0-9a-fA-F]*) die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli --network $network rpc key show prints" ;;
 	esac
-	[ "${#fingerprint}" -eq 64 ] || die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli rpc key show prints"
+	[ "${#fingerprint}" -eq 64 ] || die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli --network $network rpc key show prints"
 	# The node lists fingerprints in lower case.
 	fingerprint="$(printf '%s' "$fingerprint" | tr 'A-F' 'a-f')"
 fi
@@ -624,7 +624,7 @@ done
 case "$enrolled" in
 *"$fingerprint"*)
 	echo "shekyld-install: $fingerprint was already enrolled; its ceiling is as it" \
-		"was (shekyl-cli rpc client set changes it)"
+		"was (shekyl-cli --network $network rpc client set changes it)"
 	exit 0
 	;;
 esac
