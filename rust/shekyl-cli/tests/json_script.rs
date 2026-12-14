@@ -319,6 +319,12 @@ const DAEMON_STDERR: &str = "daemon.stderr";
 struct SpawnedDaemon {
     child: Child,
     data_dir: PathBuf,
+    /// The daemon's instance: the default on Unix, where the owner's socket
+    /// goes in the data directory (`rpc-socket-dir`); one named for its
+    /// port on Windows, where the pipe is named in this account's
+    /// rendezvous directory, the only place it goes (`rpc-socket-dir` is
+    /// refused there), so the spawn does not meet another node's.
+    instance: shekyl_rpc_rendezvous::Instance,
 }
 
 impl SpawnedDaemon {
@@ -349,8 +355,6 @@ impl SpawnedDaemon {
                 "off",
                 "--tor",
                 "off",
-                "--rpc-socket-dir",
-                data_dir.to_str().expect("utf8"),
                 "--rpc-listen",
                 &format!("127.0.0.1:{port}"),
                 "--data-dir",
@@ -362,14 +366,46 @@ impl SpawnedDaemon {
             ])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::from(stderr));
+        #[cfg(unix)]
+        let instance = {
+            child.args(["--rpc-socket-dir", data_dir.to_str().expect("utf8")]);
+            shekyl_rpc_rendezvous::Instance::Default
+        };
+        #[cfg(windows)]
+        let instance = {
+            let name = format!("cli-{port}");
+            child.args(["--instance", &name]);
+            shekyl_rpc_rendezvous::Instance::Named(
+                shekyl_rpc_rendezvous::InstanceName::parse(&name).expect("a valid instance name"),
+            )
+        };
         let child = child.spawn();
         match child {
-            Ok(child) => Self { child, data_dir },
+            Ok(child) => Self {
+                child,
+                data_dir,
+                instance,
+            },
             Err(error) => {
                 drop(std::fs::remove_dir_all(&data_dir));
                 panic!("spawn shekyld: {error}");
             }
         }
+    }
+
+    /// The client's way to the owner's leg: the socket in the data
+    /// directory on Unix, the named instance's rendezvous on Windows.
+    fn owner(&self) -> shekyl_rpc_transport::local::LocalTarget {
+        #[cfg(unix)]
+        let dir = Some(self.data_dir.as_path());
+        #[cfg(windows)]
+        let dir = None;
+        shekyl_rpc_transport::local::LocalTarget::test_override(
+            shekyl_wallet_rpc::Network::Testnet,
+            &self.instance,
+            dir,
+            None,
+        )
     }
 
     /// Standard error and the log file. A refusal before the configuration
@@ -442,12 +478,7 @@ fn daemon_script_drives_balance_refresh_and_a_refused_send() {
 
     let config = common::empty_config();
     let root = config.path().parent().unwrap();
-    let owner = shekyl_rpc_transport::local::LocalTarget::test_override(
-        shekyl_wallet_rpc::Network::Testnet,
-        &shekyl_rpc_rendezvous::Instance::Default,
-        Some(&daemon.data_dir),
-        None,
-    );
+    let owner = daemon.owner();
     let public = owner
         .call::<shekyl_rpc_client::wire::RpcBundleShow>(
             &shekyl_rpc_types::kinds::NoParams,
