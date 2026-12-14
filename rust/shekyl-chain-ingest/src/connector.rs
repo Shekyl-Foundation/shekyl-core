@@ -535,9 +535,12 @@ pub struct Connector {
     memo: DrawableMemo,
 }
 
-/// The connector actor's task. It ends when the actor has stopped and
-/// dropped the [`ChainStore`] it owns, so a caller that reopens the file
-/// joins it first (redb's lock is the writer's until then).
+/// The connector actor's task. It ends when the actor has stopped, and its
+/// output holds the stopped [`Connector`], which still owns its handle on
+/// the [`ChainStore`]. redb's lock is held until the last handle on the
+/// store drops, so a caller that reopens the file first joins this task and
+/// drops its output (as `JoinedConnector::join` does), and drops its own
+/// handles on the store.
 pub type ConnectorTask = tokio::task::JoinHandle<Result<(Connector, ActorStopReason), PanicError>>;
 
 /// A connector [`Connector::launch`] started: its address and its task.
