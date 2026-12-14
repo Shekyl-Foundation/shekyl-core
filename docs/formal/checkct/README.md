@@ -440,17 +440,21 @@ regenerate it after any run.
 
 The guard recorded in [`ca3_pq_branch_sweep_20261123.md`](../../benchmarks/ca3_pq_branch_sweep_20261123.md). With `overflow-checks = true`, as the
 wallet ships, fips204 0.5.0 branches on secret coefficients in `infinity_norm`,
-`decompose` and `make_hint`. The Shekyl fork removes those branches.
+`decompose` and `make_hint`. The release 0.5.1, which `rust/Cargo.toml` pins
+from crates.io, removes those branches (GHSA-76g4-mq38-7mcv); until then a
+Shekyl fork of 0.5.0 did, and the 2026-11-23 to 2026-12-05 rows read it.
 
 - **What runs.** `drivers/fips204ct.rs`. The helpers are `pub(crate)`, so `setup.sh`
   compiles that revision's `helpers.rs`, `high_low.rs` and `types.rs` unchanged,
-  as their own crate, and reads `Q`, `D` and `ZETA` from its `lib.rs`. The fork
-  revision is the `[patch]` in `rust/Cargo.toml`, the same source the
-  crypto-closure record holds. The fork's public API is unchanged.
+  as their own crate, and reads `Q`, `D` and `ZETA` from its `lib.rs`. The
+  subject revision is the release tag of `rust/Cargo.toml`'s exact pin;
+  `setup.sh` refuses unless the crypto-closure record holds that version from
+  crates.io with no source, and unless the tag names the commit it records
+  (`FIPS204_RELEASE`).
 - **The control.** The same driver on the unpatched tag `v0.5.0` (`fips204-tag`)
   must be insecure, and is, on all five entrypoints. If it ever passes, the guard
   has stopped seeing the branch.
-- **The subject.** `fips204-fix`, at the revision `rust/Cargo.toml` pins, must be
+- **The subject.** `fips204-fix`, at the release `rust/Cargo.toml` pins, must be
   secure. Every input is an unrestricted secret `i32`, so the result does not
   assume the valid range.
 - **What it does not cover.** It runs on x86_64 with checkct's toolchain

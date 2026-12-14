@@ -63,8 +63,7 @@ The audit's rows close; these checks keep their results true. Each has one owner
 | Memcheck: the field's batch loops on every pull request (`ct-gate.yml`), and the divisor path in the `ct_gate` dispatch (§2.2) | every pull request; every release and toolchain bump | required CI. `ct-gate.yml`'s job becomes a required check on `dev` and `main` once the release-time Memcheck step runs; the CI lane's FOLLOWUPS row on that step comes first (Rick, 2026-12-08). The release-time step has not yet reached valgrind in CI and must before the next release (Rick, 2026-12-10). Until it does, the evidence at rustc 1.97.1 is manual: the probe run at `ca945578e4` (2026-12-05; valgrind 3.18.1), control detected, the field clean, each curve's 25 jumps on reviewed lines (§5) |
 | `shekyl-ct-barrier`'s assembly check (`ct-barrier.yml`, `check-asm`): it runs by itself on a pull request or push that changes `rust/rust-toolchain.toml`; dispatched by hand when it did not run | every toolchain bump (its run present and green), and every release commit (dispatched) | the structural lane |
 | The laptop timing harness: RT-P4's ML-KEM decapsulation harness (`rust/shekyl-rpc-channel/examples/rt_p4_decaps_timing.rs`) read against CA-4's band (§4) | every release commit, and every toolchain bump | the release gate and the toolchain bump: whoever cuts the release or moves the pin runs it |
-| fips204: the fork rebased on upstream's release of its fix (`492ad87`), the exhaustive and branch-gate checks run, the core and GUI pins moved together | when upstream releases it: the upstream watch's `fips204` entry fails the weekly run on each upstream release until it is read | the structural lane |
-| A version change of fips203, fips204 (the fork's rebase included), fips205 or the `fn-dsa` packages: that crate's registered timing re-run (`CA-3` §3.1 for `fn-dsa`, §3.2 for fips204, §3.3 for fips205; `CA-4` for fips203) and the branch gate on every target. A fail reopens that crate's row | every move of the pin. The upstream watch (`rust/UPSTREAM_WATCH.toml`, `[[dependency]]`) fails the weekly run on each unread release, and the grep gates refuse a lock newer than the release read | whoever moves the pin |
+| A version change of fips203, fips204, fips205 or the `fn-dsa` packages: that crate's registered timing re-run (`CA-3` §3.1 for `fn-dsa`, §3.2 for fips204, §3.3 for fips205; `CA-4` for fips203) and the branch gate on every target; for fips204 also `docs/formal/checkct`'s `fips204ct` pair (`rust/.cargo/crypto-closure.toml`). A fail reopens that crate's row | every move of the pin. The upstream watch (`rust/UPSTREAM_WATCH.toml`, `[[dependency]]`) fails the weekly run on each unread release, and the grep gates refuse a lock newer than the release read | whoever moves the pin |
 | CA-4's band and its four reopen criteria (§4). The standing run is the laptop's; criterion 1 has no figure of its own (the other hosts were read by RT-P4's reading, above 10 a crossing, below 4.5 flat). On a toolchain change the band is re-baselined: H3 rebuilt, 8 runs, the new hash and band recorded (§4); owed at rustc 1.97.1 | each reading of the harness; every toolchain bump; a change to `RPC_CHANNEL.md` §4.3's bounds | the RPC connection security lane |
 
 ## 1. `CA-1` — crypto-bigint 0.5.5, RUSTSEC-2026-0387
@@ -894,7 +893,8 @@ above. None is chosen before then.
 
 ### 3.2 ML-DSA-65, transaction authorisation
 
-**CLOSED 2026-11-25.** Post-fork revision 3 passed the registered signing
+**CLOSED 2026-11-25 on the fork; revision 4, on fips204 0.5.1, registered
+2026-12-14 and not yet run.** Post-fork revision 3 passed the registered signing
 line on both devices. The floor recorded pair 3.57, null 2.16, control
 160.82 and delta10 657 ns. The physical Windows desktop recorded pair
 3.33, null 2.04, control 96.68 and delta10 139 ns. Both used 50,000
@@ -902,9 +902,13 @@ samples per comparison with key decode timed. All signature checks held.
 The two earlier VM preflights missed their controls and contributed no
 registered result. This closes the final signer under CA-3's criterion.
 
-Core #1545 pins fips204's fork at `54b76cf714`, removing the secret-coefficient
-branches and hardening the inverse NTT range; the source and guard evidence
-are in [`ca3_pq_branch_sweep_20261123.md`](../benchmarks/ca3_pq_branch_sweep_20261123.md).
+Revision 3 ran on Shekyl's fork of fips204 0.5.0 at `54b76cf714`, which
+removed the secret-coefficient branches and hardened the inverse NTT range;
+the source and guard evidence are in
+[`ca3_pq_branch_sweep_20261123.md`](../benchmarks/ca3_pq_branch_sweep_20261123.md).
+Core pins the crates.io release 0.5.1, which carries those fixes in
+upstream's form (GHSA-76g4-mq38-7mcv, GHSA-qm6h-6xvj-x26r), and the
+standing check re-runs the line on it as revision 4.
 The maintainer ordered the same registered line at 50,000 per comparison,
 on a fresh seed, after merging dev: signing alone with decode timed, floor
 on the performance governor, Windows behind its quiet gate. The maintainer
@@ -946,7 +950,7 @@ The record is
   SLH-DSA, and each attempt states its sensitivity as δ₁₀.
 - **The harness:** `rust/shekyl-crypto-pq/examples/ca3_pq_sign_timing.rs`,
   mode `ml-dsa-registered`.
-- **fips204 0.5.0 has no architecture-specific code,** and its keccak
+- **fips204 0.5.0 and 0.5.1 have no architecture-specific code,** and their keccak
   dispatches only on aarch64 behind a feature the workspace does not
   enable. So one run covers each device.
 
