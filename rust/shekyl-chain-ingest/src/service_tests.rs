@@ -1397,10 +1397,13 @@ async fn the_follower_posts_while_synced_and_withdraws_while_behind() {
     )
     .expect("the service starts");
     let mut followed = service.followed();
-    let until_followed = |followed: &mut tokio::sync::watch::Receiver<u64>, seq: u64| {
+    let until_followed = |followed: &mut tokio::sync::watch::Receiver<Option<u64>>, seq: u64| {
         let mut followed = followed.clone();
         async move {
-            followed.wait_for(|at| *at >= seq).await.expect("following");
+            followed
+                .wait_for(|at| at.is_some_and(|at| at >= seq))
+                .await
+                .expect("following");
         }
     };
     posting
@@ -2139,7 +2142,7 @@ async fn a_closed_sync_channel_withdraws_the_job_and_following_goes_on() {
     assert!(published >= 1, "the span published its tip");
     tokio::time::timeout(
         std::time::Duration::from_secs(20),
-        followed.wait_for(|at| *at >= published),
+        followed.wait_for(|at| at.is_some_and(|at| at >= published)),
     )
     .await
     .expect("the follower still follows")
@@ -2405,9 +2408,8 @@ fn stop_answers_a_found_block_waiting_inside_the_door() {
                     tokio::sync::watch::channel(shekyl_chain_sync::SyncState::NoView);
                 let service = miner_follow(&path, found, sync);
                 let mut followed = service.followed();
-                followed.borrow_and_update();
                 deadline
-                    .wait("the follower started", followed.changed())
+                    .wait("the follower started", followed.wait_for(Option::is_some))
                     .await
                     .expect("followed");
                 let before = service.door().room();

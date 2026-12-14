@@ -248,9 +248,12 @@ sudo systemctl enable --now shekyld@testnet
 ```
 
 A package enrolls no one, because it has no installing user to take a
-key from. It prints the command that does. A wallet prints its
-fingerprint with `shekyl-cli rpc key show`; once the node runs, an
-administrator enrolls it:
+key from. It prints the command that does. A wallet's key belongs to one
+network and one account, so the wallet's account prints its fingerprint
+with `shekyl-cli --network testnet rpc key show`. An account with no key
+yet makes one with `shekyl-cli --network testnet rpc key create`, which
+prints the fingerprint; a wallet also makes it the first time it opens its
+channel. Once the node runs, an administrator enrolls it:
 
 ```bash
 sudo shekyl-cli --network testnet rpc client add <fingerprint> wallet
@@ -316,8 +319,8 @@ service shekyld start
 ```
 
 `sysrc shekyld_args="--network testnet"` selects another network. Once
-the node runs, enroll a wallet's fingerprint (`shekyl-cli rpc key show`
-prints it) as root with
+the node runs, enroll a wallet's fingerprint (the wallet's account prints
+it with `shekyl-cli --network <network> rpc key show`, as above) as root with
 `shekyl-cli --network <network> rpc client add <fingerprint> wallet`.
 The script runs the daemon as `shekyl` with `--service`, creates
 `/var/run/shekyl`, `/var/db/shekyl` and `/var/log/shekyl` before each
@@ -339,7 +342,8 @@ sudo ./launchd/shekyld-install testnet
 
 With `--rpc-client-fingerprint <fingerprint>` after the network, the
 installer also enrolls that fingerprint as a wallet once the service
-answers. A wallet prints its fingerprint with `shekyl-cli rpc key show`.
+answers. The wallet's account prints its fingerprint with
+`shekyl-cli --network <network> rpc key show`, as above.
 A fingerprint the node already holds keeps the ceiling it has. If the
 enrollment fails, the service keeps running, the installer exits
 with status 3, and it prints the command that enrolls the fingerprint.
