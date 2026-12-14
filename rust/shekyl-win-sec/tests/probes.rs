@@ -484,7 +484,7 @@ fn dacl_section(sddl: &str) -> Option<&str> {
     })
 }
 
-/// P-17 — clients dialling at once all get in. The listener keeps one
+/// P-19 — clients dialling at once all get in. The listener keeps one
 /// spare instance, and each instance that frees releases every waiting
 /// client at once, of whom one gets in; the rest wait again. Here each
 /// accepted connection is held until every client is in, as a daemon
@@ -493,18 +493,18 @@ fn dacl_section(sddl: &str) -> Option<&str> {
 /// within its deadline. Red edit: end the busy-wait after three waits
 /// instead of at the deadline, and some dial ends `Busy` long before it.
 #[tokio::test]
-async fn p17_clients_dialling_at_once_all_get_in() {
+async fn p19_clients_dialling_at_once_all_get_in() {
     use std::sync::{Arc, Barrier};
     use std::time::{Duration, Instant};
 
     const CLIENTS: usize = 32;
-    let name = unique_pipe_name("p17");
+    let name = unique_pipe_name("p19");
     let mut listener =
-        shekyl_win_sec::OwnerOnlyPipeListener::bind(name.clone()).expect("P-17: bind");
+        shekyl_win_sec::OwnerOnlyPipeListener::bind(name.clone()).expect("P-19: bind");
     let server = tokio::spawn(async move {
         let mut held = Vec::with_capacity(CLIENTS);
         while held.len() < CLIENTS {
-            held.push(listener.accept().await.expect("P-17: accept"));
+            held.push(listener.accept().await.expect("P-19: accept"));
         }
         held
     });
@@ -522,16 +522,16 @@ async fn p17_clients_dialling_at_once_all_get_in() {
         .collect();
     let mut opened = Vec::with_capacity(CLIENTS);
     for dial in dials {
-        let pipe = tokio::task::spawn_blocking(move || dial.join().expect("P-17: a dial thread"))
+        let pipe = tokio::task::spawn_blocking(move || dial.join().expect("P-19: a dial thread"))
             .await
-            .expect("P-17: a join");
-        opened.push(pipe.unwrap_or_else(|e| panic!("P-17: a dial failed: {e}")));
+            .expect("P-19: a join");
+        opened.push(pipe.unwrap_or_else(|e| panic!("P-19: a dial failed: {e}")));
     }
-    let held = server.await.expect("P-17: the server");
+    let held = server.await.expect("P-19: the server");
     assert_eq!(held.len(), CLIENTS);
     assert!(
         Instant::now() < deadline,
-        "P-17: the dials ran to the deadline"
+        "P-19: the dials ran to the deadline"
     );
     drop(opened);
 }
