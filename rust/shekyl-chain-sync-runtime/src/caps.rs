@@ -28,9 +28,12 @@ use shekyl_chain_ingest::ChainRules;
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_rules::{
     branch_span_section_sizes, span_section_sizes, tip_section_sizes, BranchSizesFault, ChainView,
-    ClaimRefused, ClaimedJoins, DrawableMemo, IncludingBlocks, RuleSet, ViewRead,
+    ClaimRefused, ClaimedJoins, DrawableMemo, IncludingBlocks, InvalidBlock, RuleSet, ViewRead,
 };
-use shekyl_chain_store::store::{AltChain, ChainStore, ReadSnapshot, SnapshotView, StoreError};
+use shekyl_chain_store::store::{
+    AltCannot, AltChain, ChainStore, ReadSnapshot, SnapshotView, StoreCannot, StoreError,
+};
+use shekyl_chain_sync::SpanOn;
 use shekyl_levin::CoreSyncData;
 use shekyl_levin::{response_bodies_cap, ResponseBundleBodiesSize, TipCaps};
 use shekyl_p2p_session::AdvertisedTip;
@@ -361,6 +364,136 @@ pub fn advertised_tip(
         }
     };
     Ok(AdvertisedTip { sync, caps })
+}
+
+/// Why a body request's answer cap did not read, so the request was not
+/// sent (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
+#[derive(Debug)]
+pub(crate) enum CapNotRead {
+    /// The store did not open a read.
+    Open(StoreError),
+    /// The local chain's sizes did not read.
+    LocalChain(CapsFault<StoreError>),
+    /// The branch's claims did not read back from the store, or a branch
+    /// block claims what no valid block claims.
+    Claims(BranchClaimsFault),
+    /// The branch span's sizes did not read from its fork.
+    BranchSizes(CapsFault<StoreError>),
+}
+
+impl std::fmt::Display for CapNotRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Open(err) => write!(f, "the store did not open a read: {err}"),
+            Self::LocalChain(fault) => write!(f, "the local chain's sizes did not read: {fault:?}"),
+            Self::Claims(BranchClaimsFault::Refused { block, why }) => write!(
+                f,
+                "branch block {block} claims what no valid block claims: {why}"
+            ),
+            Self::Claims(fault) => write!(f, "the branch's claims did not read: {fault:?}"),
+            Self::BranchSizes(fault) => {
+                write!(
+                    f,
+                    "the branch's sizes did not read from its fork: {fault:?}"
+                )
+            }
+        }
+    }
+}
+
+/// What the model is told about a body request whose cap did not read.
+/// One value: the command arm matches it, and nothing else decides whether
+/// the request is sent, whether its deadline is armed, or whether the
+/// stall keeps the fault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapDisposition {
+    /// This node's store did not read. Body planning stops. Not a stall.
+    Store,
+    /// The branch does not support a cap. The span waits until the branch
+    /// or the chain moves, and the stall names that fork.
+    Branch,
+    /// A block on the branch is invalid. The model refuses it as it refuses
+    /// a promotion.
+    Refused {
+        /// The block.
+        block: BlockHash,
+        /// The consensus refusal its claim is.
+        verdict: InvalidBlock,
+    },
+}
+
+impl CapNotRead {
+    /// The model's cause. A recorded read that failed is the store's, on a
+    /// branch span as on the local chain: planning stops, and the branch is
+    /// not stalled on a fault the next peer would meet the same way. A
+    /// branch whose alt chain is not linked, whose claims stop short, or
+    /// whose `P(f) + J` passes the bondable maximum is the branch's.
+    pub(crate) fn disposition(&self) -> CapDisposition {
+        match self {
+            Self::Claims(BranchClaimsFault::Refused { block, why }) => CapDisposition::Refused {
+                block: *block,
+                verdict: why.verdict(),
+            },
+            // `Unlinked` is the chain the span named, not a store that
+            // failed to answer. It precedes the store arm, which is every
+            // other failure to read: the open, the local chain, a recorded
+            // epoch, the state after the fork, and a store error that is
+            // not an unlinked alt chain.
+            Self::Claims(BranchClaimsFault::Store(StoreError::Cannot(StoreCannot::Alt(
+                AltCannot::Unlinked { .. },
+            )))) => CapDisposition::Branch,
+            Self::Open(_)
+            | Self::LocalChain(_)
+            | Self::BranchSizes(
+                CapsFault::Read(_) | CapsFault::Branch(BranchSizesFault::Read(_)),
+            )
+            | Self::Claims(BranchClaimsFault::Store(_)) => CapDisposition::Store,
+            Self::Claims(_) | Self::BranchSizes(_) => CapDisposition::Branch,
+        }
+    }
+}
+
+/// The cap of the answer to a body request over `on`, or why it did not
+/// read. Nothing is sent for an error: a span on a branch below the local
+/// tip is capped from the branch's claims (§18.4).
+pub(crate) fn read_bodies_cap(
+    store: &ChainStore,
+    rules: &ChainRules,
+    memo: &mut DrawableMemo,
+    on: SpanOn,
+) -> Result<u64, CapNotRead> {
+    let blocks = on.blocks();
+    let rule_set = rules.in_force(blocks.last());
+    let snap = store.begin_read().map_err(CapNotRead::Open)?;
+    let view = SnapshotView::new(&snap);
+    match on {
+        SpanOn::LocalChain { .. } => {
+            bodies_answer_cap(&view, blocks, &rule_set, memo).map_err(CapNotRead::LocalChain)
+        }
+        SpanOn::Branch { fork, held, .. } => {
+            let claims = branch_claims(&snap, fork, held).map_err(CapNotRead::Claims)?;
+            branch_bodies_answer_cap(&view, fork, &claims, blocks, &rule_set, memo)
+                .map_err(CapNotRead::BranchSizes)
+        }
+    }
+}
+
+/// What a stall is put down to (CS-5 F5): the branch whose span's cap does
+/// not read, named by its fork and the fault, or no session's chain
+/// covering what is still wanted. `fault` is the fault of that fork, or
+/// none when the model has marked a fork this runtime did not read.
+pub(crate) fn stall_cause(uncapped: Option<BlockHeight>, fault: Option<&CapNotRead>) -> String {
+    match (uncapped, fault) {
+        (Some(fork), Some(fault)) => format!(
+            "the body cap of the branch leaving the chain at {} does not read: {fault}",
+            fork.to_raw()
+        ),
+        (Some(fork), None) => format!(
+            "the body cap of the branch leaving the chain at {} does not read",
+            fork.to_raw()
+        ),
+        (None, _) => "no session's chain serves what the node still needs".to_owned(),
+    }
 }
 
 #[cfg(test)]

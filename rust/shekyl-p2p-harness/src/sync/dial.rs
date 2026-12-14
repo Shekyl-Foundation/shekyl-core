@@ -218,7 +218,12 @@ impl PeerDial {
             return false;
         };
         if let Some((answer, cap)) = (self.answer_cap)(&frame) {
-            caps.await_answer(answer, cap);
+            let hold = caps.hold_answer(answer, cap);
+            let sent = sender.blocking_send(frame).is_ok();
+            if sent {
+                hold.keep();
+            }
+            return sent;
         }
         sender.blocking_send(frame).is_ok()
     }
@@ -356,17 +361,26 @@ impl Far {
             return None;
         }
         let mut out = Vec::new();
+        let mut holds = Vec::new();
         loop {
             match self.reader.next_message() {
                 Ok(Some(received)) => {
                     for frame in self.answer(received) {
                         if let Some((answer, cap)) = (self.answer_cap)(&frame) {
-                            self.caps.await_answer(answer, cap);
+                            holds.push(self.caps.hold_answer(answer, cap));
                         }
                         out.push(frame);
                     }
                 }
-                Ok(None) => return Some(out),
+                // The frames are returned to be written. A later bucket that
+                // does not frame drops them, and the caps with them: a cap
+                // stays only for a frame this side will send.
+                Ok(None) => {
+                    for hold in holds {
+                        hold.keep();
+                    }
+                    return Some(out);
+                }
                 Err(_) => return None,
             }
         }

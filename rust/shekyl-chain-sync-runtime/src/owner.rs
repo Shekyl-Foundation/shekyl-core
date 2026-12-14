@@ -76,7 +76,7 @@ use shekyl_chain_ingest::service::{
 use shekyl_chain_ingest::{ChainRules, TipChanged};
 use shekyl_chain_rules::{DrawableMemo, Tip};
 use shekyl_chain_store::codec::FollowingDegraded;
-use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
+use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{
@@ -96,7 +96,7 @@ use tokio::sync::{mpsc, watch};
 use tracing::Instrument;
 
 use crate::bundles::{relay_message, relayed, serve_bundle_bodies};
-use crate::caps::{BranchClaimsFault, CapsFault};
+use crate::caps::{read_bodies_cap, stall_cause, CapDisposition, CapNotRead};
 use crate::executor::{Executor, ProveFault};
 use crate::outcome;
 use crate::port::Inbound;
@@ -463,123 +463,47 @@ fn encode(message: &Message) -> Result<Encoded, String> {
     message.encode().map_err(|err| err.to_string())
 }
 
-/// Why a body request's answer cap did not read, so the request was not
-/// sent (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
-#[derive(Debug)]
-enum CapNotRead {
-    /// The store did not open a read.
-    Open(StoreError),
-    /// The local chain's sizes did not read.
-    LocalChain(CapsFault<StoreError>),
-    /// The branch's claims did not read back from the store (no alt row
-    /// under the block named as held, a branch leaving at another fork, or
-    /// a block stored without its bodies), or a branch block claims what
-    /// no valid block claims: that block is invalid ([`NotSent::Refused`]).
-    Claims(BranchClaimsFault),
-    /// The branch's sizes did not read from its fork.
-    BranchSizes(CapsFault<StoreError>),
+/// A body request the owner did not send, told to the model after the
+/// batch that planned it. The fault stays with the notice until the model
+/// has applied it, so a stall published from that application names this
+/// read and not a later one in the same batch.
+struct UnsentNotice {
+    session: Session,
+    request: u64,
+    on: SpanOn,
+    disposition: CapDisposition,
+    fault: CapNotRead,
 }
 
-impl std::fmt::Display for CapNotRead {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Open(err) => write!(f, "the store did not open a read: {err}"),
-            Self::LocalChain(fault) => write!(f, "the local chain's sizes did not read: {fault:?}"),
-            Self::Claims(BranchClaimsFault::Refused { block, why }) => write!(
-                f,
-                "branch block {block} claims what no valid block claims: {why}"
-            ),
-            Self::Claims(fault) => write!(f, "the branch's claims did not read: {fault:?}"),
-            Self::BranchSizes(fault) => {
-                write!(
-                    f,
-                    "the branch's sizes did not read from its fork: {fault:?}"
-                )
-            }
-        }
-    }
-}
-
-impl CapNotRead {
-    /// What the model is told. A read of the local chain's own state that
-    /// fails is this node's store; a branch's claims and sizes that do not
-    /// read are the branch's, and wait for it to move. A branch block
-    /// whose claim is refused is invalid (§18.4): the model refuses it as
-    /// it refuses a promotion.
-    const fn told(&self) -> NotSent {
-        match self {
-            Self::Claims(BranchClaimsFault::Refused { block, why }) => NotSent::Refused {
-                block: *block,
-                verdict: why.verdict(),
+impl UnsentNotice {
+    fn event(&self) -> Event<Session> {
+        match self.disposition {
+            CapDisposition::Store => Event::Unsent {
+                session: self.session,
+                request: self.request,
+                cause: CapUnread::Store,
             },
-            Self::Open(_) | Self::LocalChain(_) => NotSent::Unread(CapUnread::Store),
-            Self::Claims(_) | Self::BranchSizes(_) => NotSent::Unread(CapUnread::Branch),
+            CapDisposition::Branch => Event::Unsent {
+                session: self.session,
+                request: self.request,
+                cause: CapUnread::Branch,
+            },
+            CapDisposition::Refused { block, verdict } => Event::ClaimRefused {
+                session: self.session,
+                request: self.request,
+                block,
+                verdict,
+            },
         }
     }
 }
 
-/// What the model is told of a body request the owner did not send.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NotSent {
-    /// Its answer's cap did not read ([`Event::Unsent`]).
-    Unread(CapUnread),
-    /// A block on its branch claims what no valid block claims
-    /// ([`Event::ClaimRefused`]).
-    Refused {
-        /// The block.
-        block: BlockHash,
-        /// The consensus refusal its claim is.
-        verdict: shekyl_chain_rules::InvalidBlock,
-    },
-}
-
-/// What the owner does with a body request the model planned, once its
-/// answer's cap is read.
-#[derive(Debug, PartialEq, Eq)]
-struct BodyRequestAct {
-    /// The cap the request is sent under; `None` when it is not sent.
-    send: Option<u64>,
-    /// Whether the request's deadline is armed.
-    arm: bool,
-    /// What the model is told of a request that was not sent.
-    unsent: Option<NotSent>,
-}
-
-/// A request whose cap read is sent under it, and its deadline armed. One
-/// whose cap did not read is not sent, and no deadline is armed: no answer
-/// is coming, and a deadline would blame the session for this node's own
-/// state (§18.5). The model is told at once, with the cause; a branch block
-/// whose claim is refused is told as the invalid block it is (§18.4).
-fn body_request_act(read: &Result<u64, CapNotRead>) -> BodyRequestAct {
-    match read {
-        Ok(cap) => BodyRequestAct {
-            send: Some(*cap),
-            arm: true,
-            unsent: None,
-        },
-        Err(fault) => BodyRequestAct {
-            send: None,
-            arm: false,
-            unsent: Some(fault.told()),
-        },
-    }
-}
-
-/// What a stall is put down to, for the line that logs it (CS-5 F5): the
-/// branch whose span's cap does not read, named by its fork and the fault,
-/// or no session's chain covering what is still wanted.
-fn stall_cause(uncapped: Option<BlockHeight>, fault: Option<&CapNotRead>) -> String {
-    match (uncapped, fault) {
-        (Some(fork), Some(fault)) => format!(
-            "the body cap of the branch leaving the chain at {} does not read: {fault}",
-            fork.to_raw()
-        ),
-        (Some(fork), None) => format!(
-            "the body cap of the branch leaving the chain at {} does not read",
-            fork.to_raw()
-        ),
-        (None, _) => "no session's chain serves what the node still needs".to_owned(),
-    }
+/// The fault of the branch the model has marked uncapped. Kept only while
+/// [`Model::uncapped`](shekyl_chain_sync::Sync::uncapped) names `fork`: the
+/// stall line reads one value, and a mark that moved or cleared drops it.
+struct NamedStall {
+    fork: BlockHeight,
+    fault: CapNotRead,
 }
 
 /// The answer to the body request `request`, served as `served`. One this
@@ -675,9 +599,10 @@ struct Owner<C: Clock + Clone, R> {
     /// The drawable sets the answer caps of body requests were read from,
     /// one memo for the owner's life (`SO-D12u`).
     memo: DrawableMemo,
-    /// The fault of the last branch span whose cap did not read: the
-    /// stall line names it beside the model's [`Model::uncapped`] fork.
-    uncapped_fault: Option<CapNotRead>,
+    /// The fault of the branch [`Model::uncapped`](shekyl_chain_sync::Sync::uncapped)
+    /// names, written in the same transition that marks it and dropped when
+    /// that mark moves or clears.
+    named_stall: Option<NamedStall>,
 }
 
 /// One 2016 this owner sent: the block whose section names the bodies, and
@@ -779,7 +704,7 @@ async fn run<C, R>(
         bundle_asks: HashMap::new(),
         rules,
         memo: DrawableMemo::new(),
-        uncapped_fault: None,
+        named_stall: None,
     };
     // The fill does not exist yet: the frontier is genesis (§4.7).
     owner.event(Event::Fill {
@@ -1035,8 +960,10 @@ where
         self.commands(out);
     }
 
-    /// Hand one event to the model and run what it asks for.
-    fn event(&mut self, event: Event<Session>) {
+    /// Hand one event to the model. The commands it asks for are not run:
+    /// a caller that has to record something the event changed does so
+    /// before [`Self::commands`], which is where the view is published.
+    fn apply(&mut self, event: Event<Session>) -> Vec<Command<Session>> {
         let mut out = Vec::new();
         if let Ok(wall) = self.executor.wall() {
             self.sync.set_wall(wall);
@@ -1052,7 +979,50 @@ where
         if let Err(err) = result {
             tracing::error!(%err, "the store could not be read: the event is dropped");
         }
+        out
+    }
+
+    /// Hand one event to the model and run what it asks for.
+    fn event(&mut self, event: Event<Session>) {
+        let out = self.apply(event);
         self.commands(out);
+    }
+
+    /// Tell the model a body request was not sent, then run what that
+    /// tells it to do. A branch whose cap did not read is marked by the
+    /// model inside `apply`; the fault is bound to that fork before
+    /// `commands` publishes the stall, so the line names this read.
+    fn tell_unsent(&mut self, notice: UnsentNotice) {
+        let out = self.apply(notice.event());
+        if let CapDisposition::Branch = notice.disposition {
+            self.note_branch_stall(notice.on, notice.fault);
+        }
+        self.commands(out);
+    }
+
+    /// Keep `fault` for the stall line when the model marked `on`'s fork.
+    /// A notice the model did not apply (its request was no longer the
+    /// span in flight) leaves the mark, and the fault, as they were.
+    fn note_branch_stall(&mut self, on: SpanOn, fault: CapNotRead) {
+        let SpanOn::Branch { fork, .. } = on else {
+            return;
+        };
+        if self.sync.uncapped() == Some(fork) {
+            self.named_stall = Some(NamedStall { fork, fault });
+        }
+    }
+
+    /// The fault of the fork the model currently marks, or none. A mark
+    /// that moved or cleared drops a fault that named another fork.
+    fn live_stall_fault(&mut self, fork: Option<BlockHeight>) -> Option<&CapNotRead> {
+        let live = self
+            .named_stall
+            .as_ref()
+            .is_some_and(|named| Some(named.fork) == fork);
+        if !live {
+            self.named_stall = None;
+        }
+        self.named_stall.as_ref().map(|named| &named.fault)
     }
 
     /// A peer's sync payload, from either direction of the handshake or
@@ -1777,59 +1747,6 @@ where
             .is_some_and(|handle| handle.request(message, answer_cap).is_ok())
     }
 
-    /// The cap of the answer to a body request over `on` (2014), or why it
-    /// did not read: nothing is then sent. A span on a branch below the
-    /// local tip is capped from the branch's claims, read back from the
-    /// blocks the entry has taken (§18.4); a branch whose claims or sizes
-    /// do not read has no cap (§18.5).
-    fn bodies_cap(&mut self, session: Session, on: SpanOn) -> Result<u64, CapNotRead> {
-        let blocks = on.blocks();
-        let rule_set = self.rules.in_force(blocks.last());
-        let read = match self.store.begin_read() {
-            Ok(snap) => {
-                let view = SnapshotView::new(&snap);
-                match on {
-                    SpanOn::LocalChain { .. } => {
-                        crate::caps::bodies_answer_cap(&view, blocks, &rule_set, &mut self.memo)
-                            .map_err(CapNotRead::LocalChain)
-                    }
-                    SpanOn::Branch { fork, held, .. } => {
-                        crate::caps::branch_claims(&snap, fork, held)
-                            .map_err(CapNotRead::Claims)
-                            .and_then(|claims| {
-                                crate::caps::branch_bodies_answer_cap(
-                                    &view,
-                                    fork,
-                                    &claims,
-                                    blocks,
-                                    &rule_set,
-                                    &mut self.memo,
-                                )
-                                .map_err(CapNotRead::BranchSizes)
-                            })
-                    }
-                }
-            }
-            Err(err) => Err(CapNotRead::Open(err)),
-        };
-        match &read {
-            Err(fault @ CapNotRead::Claims(BranchClaimsFault::Refused { .. })) => tracing::warn!(
-                %session,
-                ?on,
-                %fault,
-                "a body request is not sent: its branch holds an invalid block, which is refused"
-            ),
-            Err(fault) => tracing::warn!(
-                %session,
-                ?on,
-                %fault,
-                "a body request's answer cap did not read: not sent"
-            ),
-            Ok(_) => {}
-        }
-        read
-    }
-
     /// Publish the model's view. The stall is logged once when it sets,
     /// at `warn`, and once when it clears (CS-5 F5, rule 82). Nothing here
     /// acts on it: new sessions clear it on their next event (CS-Q7).
@@ -1853,7 +1770,8 @@ where
         }
         let was = self.published.view_tx.borrow().stalled;
         if view.stalled && !was {
-            let cause = stall_cause(self.sync.uncapped(), self.uncapped_fault.as_ref());
+            let fork = self.sync.uncapped();
+            let cause = stall_cause(fork, self.live_stall_fault(fork));
             tracing::warn!(
                 target_height = ?view.target.tip(),
                 sessions = view.sessions.len(),
@@ -1919,40 +1837,40 @@ where
                     on,
                 } => {
                     let hashes = request.hashes.len();
-                    let read = self.bodies_cap(session, on);
-                    let act = body_request_act(&read);
-                    if let Some(cap) = act.send {
-                        if self.request(session, &Message::RequestBodies(request), cap) {
-                            self.transit.note_bodies(session, Instant::now(), hashes);
+                    match read_bodies_cap(&self.store, &self.rules, &mut self.memo, on) {
+                        Ok(cap) => {
+                            if self.request(session, &Message::RequestBodies(request), cap) {
+                                self.transit.note_bodies(session, Instant::now(), hashes);
+                            }
+                            // A request its session refused to queue is the
+                            // transport's close; its deadline is armed all
+                            // the same. A cap that did not read arms none:
+                            // no answer is coming.
+                            self.arm(deadline, session, id);
                         }
-                    }
-                    // A request its session refused to queue is the
-                    // transport's close; its deadline is armed all the same.
-                    if act.arm {
-                        self.arm(deadline, session, id);
-                    }
-                    match act.unsent {
-                        Some(NotSent::Unread(cause)) => unsent.push(Event::Unsent {
-                            session,
-                            request: id,
-                            cause,
-                        }),
-                        Some(NotSent::Refused { block, verdict }) => {
-                            unsent.push(Event::ClaimRefused {
+                        Err(fault) => {
+                            let disposition = fault.disposition();
+                            match disposition {
+                                CapDisposition::Refused { .. } => tracing::warn!(
+                                    %session,
+                                    ?on,
+                                    %fault,
+                                    "a body request is not sent: its branch holds an invalid block, which is refused"
+                                ),
+                                CapDisposition::Store | CapDisposition::Branch => tracing::warn!(
+                                    %session,
+                                    ?on,
+                                    %fault,
+                                    "a body request's answer cap did not read: not sent"
+                                ),
+                            }
+                            unsent.push(UnsentNotice {
                                 session,
                                 request: id,
-                                block,
-                                verdict,
+                                on,
+                                disposition,
+                                fault,
                             });
-                        }
-                        None => {}
-                    }
-                    // The stall line names the branch whose cap does not
-                    // read. A refused claim is no stall: its block is
-                    // invalid, and `H*` moves off it.
-                    if let Err(fault) = read {
-                        if act.unsent == Some(NotSent::Unread(CapUnread::Branch)) {
-                            self.uncapped_fault = Some(fault);
                         }
                     }
                 }
@@ -2024,8 +1942,8 @@ where
                 }
             }
         }
-        for event in unsent {
-            self.event(event);
+        for notice in unsent {
+            self.tell_unsent(notice);
         }
         for held in held_bodies {
             self.event(held);

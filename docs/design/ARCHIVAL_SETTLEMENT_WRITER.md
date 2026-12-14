@@ -2520,17 +2520,21 @@ the same span.
 The owner tells the model at once that the request was not sent, with the
 cause:
 
-- **The store did not read** (it did not open, or the local chain's sizes
-  did not read, or its records give a count past the bondable maximum).
-  Body planning stops, as when the entry reports the store unreadable.
-  That is not a stall.
+- **The store did not read** (it did not open, the local chain's sizes
+  did not read, a branch span's recorded epochs or the state after the
+  fork did not read, or those records give a count past the bondable
+  maximum). Body planning stops, as when the entry reports the store
+  unreadable. That is not a stall.
 - **A block on the branch claims what no valid block carries** (§18.4).
   The block is invalid: the model refuses it as it refuses a promotion's
   block, the span leaves its session, which is not blamed, and `H*` drops
   to the best valid chain. That is not a stall.
-- **The branch's claims or sizes did not read** (or `P(f) + J` passes the
-  bondable maximum, §18.4). The span leaves its
-  session, which is not blamed and stays a body source. The span is marked
+- **The branch does not support a cap** (the alt chain is not linked
+  under `held`, the claims stop below an opening, the fork is not a
+  recorded block or its journals are retired, or `P(f) + J` passes the
+  bondable maximum, §18.4). A recorded read that failed is the store's,
+  above. The span leaves its session, which is not blamed and stays a body
+  source. The span is marked
   at the branch's state, `H*`, the local tip and the highest branch block
   taken, and is not planned again until an event moves one of them: a block
   taken or connected on the branch, the branch dropped, a reorg, `H*`

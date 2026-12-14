@@ -285,19 +285,25 @@ impl SessionHandle {
     /// Send a request whose answer is capped by the request (2013, 2016):
     /// `answer_cap` is registered with the session's reader first, so the
     /// answer cannot arrive before its cap is in force, and spent when the
-    /// answer is delivered (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
+    /// answer is delivered (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). A queue
+    /// that refuses the bytes drops the registration: the body slot returns
+    /// to the cap it replaced, and a bundle-body cap is not left for an
+    /// ask the owner did not record.
     ///
     /// # Errors
     /// [`SendRefused`]: as [`Self::send`]; and [`SendRefused::NoAnswerCap`]
     /// for a message that is not such a request. Nothing is registered for
-    /// a message that does not encode.
+    /// a message that does not encode, and nothing stays registered for a
+    /// message the queue did not take.
     pub fn request(&self, message: &Message, answer_cap: u64) -> Result<(), SendRefused> {
         let Some(answer) = message.answer() else {
             return Err(SendRefused::NoAnswerCap);
         };
         let encoded = message.encode().map_err(SendRefused::Encoding)?;
-        self.caps.await_answer(answer, answer_cap);
-        self.queue(&encoded)
+        let hold = self.caps.hold_answer(answer, answer_cap);
+        self.queue(&encoded)?;
+        hold.keep();
+        Ok(())
     }
 
     /// Queue an already-encoded message. The bytes are copied: one
