@@ -1,0 +1,132 @@
+CA-3 ML-DSA-65 transaction authorisation (fips204 0.5.1), revision 4 registered 2026-12-14: signing alone from one working slot, the key decoded inside the timed call
+arch=aarch64 os=linux mode=ml-dsa-registered samples_per_comparison=50000 calibration=500 crops=100 inputs=NOT-REGISTERED
+pass: |t| < 4.5 on the signing pair; its null: |t| < 4.5; its control: |t| > 10; the composed call and key generation alone are information (ruled 2026-11-22)
+matched-pair candidates_drawn=72 fixed-a expand_s_bytes=2481 expand_a_rejected=9 replicates=true fixed-b expand_s_bytes=2481 expand_a_rejected=9 replicates=true
+check=replica replicated=true verdict=as-intended
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  quantile=1 class0=931108 class1=930849 diff=259
+  quantile=5 class0=936163 class1=936145 diff=18
+  quantile=10 class0=936570 class1=936553 diff=17
+  quantile=25 class0=1293384 class1=1293365 diff=19
+  quantile=50 class0=2010992 class1=2010937 diff=55
+  quantile=75 class0=3086860 class1=3086933 diff=-73
+  quantile=90 class0=4524410 class1=4523428 diff=982
+  quantile=95 class0=5604295 class1=5601758 diff=2537
+  quantile=99 class0=8465581 class1=8459710 diff=5871
+  crop=raw n0=24918 n1=25082 mean0=2416287.5 mean1=2413927.2 diff=2360.3 t=0.16
+  max_at_crop=1 cutoff=937071 n0=3792 n1=3773 diff=68.9 t=1.82
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  quantile=1 class0=930738 class1=930719 diff=19
+  quantile=5 class0=935886 class1=935941 diff=-55
+  quantile=10 class0=936348 class1=936404 diff=-56
+  quantile=25 class0=1293255 class1=1293273 diff=-18
+  quantile=50 class0=2011141 class1=2011030 diff=111
+  quantile=75 class0=3087267 class1=3086989 diff=278
+  quantile=90 class0=4525336 class1=4523410 diff=1926
+  quantile=95 class0=5630165 class1=5599832 diff=30333
+  quantile=99 class0=8115546 class1=8457193 diff=-341647
+  crop=raw n0=24990 n1=25010 mean0=2429091.9 mean1=2408597.7 diff=20494.2 t=1.40
+  max_at_crop=63 cutoff=7389103 n0=24551 n1=24560 diff=24517.9 t=1.97
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  quantile=1 class0=930774 class1=941200 diff=-10426
+  quantile=5 class0=935904 class1=945996 diff=-10092
+  quantile=10 class0=936386 class1=946460 diff=-10074
+  quantile=25 class0=1293440 class1=1303329 diff=-9889
+  quantile=50 class0=2011252 class1=2021031 diff=-9779
+  quantile=75 class0=3087416 class1=3097175 diff=-9759
+  quantile=90 class0=4524596 class1=4535132 diff=-10536
+  quantile=95 class0=5606833 class1=5618833 diff=-12000
+  quantile=99 class0=8464896 class1=8510582 diff=-45686
+  crop=raw n0=25109 n1=24891 mean0=2430370.6 mean1=2424947.4 diff=5423.1 t=0.36
+  max_at_crop=1 cutoff=946608 n0=4790 n1=2887 diff=-9368.4 t=-225.74
+pass-line=sign-fixed-a-vs-fixed-b max_abs_t=1.82 median_ns=2010308 raw_sd_ns=1649964 n0=24918 n1=25082
+  hints mean0=37.69 mean1=38.14 chi2=117.49 df=37 chi2_z=6.14 | within-equal-hints max_abs_t=2.04 at crop 1 at 937071 ns (n=5979, strata need >= 100 per class) | raw_mean_diff_ns=2360.3 raw_t=0.16
+null=sign-fixed-a-vs-fixed-a-again max_abs_t=1.97 median_ns=2012178 raw_sd_ns=1640907 n0=24990 n1=25010
+  hints mean0=37.67 mean1=37.66 chi2=21.88 df=36 chi2_z=-1.87 | within-equal-hints max_abs_t=2.04 at crop 63 at 7389103 ns (n=48224, strata need >= 100 per class) | raw_mean_diff_ns=20494.2 raw_t=1.40
+control=sign-fixed-a-vs-fixed-a-again(planted 0.5%) max_abs_t=225.74 median_ns=2012382 raw_sd_ns=1669907 n0=25109 n1=24891
+  hints mean0=37.67 mean1=37.71 chi2=19.43 df=37 chi2_z=-2.42 | within-equal-hints max_abs_t=190.27 at crop 1 at 946608 ns (n=5609, strata need >= 100 per class) | raw_mean_diff_ns=5423.1 raw_t=0.36
+control=sign-planted-leak planted_ns=10061 max_abs_t=225.74 delta10_ns=446
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  hints mean0=37.73 mean1=38.14 chi2=92.25 df=36 chi2_z=4.77 | within-equal-hints max_abs_t=7.19 at crop 0 at 2330937 ns (n=1876, strata need >= 100 per class) | raw_mean_diff_ns=23663.8 raw_t=1.61
+  quantile=1 class0=2328289 class1=2327936 diff=353
+  quantile=5 class0=2329973 class1=2329492 diff=481
+  quantile=10 class0=2331918 class1=2331437 diff=481
+  quantile=25 class0=2691194 class1=2690731 diff=463
+  quantile=50 class0=3404711 class1=3403896 diff=815
+  quantile=75 class0=4482318 class1=4479355 diff=2963
+  quantile=90 class0=5917572 class1=5915313 diff=2259
+  quantile=95 class0=6994124 class1=6991958 diff=2166
+  quantile=99 class0=9855818 class1=9848651 diff=7167
+  crop=raw n0=24915 n1=25085 mean0=3816203.7 mean1=3792539.9 diff=23663.8 t=1.61
+  max_at_crop=0 cutoff=2330937 n0=1981 n1=2282 diff=237.6 t=7.78
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  hints mean0=37.64 mean1=37.74 chi2=30.23 df=37 chi2_z=-0.76 | within-equal-hints max_abs_t=1.08 at crop 7 at 3049045 ns (n=20489, strata need >= 100 per class) | raw_mean_diff_ns=-6042.0 raw_t=-0.41
+  quantile=1 class0=2327381 class1=2327344 diff=37
+  quantile=5 class0=2328936 class1=2328955 diff=-19
+  quantile=10 class0=2331103 class1=2330937 diff=166
+  quantile=25 class0=2690361 class1=2690509 diff=-148
+  quantile=50 class0=3403507 class1=3403581 diff=-74
+  quantile=75 class0=4481040 class1=4480615 diff=425
+  quantile=90 class0=5915165 class1=5916072 diff=-907
+  quantile=95 class0=6992310 class1=6992735 diff=-425
+  quantile=99 class0=9849188 class1=9852485 diff=-3297
+  crop=raw n0=25020 n1=24980 mean0=3815987.0 mean1=3822029.1 diff=-6042.0 t=-0.41
+  max_at_crop=0 cutoff=2329029 n0=1324 n1=1305 diff=42.5 t=1.46
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  hints mean0=37.73 mean1=37.69 chi2=51.96 df=37 chi2_z=1.62 | within-equal-hints max_abs_t=180.61 at crop 2 at 2354752 ns (n=7307, strata need >= 100 per class) | raw_mean_diff_ns=-1177.6 raw_t=-0.08
+  quantile=1 class0=2327714 class1=2344658 diff=-16944
+  quantile=5 class0=2329325 class1=2346363 diff=-17038
+  quantile=10 class0=2331325 class1=2348677 diff=-17352
+  quantile=25 class0=2690713 class1=2708046 diff=-17333
+  quantile=50 class0=3403951 class1=3420822 diff=-16871
+  quantile=75 class0=4482225 class1=4497170 diff=-14945
+  quantile=90 class0=5915924 class1=5932276 diff=-16352
+  quantile=95 class0=6994179 class1=7007920 diff=-13741
+  quantile=99 class0=9850614 class1=9525338 diff=325276
+  crop=raw n0=25201 n1=24799 mean0=3812233.6 mean1=3813411.2 diff=-1177.6 t=-0.08
+  max_at_crop=1 cutoff=2346732 n0=4717 n1=1474 diff=-13074.0 t=-208.56
+information=composed-fixed-a-vs-fixed-b max_abs_t=7.78 median_ns=3405544 raw_sd_ns=1640546 n0=24915 n1=25085
+information=composed-fixed-a-vs-fixed-a max_abs_t=1.46 median_ns=3401766 raw_sd_ns=1651920 n0=25020 n1=24980
+information=composed-control(planted 0.5%) max_abs_t=208.56 median_ns=3404840 raw_sd_ns=1636442 n0=25201 n1=24799
+information=composed-planted-leak planted_ns=17009 max_abs_t=208.56 delta10_ns=816
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  quantile=1 class0=754497 class1=754294 diff=203
+  quantile=5 class0=755090 class1=754868 diff=222
+  quantile=10 class0=755479 class1=755405 diff=74
+  quantile=25 class0=760275 class1=760072 diff=203
+  quantile=50 class0=761645 class1=761497 diff=148
+  quantile=75 class0=762387 class1=762294 diff=93
+  quantile=90 class0=763053 class1=762924 diff=129
+  quantile=95 class0=763442 class1=763387 diff=55
+  quantile=99 class0=766627 class1=766219 diff=408
+  crop=raw n0=24937 n1=25063 mean0=760682.8 mean1=760543.9 diff=138.9 t=4.14
+  max_at_crop=1 cutoff=755868 n0=3458 n1=3766 diff=88.1 t=8.13
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  quantile=1 class0=754202 class1=754312 diff=-110
+  quantile=5 class0=754572 class1=754738 diff=-166
+  quantile=10 class0=754849 class1=754997 diff=-148
+  quantile=25 class0=759979 class1=760072 diff=-93
+  quantile=50 class0=761016 class1=761145 diff=-129
+  quantile=75 class0=761590 class1=761701 diff=-111
+  quantile=90 class0=762072 class1=762220 diff=-148
+  quantile=95 class0=762498 class1=762572 diff=-74
+  quantile=99 class0=765886 class1=766183 diff=-297
+  crop=raw n0=25031 n1=24969 mean0=760153.2 mean1=760247.6 diff=-94.3 t=-1.63
+  max_at_crop=1 cutoff=755701 n0=5507 n1=5406 diff=-105.5 t=-14.11
+  check entries=50500 returned=50500 kept=790 verified=790 malformed_hint_sections=0 verdict=as-intended
+  quantile=1 class0=754182 class1=758109 diff=-3927
+  quantile=5 class0=754553 class1=758534 diff=-3981
+  quantile=10 class0=754831 class1=758812 diff=-3981
+  quantile=25 class0=760016 class1=764035 diff=-4019
+  quantile=50 class0=761071 class1=764960 diff=-3889
+  quantile=75 class0=761645 class1=765516 diff=-3871
+  quantile=90 class0=762183 class1=766053 diff=-3870
+  quantile=95 class0=762646 class1=766571 diff=-3925
+  quantile=99 class0=784183 class1=785016 diff=-833
+  crop=raw n0=25211 n1=24789 mean0=760771.6 mean1=764598.8 diff=-3827.2 t=-42.68
+  max_at_crop=2 cutoff=759238 n0=6018 n1=4555 diff=-3749.8 t=-456.55
+information=keygen-fixed-a-vs-fixed-b max_abs_t=8.13 median_ns=761682 raw_sd_ns=3750 n0=24937 n1=25063
+information=keygen-fixed-a-vs-fixed-a-again max_abs_t=14.11 median_ns=761812 raw_sd_ns=6467 n0=25031 n1=24969
+information=keygen-control(planted 0.5%) max_abs_t=456.55 median_ns=762016 raw_sd_ns=10215 n0=25211 n1=24789
+information=keygen-planted-leak planted_ns=3809 max_abs_t=456.55 delta10_ns=83
+result=PASS sign_pair=1.82 sign_null=1.97 sign_control=225.74 delta10_ns=446 information_composed_pair=7.78 information_keygen_pair=8.13

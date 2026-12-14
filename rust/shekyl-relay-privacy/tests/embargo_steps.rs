@@ -38,9 +38,9 @@ use shekyl_relay_privacy::verify_cost::{
 ///
 /// # The finding this carries
 ///
-/// Both shipped modal hops' next step is a +1 s quantization step: 2 ms away
-/// for the clearnet modal hop (193 ms) and 8 ms for the anonymity modal hop
-/// (1768 ms). The anonymity 8-input hop (2052 ms) is 4 ms from a +1 s step.
+/// Both shipped modal hops' next step is a +1 s quantization step: 3 ms away
+/// for the clearnet modal hop (192 ms) and 9 ms for the anonymity modal hop
+/// (1767 ms). The anonymity 8-input hop (2051 ms) is 5 ms from a +1 s step.
 /// A hop within
 /// milliseconds of a resonance step (many `h` crossing a tick together, +11 s
 /// or more) is the case this records; no shipped hop's next step is one. Whether a step instance is
@@ -103,11 +103,11 @@ fn the_distance_from_each_shipped_hop_to_the_next_embargo_step_is_recorded() {
     // ordinary quantization of a solver that answers in whole seconds, while a
     // +12 s step is the resonance — many `h` crossing a tick boundary together.
     let want = [
-        ("clearnet modal", 2_u32, 1_i64),
+        ("clearnet modal", 3_u32, 1_i64),
         // THE SHIPPED INTERIM, and the reason this test exists. Liveness is
         // the checklist at §89.8.4, not restated here.
-        ("SHIPPED anon modal", 8, 1),
-        ("SHIPPED anon 8-input", 4, 1),
+        ("SHIPPED anon modal", 9, 1),
+        ("SHIPPED anon 8-input", 5, 1),
         // A candidate, not shipped: its next step is the resonance, +12 s.
         ("candidate anon modal", 18, 12),
         ("candidate anon 8-input", 9, 1),
