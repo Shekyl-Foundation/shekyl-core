@@ -292,7 +292,10 @@ impl Case {
         claimed(
             self,
             "following",
-            service.followed().wait_for(|at| *at >= seq).await,
+            service
+                .followed()
+                .wait_for(|at| at.is_some_and(|at| at >= seq))
+                .await,
         );
         assert!(service.shared.ranked_now().await, "{self}: running");
         let (window, list) = {

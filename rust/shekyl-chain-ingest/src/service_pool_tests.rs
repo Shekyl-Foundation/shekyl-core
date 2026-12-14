@@ -83,7 +83,7 @@ impl Pooled {
         let seq = tips.borrow_and_update().seq;
         self.service
             .followed()
-            .wait_for(|at| *at >= seq)
+            .wait_for(|at| at.is_some_and(|at| at >= seq))
             .await
             .expect("following");
     }

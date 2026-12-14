@@ -32,6 +32,30 @@ fn plant(doors: &shekyl_mempool::owner::DoorMaker, public: bool) -> shekyl_types
         .expect("planted")
 }
 
+/// Wait until the chain follower has ended its pass at `node`'s tip. The
+/// pass reconciles the pool, and the reconcile drops the fixture, which the
+/// chain would refuse: a plant before the pass races that removal. This
+/// node does not mine and has no network, so no later pass wakes.
+fn followed(node: &Node) {
+    let seq = node.tips().borrow().seq;
+    let mut followed = node
+        .service
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .expect("the service runs")
+        .followed();
+    let started = std::time::Instant::now();
+    while !followed.borrow_and_update().is_some_and(|at| at >= seq) {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the follower has not passed publication {seq}: {:?}",
+            *followed.borrow()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Everything `doors`' pool holds.
 fn held(doors: &shekyl_mempool::owner::DoorMaker) -> shekyl_mempool::owner::PoolRead {
     doors
@@ -50,6 +74,7 @@ fn a_restarted_node_starts_with_an_empty_pool() {
     let dir = tempfile::tempdir().expect("temp");
     let node = open_at(dir.path(), Arc::new(|| {}));
     let doors = node.pool_doors().expect("the pool's owner runs");
+    followed(&node);
     plant(&doors, false);
     assert_eq!(held(&doors).len(), 1);
     drop(doors);

@@ -637,8 +637,9 @@ pub(crate) struct Shared<P: Pow> {
     /// `rank_asked` before its snapshot and publishes that number once
     /// the list is sent.
     rank_served: tokio::sync::watch::Sender<u64>,
-    /// The last `TipChanged` publication the tip attendant acted on.
-    followed: tokio::sync::watch::Sender<u64>,
+    /// The last `TipChanged` publication the tip attendant acted on:
+    /// `None` until its first pass ends.
+    followed: tokio::sync::watch::Sender<Option<u64>>,
     /// The live phases' measurement sink ([`Follow::metrics`]).
     metrics: Option<Arc<crate::metrics::Metrics>>,
     /// The postings the follower has written and not yet dropped. The
@@ -709,7 +710,7 @@ impl<P: Pow> Shared<P> {
 
     /// The tip attendant acted on publication `seq`.
     pub(crate) fn followed(&self, seq: u64) {
-        self.followed.send_replace(seq);
+        self.followed.send_replace(Some(seq));
     }
 
     /// The publication record the follower writes and the found-block sink
@@ -1282,7 +1283,7 @@ where
             ranked,
             rank_asked: std::sync::atomic::AtomicU64::new(0),
             rank_served: tokio::sync::watch::Sender::new(0),
-            followed: tokio::sync::watch::Sender::new(0),
+            followed: tokio::sync::watch::Sender::new(None),
             metrics: follow.metrics,
             kept: crate::follower::Postings::default(),
             pool: follow.pool,
@@ -1481,8 +1482,11 @@ where
 
     /// The last `TipChanged` publication the tip follower acted on: what a
     /// caller waits on to know the pool and the miner's job are the tip's.
+    /// `None` until the follower's first pass ends: publication 0 is a
+    /// publication like any other, so a start that has not been followed
+    /// does not read as one that has.
     #[must_use]
-    pub fn followed(&self) -> tokio::sync::watch::Receiver<u64> {
+    pub fn followed(&self) -> tokio::sync::watch::Receiver<Option<u64>> {
         self.shared.followed.subscribe()
     }
 
