@@ -1024,8 +1024,6 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
             bonded: BTreeSet::new(),
             active: None,
             network: shekyl_network::HARNESS_NETWORK_ID,
-            #[cfg(feature = "conformance")]
-            self_cert: crate::engine::stake_engine::types::TestSelfCert::Skip,
             observer: Box::new(Recorder(Arc::clone(&recorded))),
         }),
         bodies: super::body_store_actor::BodyStoreHandle::spawn(ephemeral_body_store()),
@@ -1356,86 +1354,6 @@ async fn retire_an_unheld_persona_is_notheld() {
             .expect("retire"),
         RetireOutcome::NotHeld
     );
-}
-
-/// S6 — session RNG self-cert wiring (conformance build only).
-#[cfg(feature = "conformance")]
-mod s6_self_cert {
-    use super::*;
-
-    // `actor` is private to `stake_engine`; this module is a descendant, so it
-    // reaches the `pub(super)` decision helper by path rather than widening the
-    // facade for a test-only item.
-    use crate::engine::stake_engine::actor::{run_session_self_cert, StakeEngineStartError};
-    use crate::engine::stake_engine::test_fixtures::{spawn_with_self_cert, TestSelfCert};
-
-    /// The **decision**: a stuck RNG (constant output) grades non-conformant,
-    /// so the extracted self-cert returns the typed start error. Proves
-    /// fail-stop *decides* correctly without spawning. The spawn's fail-stop
-    /// is `degenerate_self_cert_fail_stops_spawn` below; the wallet open's
-    /// refusal is `lifecycle/assemble_tests.rs`'s
-    /// `a_failed_random_source_check_refuses_the_open_and_stops_its_actors`.
-    #[test]
-    fn run_session_self_cert_rejects_stuck_rng() {
-        struct ConstRng(u64);
-        impl GapRng for ConstRng {
-            fn next_u64(&mut self) -> u64 {
-                self.0
-            }
-        }
-        let mut rng = ConstRng(0x42);
-        let result = run_session_self_cert(&mut rng);
-        assert!(
-            matches!(result, Err(StakeEngineStartError::RngSelfCertFailed(_))),
-            "a stuck RNG must fail the session self-cert, got {result:?}"
-        );
-    }
-
-    /// The **wiring**: the production `OsRng` adapter grades conformant, so a
-    /// freshly spawned StakeEngine starts cleanly and the eager observation
-    /// path (`wait_for_self_cert`) returns `Ok`. Multi-thread so the actor
-    /// task keeps running while the test awaits its startup. (A single real
-    /// grade per run keeps the α=1e-6 false-positive negligible — the flake
-    /// risk only became real when every spawn graded; see `StakeEngineArgs`.)
-    #[tokio::test(flavor = "multi_thread")]
-    async fn session_self_cert_passes_over_os_rng_at_spawn() {
-        let handle = spawn_with_self_cert(&[0], TestSelfCert::RealOsRng);
-        // Name deliberately avoids `cert` — CodeQL treats that substring as a
-        // PEM/TLS credential source; this value is an RNG statistical grade
-        // (`CertifyReport`: chi-square / lag-1), not a secret.
-        let grade = handle.wait_for_self_cert().await;
-        assert!(
-            grade.is_ok(),
-            "the production OsRng adapter must pass the session self-cert, got {grade:?}"
-        );
-        // The actor is alive and serving after a passing self-cert.
-        assert!(handle.active_persona().await.is_ok());
-    }
-
-    /// The full **fail-stop path** (R0-D# / Round 2): a degenerate self-cert
-    /// source makes `on_start` return `Err`, kameo turns that into a startup
-    /// failure (the actor never enters its message loop), the eager
-    /// observation (`wait_for_self_cert`) surfaces it as `Err`, and the actor
-    /// is dead — any later op collapses to the terminal `StakeActorUnavailable`.
-    /// (At the wallet-open path this same failure is logged, and the open
-    /// returns the unit `OpenError::StakeRngSelfCertFailed`.)
-    #[tokio::test(flavor = "multi_thread")]
-    async fn degenerate_self_cert_fail_stops_spawn() {
-        // Force a degenerate source so `on_start` returns Err and the actor
-        // fail-stops (the spawn helper builds args directly with the mode).
-        let handle = spawn_with_self_cert(&[0], TestSelfCert::Degenerate);
-
-        let grade = handle.wait_for_self_cert().await;
-        assert!(
-            grade.is_err(),
-            "a degenerate self-cert source must fail-stop the spawn, got {grade:?}"
-        );
-        // The actor fail-stopped: subsequent ops are terminally unavailable.
-        assert!(matches!(
-            handle.active_persona().await,
-            Err(StakeEngineError::StakeActorUnavailable)
-        ));
-    }
 }
 
 /// PR-3 commit 4 — [`AssembleEmissionClaim`]'s end-to-end **daemon-side

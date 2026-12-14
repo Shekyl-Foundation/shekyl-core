@@ -133,12 +133,6 @@ impl StakeEngineHandle {
             bonded,
             active,
             network,
-            // A non-test `conformance` build always grades the real OsRng adapter
-            // (no field); in `test + conformance` the default is `Skip` so
-            // unrelated stake tests are not flaked by the grade. The dedicated S6
-            // tests build args directly with their mode.
-            #[cfg(all(test, feature = "conformance"))]
-            self_cert: TestSelfCert::Skip,
             // GF-7 hooks-spec §6.1: production construction injects the no-op.
             // A recording observer enters only via a direct `StakeEngineArgs`
             // (sim/tests), never through this spawn path.
@@ -161,39 +155,6 @@ impl StakeEngineHandle {
             tracing::warn!(?hook, "the stake actor's stop hook failed");
         }
         self.bodies.shutdown().await;
-    }
-
-    /// S6 — block until the actor's `on_start` self-cert completes, returning the
-    /// **structured** [`StakeSelfCertFailure`] on failure (the grade's
-    /// `CertifyReport` is preserved, not stringified). Conformance build only —
-    /// the **eager** observation path ([`ActorRef::wait_for_startup_result`], S6
-    /// plan §2.1). `Ok(())` means the actor started and the CSPRNG graded
-    /// conformant.
-    #[cfg(feature = "conformance")]
-    pub(crate) async fn wait_for_self_cert(
-        &self,
-    ) -> Result<(), crate::engine::error::StakeSelfCertFailure> {
-        use super::actor::StakeEngineStartError;
-        use crate::engine::error::StakeSelfCertFailure;
-        use kameo::error::HookError;
-        match self.actor.wait_for_startup_result().await {
-            Ok(()) => Ok(()),
-            // Match the inner error generically rather than by variant, so a
-            // future `StakeEngineStartError` variant (2d-1's always-on startup
-            // failures) does not force a refactor here. Today the only variant is
-            // `RngSelfCertFailed`, whose `CertifyReport` is kept structured; any
-            // other (future) start error renders via `Debug`.
-            Err(HookError::Error(start_err)) => match start_err {
-                StakeEngineStartError::RngSelfCertFailed(report) => {
-                    Err(StakeSelfCertFailure::NonConformant(report))
-                }
-                #[allow(unreachable_patterns)]
-                other => Err(StakeSelfCertFailure::StartupFailed(format!("{other:?}"))),
-            },
-            Err(HookError::Panicked(p)) => Err(StakeSelfCertFailure::StartupFailed(format!(
-                "on_start panicked (likely the OS entropy source failed mid-draw): {p:?}"
-            ))),
-        }
     }
 
     /// Mint an operation-scoped [`PersonaHandle`] for `p_slot` (the single
