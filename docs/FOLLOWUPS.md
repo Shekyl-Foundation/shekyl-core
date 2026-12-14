@@ -516,9 +516,6 @@ Default. Lands before genesis if it should exist at launch.
 - **Daemon Axum: onion-as-remote-RPC docs + operator story** (added 2026-07-10, epee HTTP listener deletion).
   - Target: pre-genesis
 
-- **Rust wallet stack: no Windows support (blocks Windows wallet [`WINDOWS_WALLET_SUPPORT.md`](design/WINDOWS_WALLET_SUPPORT.md)**
-  - Target: pre-genesis
-
 - **Windows: a low-integrity process running as the user can read an exported seed file.** `create_owner_only_file` sets no no-read-up label (WP-D8, reopened 2026-10-09). Blocked on a ruling and on a Windows run that observes the low-integrity read refused.
   - Owner: [`WINDOWS_WALLET_SUPPORT.md`](design/WINDOWS_WALLET_SUPPORT.md) WP-D8
   - Target: pre-genesis
@@ -721,7 +718,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: the RandomX rounding decision — [`RANDOMX_ROUNDING_DECISION.md`](design/RANDOMX_ROUNDING_DECISION.md) (§8)
   - Target: pre-genesis (trigger: the build-difference row above closes)
 
-- **RandomX v2's performance targets are withdrawn and not restated.** `RANDOMX_V2_RUST.md` §8's 36 ms per-hash ceiling, its 200 ms cache-derivation target and the four hours of sync they implied were withdrawn on 2026-11-29 (Rick): they were set against a C light-VM-JIT path that no longer exists, and the floor of record measures 1.33 s per hash and 2.16 s per cache derivation ([`RANDOMX_ROUNDING_DECISION.md`](design/RANDOMX_ROUNDING_DECISION.md) §7). Meanwhile the ratio gate holds: `LATENCY_RATIO_BUDGET` = 3.0, the Rust verifier against the C reference's interpreter (`shekyl-randomx-differential` `mode_latency.rs`). Restated targets are Rick's ruling. Its input is the sync time: 600,000 blocks at the floor of record's four-core rate with the rounding fix, 3.07 hashes per second, is about 2.3 days of PoW. Falsify by: §8 stating the restated targets with Rick's ruling, and the ledger's `randomx_cache_derivation_target_ms` row carrying the new target's needle.
+- **RandomX v2's performance targets are withdrawn and not restated.** `RANDOMX_V2_RUST.md` §8's 36 ms per-hash ceiling, its 200 ms cache-derivation target and the four hours of sync they implied were withdrawn on 2026-11-29 (Rick): they were set against a C light-VM-JIT path that no longer exists, and the floor of record measures 1.33 s per hash and 2.16 s per cache derivation ([`RANDOMX_ROUNDING_DECISION.md`](design/RANDOMX_ROUNDING_DECISION.md) §7). Meanwhile the ratio gate holds: `LATENCY_RATIO_BUDGET` = 4.0 (re-derived from 3.0 on 2026-12-13; derivation on the constant), the Rust verifier against the C reference's interpreter (`shekyl-randomx-differential` `mode_latency.rs`). Restated targets are Rick's ruling. Its input is the sync time: 600,000 blocks at the floor of record's four-core rate with the rounding fix, 3.07 hashes per second, is about 2.3 days of PoW. Falsify by: §8 stating the restated targets with Rick's ruling, and the ledger's `randomx_cache_derivation_target_ms` row carrying the new target's needle.
   - Owner: [`RANDOMX_V2_RUST.md`](design/RANDOMX_V2_RUST.md) (§8)
   - Target: pre-genesis
 
@@ -751,6 +748,7 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.**
+  - Owner: `SL-D` — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md)
   - Target: pre-genesis
   - Carries: a persona is funded once (decision log 2026-09-20), so when assignment exists the `stake` bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7) is sized for the whole assigned set; today it sizes for the cheapest bond, one floor (ruled 2026-11-28).
 

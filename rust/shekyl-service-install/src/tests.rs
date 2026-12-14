@@ -3,8 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-use std::cell::Cell;
-use std::path::PathBuf;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use shekyl_network::Network;
@@ -119,50 +119,254 @@ fn status_is_granted_to_all_only_when_missing() {
     assert!(with_status_for_all("D:(A;;SWDLCC;;;AU)").is_some());
 }
 
-/// The wait reads the state until the service runs, stops, or the bound
-/// passes. A stop carries the daemon's own code. Red edit: return on the
-/// first pending read, and an install reports success before the record is
-/// published.
-#[test]
-fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
-    let states = [
-        ServiceState::StartPending,
-        ServiceState::StartPending,
-        ServiceState::Running,
-    ];
+fn starting(checkpoint: u32, hint_secs: u64) -> ServiceState {
+    ServiceState::StartPending(Pending {
+        checkpoint,
+        hint: Duration::from_secs(hint_secs),
+    })
+}
+
+/// Run a start's wait over `states`, one read per poll of 1 s; the last
+/// state repeats. Returns the wait's end and how many reads it made.
+fn wait_over(states: &[ServiceState]) -> (Result<(), Refusal>, usize) {
     let at = Cell::new(0);
-    let slept = Cell::new(0);
-    wait(
+    let end = wait(
         || {
-            let state = states[at.get()];
+            let state = states[at.get().min(states.len() - 1)];
             at.set(at.get() + 1);
             Ok(state)
         },
-        |_| slept.set(slept.get() + 1),
-        POLL,
-        START_WITHIN,
-        Goal::Running {
-            log_dir: Path::new("logs"),
-        },
-    )
-    .unwrap();
-    assert_eq!((at.get(), slept.get()), (3, 2));
-
-    let stopped = wait(
-        || {
-            Ok(ServiceState::Stopped {
-                win32: ERROR_SERVICE_SPECIFIC_ERROR,
-                specific: 2,
-            })
-        },
         |_| {},
-        POLL,
-        START_WITHIN,
+        Duration::from_secs(1),
         Goal::Running {
             log_dir: Path::new("logs"),
         },
-    )
-    .unwrap_err();
+    );
+    (end, at.get())
+}
+
+const STOPPED: ServiceState = ServiceState::Stopped {
+    win32: 0,
+    specific: 0,
+};
+
+fn stopping(checkpoint: u32) -> ServiceState {
+    ServiceState::StopPending(Pending {
+        checkpoint,
+        hint: Duration::from_secs(60),
+    })
+}
+
+/// A service's controls, scripted: `stop` is answered with `answer`, and
+/// each read of the state takes the next of `states` (the last repeats)
+/// until the process is ended, after which the service reads stopped. The
+/// calls are kept in order.
+struct Scripted {
+    answer: StopAnswer,
+    states: Vec<ServiceState>,
+    at: Cell<usize>,
+    ended: Cell<bool>,
+    end_refused: bool,
+    calls: RefCell<Vec<&'static str>>,
+}
+
+impl Scripted {
+    fn new(answer: StopAnswer, states: &[ServiceState]) -> Self {
+        Self {
+            answer,
+            states: states.to_vec(),
+            at: Cell::new(0),
+            ended: Cell::new(false),
+            end_refused: false,
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl Controls for Scripted {
+    fn state(&self) -> std::io::Result<ServiceState> {
+        if self.ended.get() {
+            return Ok(STOPPED);
+        }
+        let state = self.states[self.at.get().min(self.states.len() - 1)];
+        self.at.set(self.at.get() + 1);
+        Ok(state)
+    }
+
+    fn stop(&self) -> std::io::Result<StopAnswer> {
+        self.calls.borrow_mut().push("stop");
+        Ok(self.answer)
+    }
+
+    fn delete(&self) -> std::io::Result<()> {
+        self.calls.borrow_mut().push("delete");
+        Ok(())
+    }
+
+    fn end_process(&self, within: Duration) -> std::io::Result<()> {
+        self.calls.borrow_mut().push("end");
+        assert_eq!(within, END_WITHIN);
+        if self.end_refused {
+            return Err(std::io::Error::other("Access is denied."));
+        }
+        self.ended.set(true);
+        Ok(())
+    }
+}
+
+/// Release `service`, counting the waits it makes.
+fn release_counted(service: &Scripted) -> (Result<Released, Refusal>, usize) {
+    let slept = Cell::new(0);
+    let end = release(service, |_| slept.set(slept.get() + 1), POLL);
+    (end, slept.get())
+}
+
+/// A running service is marked for deletion, stopped, and waited on: its
+/// node closes what it holds, and nothing is ended.
+#[test]
+fn a_running_service_is_stopped_not_ended() {
+    let service = Scripted::new(
+        StopAnswer::Sent,
+        &[ServiceState::Running, stopping(1), STOPPED],
+    );
+    let (end, slept) = release_counted(&service);
+    assert_eq!(end, Ok(Released::Stopped));
+    assert_eq!(service.calls(), ["delete", "stop"]);
+    assert_eq!(slept, 2);
+}
+
+/// A start still reporting progress takes no stop (the service manager
+/// refuses it, `ERROR_SERVICE_CANNOT_ACCEPT_CTRL`), so its process is
+/// ended, after the service is marked for deletion so that no failure
+/// action starts it again. Red edit: return the refused stop as the
+/// release's end, and a removal during a store's repair fails while the
+/// process keeps the data directory, as `release_service` and `remove`
+/// did before.
+#[test]
+fn a_start_that_takes_no_stop_has_its_process_ended() {
+    let service = Scripted::new(StopAnswer::NotNow, &[starting(1577, 60)]);
+    let (end, slept) = release_counted(&service);
+    assert_eq!(end, Ok(Released::Ended));
+    assert_eq!(service.calls(), ["delete", "stop", "end"]);
+    assert_eq!(slept, 0);
+}
+
+/// A stop that has not ended within [`STOP_WITHIN`] has its process ended,
+/// as systemd ends a unit whose stop runs past its bound.
+#[test]
+fn a_stop_that_runs_past_its_bound_is_ended() {
+    let service = Scripted::new(StopAnswer::Sent, &[stopping(1)]);
+    let (end, slept) = release_counted(&service);
+    assert_eq!(end, Ok(Released::Ended));
+    assert_eq!(service.calls(), ["delete", "stop", "end"]);
+    let bound = usize::try_from(STOP_WITHIN.as_millis() / POLL.as_millis()).unwrap();
+    assert_eq!(slept, bound);
+}
+
+/// A service already stopping takes no second stop; it is waited on as a
+/// stopped one is, and ended only if its stop runs past the bound.
+#[test]
+fn a_service_already_stopping_is_waited_on() {
+    let service = Scripted::new(StopAnswer::NotNow, &[stopping(1), stopping(2), STOPPED]);
+    let (end, _) = release_counted(&service);
+    assert_eq!(end, Ok(Released::Stopped));
+    assert_eq!(service.calls(), ["delete", "stop"]);
+}
+
+/// A process that cannot be ended is refused with the step that failed;
+/// the service is marked for deletion all the same.
+#[test]
+fn a_process_that_cannot_be_ended_names_the_step() {
+    let mut service = Scripted::new(StopAnswer::NotNow, &[starting(3, 60)]);
+    service.end_refused = true;
+    let (end, _) = release_counted(&service);
+    assert_eq!(
+        end,
+        Err(Refusal::Os {
+            step: "ending the service's process",
+            error: "Access is denied.".to_owned(),
+        })
+    );
+    assert_eq!(service.calls(), ["delete", "stop", "end"]);
+}
+
+/// A start is waited on for as long as its checkpoints advance, however
+/// long that is: an hour of a repair reporting each second reaches running.
+/// Red edit: bound the start by a fixed time, and a large store's repair
+/// after an unclean stop undoes the install while it is working.
+#[test]
+fn a_start_is_waited_on_while_its_checkpoints_advance() {
+    let mut states: Vec<ServiceState> = (1..=3600).map(|c| starting(c, 60)).collect();
+    states.push(ServiceState::Running);
+    let (end, reads) = wait_over(&states);
+    end.unwrap();
+    assert_eq!(reads, 3601);
+}
+
+/// A checkpoint the start does not follow within the hint it gave is a
+/// stall, refused with the hint and the log. Red edit: reset the quiet
+/// time on every read, and a hung start is waited on forever.
+#[test]
+fn a_checkpoint_not_followed_within_its_hint_is_a_stall() {
+    let (end, reads) = wait_over(&[starting(1, 5), starting(2, 3)]);
+    let stalled = end.unwrap_err();
+    assert_eq!(
+        stalled,
+        Refusal::Start {
+            end: StartEnd::Stalled {
+                hint: Duration::from_secs(3)
+            },
+            log_dir: PathBuf::from("logs"),
+        }
+    );
+    assert_eq!(
+        reads, 5,
+        "checkpoint 2 read at 1 s, and again at 2, 3 and 4 s"
+    );
+    let said = stalled.to_string();
+    assert!(said.contains("made no progress for 3 s"), "{said}");
+    assert!(said.contains("in logs says why"), "{said}");
+}
+
+/// The service manager's report before the node's process connected
+/// (checkpoint 0) is not the node's, so its hint does not stall the start:
+/// the manager ends that wait itself. Red edit: hold checkpoint 0 to its
+/// hint, and a process slow to load is undone before it could report.
+#[test]
+fn the_managers_own_report_is_not_held_to_its_hint() {
+    let mut states = vec![starting(0, 2); 30];
+    states.extend([starting(1, 60), ServiceState::Running]);
+    let (end, reads) = wait_over(&states);
+    end.unwrap();
+    assert_eq!(reads, 32);
+}
+
+/// A failed start's teardown reports stopping with its own checkpoints,
+/// and the wait follows them to the stop, which carries the daemon's own
+/// code. Red edit: take a stopping state for the start's checkpoint, and
+/// the teardown's first report reads as no progress.
+#[test]
+fn a_start_that_stops_ends_the_wait_with_its_code() {
+    let stopping = |checkpoint| {
+        ServiceState::StopPending(Pending {
+            checkpoint,
+            hint: Duration::from_secs(1),
+        })
+    };
+    let (end, reads) = wait_over(&[
+        starting(1, 1),
+        stopping(1),
+        stopping(2),
+        ServiceState::Stopped {
+            win32: ERROR_SERVICE_SPECIFIC_ERROR,
+            specific: 2,
+        },
+    ]);
+    let stopped = end.unwrap_err();
     assert_eq!(
         stopped,
         Refusal::Start {
@@ -173,31 +377,38 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
             log_dir: PathBuf::from("logs"),
         }
     );
+    assert_eq!(reads, 4);
     assert!(stopped.to_string().contains("code 2"));
     assert!(stopped.to_string().contains("in logs says why"));
+}
 
-    let reads = Cell::new(0);
-    let late = wait(
-        || {
-            reads.set(reads.get() + 1);
-            Ok(ServiceState::StartPending)
-        },
-        |_| {},
-        Duration::from_secs(1),
-        Duration::from_secs(3),
-        Goal::Running {
-            log_dir: Path::new("logs"),
-        },
-    )
-    .unwrap_err();
+/// A state that reports no progress is held to the start's last hint, and
+/// is a stall at once when the start gave none. Red edit: let such a state
+/// wait unbounded, and a service paused by hand hangs the install.
+#[test]
+fn a_state_without_progress_is_held_to_the_last_hint() {
+    let (end, reads) = wait_over(&[starting(1, 2), ServiceState::Other]);
+    assert!(matches!(
+        end,
+        Err(Refusal::Start {
+            end: StartEnd::Stalled { hint },
+            ..
+        }) if hint == Duration::from_secs(2)
+    ));
     assert_eq!(
-        late,
-        Refusal::Start {
-            end: StartEnd::NotRunningWithin(Duration::from_secs(3)),
-            log_dir: PathBuf::from("logs"),
-        }
+        reads, 3,
+        "the report at 0 s, then the other state at 1 and 2 s"
     );
-    assert_eq!(reads.get(), 4, "a read at 0, 1, 2 and 3 s");
+
+    let (end, reads) = wait_over(&[ServiceState::Other]);
+    assert!(matches!(
+        end,
+        Err(Refusal::Start {
+            end: StartEnd::Stalled { hint },
+            ..
+        }) if hint == Duration::ZERO
+    ));
+    assert_eq!(reads, 1);
 }
 
 /// A removal's wait ends when the service has stopped, or at its bound,
@@ -208,7 +419,10 @@ fn the_wait_ends_on_running_on_a_stop_or_at_its_bound() {
 fn the_wait_for_a_stop_ends_on_stopped_or_at_its_bound() {
     let states = [
         ServiceState::Running,
-        ServiceState::Other,
+        ServiceState::StopPending(Pending {
+            checkpoint: 1,
+            hint: Duration::from_secs(60),
+        }),
         ServiceState::Stopped {
             win32: 0,
             specific: 0,
@@ -224,8 +438,9 @@ fn the_wait_for_a_stop_ends_on_stopped_or_at_its_bound() {
         },
         |_| slept.set(slept.get() + 1),
         POLL,
-        STOP_WITHIN,
-        Goal::Stopped,
+        Goal::Stopped {
+            within: STOP_WITHIN,
+        },
     )
     .unwrap();
     assert_eq!((at.get(), slept.get()), (3, 2));
@@ -234,8 +449,9 @@ fn the_wait_for_a_stop_ends_on_stopped_or_at_its_bound() {
         || Ok(ServiceState::Running),
         |_| {},
         Duration::from_secs(1),
-        Duration::from_secs(3),
-        Goal::Stopped,
+        Goal::Stopped {
+            within: Duration::from_secs(3),
+        },
     )
     .unwrap_err();
     assert_eq!(
@@ -288,7 +504,9 @@ fn each_refusal_kind_has_its_own_code() {
             error: String::new(),
         },
         Refusal::Start {
-            end: StartEnd::NotRunningWithin(Duration::ZERO),
+            end: StartEnd::Stalled {
+                hint: Duration::ZERO,
+            },
             log_dir: PathBuf::new(),
         },
         Refusal::Stop {

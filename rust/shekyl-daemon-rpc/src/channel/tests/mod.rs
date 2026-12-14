@@ -93,7 +93,7 @@ impl Served {
         let data_dir = dir.path().to_path_buf();
         let channel = Channel::open(&ChannelSetup {
             data_dir: data_dir.clone(),
-            network_id: network_id(),
+            network: shekyl_network::Network::Regtest,
             service,
             service_rendezvous: None,
             instance: shekyl_rpc_rendezvous::Instance::Default,
@@ -805,7 +805,7 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
     let setup = ChannelSetup {
         data_dir: dir.path().to_path_buf(),
-        network_id: network_id(),
+        network: shekyl_network::Network::Regtest,
         service: true,
         service_rendezvous: None,
         instance: shekyl_rpc_rendezvous::Instance::Default,

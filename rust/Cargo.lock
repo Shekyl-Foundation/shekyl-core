@@ -3338,6 +3338,7 @@ dependencies = [
  "shekyl-options",
  "shekyl-os-account",
  "shekyl-rpc-rendezvous",
+ "shekyl-service-install",
  "shekyl-win-sec",
  "tempfile",
  "toml",
@@ -4747,7 +4748,9 @@ dependencies = [
 name = "shekyl-service-install"
 version = "3.1.0"
 dependencies = [
+ "shekyl-daemon-config",
  "shekyl-network",
+ "shekyl-rpc-rendezvous",
  "shekyl-win-sec",
 ]
 

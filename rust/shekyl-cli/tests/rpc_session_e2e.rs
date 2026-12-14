@@ -32,9 +32,10 @@ fn host(dir: &std::path::Path) -> RpcSession {
 /// The self-hosted session serves over a private local endpoint — a UDS
 /// socket (0600 in a 0700 dir) on Unix, an owner-only named pipe dialled
 /// through the peer check on Windows — answers `get_version`, and leaves
-/// nothing at the endpoint on shutdown.
+/// nothing at the endpoint on shutdown. Probe P-10's CLI half
+/// (`WINDOWS_WALLET_PROBE_SHEET.md`); `check_probe_registry.py` reads the name.
 #[test]
-fn session_serves_over_private_local_endpoint_and_cleans_up() {
+fn p10_session_serves_over_private_local_endpoint_and_cleans_up() {
     let dir = tempfile::tempdir().expect("tempdir");
     let rpc = host(dir.path());
 

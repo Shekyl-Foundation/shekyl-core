@@ -14,10 +14,11 @@
 //! each other only by messages.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use shekyl_daemon_config::sections::Tor;
+use shekyl_daemon_config::RunMode;
 use shekyl_daemon_rpc::chain_facts::FactsFault;
 use shekyl_daemon_rpc::tor_facts::{TorFacts, TorFuture, TorHandle};
 use shekyl_node::Network;
@@ -455,20 +456,35 @@ fn pin_warning_line(error: &TorBinaryError, clearnet_on: bool) -> String {
     format!("warning: {} {consequence}", pin_refusal_line(error))
 }
 
+/// The managed Tor's root, `<data_dir>/tor`. Under the service manager what
+/// it keeps across boots takes the service's home's access list, which
+/// admits the service, SYSTEM and Administrators (D3 of
+/// `RPC_CHANNEL_RT_W14_PREFLIGHT.md`), so an administrator's
+/// `service daemon remove --data` deletes it; for a node its operator runs it
+/// is the account's alone.
+#[must_use]
+pub fn root(data_dir: &Path, run_mode: RunMode) -> InstanceRoot {
+    let dir = data_dir.join(TOR_ROOT_NAME);
+    match run_mode {
+        RunMode::User => InstanceRoot::at(dir),
+        RunMode::Service => InstanceRoot::in_service_home(dir),
+    }
+}
+
 /// Start the supervisor on its inbox, under every `tor` setting. A managed
 /// Tor is launched and supervised; under `off` or an operator's Tor the
 /// supervisor runs nothing and answers the status from what the network
 /// publishes. `network` is where the route, the onion and the inbound facet
 /// are published, and whose timing engine the supervisor's waits are owned
 /// by. The managed Tor's onion is the one `prepared` carries, or new at
-/// this boot.
+/// this boot; `root` is where it writes ([`root`]).
 #[must_use]
 pub fn begin(
     mut prepared: Prepared,
     tor: &Tor,
     clearnet_on: bool,
     virtual_port: u16,
-    data_dir: &Path,
+    root: InstanceRoot,
     handle: &tokio::runtime::Handle,
     network: Network,
 ) -> Supervisor {
@@ -491,14 +507,13 @@ pub fn begin(
         inbox,
         ..
     } = prepared;
-    let data_dir = data_dir.to_path_buf();
     let forward = ForwardNoted::default();
     let task = handle.spawn(drive(
         supervises,
         policy(),
         clearnet_on,
         virtual_port,
-        data_dir,
+        root,
         Inboxes {
             node: node_inbox,
             instance: inbox,
@@ -559,7 +574,7 @@ async fn drive(
     policy: Policy,
     clearnet_on: bool,
     virtual_port: u16,
-    data_dir: PathBuf,
+    root: InstanceRoot,
     inboxes: Inboxes,
     network: Network,
 ) -> Result<(), SupervisorEnd> {
@@ -573,7 +588,7 @@ async fn drive(
         forward,
     } = inboxes;
     // The render names Tor's directory: the root a managed Tor writes in.
-    let tor_root = data_dir.join(TOR_ROOT_NAME);
+    let tor_root = root.path().to_path_buf();
     let Supervises::Managed { pin, onion } = supervises else {
         NodeActor::new(connectors, node, network, None, tor_root)?
             .run()
@@ -586,7 +601,7 @@ async fn drive(
         host: NodeHost::new(network.clone(), to_node.clone()),
         beside: NodeBeside::new(to_node, network.clone(), virtual_port, forward),
         // Named, not claimed: the driver claims it before its first launch.
-        root: InstanceRoot::at(&tor_root),
+        root,
         // The daemon's onion is per boot unless the operator keeps one, and
         // either way its Tor takes a new directory each boot (§6).
         dirs: DataDirs::PerBoot,
@@ -614,6 +629,7 @@ async fn drive(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::time::Duration;
 
     use super::*;

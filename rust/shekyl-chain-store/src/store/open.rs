@@ -31,8 +31,13 @@ use shekyl_chain_rules::{AtHeight, GenesisPin};
 use shekyl_types::BlockHeight;
 
 use super::chain_reads::{self, ReadFault};
-use super::{header, ChainStore, EngineError, Horizons, StoreCannot, StoreError, CACHE_SIZE};
+use super::progress::IoReports;
+use super::{
+    header, ChainStore, EngineError, Horizons, OpenProgress, OpenStep, StoreCannot, StoreError,
+    CACHE_SIZE,
+};
 use crate::apply_policy::ApplyPolicy;
+use crate::backend::Gated;
 use crate::codec::SettlementEpochBlocks;
 use crate::creation::{look, CutShort, Look, StoreCheck};
 use crate::provenance::Provenance;
@@ -100,6 +105,7 @@ pub(super) fn open_at(
     apply_policy: ApplyPolicy,
     horizons: Horizons,
     admission: GenesisAdmission<'_>,
+    progress: &OpenProgress,
 ) -> Result<(ChainStore, Option<CutShort>), StoreError> {
     let epoch = horizons.epoch();
     apply_policy
@@ -109,9 +115,25 @@ pub(super) fn open_at(
         .map_err(|error| EngineError::Open(redb::DatabaseError::Storage(error.into())))?;
     let mut builder = redb::Builder::new();
     builder.set_cache_size(CACHE_SIZE);
+    // Only the writable open of an existing file repairs: a fresh file has
+    // never committed, and a read-only open refuses a file to repair.
+    let repairs = progress.clone();
+    builder.set_repair_callback(move |session| {
+        repairs.report(OpenStep::Repair {
+            done: session.progress(),
+        });
+    });
     let (db, provenance, cut) = match create_fresh(&builder, path, apply_policy, epoch)? {
         Some((db, provenance)) => (db, provenance, None),
-        None => open_existing(&builder, path, apply_policy, epoch, admission, &guard)?,
+        None => open_existing(
+            &builder,
+            path,
+            apply_policy,
+            epoch,
+            admission,
+            &guard,
+            progress,
+        )?,
     };
     Ok((
         ChainStore::opened(db, apply_policy, horizons, provenance),
@@ -138,7 +160,8 @@ pub(super) fn open_at(
 /// [`creation::open_is_foreign`](crate::creation::open_is_foreign) and the
 /// file is an initialization the engine never finished. Any other such
 /// file is refused with the engine's own error. `guard` is held by
-/// [`open_at`] for the whole decision.
+/// [`open_at`] for the whole decision. Each read and write of the file
+/// until this returns is reported to `progress`.
 fn open_existing(
     builder: &redb::Builder,
     path: &Path,
@@ -146,6 +169,7 @@ fn open_existing(
     epoch: SettlementEpochBlocks,
     admission: GenesisAdmission<'_>,
     guard: &crate::creation::PathGuard,
+    progress: &OpenProgress,
 ) -> Result<(Database, Provenance, Option<CutShort>), StoreError> {
     match look(builder, path).map_err(look_fault)? {
         Look::Unfinished(refused) => {
@@ -156,7 +180,8 @@ fn open_existing(
             StoreCheck::Admitted | StoreCheck::NeedsRepair | StoreCheck::Unfinished => {}
         },
     }
-    let db = builder.open(path).map_err(EngineError::Open)?;
+    let (reports, _armed) = progress.gate();
+    let db = open_through(builder, path, reports).map_err(EngineError::Open)?;
     // `create_with_backend` commits an empty database before the seal's
     // transaction commits, so a power loss between the two leaves a valid
     // file with no table at all (PB-S2's first replay). Nothing in it can
@@ -166,6 +191,35 @@ fn open_existing(
         None => (seal_new(&db, policy, epoch)?, Some(CutShort::Unsealed)),
     };
     Ok((db, provenance, cut))
+}
+
+/// The writable open of the existing file at `path`, its reads and writes
+/// reported through `reports`.
+///
+/// redb takes a backend only through `create_with_backend`, so the file is
+/// opened here as `Builder::open` opens it, read and write, and handed to
+/// the engine. The two differ in one thing: `create_with_backend`
+/// initializes an empty file, which `Builder::open` refuses. So an empty
+/// file is refused first, on the handle the engine is given, in
+/// `Builder::open`'s own words.
+pub(super) fn open_through(
+    builder: &redb::Builder,
+    path: &Path,
+    reports: IoReports,
+) -> Result<Database, redb::DatabaseError> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    if file.metadata()?.len() == 0 {
+        return Err(redb::DatabaseError::Storage(redb::StorageError::Io(
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Database file is empty and creating a new database was not requested",
+            ),
+        )));
+    }
+    builder.create_with_backend(Gated::new(FileBackend::new(file)?, reports))
 }
 
 /// The read-only check of the chain file at `path`: [`judge_look`] over

@@ -14,8 +14,10 @@ measured on 2026-10-19 on the floor device, and its stranger was
 re-measured with mac1 on 2026-10-20. RT-P9, the handshake's round trips
 on an onion leg and a LAN leg to the floor device, ran on 2026-10-20, and
 the handshake's deadlines come from it: message 1 within 4 s of `accept`,
-the whole handshake within 11 s (§4.3). RT-P8 is partly reported by the
-Windows lane and not reproduced; its item 6 is still to run.
+the whole handshake within 11 s (§4.3). RT-P8's items 5, 6 and 8 ran on
+2026-12-13 on an installed service, elevated (§9.1); the other items are
+the Windows lane's report of 2026-10-08, not reproduced, and item 7 waits
+for the side-by-side refusal.
 **Verified against:** `shekyl-core` @ `a86ba6d13f` (`dev`). Every
 `file:line` into this repository was read at that commit. Citations into
 clatter name their own commit (§4.1).
@@ -399,7 +401,8 @@ type and the minimal required-privilege list (RT-P8 confirms both).
   compares it before the service is started. This is the directory form of
   §7.1's rule for the rendezvous file — a descriptor applied after creation
   is not the same as one applied at it — and, like that rule, it is
-  confirmed by measurement, not assumed (RT-P8 item 6, still to run).
+  confirmed by measurement, not assumed (RT-P8 item 6, run 2026-12-13,
+  §9.1).
 - **Switching modes** moves or re-syncs the chain data; the uniform pruning
   posture keeps a re-sync bounded.
 - **One default instance per machine and network: the service takes
@@ -2412,7 +2415,7 @@ within the handshake deadline, and exits naming the revocation. A socket
 another tunnel answers on is not taken over.
 
 **Packaged (Rick, 2026-11-16).** The binary ships in every release
-archive, beside `shekyl-cli` (`cmake/BuildRust.cmake`; Windows included).
+archive, beside `shekyl-cli` (`rust/xtask/matrix.toml`; Windows included).
 Linux gets a systemd unit and FreeBSD an rc.d script
 (`contrib/packaging/linux/shekyl-rpc-tunnel.service`,
 `contrib/packaging/freebsd/shekyl-rpc-tunnel`): the tunnel runs as its own
@@ -2446,7 +2449,7 @@ user process; their service support is RT-W14's.
 
 | # | Question | How | Revisits on failure |
 |---|---|---|---|
-| RT-P4 | Is ML-KEM-768 decapsulation in the pinned crate constant-time with respect to the ciphertext, including the implicit-rejection path? | Statistical timing test (dudect-style) over valid, invalid, and adversarially structured ciphertexts on the floor device and on x86, plus a source read of the decapsulation path for secret-dependent branches and divisions. **Met 2026-10-11** under a re-registered method, on the floor device and on a Tiger Lake laptop core; the first registration's floor-device run failed and was traced to its harness (`docs/benchmarks/rt_p4_mlkem_decaps_timing_20261010.md`, `docs/benchmarks/rt_p4_mlkem_decaps_timing_20261011.md`). **Standing check, gated from RT-W9 step 6** (`scripts/ci/check_rt_p4_standing.py`, in the bundled grep gates): it reads the toolchain, the lock-file closure of `fips203` (the crates in the decapsulation image), the recognised keys of `[profile.release]`, `cmake/BuildRust.cmake`, the gitian descriptors and `rust/.cargo/config.toml`. Anything it does not recognise fails on its own and is not also a re-run. It compares each attested run (`docs/benchmarks/rt_p4_attestation.toml`) with the recognised snapshot for its target, and every target that carries rustflags is either one of those runs or an explicit unmeasured row. The laptop's run predates `+crt-static` on the MSVC targets (2026-10-19). The re-run with the shipped flags failed its lines on 2026-10-25 ([`rt_p4_mlkem_decaps_timing_20261023.md`](../benchmarks/rt_p4_mlkem_decaps_timing_20261023.md): `valid-vs-invalid` `|t|` 25.43, `fixed-vs-invalid` 21.72, about 16 to 18 ns at the fastest decapsulations), with the decapsulation code identical by disassembly to the passing build's. **Ruled 2026-10-25:** the difference is an observed platform property, accepted under §4.3's bounds, and **RT-P4 stays met** on the identical code and the floor device's run. The standing check accepts a build whose decapsulation code is disassembly-identical to an attested run, with the comparison committed; a change to that code needs a timing run. At its next required run, the pass line is invalid-vs-invalid differing only in the decrypted message, with valid-vs-invalid reported as information | §4.3; the crate choice for the channel's static key |
+| RT-P4 | Is ML-KEM-768 decapsulation in the pinned crate constant-time with respect to the ciphertext, including the implicit-rejection path? | Statistical timing test (dudect-style) over valid, invalid, and adversarially structured ciphertexts on the floor device and on x86, plus a source read of the decapsulation path for secret-dependent branches and divisions. **Met 2026-10-11** under a re-registered method, on the floor device and on a Tiger Lake laptop core; the first registration's floor-device run failed and was traced to its harness (`docs/benchmarks/rt_p4_mlkem_decaps_timing_20261010.md`, `docs/benchmarks/rt_p4_mlkem_decaps_timing_20261011.md`). **Standing check, gated from RT-W9 step 6** (`scripts/ci/check_rt_p4_standing.py`, in the bundled grep gates): it reads the toolchain, the lock-file closure of `fips203` (the crates in the decapsulation image), the recognised keys of `[profile.release]`, `rust/xtask/matrix.toml`, the gitian descriptors and `rust/.cargo/config.toml`. Anything it does not recognise fails on its own and is not also a re-run. It compares each attested run (`docs/benchmarks/rt_p4_attestation.toml`) with the recognised snapshot for its target, and every target that carries rustflags is either one of those runs or an explicit unmeasured row. The laptop's run predates `+crt-static` on the MSVC targets (2026-10-19). The re-run with the shipped flags failed its lines on 2026-10-25 ([`rt_p4_mlkem_decaps_timing_20261023.md`](../benchmarks/rt_p4_mlkem_decaps_timing_20261023.md): `valid-vs-invalid` `|t|` 25.43, `fixed-vs-invalid` 21.72, about 16 to 18 ns at the fastest decapsulations), with the decapsulation code identical by disassembly to the passing build's. **Ruled 2026-10-25:** the difference is an observed platform property, accepted under §4.3's bounds, and **RT-P4 stays met** on the identical code and the floor device's run. The standing check accepts a build whose decapsulation code is disassembly-identical to an attested run, with the comparison committed; a change to that code needs a timing run. At its next required run, the pass line is invalid-vs-invalid differing only in the decrypted message, with valid-vs-invalid reported as information | §4.3; the crate choice for the channel's static key |
 | RT-P5 | Does hyper/axum run over the record channel at full RPC load? | Two registered parts (RT-O21, sequencing re-ruled 2026-10-12). The size distribution is HTTP message sizes per method on the generated traffic, and the classes are derived from it. The adapter is `shekyl-rpc-stream` over `ClassedRecord`, not the interim framer: a block-batch response larger than one record, backpressure under a slow reader, half-close, a request split across records, observed failing with splitting removed. The flush policy is named in the registration; the record boundaries it produces are observed with the adapter. **Sizes part measured 2026-10-17** ([`rt_p5_rpc_message_sizes_20261017.md`](../benchmarks/rt_p5_rpc_message_sizes_20261017.md)): candidate tables for K = 1 to 8, with K = 3 ruled 2026-10-18 (RT-O6); the record also finds that, in the request direction, every K ≥ 2 puts at least one record of every submission in a class no other request uses (at K = 2 the class-union with every other request is one tail in the smaller class), and for K ≥ 3 a submission's classes are shared with at most two other requests and with none for K ≥ 6, against RT-O6's stated mechanism. **Record-boundaries part observed 2026-10-20 in RT-W9 step 5b** with `shekyl-rpc-stream` through hyper (§4.4): hyper flushes once per message in both directions, the registered flush policy (`hyper_flushes_once_per_message`), and the named edit, splitting removed, fails the block-batch test. The 3.x runs are closed, unedited (Rick, 2026-11-12). **The sizes part is measured again on the 4.x wire** ([`rt_p5_rpc_message_sizes_20261115.md`](../benchmarks/rt_p5_rpc_message_sizes_20261115.md), registered 2026-11-15, run 2026-11-16): both registered runs passed and the determinism check passes. Every request other than a submission is at most 197 bytes. Its two findings are ruled (Rick, 2026-11-16): the `K` = 3 rule rounds to 512, 4,096 and 65,535, and the middle class stays 16,384 until the mainnet reopen, because the trace's block reads come from near-empty testnet blocks (F1, RT-O6 part 1); a submission's body is base64, which RT-O6 part 2 now says, and the padded size is unchanged (F2). This measurement is the one RT-W12's gate names | RT-W9's adapter design |
 | RT-P6 | What does a handshake cost on the floor device (Pi 4), each side? | Time each message and the whole handshake, daemon and client, on the floor device; CPU per unauthenticated message 1; the cost of sealing and opening one record at each response class RT-O6 ruled on 2026-10-18: 512, 16,384 and 65,535 bytes. A submission padded to its fixed size is whole 65,535-byte records and a tail, so its cost follows from the largest class's. **Measured 2026-10-19 on the floor device** ([`rt_p6_handshake_cost_20261018.md`](../benchmarks/rt_p6_handshake_cost_20261018.md)): both sides about 2.16 ms of CPU per handshake, 4.3 ms together at the 99th percentile; a stranger's message 1 costs the daemon 818.5 µs at the 99th percentile; the handshake deadlines come from measured onion and clearnet round trips (RT-P9), not from this run (ruled 2026-10-20); the amplification is answered by mac1 and a handshake budget sized from it (§4.3); the client's 2.16 ms is an input to RT-W11's pool. **The stranger re-measured with mac1 on 2026-10-20** ([`rt_p6_mac1_stranger_20261020.md`](../benchmarks/rt_p6_mac1_stranger_20261020.md)): a message 1 without the bundle costs the daemon 34.1 µs at the 99th percentile, refused at mac1; the daemon's whole handshake with mac1 is 2,163.8 µs, the cost the budget now charges | §4.3's amplification bound and the handshake budget's charge; the tunnel pool size (RT-W11). The handshake deadlines come from RT-P9, not from this probe |
 | RT-P7 | Does `hybridXK`'s canonical token order (§4.1) reach the property each stage claims? | ProVerif model: daemon authentication at message 2, client authentication classical at message 3 and hybrid at the first record, secrecy of the transport keys, client-identity hiding — each query observed **failing** under a named edit (e.g. remove `skem` from message 1; move it after `e`; remove `se` from message 3) before its success is trusted | §4.1; **gates RT-W9** |
@@ -2490,39 +2493,99 @@ user process; their service support is RT-W14's.
   low-integrity read; an inherited label and an `icacls`-applied label both
   carry `NW` only and admit it, while appearing as a Medium label.
 - **Item 4 — Windows callers today:** the Windows build produces
-  `shekyld.exe`; the wallet stack is linked into
+  `shekyld.exe`, `shekyl-cli.exe` and `shekyl-wallet-rpc.exe`; the wallet
+  stack is also linked into
   the GUI (`src-tauri` path-depends on `shekyl-engine-core`,
   `shekyl-rpc-client`, `shekyl-scanner`; its embedded engine builds its
   daemon client from the same address). Three consumers, one leg: the GUI's
   own daemon RPC (including mining control), the GUI's embedded engine, and
   `shekyld <command>` — all same-user, all on the owner-only pipe. Nothing
-  on Windows uses the channel in run-as-me mode. When WP-W5 ships
-  `shekyl-cli` and `shekyl-wallet-rpc` on Windows (`BuildRust.cmake:390-414`
-  gates them today), they join as same-user callers; the design does not
+  on Windows uses the channel in run-as-me mode. `shekyl-cli` and
+  `shekyl-wallet-rpc`, which ship on Windows since WP-W5, are same-user
+  callers too; the design does not
   change.
-- **Item 5 — partly:** the restricted service-SID type is in production use
-  for network-listening services (9 of 334 on the box, including the
-  firewall's; `NetTcpPortSharing` is the closest precedent: listening,
-  restricted, one privilege). All run as LocalService; the **virtual-account
-  half is unrun** (needs elevation).
-- **Item 6 — partly, and the default is wrong for RT-16:** a fresh
-  `%ProgramData%` subdirectory inherits `BUILTIN\Users` write, so the
-  installer must break inheritance explicitly. `NT SERVICE\shekyld` does
-  not resolve before the service exists, so the service is registered
-  first and the directory created after. Any unelevated user can pre-create
-  `%ProgramData%\<name>`, and as its owner keeps the right to rewrite its
-  DACL — so re-asserting the ACL on an existing directory is not enough.
-  **The installer never adopts an existing path:** one it did not create
-  in this run is moved aside, reported, and replaced by a fresh directory
-  owned by Administrators, created **with** its protected descriptor and
-  not tightened after creation (RT-16 — ruled, and still design reasoning
-  rather than measurement: the ownership point and the atomic creation are
-  what RT-P8 item 6 has yet to observe). The lane's own
-  run broke inheritance after creating the directory, which is the order
-  RT-16 now rules out. The real service ACL is unrun (needs elevation).
 - **Not runnable yet:** item 1 is blocked on RT-W10 — no rendezvous exists
   in the tree, and the lane declined to substitute a model and report it as
-  item 1; item 7 is unimplemented.
+  item 1; item 7 is unimplemented. Items 5, 6 and 8 are below.
+
+**Items 5, 6 and 8 (2026-12-13, at `ed9f44604d`, RT-W14 step 2).** Run
+elevated on a Windows host of the estate, on the service
+`shekyld-regtest` that `shekyl-cli service daemon install` made from the
+release-profile build of that head. The probes' unprivileged caller is a
+`runas /trustlevel:0x20000` (basic-trust) token of the host's own account:
+its Administrators group is deny-only, at High integrity. It is not a
+second standard account.
+
+- **Item 5 — the service account.** The service runs as
+  `NT SERVICE\shekyld-regtest`, start `AUTO_START (DELAYED)`, service-SID
+  type `RESTRICTED`, required privileges `SeChangeNotifyPrivilege` alone;
+  failure actions restart after 10 s and then 60 s, reset after a day, and
+  apply to a non-crash failure too. The bundled `tor.exe`, from the
+  install's own `tor` directory, is the daemon's child. Both processes'
+  tokens: user the service account, four restricted SIDs (the service
+  SID, Everyone, the logon session, `WRITE RESTRICTED`),
+  `SeChangeNotifyPrivilege` only, High integrity. The node reached "holding
+  its own transactions" with Tor managed, at an uptime of 13 s. A
+  managed Tor ends when the daemon's process is ended from outside, 0.3 s
+  after it. (The Windows lane's survey of 2026-10-08 found the restricted
+  type on 9 of 334 services on its box, all LocalService;
+  `NetTcpPortSharing`, listening, restricted, one privilege, is the
+  nearest.)
+- **Item 6 — the data home.** The fresh `%ProgramData%\shekyl` reads back
+  owner Administrators and the protected DACL
+  `P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;S-1-5-80-0)` (SYSTEM and
+  Administrators full, `NT SERVICE\ALL SERVICES` read and traverse on the
+  root alone); the network directory `regtest` grants SYSTEM,
+  Administrators and the service SID full control, protected. The
+  unprivileged caller can neither list nor create a file in either. A
+  fresh `%ProgramData%` subdirectory inherits `BUILTIN\Users` write, and
+  `NT SERVICE\shekyld-<network>` resolves only once the service exists,
+  so the installer registers the service first and creates the directory
+  with its descriptor in the one call. Any unelevated account can
+  pre-create the path and, as its owner, rewrite its DACL, so the installer
+  never adopts a path it did not create in this run.
+  - **A squat:** the unprivileged caller made `%ProgramData%\shekyl` (its
+    owner, with a planted file in `regtest`); the install moved it aside to
+    `shekyl.untrusted-<n>`, said so, and made a fresh one. The planted file
+    is in the aside.
+  - **A racer:** the unprivileged caller looping the creation of the root,
+    the network directory and a file in each, around an install, three
+    rounds of 3,566, 9,821 and 3,936 attempts. Round 2: the install moved the
+    racer's root aside and finished; the root and network directory read
+    back the installer's descriptors and hold the node's files alone.
+    Round 1: the root reappeared while the install ran; the install moved
+    it aside, refused ("it appeared while the install ran; install again")
+    and undid itself. Round 3: the move aside was denied while the racer
+    held handles inside, and the install refused. No round left a service
+    on a root the installer did not make.
+- **Item 8 — the rendezvous record.** The key
+  `HKLM\SOFTWARE\Shekyl\Rendezvous` reads owner Administrators and
+  `P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)`; its network subkey adds
+  the service SID with write (`CCDCSWRPRC`), and nothing else may write.
+  - The unprivileged caller reads the record and `shekyl-cli daemon status`
+    answers; opening the record for write, creating a subkey under the
+    network key and creating a network key beside it are each refused.
+  - A reader holding the network key open across a stop (6.5 s) and a start
+    (1.2 s) blocks neither: the record goes at the stop and comes back,
+    under the same name, at the start.
+  - With `Users` read removed from the network key, the unprivileged
+    caller's read is refused, and `shekyl-cli` reports that it could not
+    open the channel, naming the record and "Access is denied", not that
+    the node is not running.
+  - With `Users` given full control, and with the network key deleted, the
+    start is refused: the service stops with
+    `ERROR_SERVICE_SPECIFIC_ERROR` and code 2, and the node log names the
+    key and what is wrong with it ("`S-1-5-32-545` may write it"; "it does
+    not exist") and what its DACL must be.
+- **Stopping a service that is still starting** (RT-W14 D1). With the
+  store marked unclosed and its open repairing a 15 GB file (start
+  pending, checkpoint 5), `sc stop` returns at once and the service reads
+  `STOPPED` with exit 0, the process gone, the service manager's log
+  showing the stop and no failure; `shekyl-cli service daemon remove` in
+  the same state succeeds in 0.1 s. The same removal on a daemon that
+  takes no stop while starting (that head's cli on the previous head's
+  daemon, run at `7c45ae1092`) ends its process, says so, and the service,
+  marked for deletion first, does not restart.
 
 **The label re-run on the rendezvous subdirectory (2026-11-12, at
 `acd3114d4`; Rick's ruling of that day).** Run by the Windows agent on the
@@ -2701,7 +2764,7 @@ Every item is ruled. What message 4 carries is RT-O30 (§6.2), ruled
   source (§4.3). The registry gate gains a call-site pin for mechanism 7,
   so an unregistered label fails it. RT-O22's codegen standing check
   reads every flag source (`rust/rust-toolchain.toml`, the lock-file
-  closure of the ML-KEM crate, `[profile.release]`, `cmake/BuildRust.cmake`,
+  closure of the ML-KEM crate, `[profile.release]`, `rust/xtask/matrix.toml`,
   the gitian descriptors and `rust/.cargo/config.toml`) and fails on any
   key or flag it does not recognise; an unrecognised key is not also a
   re-run. Its attestation file is seeded with the flags exactly as

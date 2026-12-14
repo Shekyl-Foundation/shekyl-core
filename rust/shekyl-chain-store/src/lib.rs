@@ -89,6 +89,7 @@
 pub mod accumulator;
 pub mod apply_policy;
 pub mod archival_snapshot;
+pub(crate) mod backend;
 pub mod codec;
 pub(crate) mod creation;
 pub mod digest_v0;
