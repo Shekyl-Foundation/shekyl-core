@@ -45,7 +45,7 @@ use serde_json::Value;
 
 use super::body_fill::expected_shard_from;
 use super::sv_walk::{
-    close_shard_over_rpc, from_funding_to_bond, posted_at_due_budget, stake, Rig, WALLET,
+    close_shard_over_rpc, from_funding_to_bond, posted_at_due_budget, scan_lag, stake, Rig, WALLET,
 };
 use super::wallet_server::{send, WalletServer};
 use super::*;
@@ -62,6 +62,62 @@ const TAIL_BATCH: u64 = 200;
 const TAIL_REPORT: u64 = 1_000;
 /// How long the partner may take to reach the wallet daemon's tip.
 const PARTNER_CATCH_UP: Duration = Duration::from_secs(10 * 60);
+
+/// Blocks mined in one round while the seed's body store catches up with
+/// what its bond owes.
+const PULL_BATCH: u64 = 4;
+/// Blocks allowed beyond a wait's own count before it is a failure.
+const BLOCK_MARGIN: u64 = 64;
+
+/// The walk's log directory: the restarted servers' logs. Kept when the
+/// walk fails, as the daemons' data directories are, so a red run is read
+/// from what it wrote.
+struct Logs(Option<tempfile::TempDir>);
+
+impl Logs {
+    fn new() -> Self {
+        Self(Some(tempfile::tempdir().expect("log dir")))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.as_ref().expect("the log dir").path()
+    }
+}
+
+impl Drop for Logs {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            if let Some(dir) = self.0.take() {
+                eprintln!("keeping the walk's logs {}", dir.keep().display());
+            }
+        }
+    }
+}
+
+/// The seed's own report that its body store holds the `owed` shards its
+/// bond owes and verifies each (`shard_alarm`, `WSS-Q17`): the last check
+/// read that many, and none raised an alarm. A `CompleteTree` bond's newly
+/// final shard is pulled on the chain advance after its persona scan sees
+/// it final, so blocks are mined until the check says so.
+async fn holds_what_it_owes(rig: &Rig, owed: u64, when: &str) -> Value {
+    let mut mined = 0u64;
+    loop {
+        let report = rig.server.ok("shard_alarm", json!({}));
+        let alarms = report["alarms"].as_array().expect("alarms is a list");
+        if alarms.is_empty() && report["last_check"]["shards"].as_u64() == Some(owed) {
+            eprintln!("the seed holds the {owed} shard(s) its bond owes {when}: {report}");
+            return report;
+        }
+        if mined >= scan_lag() + BLOCK_MARGIN {
+            rig.fail(&format!(
+                "the seed's body store does not hold the {owed} shard(s) its bond owes {when}, \
+                 {mined} blocks on: {report}"
+            ));
+        }
+        rig.round(PULL_BATCH).await;
+        mined += PULL_BATCH;
+    }
+}
 
 /// Stop the wallet server as the machine does (a restart, a reboot) and
 /// start it again as the seed's unit does: the wallet opened at start,
@@ -149,7 +205,7 @@ async fn partner_reaches(rig: &Rig, count: u64) {
 #[ignore = "acceptance lane (run_live_daemon_gates.sh GATE_LANE=acceptance): requires SHEKYLD_BIN, SHEKYL_WALLET_RPC_BIN and SHEKYL_TEST_TOR_BINARY; past shard 0's discard on the production schedule, many hours"]
 async fn a_seed_enrols_unattended_and_serves_past_the_discard() {
     let mut rig = Rig::start(SEED_BYTE).await;
-    let logs = tempfile::tempdir().expect("log dir");
+    let logs = Logs::new();
 
     // (1) One call, at the height a seed enrols: its genesis funds unlock
     // after the mined-money window, and no shard is final yet.
@@ -187,10 +243,11 @@ async fn a_seed_enrols_unattended_and_serves_past_the_discard() {
     );
 
     // (5) Shard 0, closed by ordinary use; a body of its own to ask the
-    // daemons about later. The seed pulls it and serves it.
+    // daemons about later. The seed pulls it, says so, and serves it.
     let in_shard_0 = send(&rig.daemon, &rig.server, &rig.address, 1_000_000).await;
     let close = close_shard_over_rpc(&rig).await;
     let expected = expected_shard_from(&rig.chain, ShardId::from_raw(0), close).await;
+    holds_what_it_owes(&rig, 1, "once shard 0 is final").await;
     rig.serves_within(
         "the seed",
         &persona.target,
@@ -238,9 +295,10 @@ async fn a_seed_enrols_unattended_and_serves_past_the_discard() {
         "the partner discarded shard 0's bodies at its boundary"
     );
 
-    // (7) The seed still serves it, past every daemon's discard, and its
-    // bond still stands.
+    // (7) The seed still holds and serves it, past every daemon's discard,
+    // and its bond still stands.
     assert_eq!(rig.bonds_confirmed(), 1, "{}", rig.staking_info());
+    holds_what_it_owes(&rig, 1, "past the discard").await;
     rig.serves("the seed, past the discard", &persona.target, &expected)
         .await;
 }
