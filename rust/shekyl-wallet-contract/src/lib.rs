@@ -25,7 +25,11 @@ mod message_sig_errors;
 mod proof_errors;
 pub mod rejected;
 pub mod shard_view;
+mod staking_wire;
 pub mod transfer_id;
 mod transfer_state;
 
+pub use staking_wire::{
+    StakingOutcome, StakingOutcomeFunds, StakingRecordKind, StakingRecordState,
+};
 pub use transfer_state::{outgoing_transfer_state_of, TransferState};

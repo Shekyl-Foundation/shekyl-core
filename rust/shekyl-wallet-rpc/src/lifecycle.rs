@@ -24,6 +24,7 @@ use shekyl_engine_core::{
 };
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
+use shekyl_wallet_contract::StakingRecordState;
 use tokio::sync::RwLock;
 use zeroize::Zeroizing;
 
@@ -866,7 +867,8 @@ pub(crate) async fn stake(
     Ok(json!({
         "slot": outcome.p_slot,
         "funding_tx": hex::encode(outcome.funding_tx.as_bytes()),
-        "state": "pending",
+        // The planned record's state, the word `staking_info` reads for it.
+        "state": StakingRecordState::Pending.as_str(),
     }))
 }
 
