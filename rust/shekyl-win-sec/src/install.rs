@@ -20,16 +20,19 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
+use crate::dacl::{is_platform_principal, read_descriptor, DaclError};
+use crate::sddl::{sddl_of, OwnerOnlyDescriptor};
+use crate::sid::{last_error, sid_to_string, SidString};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, LocalFree, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
-    HANDLE,
+    LocalFree, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, HANDLE,
 };
 use windows_sys::Win32::Security::Authorization::{
     GetNamedSecurityInfoW, SE_FILE_OBJECT, SE_OBJECT_TYPE, SE_REGISTRY_WOW64_64KEY,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, LookupAccountNameW, TokenElevation, DACL_SECURITY_INFORMATION,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SID_NAME_USE, TOKEN_ELEVATION, TOKEN_QUERY,
+    CheckTokenMembership, CreateWellKnownSid, LookupAccountNameW, WinBuiltinAdministratorsSid,
+    DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    SECURITY_MAX_SID_SIZE, SID_NAME_USE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, GetFileAttributesW, DELETE, FILE_ATTRIBUTE_DIRECTORY,
@@ -39,44 +42,63 @@ use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
     KEY_WOW64_64KEY, REG_CREATED_NEW_KEY, REG_OPTION_NON_VOLATILE,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use crate::dacl::{is_platform_principal, read_descriptor, DaclError};
-use crate::sddl::{sddl_of, OwnerOnlyDescriptor};
-use crate::sid::{last_error, sid_to_string, SidString};
-
-/// Whether this process runs elevated: its token is the full administrator
-/// token, not UAC's filtered one.
+/// Whether this process may act as Administrators: `BUILTIN\Administrators`
+/// is enabled in its token. That is what an install needs, since it makes
+/// objects owned by Administrators. UAC's filtered token holds the group
+/// deny-only. So does a restricted token made from an elevated one
+/// (`runas /trustlevel:0x20000`), whose `TokenIsElevated` still reads true,
+/// as a Windows host's run showed. The token's membership is the answer;
+/// its elevation flag is not.
 ///
 /// # Errors
 ///
 /// The token could not be read.
-#[allow(unsafe_code)]
 pub fn is_elevated() -> io::Result<bool> {
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: the pseudo-handle needs no close; `token` is closed below.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
-        return Err(os_error(last_error()));
-    }
-    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
-    let mut len: u32 = 0;
-    // SAFETY: `elevation` is a local of the size passed; `len` a local.
-    let ok = unsafe {
-        GetTokenInformation(
-            token,
-            TokenElevation,
-            (&raw mut elevation).cast::<c_void>(),
-            u32::try_from(std::mem::size_of::<TOKEN_ELEVATION>()).expect("fits"),
+    // No token: the calling thread's impersonation token, or else the
+    // process's own.
+    administrators_enabled(std::ptr::null_mut())
+}
+
+/// The SID buffer [`CreateWellKnownSid`] fills: `SECURITY_MAX_SID_SIZE`
+/// bytes, in `u32`s so a SID's sub-authorities are aligned.
+type SidBuffer = [u32; SECURITY_MAX_SID_SIZE as usize / 4];
+
+/// `BUILTIN\Administrators`, built by the system, never parsed.
+#[allow(unsafe_code)]
+fn administrators_sid() -> io::Result<SidBuffer> {
+    let mut sid: SidBuffer = [0; SECURITY_MAX_SID_SIZE as usize / 4];
+    let mut len = SECURITY_MAX_SID_SIZE;
+    // SAFETY: `sid` is a local of `len` bytes; no domain SID is needed for a
+    // builtin group.
+    if unsafe {
+        CreateWellKnownSid(
+            WinBuiltinAdministratorsSid,
+            std::ptr::null_mut(),
+            sid.as_mut_ptr().cast::<c_void>(),
             &raw mut len,
         )
-    };
-    let code = last_error();
-    // SAFETY: the token handle opened above, closed once.
-    unsafe { CloseHandle(token) };
-    if ok == 0 {
-        return Err(os_error(code));
+    } == 0
+    {
+        return Err(os_error(last_error()));
     }
-    Ok(elevation.TokenIsElevated != 0)
+    Ok(sid)
+}
+
+/// Whether `token` (an impersonation token, or null for this thread's or
+/// process's own) has `BUILTIN\Administrators` enabled. A group held
+/// deny-only is not membership.
+#[allow(unsafe_code)]
+fn administrators_enabled(token: HANDLE) -> io::Result<bool> {
+    let mut sid = administrators_sid()?;
+    let mut member = 0;
+    // SAFETY: `sid` is a valid SID the system built; `member` is a local.
+    if unsafe { CheckTokenMembership(token, sid.as_mut_ptr().cast::<c_void>(), &raw mut member) }
+        == 0
+    {
+        return Err(os_error(last_error()));
+    }
+    Ok(member != 0)
 }
 
 /// The SID of the account `name` (`NT SERVICE\shekyld-testnet`,
@@ -479,4 +501,94 @@ fn wide_path(path: &Path) -> Vec<u16> {
 
 fn os_error(code: u32) -> io::Error {
     io::Error::from_raw_os_error(i32::try_from(code).unwrap_or(i32::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        CreateRestrictedToken, DuplicateToken, SecurityImpersonation, SID_AND_ATTRIBUTES,
+        TOKEN_DUPLICATE, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    use super::*;
+
+    /// This process's token, and the same token with `BUILTIN\Administrators`
+    /// made deny-only (what `runas /trustlevel:0x20000` makes), each as an
+    /// impersonation token [`CheckTokenMembership`] reads.
+    #[allow(unsafe_code)]
+    fn own_and_restricted() -> (HANDLE, HANDLE) {
+        let mut process: HANDLE = std::ptr::null_mut();
+        // SAFETY: the pseudo-handle needs no close; `process` is closed below.
+        let opened = unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_DUPLICATE | TOKEN_QUERY,
+                &raw mut process,
+            )
+        };
+        assert_ne!(opened, 0);
+        let mut sid = administrators_sid().unwrap();
+        let disable = SID_AND_ATTRIBUTES {
+            Sid: sid.as_mut_ptr().cast::<c_void>(),
+            Attributes: 0,
+        };
+        let mut restricted: HANDLE = std::ptr::null_mut();
+        // SAFETY: one SID to disable, a local the system built; no
+        // privileges deleted, no SIDs restricted.
+        let made = unsafe {
+            CreateRestrictedToken(
+                process,
+                0,
+                1,
+                &raw const disable,
+                0,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                &raw mut restricted,
+            )
+        };
+        assert_ne!(made, 0);
+        let impersonation = |token: HANDLE| {
+            let mut out: HANDLE = std::ptr::null_mut();
+            // SAFETY: `token` is open with duplicate access; `out` a local.
+            let duplicated = unsafe { DuplicateToken(token, SecurityImpersonation, &raw mut out) };
+            assert_ne!(duplicated, 0);
+            out
+        };
+        let own = impersonation(process);
+        let deny_only = impersonation(restricted);
+        // SAFETY: both opened above, each closed once.
+        unsafe {
+            CloseHandle(restricted);
+            CloseHandle(process);
+        }
+        (own, deny_only)
+    }
+
+    /// A token holding Administrators deny-only is not elevated, whatever
+    /// its elevation flag says; this process's own token reads as
+    /// [`is_elevated`] does. Run elevated (CI's Windows daemon job), the
+    /// first assertion is the bug a Windows host found. Red edit: answer
+    /// with `TokenIsElevated`, and an elevated run reads the restricted
+    /// token as elevated.
+    #[test]
+    #[allow(unsafe_code)]
+    fn administrators_held_deny_only_is_not_elevated() {
+        let (own, deny_only) = own_and_restricted();
+        let restricted_reads = administrators_enabled(deny_only).unwrap();
+        let own_reads = administrators_enabled(own).unwrap();
+        // SAFETY: both duplicated above, each closed once.
+        unsafe {
+            CloseHandle(own);
+            CloseHandle(deny_only);
+        }
+        assert!(
+            !restricted_reads,
+            "Administrators deny-only reads as elevated"
+        );
+        assert_eq!(own_reads, is_elevated().unwrap());
+    }
 }
