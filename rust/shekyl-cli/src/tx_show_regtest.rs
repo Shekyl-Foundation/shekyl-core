@@ -695,6 +695,14 @@ impl Drop for Regtest {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         drop(child.kill());
         drop(child.wait());
+        // A killed node leaves its rendezvous record, as a crash does (a
+        // clean stop removes it). On Windows that record is in this
+        // account's rendezvous directory, not in a directory of the
+        // harness's, so the harness removes the one its spawn named.
+        #[cfg(windows)]
+        if let Some(record) = self.owner.path() {
+            drop(std::fs::remove_file(record));
+        }
         drop(std::fs::remove_dir_all(&self.data_dir));
     }
 }
