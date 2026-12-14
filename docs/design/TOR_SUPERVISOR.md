@@ -1664,7 +1664,12 @@ time. The launch waits for Tor's first reply until the driver abandons it
 (`HandshakeWait::Until`), which the driver does when the core gives up on
 the request and at the stop. A Tor that has not answered is then killed and
 reaped at once, and the launch's own task retires its directory
-(`a_launch_the_core_gives_up_on_ends_its_tor`). On the floor device, a cold
+(`a_launch_the_core_gives_up_on_ends_its_tor`). The process start and the
+wait for the first reply run before the control actor exists
+(`TorControlClient::launch`): kameo logs every failed actor start as a
+panic, so a launch that fails or is abandoned comes back with its own cause
+and logs no panic beside it (`an_abandoned_launch_is_not_logged_as_a_panic`).
+On the floor device, a cold
 start with a fresh data directory, while the node generated its genesis
 block, reached Tor's first event (after the version reply and the event
 subscription) 1.4 s and 2.8 s after the daemon's first log line
