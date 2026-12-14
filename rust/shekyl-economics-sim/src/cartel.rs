@@ -209,19 +209,21 @@ impl<'a> EpochCache<'a> {
 /// The floor is `max(reachability, validation)`, and today reachability binds:
 ///
 /// 1. **Reachability leg (derived from the timing constants):** the slash for
-///    epoch `e` folds only past `h_slash_deadline(e) = last_block(e +
-///    SLASH_GRACE_EPOCHS)` (`shekyl-chain-rules`' slash scan, the store's
-///    phase 9b), writing the interval **retroactively** at `start_epoch = e`.
-///    The earliest reachable `E_reinstate` is therefore the fold's epoch:
-///    `e + 1 + SLASH_GRACE_EPOCHS`. The
+///    epoch `e` folds in the block at `h_slash_deadline(e) = last_block(e +
+///    SLASH_GRACE_EPOCHS)` (`SettlementSchedule::slash_due_at`), the last
+///    block of epoch `e + k`, writing the interval **retroactively** at
+///    `start_epoch = e`. A post in that block is judged against the parent,
+///    so the earliest block that sees the fold is the next one: the first
+///    block of epoch `e + 1 + k`. That is the earliest reachable
+///    `E_reinstate`. The
 ///    forgone-earnings span is `E_reinstate − e` — epochs `e+1 ..= E_reinstate`
 ///    are voided (epoch `e` is also interval-covered, but it is the absorbing
 ///    MISS epoch, already unpaid in the cycle model, so it adds no friction).
 ///    The retroactive void is enforced by claim order, not by a race: epoch
 ///    `e+1` becomes claimable only from epoch `e+3`
 ///    (`claimed_epochs::epoch_is_not_settled` — only CLOSED epochs claim, one
-///    epoch behind), and the fold for `e` ran at `e+2`'s first block, so
-///    `r_market`'s `market_member_at_epoch` always sees the interval.
+///    epoch behind), and the fold for `e` has already run by the first block
+///    of epoch `e + 2`, so `r_market`'s `market_member_at_epoch` sees the interval.
 /// 2. **Validation leg (probed from [`reinstate_connect`], dep-don't-mirror):**
 ///    the connect's ordering check admits `E_reinstate = e` — MORE permissive
 ///    than reachability allows (slack, not a route). It would bind only if
@@ -571,10 +573,10 @@ pub fn tj_inequalities_report(
          must therefore re-add its shard at FLOOR. Reinstate closes the bad interval\n\
          at end_exclusive = E_reinstate + 1, so exclusion runs the slash epoch\n\
          THROUGH the reinstate epoch inclusive — structural floor {D:.0} epochs of\n\
-         FORGONE EARNINGS: the slash for epoch e folds only past H_close(e) +\n\
-         SLASH_GRACE_EPOCHS·SEB (one epoch of slash grace), writing the\n\
-         interval RETROACTIVELY at start = e, so the earliest reachable reinstate\n\
-         is in epoch e+2 and epochs e+1..=e+2 are voided (epoch e is the\n\
+         FORGONE EARNINGS: the slash for epoch e folds in the last block of\n\
+         epoch e+k (k = SLASH_GRACE_EPOCHS). A post in that block is judged\n\
+         against the parent, so the earliest reachable reinstate is the next\n\
+         block, epoch e+2, and epochs e+1..=e+2 are voided (epoch e is the\n\
          absorbing miss — already unpaid; claim order enforces the retro void:\n\
          e+1 claims open only at e+3, after the fold). The connect's validation\n\
          admits a same-epoch close — probed, and MORE permissive than\n\

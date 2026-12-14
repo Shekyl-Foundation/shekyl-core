@@ -668,17 +668,17 @@ fn an_unsettled_scheduler_refuses_a_served_record() {
     );
 }
 
-/// A never-served record exits immediately: both predicates are vacuous,
-/// and the watermark being absent does not matter because there is no
-/// anchor to cover. The permissive branch is correct when the daemon
-/// asserts it — the producer must not be fail-closed on a fact not in
-/// doubt.
+/// A record with no pass inside the cooldown's window exits immediately:
+/// both predicates are vacuous, and the watermark being absent does not
+/// matter because there is no anchor to cover. The permissive branch is
+/// correct when the daemon asserts it — the producer must not be
+/// fail-closed on a fact not in doubt.
 #[test]
-fn a_never_served_record_is_ready_regardless_of_the_watermark() {
+fn a_record_outside_the_window_is_ready_regardless_of_the_watermark() {
     let mut r = ready();
     r.last_served = ServeAnchor::OutsideWindow;
     r.last_settled_slash = SlashWatermark::NothingSettled;
     r.current_settlement_epoch = 0;
     r.ensure_exit_ready()
-        .expect("nothing served means nothing whose settlement an exit could outrun");
+        .expect("no pass in the window means nothing whose settlement an exit could outrun");
 }

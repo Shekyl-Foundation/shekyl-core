@@ -606,8 +606,8 @@ pub(crate) enum ReleaseNotReady {
         /// epoch 0 and a record with no anchor at all, which is the exact
         /// collapse [`ServeAnchor`] exists to prevent, one layer further out.
         /// Carrying the anchor costs nothing and reports whatever was actually
-        /// read — so if the predicate's absent arm ever moves, the refusal says
-        /// `never` instead of quietly saying `0`.
+        /// read. The refusal quotes [`ServeAnchor`], so the absent arm cannot
+        /// render as epoch 0.
         last_served: ServeAnchor,
         /// The daemon's settled epoch at the read view.
         current_settlement_epoch: u64,
@@ -617,8 +617,8 @@ pub(crate) enum ReleaseNotReady {
     ///
     /// Distinct from the cooldown, and not implied by it: the cooldown alone
     /// leaves a one-block connect-ordering race open, because a `Release` in the
-    /// first block past the anchor's slash deadline connects *before* that
-    /// block's slash fold. `watermark` is [`SlashWatermark::NothingSettled`]
+    /// anchor's slash-deadline block connects *before* that block's slash fold.
+    /// `watermark` is [`SlashWatermark::NothingSettled`]
     /// when nothing has settled at all — the fail-closed reading, and the one
     /// case where an absent operand is restrictive rather than permissive.
     #[error(

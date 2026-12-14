@@ -40,16 +40,14 @@
 //!   `bonded_total` that is not its floor, two open intervals — is
 //!   [`Corrupt::BondRecordInvariant`]: bytes no conforming store holds,
 //!   and the verdict halts rather than write over them.
-//! - **The count operand.** The C++ hooks take `prev_height + 1`, the block
-//!   **count** after this block connects, and every schedule test is
-//!   written against it: an epoch's slashes fold when
-//!   `count > deadline(E)`; an epoch closes when
-//!   `schedule.close_due_at_height(count)`; an epoch's
-//!   `close_block_height`, which its gather reads ages at, is the `count`
-//!   of its close. This module keeps that convention
-//!   and names it `count` (= `connecting + 1`) so a reader does not mistake
-//!   it for the connecting height. The retention crate's own docs sometimes
-//!   say "connecting"; the operand is the count.
+//! - **The count operand.** The close is written against the block
+//!   **count** after this block connects (`connecting + 1`): an epoch
+//!   closes when `schedule.close_due_at_height(count)`, and an epoch's
+//!   `close_block_height`, which its gather reads ages at, is that count.
+//!   The slash fold is not a count test. [`SettlementSchedule::slash_due_at`]
+//!   takes the connecting block and is true from `slash_deadline_height` on,
+//!   which is the block that folds the epoch. The count stays named `count`
+//!   so a reader does not pass it where a height is required.
 //! - **The schedule is the rule set's** (`ARW-15`). Every epoch boundary is
 //!   read off `RuleSet::settlement_schedule()` — the
 //!   `shekyl_archival_retention::SettlementSchedule` the set in force

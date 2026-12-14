@@ -105,8 +105,8 @@ crate::wire_object! {
         pub served_epoch: Nullable<Integer>,
         /// The slash scheduler's watermark: every settlement epoch through
         /// it has been judged at its slash deadline, whatever the verdict.
-        /// It says nothing about whether this record was slashed (that is
-        /// `failure_count`). `null`: no epoch has been judged yet.
+        /// It says nothing about this record. `null`: no epoch has been
+        /// judged yet.
         pub slash_epoch: Nullable<Integer>,
         pub epoch: Vec<Epoch>,
     }

@@ -206,7 +206,7 @@ fn served_at_epoch_zero_decodes_as_served_not_as_outside_the_window() {
 /// is the other half of the pair: the mapping is not "always fail closed", it
 /// is "closed on unknown, faithful on known".
 #[test]
-fn never_served_reaches_the_verifier_as_the_permissive_none() {
+fn outside_the_window_reaches_the_verifier_as_the_permissive_none() {
     let src = decode(&fixture()).expect("decodes");
     let bond = src.bond.expect("fixture has a bond record");
     assert_eq!(bond.last_served, ServeAnchor::OutsideWindow);

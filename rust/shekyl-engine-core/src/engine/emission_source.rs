@@ -114,7 +114,7 @@ pub struct EpochSnapshot {
 /// value the wallet never received. The wire therefore says the distinction
 /// (`served_epoch: null` is "no pass inside the cooldown's window", RK-D23:
 /// the record never passed a draw, or its last pass is older than the
-/// window — not "never served") instead of leaving it
+/// window) instead of leaving it
 /// inferred, the strict decode requires the member (an absent one is no
 /// reply, never a default), and this type has no variant for "unknown" — so
 /// the unsafe state cannot be constructed here at all, rather than being
@@ -125,8 +125,7 @@ pub struct EpochSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServeAnchor {
     /// The daemon reported no pass inside the release cooldown's window: the
-    /// record never passed a draw, or its last pass is older than the
-    /// window. It does not say the record never served.
+    /// record never passed a draw, or its last pass is older than the window.
     OutsideWindow,
     /// The daemon's folded whole-record anchor.
     ServedAt(u64),

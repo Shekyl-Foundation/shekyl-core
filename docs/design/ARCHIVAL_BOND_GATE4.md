@@ -386,10 +386,11 @@ direction was in-place growth, which the ruling forbids.*
    verifies.
 
 The two-part gate is load-bearing (ratified 2026-07-12). The cooldown alone leaves a
-one-block race: the connect dispatch runs *before* the per-block slash fold
-(`add_transaction` precedes `process_archival_slash_at_height` in `add_block`), so in
-the first block past the anchor epoch's slash deadline a `Release` would exit the record
-ahead of the fold that settles it — the settlement gate closes exactly that. Together they
+one-block race: the block's inputs are applied before its slash fold
+(`archival::transition` applies inputs, then scans slashes), so in the anchor
+epoch's slash-deadline block a `Release` is judged against the parent and would
+exit the record ahead of the fold that settles it — the settlement gate closes
+exactly that. Together they
 guarantee: every epoch through the last serve is slash-settled while bonded (a
 held-but-unserved failure at or before the last serve is already slashed); the epochs
 *after* the last serve — at most the cooldown window, unserved by definition, earning

@@ -33,8 +33,8 @@
 //! construction**: slashability ends at the `Release` connect, and the refund is
 //! never clawed back. The epoch-distance predicate alone is not sufficient — the
 //! release is judged against the parent's state, *before* this block's slash
-//! fold (CEN-J16 reads the parent's watermark), so in the first block past the anchor
-//! epoch's slash deadline a `Release` would exit the record ahead of the fold that
+//! fold (CEN-J16 reads the parent's watermark), so in the anchor epoch's
+//! slash-deadline block a `Release` would exit the record ahead of the fold that
 //! settles the anchor epoch; [`slashes_settled_through`] closes exactly that
 //! one-block race by requiring the scheduler's settled watermark to have reached
 //! the anchor before the release verifies.
@@ -110,11 +110,10 @@ pub fn release_cooldown_elapsed(
 ///
 /// Settled iff the anchor is `None` (no pass in the window — nothing the exit could
 /// outrun beyond the exit-forgiven tail) or `watermark >= anchor`. Without this
-/// predicate, a `Release` in the exact first block past the anchor epoch's slash
-/// deadline is judged against the parent's watermark, before that block's slash
-/// fold, and exits the record ahead of the fold that would have slashed a
-/// held-but-unserved shard at the anchor epoch — the one-block race the module
-/// docs name.
+/// predicate, a `Release` in the anchor epoch's slash-deadline block is judged
+/// against the parent's watermark, before that block's slash fold, and exits
+/// the record ahead of the fold that would have slashed a held-but-unserved
+/// shard at the anchor epoch — the one-block race the module docs name.
 #[must_use]
 pub fn slashes_settled_through(
     last_settled_slash_epoch: Option<u64>,

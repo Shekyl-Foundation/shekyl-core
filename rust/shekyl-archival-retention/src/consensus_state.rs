@@ -1408,31 +1408,39 @@ mod tests {
         );
     }
 
-    /// The slash-settle operand for epoch `E` (the count after the block at
-    /// its slash deadline, the first count above it) is STRICTLY greater than `E`'s close-write height.
-    /// Equal is not enough: chain-rules' archival transition scans slashes
-    /// before it closes (`archival::transition`), so at an equal height the
-    /// slash scan would read settlement state the close has not written
-    /// yet.
+    /// The block that folds epoch `E` is strictly after the block that
+    /// closes it. Equal is not enough: chain-rules' archival transition
+    /// scans slashes before it closes, so on one block the slash scan
+    /// would read settlement state the close has not written yet.
     ///
-    /// The two heights are separate derivations
-    /// ([`SettlementSchedule::close_height`] and
-    /// [`SettlementSchedule::slash_deadline_height`]), so this test is their
-    /// coupling: it fires if either one's shape changes, even in a
-    /// direction that stays positive at small epochs. Both are affine in
-    /// `E` with slope `SEB`, so strictness at sampled epochs plus an equal
-    /// difference at every sample holds the property at every epoch.
+    /// The close block ([`SettlementSchedule::last_block`]) and the slash
+    /// block ([`SettlementSchedule::slash_deadline_height`]) are separate
+    /// derivations, and [`SettlementSchedule::close_height`] is the count
+    /// one past the close block. The test fires if any of the three changes
+    /// shape. Both blocks are affine in `E` with slope `SEB`, so strictness
+    /// at sampled epochs plus an equal difference at every sample holds the
+    /// property at every epoch. [`SettlementSchedule::slash_due_at`] is true
+    /// on the slash block and false on the block before it.
     #[test]
     fn slash_settle_strictly_follows_close_write_at_every_epoch() {
+        let schedule = SettlementSchedule::effective();
         let diff_at = |e: u64| {
-            let close_write = epoch_close_height(e).expect("no overflow at test epochs");
-            let slash_settle = SettlementSchedule::effective().slash_deadline_height(e) + 1;
-            assert!(
-                slash_settle > close_write,
-                "epoch {e}: slash settles at {slash_settle} but close writes at \
-                 {close_write} - the slash-then-close order would read unsettled state"
+            let close_count = epoch_close_height(e).expect("no overflow at test epochs");
+            let close_block = schedule.last_block(e);
+            let slash_block = schedule.slash_deadline_height(e);
+            assert_eq!(
+                close_count,
+                close_block + 1,
+                "epoch {e}: the close count is the height after the close block"
             );
-            slash_settle - close_write
+            assert!(
+                slash_block > close_block,
+                "epoch {e}: slash folds at {slash_block} but close writes at \
+                 {close_block} - the slash-then-close order would read unsettled state"
+            );
+            assert!(schedule.slash_due_at(BlockHeight::from_raw(slash_block), e));
+            assert!(!schedule.slash_due_at(BlockHeight::from_raw(slash_block - 1), e));
+            slash_block - close_block
         };
         let d0 = diff_at(0);
         for e in [1u64, 2, 25, 10_000] {
