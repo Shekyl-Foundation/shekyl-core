@@ -1363,7 +1363,8 @@ fn ml_dsa_localisation(mode: Mode, sizing: Sizing, inputs: &mut Inputs, seed: u6
     std::process::exit(i32::from(!checks));
 }
 
-/// ML-DSA-65's post-fork registered run (revision 3, 2026-11-24;
+/// ML-DSA-65's registered run on fips204 0.5.1 (revision 4, 2026-12-14:
+/// revision 3's line and size on the crates.io release;
 /// `docs/benchmarks/ca3_ml_dsa_tx_auth_timing_20261122.md`).
 ///
 /// - **The line:** signing alone from one working slot, the key decoded
@@ -1380,7 +1381,7 @@ fn ml_dsa_localisation(mode: Mode, sizing: Sizing, inputs: &mut Inputs, seed: u6
 /// in every comparison, information included.
 fn ml_dsa_registered(sizing: Sizing, inputs: &mut Inputs, seed: u64) -> ! {
     println!(
-        "CA-3 ML-DSA-65 transaction authorisation (fips204 fork 54b76cf714), registered 2026-11-24: \
+        "CA-3 ML-DSA-65 transaction authorisation (fips204 0.5.1), revision 4 registered 2026-12-14: \
          signing alone from one working slot, the key decoded inside the timed call"
     );
     println!(

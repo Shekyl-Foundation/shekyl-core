@@ -1441,8 +1441,9 @@ with the explicit seed `2026121401`, outside the registered inputs. A void
 shake-down stops the attempt until its cause is identified and fixed; it does
 not spend the registered attempt.
 
-**Build.** Each device builds a fresh recursive checkout of the commit carrying
-this registration: release profile, the workspace toolchain (rustc 1.97.1, the
+**Build.** Each device builds a fresh recursive checkout of #1838's head when
+it runs, which carries this registration and the harness's revision-4 header
+(`fips204 0.5.1`, `revision 4 registered 2026-12-14`): release profile, the workspace toolchain (rustc 1.97.1, the
 pin since 2026-12-04; revision 3 built with 1.94.0), locked dependencies, no
 additional RUSTFLAGS. Record the clean source SHA, the toolchain, the binary's
 SHA-256, the start and end conditions, the times and the exit code.
