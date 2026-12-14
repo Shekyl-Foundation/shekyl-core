@@ -128,7 +128,9 @@ pub fn cmd_open(
 ) -> CommandResult {
     require_closed(rpc)?;
     let password = match source {
-        Some(source) => source.read()?,
+        Some(source) => source
+            .read()
+            .map_err(|fault| super::scripted::secret_refused(&fault))?,
         None if presentation.interactive() => read_password("Wallet password: ")?,
         None => {
             return failed(
@@ -175,7 +177,8 @@ pub fn restore_wallet(
     // The file first: a refused file costs no password prompt. The prompt
     // is refused when the screen cannot hold the words.
     let mnemonic = match mnemonic_file {
-        Some(path) => super::scripted::read_secret_text(path, "--mnemonic-file")?,
+        Some(path) => shekyl_daemon_config::secret_text::read_secret_text(path, "--mnemonic-file")
+            .map_err(|fault| super::scripted::secret_refused(&fault))?,
         None => {
             if !presentation.shows_seed_on_stdout() {
                 return failed(

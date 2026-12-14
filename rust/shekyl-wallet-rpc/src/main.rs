@@ -19,6 +19,7 @@ use std::process::ExitCode;
 use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_REFUSED};
 use shekyl_options::Diagnostic;
 use shekyl_wallet_rpc::config::{self, Action, Loaded};
+use shekyl_wallet_rpc::open_at_start::{self, WalletRefused};
 use shekyl_wallet_rpc::table::TABLE;
 use shekyl_wallet_rpc::{arm_server, check_server_config};
 
@@ -82,8 +83,12 @@ fn main() -> ExitCode {
         Ok(Action::Serve(loaded)) => match serve(*loaded) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                complain(e);
-                exit(EXIT_FAILED)
+                complain(&e);
+                exit(if e.is::<WalletRefused>() {
+                    WalletRefused::EXIT
+                } else {
+                    EXIT_FAILED
+                })
             }
         },
     }
@@ -95,6 +100,12 @@ fn verify(loaded: &Loaded) -> ExitCode {
     if let Err(error) = check_server_config(&loaded.server) {
         complain(error);
         return exit(EXIT_REFUSED);
+    }
+    if let Some(open) = &loaded.open_at_start {
+        if let Err(refused) = open_at_start::verify(&loaded.server.wallet_dir, open) {
+            complain(refused);
+            return exit(WalletRefused::EXIT);
+        }
     }
     say(format_args!(
         "{PROGRAM}: configuration verified\n{PROGRAM}: {}\n",
@@ -112,6 +123,7 @@ async fn serve(loaded: Loaded) -> Result<(), Box<dyn std::error::Error + Send + 
         logging,
         effective,
         default_wallet_dir,
+        open_at_start,
     } = loaded;
     let _guard = shekyl_logging::init(logging)?;
     // The listen posture and the daemon endpoint are refused before any
@@ -130,5 +142,5 @@ async fn serve(loaded: Loaded) -> Result<(), Box<dyn std::error::Error + Send + 
     if let Some(line) = armed.notice() {
         complain(line);
     }
-    armed.serve().await
+    armed.serve(open_at_start).await
 }

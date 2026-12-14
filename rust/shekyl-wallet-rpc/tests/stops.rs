@@ -100,7 +100,7 @@ fn run_child_if_asked() -> bool {
         .build()
         .expect("a runtime");
     runtime
-        .block_on(armed.serve())
+        .block_on(armed.serve(None))
         .expect("the server stops cleanly");
     println!("served");
     true

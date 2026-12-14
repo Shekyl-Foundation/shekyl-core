@@ -78,7 +78,8 @@ Five checks over an enumerated set of files:
 7. The shipped unit is the template `shekyld@.service`, one instance per
    network (INPUT_GRAMMAR.md IG-Q64). Every `shekyld` command line in it is
    covered: there is exactly one `ExecStart` and one `ExecStartPre`, and no
-   other command; `ExecStart` passes `--network %i` and `--log-file`
+   other command, all in `[Service]` (systemd ignores a command anywhere
+   else); `ExecStart` passes `--network %i` and `--log-file`
    (check 2 pairs it with the log directory); and
    `ExecStartPre` is that command line plus `--config-verify`, so the check
    and the start share one environment.
@@ -144,6 +145,25 @@ Five checks over an enumerated set of files:
    stale backup is removed before the stop.
    A record it created is reported removed only when the directory says
    it is gone (`eDSRecordNotFound`).
+
+10. The wallet server's per-user unit, `shekyl-wallet-rpc@.service`
+   (STAKING_WALLET_RESTART.md SWR-Q1, SWR-Q4; Rick, 2026-12-13), is a
+   template, one instance per network: its one `ExecStart` runs
+   `shekyl-wallet-rpc` with `--network %i` and only command-line rows of
+   the server's table (`rust/shekyl-wallet-rpc/src/table.rs`), and its one
+   `ExecStartPre` is that command line plus `--config-verify`; nothing else
+   runs, and only from `[Service]`. It names no wallet: `wallet-file` and
+   `wallet-password-file` are the account's, in its configuration file,
+   which it names (`--config-file %h/.shekyl/shekyl-wallet-rpc-%i.toml`) so
+   a missing file is refused rather than read as the defaults. It listens
+   only on `%t/shekyl-wallet-rpc-%i/rpc.sock`, in its `RuntimeDirectory`
+   with mode 0700, never on a TCP port: a loopback port is open to every
+   account on the host, and the wallet behind it is open. It sets no `User=` or
+   `Group=`, because a user unit runs as the account that enables it and
+   the wallet is never a system service (SWR-F3). It restarts as the
+   daemon's unit does (`Restart=on-failure`, a `RestartSec`,
+   `SuccessExitStatus=130`, check 1's start limit), and it is wanted by
+   the account's `default.target`.
 
 Exit 0 when every check holds; 1 naming each failure; 2 on a subject that
 could not be read (rule 47: a gate asserts its own subject).
@@ -225,6 +245,26 @@ TUNNEL_ACCOUNT = "shekyl-tunnel"
 # 2026-11-21). It is 128 + SIGINT, which the rc.d scripts' clean set
 # already holds as a shell reports it.
 SECOND_STOP_STATUS = "130"
+
+# The wallet server's per-user unit (check 10).
+WALLET_TABLE_RS = "rust/shekyl-wallet-rpc/src/table.rs"
+WALLET_UNIT = "contrib/packaging/linux/shekyl-wallet-rpc@.service"
+WALLET_BINARY = "/usr/local/bin/shekyl-wallet-rpc"
+# The rows that name the account's wallet and its password: the account's
+# configuration file sets them, never the shipped unit.
+WALLET_OWN_ROWS = ("wallet-file", "wallet-password-file", "wallet-dir")
+# A user unit's target: the account's session, started at boot when the
+# account lingers.
+USER_UNIT_TARGET = "default.target"
+# The instance's configuration file, named so that a missing file is refused
+# rather than read as the defaults: the account's root (its passwd home and
+# `.shekyl`, `shekyl_os_account::per_account_root_in`) and the server's
+# per-network name.
+WALLET_CONFIG = "%h/.shekyl/shekyl-wallet-rpc-%i.toml"
+# The instance's runtime directory under the account's $XDG_RUNTIME_DIR (%t),
+# and the socket the server listens on there.
+WALLET_RUNTIME_DIR = "shekyl-wallet-rpc-%i"
+WALLET_SOCKET_NAME = "rpc.sock"
 
 # The package's account and directory declarations (check 8).
 SYSUSERS = "contrib/packaging/linux/shekyl.sysusers"
@@ -943,6 +983,93 @@ def loopback_listen(rel: str, values: dict[str, str]) -> list[str]:
     return [f"{rel}: --listen {values['listen']} is not a loopback address; the tunnel serves its consumers on this host only"]
 
 
+def wallet_listener(rel: str, service: dict[str, str], values: dict[str, str]) -> list[str]:
+    """The wallet server listens on a socket in the instance's owner-only runtime directory, never on TCP.
+
+    A loopback port is reachable by every account on the host, and the
+    open wallet behind it spends with no password; each network's
+    instance would also contend for the one default port.
+    """
+    errors: list[str] = []
+    if "rpc-listen" in values:
+        errors.append(f"{rel}: ExecStart passes --rpc-listen; the wallet's unit listens on its socket file only")
+    runtime = service.get("RuntimeDirectory")
+    if runtime != WALLET_RUNTIME_DIR:
+        errors.append(f"{rel}: [Service] RuntimeDirectory={runtime}, not {WALLET_RUNTIME_DIR}, the instance's own directory")
+    if service.get("RuntimeDirectoryMode") != DATA_HOME_MODE:
+        errors.append(
+            f"{rel}: [Service] RuntimeDirectoryMode={service.get('RuntimeDirectoryMode')}, not {DATA_HOME_MODE}; "
+            "the socket's directory is one only this account can enter"
+        )
+    expected = f"%t/{WALLET_RUNTIME_DIR}/{WALLET_SOCKET_NAME}"
+    if values.get("rpc-socket-file") != expected:
+        errors.append(
+            f"{rel}: ExecStart's --rpc-socket-file is {values.get('rpc-socket-file')}, not {expected}; "
+            "a loopback port is open to every account on the host, and the wallet behind it is open"
+        )
+    return errors
+
+
+def check_wallet_unit(rel: str, text: str, rows: dict[str, str]) -> list[str]:
+    """Check 10: the wallet server's per-user unit."""
+    errors: list[str] = []
+    if not Path(rel).name.endswith("@.service"):
+        errors.append(f"{rel}: the wallet's unit is not a template, shekyl-wallet-rpc@<network>.service")
+    parsed = parse_unit(text)
+    service = parsed.section(SERVICE_SECTION)
+    lines = service_exec_lines(rel, text, errors)
+    others = [key for key, cmd in lines if WALLET_BINARY not in cmd]
+    if others:
+        errors.append(f"{rel}: {', '.join(others)} runs something other than {WALLET_BINARY}")
+    stray = [key for key, cmd in lines if WALLET_BINARY in cmd and key not in ("ExecStart", "ExecStartPre")]
+    if stray:
+        errors.append(f"{rel}: {', '.join(stray)} runs the wallet server; only ExecStart and its ExecStartPre check may")
+    starts = [cmd for key, cmd in lines if key == "ExecStart" and WALLET_BINARY in cmd]
+    checks = [cmd for key, cmd in lines if key == "ExecStartPre" and WALLET_BINARY in cmd]
+    if len(starts) != 1:
+        return errors + [f"{rel}: {len(starts)} ExecStart lines that run {WALLET_BINARY}; the unit has exactly one"]
+    flags, values = exec_flags(starts[0])
+    errors.extend(command_line_rows(rel, "ExecStart", flags, rows, "the wallet server's table"))
+    if values.get("network") != "%i":
+        errors.append(f"{rel}: ExecStart does not pass --network %i; the instance name is the network")
+    named = [f"--{flag}" for flag in flags if flag in WALLET_OWN_ROWS]
+    if named:
+        errors.append(
+            f"{rel}: ExecStart passes {', '.join(named)}; the unit names no wallet, the account's "
+            "configuration file does"
+        )
+    if values.get("config-file") != WALLET_CONFIG:
+        errors.append(
+            f"{rel}: ExecStart's --config-file is {values.get('config-file')}, not {WALLET_CONFIG}; "
+            "the default path's missing file means the defaults, so a deleted configuration would "
+            "serve with no wallet open, and a named path's missing file is refused"
+        )
+    errors.extend(wallet_listener(rel, service, values))
+    if len(checks) != 1:
+        errors.append(f"{rel}: {len(checks)} ExecStartPre checks; the unit has exactly one, its start plus --config-verify")
+    elif shlex.split(checks[0]) != shlex.split(starts[0]) + ["--config-verify"]:
+        errors.append(f"{rel}: ExecStartPre is not ExecStart's command line plus --config-verify")
+    for key in ("User", "Group"):
+        if key in service:
+            errors.append(
+                f"{rel}: {key}={service[key]}; a user unit runs as the account that enables it, and the "
+                "wallet is never a system service (SWR-F3)"
+            )
+    if (
+        service.get("Restart") != "on-failure"
+        or not service.get("RestartSec")
+        or not second_stop_is_clean(service)
+    ):
+        errors.append(
+            f"{rel}: the wallet's unit is not Restart=on-failure with RestartSec "
+            f"and SuccessExitStatus={SECOND_STOP_STATUS}"
+        )
+    errors.extend(start_limit(rel, parsed))
+    if parsed.section("Install").get("WantedBy") != USER_UNIT_TARGET:
+        errors.append(f"{rel}: [Install] WantedBy is not {USER_UNIT_TARGET}, the account's own target")
+    return errors
+
+
 def check_tunnel_unit(rel: str, parsed: ParsedUnit, rows: dict[str, str]) -> list[str]:
     errors: list[str] = []
     service = parsed.section(SERVICE_SECTION)
@@ -1124,16 +1251,40 @@ def check_generator(rel: str, text: str, live: dict[str, str], units: dict[str, 
     return errors
 
 
-def exec_lines(text: str) -> list[tuple[str, str]]:
-    """Every `Exec*=` line of a unit, in order, as (key, command)."""
-    out: list[tuple[str, str]] = []
+def exec_lines(text: str) -> list[tuple[str, str, str]]:
+    """Every `Exec*=` line of a unit, in order, as (section, key, command).
+
+    A line scan, not `parse_unit`: a command setting may repeat, and each
+    line is its own command. The section is kept, because systemd runs a
+    command only from `[Service]`.
+    """
+    out: list[tuple[str, str, str]] = []
+    section = ""
     for line in text.splitlines():
         line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
         if key.strip().startswith("Exec") and value.strip():
-            out.append((key.strip(), value.strip()))
+            out.append((section, key.strip(), value.strip()))
+    return out
+
+
+def service_exec_lines(rel: str, text: str, errors: list[str]) -> list[tuple[str, str]]:
+    """The unit's `[Service]` commands as (key, command); a command in any other section is an error.
+
+    systemd ignores an `Exec*=` outside `[Service]`, so a check or a start
+    placed there would never run while a check reading every line passed.
+    """
+    out: list[tuple[str, str]] = []
+    for section, key, cmd in exec_lines(text):
+        if section != SERVICE_SECTION:
+            errors.append(f"{rel}: {key} is in {_placed(section)}; systemd runs a command only from [{SERVICE_SECTION}]")
+            continue
+        out.append((key, cmd))
     return out
 
 
@@ -1142,7 +1293,7 @@ def check_template(rel: str, text: str, live: dict[str, str]) -> list[str]:
     errors: list[str] = []
     if not Path(rel).name.endswith("@.service"):
         errors.append(f"{rel}: the shipped unit is not a template, shekyld@<network>.service (IG-Q64)")
-    lines = exec_lines(text)
+    lines = service_exec_lines(rel, text, errors)
     others = [key for key, cmd in lines if "shekyld" not in cmd]
     if others:
         errors.append(f"{rel}: {', '.join(others)} runs something other than shekyld; the template's commands are its check and its start")
@@ -1178,6 +1329,7 @@ def check(
     tunnel: tuple[str, str, str, str] | None = None,
     template: str | None = None,
     macos: tuple[str, str, str] | None = None,
+    wallet: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
     try:
@@ -1284,7 +1436,16 @@ def check(
                 macos, macos_texts, live, constants[MACOS_RENDEZVOUS_CONST], macos_home, macos_shipped  # type: ignore[arg-type]
             )
         )
-    if not units and not generators and not scripts and tunnel is None and macos is None:
+    if wallet is not None:
+        try:
+            wallet_live = tunnel_rows((repo / WALLET_TABLE_RS).read_text(encoding="utf-8"))
+            wallet_text = (repo / wallet).read_text(encoding="utf-8")
+        except OSError as e:
+            return errors + [f"cannot read the wallet server's table or its unit: {e}"]
+        if len(wallet_live) < 10:
+            return errors + [f"{WALLET_TABLE_RS} names {len(wallet_live)} rows — the table or the pattern is wrong"]
+        errors.extend(check_wallet_unit(wallet, wallet_text, wallet_live))
+    if not units and not generators and not scripts and tunnel is None and macos is None and wallet is None:
         errors.append("no unit, rc.d script, or generator is listed — the gate has no subject")
     return errors
 
@@ -1670,9 +1831,53 @@ def selftest() -> int:
             ("another command in the template is named", "u/shekyld@.service", template_ok.replace("[Service]\n", "[Service]\nExecStartPre=/bin/mkdir -p /var/log/shekyl\n"), ["runs something other than shekyld"]),
             ("shekyld run from ExecStartPost is named", "u/shekyld@.service", template_ok + f"ExecStartPost={start}\n", ["ExecStartPost runs shekyld"]),
             ("an ExecStart without --log-file is named", "u/shekyld@.service", template_ok.replace(" --log-file /var/log/shekyl/%i/shekyld.log", ""), ["does not pass --log-file"]),
+            ("a template check in [Unit] is named", "u/shekyld@.service", "[Unit]\n" + f"ExecStartPre={start} --config-verify\n" + template_ok.replace(f"ExecStartPre={start} --config-verify\n", ""), ["ExecStartPre is in [Unit]", "0 ExecStartPre checks"]),
         ]
         for title, name, unit, expect in template_cases:
             errors = check_template(name, unit, live)
+            ok = (not errors) if not expect else len(errors) == len(expect) and all(any(e in err for err in errors) for e in expect)
+            print(f"{'ok' if ok else 'FAIL'}: {title}" + ("" if ok else f" — got {errors}"))
+            failures += 0 if ok else 1
+        w_rows = {"network": "command line", "config-verify": "command line", "config-file": "command line",
+                  "wallet-file": "both", "wallet-password-file": "both", "wallet-dir": "both",
+                  "rpc-listen": "both", "rpc-socket-file": "both",
+                  "log-level": "both", "rpc-password": "file"}
+        w_sock = "%t/shekyl-wallet-rpc-%i/rpc.sock"
+        w_cmd = (
+            "/usr/local/bin/shekyl-wallet-rpc --network %i --config-file %h/.shekyl/shekyl-wallet-rpc-%i.toml "
+            f"--rpc-socket-file {w_sock}"
+        )
+        w_unit = (
+            "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=3\n"
+            f"[Service]\nExecStartPre={w_cmd} --config-verify\nExecStart={w_cmd}\n"
+            "RuntimeDirectory=shekyl-wallet-rpc-%i\nRuntimeDirectoryMode=0700\n"
+            "Restart=on-failure\nRestartSec=30\nSuccessExitStatus=130\n"
+            "[Install]\nWantedBy=default.target\n"
+        )
+        w_name = "u/shekyl-wallet-rpc@.service"
+        wallet_cases = [
+            ("the wallet's user unit passes", w_name, w_unit, []),
+            ("a wallet unit that is not a template is named", "u/shekyl-wallet-rpc.service", w_unit, ["is not a template"]),
+            ("a wallet unit with a User= is named", w_name, w_unit.replace("[Service]\n", "[Service]\nUser=shekyl\n"), ["User=shekyl; a user unit runs as the account"]),
+            ("a wallet unit that names the wallet is named", w_name, w_unit.replace(f"ExecStartPre={w_cmd} --config-verify\nExecStart={w_cmd}\n", f"ExecStartPre={w_cmd} --wallet-file /h/w.wallet --config-verify\nExecStart={w_cmd} --wallet-file /h/w.wallet\n"), ["passes --wallet-file; the unit names no wallet"]),
+            ("a file-only row on the wallet unit is named", w_name, w_unit.replace(f"ExecStart={w_cmd}\n", f"ExecStart={w_cmd} --rpc-password x\n"), ["`--rpc-password`, a file-only row", "ExecStartPre is not ExecStart's command line"]),
+            ("a dead flag on the wallet unit is named", w_name, w_unit.replace("--network %i ", "--network %i --detach "), ["`--detach`, which is not a row of the wallet server's table"]),
+            ("a wallet unit without --network %i is named", w_name, w_unit.replace("--network %i", "--network testnet"), ["does not pass --network %i"]),
+            ("a wallet unit with no check is named", w_name, w_unit.replace(f"ExecStartPre={w_cmd} --config-verify\n", ""), ["0 ExecStartPre checks"]),
+            ("another command in the wallet unit is named", w_name, w_unit.replace("[Service]\n", "[Service]\nExecStartPost=/bin/true\n"), ["runs something other than /usr/local/bin/shekyl-wallet-rpc"]),
+            ("a wallet unit that restarts exit 130 is named", w_name, w_unit.replace("SuccessExitStatus=130\n", ""), ["SuccessExitStatus=130"]),
+            ("a wallet unit without the start limit is named", w_name, w_unit.replace("StartLimitBurst=3\n", ""), ["StartLimitBurst"]),
+            ("a wallet unit wanted by a system target is named", w_name, w_unit.replace("WantedBy=default.target", "WantedBy=multi-user.target"), ["WantedBy is not default.target"]),
+            ("a wallet unit that leaves its configuration file implicit is named", w_name, w_unit.replace(" --config-file %h/.shekyl/shekyl-wallet-rpc-%i.toml", ""), ["--config-file is None"]),
+            ("a wallet unit on a TCP port is named", w_name, w_unit.replace(f" --rpc-socket-file {w_sock}", " --rpc-listen 127.0.0.1:29500"), ["passes --rpc-listen", "--rpc-socket-file is None"]),
+            ("a wallet socket outside its runtime directory is named", w_name, w_unit.replace(w_sock, "%t/rpc.sock"), ["--rpc-socket-file is %t/rpc.sock"]),
+            ("a wallet runtime directory others can enter is named", w_name, w_unit.replace("RuntimeDirectoryMode=0700", "RuntimeDirectoryMode=0755"), ["RuntimeDirectoryMode=0755, not 0700"]),
+            ("a wallet unit with no runtime directory is named", w_name, w_unit.replace("RuntimeDirectory=shekyl-wallet-rpc-%i\n", ""), ["RuntimeDirectory=None"]),
+            ("a wallet check in [Install] is named", w_name, w_unit.replace(f"ExecStartPre={w_cmd} --config-verify\n", "") + f"ExecStartPre={w_cmd} --config-verify\n", ["ExecStartPre is in [Install]", "0 ExecStartPre checks"]),
+            ("wallet commands in [Unit] are named", w_name, w_unit.replace(f"ExecStartPre={w_cmd} --config-verify\nExecStart={w_cmd}\n", "").replace("[Unit]\n", f"[Unit]\nExecStartPre={w_cmd} --config-verify\nExecStart={w_cmd}\n"), ["ExecStartPre is in [Unit]", "ExecStart is in [Unit]", "0 ExecStart lines"]),
+        ]
+        for title, name, unit, expect in wallet_cases:
+            errors = check_wallet_unit(name, unit, w_rows)
             ok = (not errors) if not expect else len(errors) == len(expect) and all(any(e in err for err in errors) for e in expect)
             print(f"{'ok' if ok else 'FAIL'}: {title}" + ("" if ok else f" — got {errors}"))
             failures += 0 if ok else 1
@@ -1688,7 +1893,8 @@ def main(argv: list[str]) -> int:
         return selftest()
     repo = Path(__file__).resolve().parents[2]
     errors = check(
-        repo, UNITS, GENERATORS, RC_SCRIPTS, SHIPPED_UNIT, (TUNNEL_UNIT, TUNNEL_RC, SYSUSERS, TMPFILES), SHIPPED_UNIT, MACOS
+        repo, UNITS, GENERATORS, RC_SCRIPTS, SHIPPED_UNIT, (TUNNEL_UNIT, TUNNEL_RC, SYSUSERS, TMPFILES), SHIPPED_UNIT, MACOS,
+        WALLET_UNIT,
     )
     if errors:
         for e in errors:
@@ -1697,7 +1903,8 @@ def main(argv: list[str]) -> int:
     print(
         f"launch recipes: {len(UNITS)} unit(s), {len(RC_SCRIPTS)} rc.d script(s), the macOS launchd service "
         f"and {len(GENERATORS)} generator(s) "
-        "say only what the daemon's table says; the tunnel's unit and rc.d script only what its table says"
+        "say only what the daemon's table says; the tunnel's unit and rc.d script only what its table says; "
+        "the wallet server's user unit only what its table says"
     )
     return 0
 
