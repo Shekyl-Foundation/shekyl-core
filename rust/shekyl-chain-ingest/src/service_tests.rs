@@ -1456,6 +1456,44 @@ async fn the_follower_posts_while_synced_and_withdraws_while_behind() {
     y.close().await;
 }
 
+/// **The follower's mark is `None` until its first pass ends**:
+/// publication 0 is a publication like any other, so a start that nothing
+/// has followed yet must not read as followed (`Service::followed`). On a
+/// current-thread runtime the follower `Service::start` spawns cannot run
+/// before this test yields, so the first read is the start's own value;
+/// the wait then sees the first pass's mark, publication 0. The readers
+/// wait for `Some`, so none of them can tell an unfollowed start from a
+/// mark that begins at `Some(0)`; this test can. Red edit: start the mark
+/// at `Some(0)`.
+#[tokio::test(flavor = "current_thread")]
+async fn followed_reads_none_until_the_first_pass_ends() {
+    let path = tmp("service-followed-none");
+    let service = Service::start(
+        Arc::new(open_store(&path)),
+        RULES,
+        Arc::new(Gated::new()),
+        ServiceConfig::default(),
+        super::Follow::default(),
+    )
+    .expect("the service starts");
+    let mut followed = service.followed();
+    assert_eq!(
+        *followed.borrow_and_update(),
+        None,
+        "nothing has followed the start"
+    );
+    let first = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        followed.wait_for(Option::is_some),
+    )
+    .await
+    .expect("the follower's first pass ends")
+    .map(|at| *at)
+    .expect("following");
+    assert_eq!(first, Some(0), "the first pass follows publication 0");
+    service.stop().await.expect("stops");
+}
+
 /// The door's answer to a fork past the cap is the hint, `BeyondCap`, and
 /// it costs nothing: no hash, no pin, nothing stored. A stored heavier
 /// chain past the cap is `CannotFollow`, a different variant

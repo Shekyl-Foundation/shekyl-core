@@ -79,63 +79,119 @@ fn followed_past(node: &Node, before: u64) {
     followed(node);
 }
 
-/// Block `height` of `node`'s chain, as the chain holds it.
-fn block_at(node: &Node, height: u64) -> shekyl_wire::Block {
-    use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect};
-    use shekyl_rpc_types::wire::shared::Selector;
-    let handles = node.handles();
-    let shown = shekyl_daemon_rpc::reads::block_show(
-        handles.chain.as_chain_facts(),
-        handles.chain.as_read_facts(),
-        &BlockShowSelect(BlockSelect {
-            select: Selector::Height(shekyl_rpc_types::kinds::Height(height)),
-            pow: false,
-            prune: Some(false),
-        }),
-    )
-    .unwrap_or_else(|_| panic!("block {height} reads"));
-    assert!(shown.tx.is_empty(), "block {height} lists nothing");
-    shekyl_wire::Block::from_bytes(&shown.body.0).expect("the block decodes")
+/// Chain L's event the pool's tests start on, its first: the plan's first
+/// hundred blocks mature the coinbases it leaves unspent for a reader that
+/// starts from a snapshot, 1 to 9 (`shekyl-chain-forge/plans/chain-l.toml`),
+/// all mined to the harness's regtest miner (`MinerWallet::harness_regtest`).
+const CHAIN_L_EVENT: &str = "first-spend-1in-2out";
+
+/// The coinbase the tests spend: block 1's, one of those L leaves unspent.
+const L_UNSPENT_COINBASE: shekyl_types::BlockHeight = shekyl_types::BlockHeight::from_raw(1);
+
+/// Chain L at [`CHAIN_L_EVENT`]: its snapshot in the cache, and the node
+/// rows for L's schedule. The snapshot is replayed from genesis the first
+/// time a run asks for it and copied after (`ForgedEvent::ensure`); the
+/// cache's lock holds across processes, so the tests that start here build
+/// it once between them.
+struct ChainL {
+    at: shekyl_chain_ingest::forged_snapshot::ForgedEvent,
+    cached: shekyl_chain_ingest::forged_snapshot::CachedSnapshot,
+    rows: Vec<String>,
 }
 
-/// A spend `node`'s chain keeps: `node` mines to the harness's regtest
-/// miner until block 1's coinbase has matured for the next block, and the
-/// spend of it, built over the node's own blocks, pays the node's high fee
-/// tier. Every reconcile keeps it, so a test that holds it does not race
-/// the follower. Answers the spend and the tip it was built at.
-fn kept_spend(node: &Node) -> (shekyl_wire::Transaction, u64) {
-    use shekyl_harness_spender::{first_spending_height, Linked, MinerWallet, Spender};
-    let first = first_spending_height(&shekyl_chain_rules::RuleSet::GENESIS).to_raw();
-    let mut blocks = vec![block_at(node, 0)];
-    for above in 0..first {
-        blocks.push(mine_block(node, above));
+impl ChainL {
+    /// L's snapshot at [`CHAIN_L_EVENT`], ready, with its readiness line
+    /// printed: how long it took, and whether this run replayed it.
+    fn ready() -> Self {
+        use shekyl_chain_ingest::forged_snapshot::{event, CHAIN_L};
+        let started = std::time::Instant::now();
+        let at = event(CHAIN_L, CHAIN_L_EVENT);
+        let ensured = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(at.ensure());
+        eprintln!("{}", ensured.readiness(at.name(), started.elapsed()));
+        // The node runs L's schedule from its rows. The process's own
+        // schedule (the archival crate's, read by shard coverage and bond
+        // duration) stays the genesis pin, and decides nothing on L before
+        // its first settlement boundary.
+        assert!(
+            at.height().to_raw() < at.settlement_epoch_blocks(),
+            "`{CHAIN_L_EVENT}` is before L's first settlement boundary"
+        );
+        let rows = vec![
+            "--dev-settlement-epoch-blocks".to_owned(),
+            at.settlement_epoch_blocks().to_string(),
+            "--dev-archival-reorg-depth".to_owned(),
+            at.reorg_cap_blocks().to_string(),
+        ];
+        Self {
+            cached: ensured.cached().clone(),
+            at,
+            rows,
+        }
     }
-    let linked: Vec<_> = blocks.iter().map(|block| Linked::new(block, &[])).collect();
-    let network = shekyl_network::network_id_from_genesis(&blocks[0].hash().to_bytes());
-    let spender = Spender::on(network, &linked);
-    let wallet = MinerWallet::harness_regtest();
-    let coinbase = shekyl_types::BlockHeight::from_raw(1);
-    let connecting = shekyl_types::BlockHeight::from_raw(first + 1);
-    let rate = node
-        .handles()
-        .chain
-        .fee_estimate()
-        .unwrap_or_else(|_| panic!("a fee estimate"))
-        .fees[2];
-    // Priced as a wallet prices it: the fee whose weight, at that fee,
-    // the tier's rate prices at the fee.
-    let sized = spender.spend_coinbase(wallet, coinbase, connecting, 0);
-    let weight = u64::try_from(sized.weight()).expect("a weight fits u64");
-    let fee = shekyl_tx_weight::converge_fee_by(
-        |fee| shekyl_tx_weight::weight_at_fee(weight, 0, fee),
-        0,
-        |weight| shekyl_economics::quantized_fee(weight, rate),
-    )
-    .expect("the spend is priceable");
-    (
-        spender.spend_coinbase(wallet, coinbase, connecting, fee),
-        first,
-    )
+
+    /// L's height at the event: the node's tip when it opens on it.
+    fn height(&self) -> u64 {
+        self.at.height().to_raw()
+    }
+
+    /// A regtest node in `dir` on L, mining to the harness's regtest miner
+    /// at difficulty one, on L's schedule. The first open copies the
+    /// snapshot in as the node's chain store (`ForgedEvent::open`, held to
+    /// its seal and the pinned tables digest); a later one opens the chain
+    /// the node left.
+    fn open(&self, dir: &Path) -> Node {
+        let store = dir.join(shekyl_daemon_config::marker::CHAIN_STORE_FILE);
+        if !store.exists() {
+            std::fs::create_dir_all(dir).expect("dir");
+            self.at.open(&self.cached, &store);
+        }
+        let rows: Vec<&str> = self.rows.iter().map(String::as_str).collect();
+        open_posted_to(dir, &harness_address(), &rows)
+    }
+
+    /// A spend of [`L_UNSPENT_COINBASE`] that `node`'s chain keeps, built
+    /// over L's blocks through the event for the block after it, at the
+    /// node's high fee tier, priced as a wallet prices it. `node` stands at
+    /// the event.
+    fn kept_spend(&self, node: &Node) -> shekyl_wire::Transaction {
+        use shekyl_harness_spender::{Linked, MinerWallet, Spender};
+        let prefix = self.at.prefix();
+        assert_eq!(
+            node.tips().borrow().tip.map(|tip| tip.top_id),
+            prefix.last().map(|block| block.block.hash()),
+            "the node stands at `{CHAIN_L_EVENT}`"
+        );
+        let linked: Vec<_> = prefix
+            .iter()
+            .map(|block| Linked::new(&block.block, &block.listed))
+            .collect();
+        let genesis = prefix.first().expect("L has a genesis").block.hash();
+        let network = shekyl_network::network_id_from_genesis(&genesis.to_bytes());
+        let spender = Spender::on(network, &linked);
+        let wallet = MinerWallet::harness_regtest();
+        let connecting = shekyl_types::BlockHeight::from_raw(self.height() + 1);
+        let rate = node
+            .handles()
+            .chain
+            .fee_estimate()
+            .unwrap_or_else(|_| panic!("a fee estimate"))
+            .fees[2];
+        // Priced as a wallet prices it: the fee whose weight, at that fee,
+        // the tier's rate prices at the fee.
+        let sized = spender.spend_coinbase(wallet, L_UNSPENT_COINBASE, connecting, 0);
+        let weight = u64::try_from(sized.weight()).expect("a weight fits u64");
+        let fee = shekyl_tx_weight::converge_fee_by(
+            |fee| shekyl_tx_weight::weight_at_fee(weight, 0, fee),
+            0,
+            |weight| shekyl_economics::quantized_fee(weight, rate),
+        )
+        .expect("the spend is priceable");
+        spender.spend_coinbase(wallet, L_UNSPENT_COINBASE, connecting, fee)
+    }
 }
 
 /// Everything `doors`' pool holds.
@@ -150,20 +206,21 @@ fn held(doors: &shekyl_mempool::owner::DoorMaker) -> shekyl_mempool::owner::Pool
 
 /// **A restarted node starts with an empty pool**: what the pool held
 /// before the stop is gone after the start, and nothing was written for
-/// it. The entry is a spend the chain keeps, and a block connected after
-/// the plant shows a reconcile keeping it, so only the restart can empty
-/// the pool. The restart opens the same chain, at the block after the
-/// plant. Red edit: give the node a pool file again.
+/// it. The node starts on Chain L ([`ChainL`]); the entry is a spend L's
+/// chain keeps, and a block connected after the plant shows a reconcile
+/// keeping it, so only the restart can empty the pool. The restart opens
+/// the same chain, at the block after the plant. Red edit: give the node a
+/// pool file again.
 #[test]
 fn a_restarted_node_starts_with_an_empty_pool() {
+    let chain_l = ChainL::ready();
     let dir = tempfile::tempdir().expect("temp");
-    let address = harness_address();
-    let node = open_posted_to(dir.path(), &address, &[]);
-    let (spend, tip) = kept_spend(&node);
+    let node = chain_l.open(dir.path());
+    let spend = chain_l.kept_spend(&node);
     let doors = node.pool_doors().expect("the pool's owner runs");
     let planted = plant_body(&doors, spend, false);
     let before = node.tips().borrow().seq;
-    let after_plant = mine_block(&node, tip).hash();
+    let after_plant = mine_block(&node, chain_l.height()).hash();
     followed_past(&node, before);
     let kept = held(&doors);
     drop(doors);
@@ -176,7 +233,7 @@ fn a_restarted_node_starts_with_an_empty_pool() {
         !dir.path().join("pool.db").exists(),
         "the pool writes no file"
     );
-    let node = open_posted_to(dir.path(), &address, &[]);
+    let node = chain_l.open(dir.path());
     let reopened = node.tips().borrow().tip.map(|tip| tip.top_id);
     let doors = node.pool_doors().expect("the pool's owner runs");
     let after = held(&doors);
@@ -239,18 +296,13 @@ fn a_leftover_pool_file_is_removed_and_never_parsed() {
 
 /// `tx_relay` on a running node with no network (clearnet and Tor off):
 /// the host's re-offer answers the held entry and enters the stem entry
-/// the node installed, which no longer holds it; a caller without the
-/// host's view is not shown it and its re-offer reaches nothing (IG-Q89).
+/// the node installed, which shows it; a caller without the host's view is
+/// not shown it and its re-offer reaches nothing (IG-Q89).
 ///
-/// That the entry turns public is
-/// `a_reoffer_through_the_offline_stem_entry_shows_the_entry`'s claim. Here
-/// a listing cannot read it: showing the entry wakes the tip follower (Q9),
-/// whose reconcile judges the pool against the chain and drops this
-/// fixture, which the chain would refuse. A read after the re-offer races
-/// that removal. What holds either way is that the entry is no longer
-/// held: shown, or gone by the reconcile its showing woke. This node does
-/// not mine and the follower has no timer, so nothing else wakes it, and
-/// an entry the stem left alone is still held.
+/// The node starts on Chain L ([`ChainL`]) and the entry is a spend L's
+/// chain keeps. Showing the entry wakes the tip follower (Q9), whose
+/// reconcile keeps it, so a read after the re-offer finds it shown and in
+/// the broadcast listing whenever that pass lands.
 ///
 /// Red edits: `tx_relay` gives a caller without the host's view the held
 /// entry; `PoolBridge::relay` answers no id it offered; the node installs
@@ -262,10 +314,12 @@ fn a_reoffer_enters_the_stem_entry_a_submission_takes() {
     use shekyl_rpc_types::wire::shared::{Slot, SlotState};
     use shekyl_rpc_types::wire::tx::RelayIds;
     use shekyl_rpc_types::HashHex;
+    let chain_l = ChainL::ready();
     let dir = tempfile::tempdir().expect("temp");
-    let node = open_posted(dir.path(), &[]);
+    let node = chain_l.open(dir.path());
+    let spend = chain_l.kept_spend(&node);
     let doors = node.pool_doors().expect("the pool's owner runs");
-    let planted = plant(&doors, false);
+    let planted = plant_body(&doors, spend, false);
     let handles = node.handles();
     let id = HashHex::from_bytes(planted.to_bytes());
     let public = |handles: &shekyl_daemon_rpc::handles::Handles| {
@@ -292,6 +346,7 @@ fn a_reoffer_enters_the_stem_entry_a_submission_takes() {
         .iter()
         .find(|row| row.id == planted)
         .map(|row| row.shown);
+    let listed = public(&handles);
     drop(doors);
     node.stop();
     assert!(!before, "a held entry is not public");
@@ -306,11 +361,12 @@ fn a_reoffer_enters_the_stem_entry_a_submission_takes() {
         host.unwrap_or_else(|_| panic!("the host's re-offer answers")),
         vec![Slot::Item(id)]
     );
-    assert_ne!(
+    assert_eq!(
         after_host,
-        Some(false),
-        "the node's stem entry no longer holds the re-offered entry"
+        Some(true),
+        "the node's stem entry shows the re-offered entry"
     );
+    assert!(listed, "the shown entry is in the broadcast listing");
 }
 
 /// A held entry the host re-offers turns public at once on a node with no
