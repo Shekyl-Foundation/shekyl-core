@@ -1369,6 +1369,16 @@ Every one passed with no unclassified line. 97 rows matched no binary and were r
 Nine rows only the MSVC exe matches stay. The gate passes on all 26 binaries and the MSVC exe with the
 rows removed, with the same tally on every subject.
 
+**The re-read at fips204 0.5.1 (2026-12-14, #1838 and #1847).** The line-table twins of every depends
+leg and the native x86_64 build, 26 binaries built at #1838's pin `1b27028b46`, were gated against
+#1838's allowlists with each row's matches recorded, and the GUI wallet's MSVC exe on a merge of its
+0.5.1 pin. Every one passed with no unclassified line but aarch64 macOS's `shekyl-cli` and
+`shekyl-wallet-rpc`. There DWARF files SLH-DSA signing's entry stack probe under fips204's
+`ml_dsa.rs` at line 0, so its row's key is that file's (its reason is unchanged: no input is live at
+a probe). FreeBSD's x86_64 twins branch at `expand_a`'s entry probe (an inline loop of page-sized
+stores down to its constant frame), under the line-0 key aarch64 already matched. One row matched no
+binary and was removed: the line-0 key of `inv_ntt`'s aarch64 entry probe.
+
 **Status: CLOSED with #1610's merge (2026-12-04), after #1609's (CA-7's fix in the prover).** All
 three subjects enforce: the allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`,
 `allowlist-fips204.tsv` and `allowlist-multiexp.tsv`. It did not wait for CA-7 to

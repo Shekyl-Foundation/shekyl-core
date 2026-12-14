@@ -1,6 +1,6 @@
 # CEN-I4 floor session — the pool door's verification terms at every embargo cell (ICD-R5)
 # captured_utc=20261214T032049Z (relay bench 03:20:49Z to 06:30:38Z; terms bench 06:30:38Z to 06:35:05Z)
-# host=<floor-device>  kernel=7.0.0-1024-raspi aarch64 (a reboot pending for dbus and libc6 upgrades; not rebooted, as on the running kernel the earlier sessions read)
+# host=<floor-device>  kernel=7.0.0-1024-raspi aarch64
 # device_row: Raspberry Pi 4 Model B Rev 1.4, Cortex-A72 x4 at 1.8 GHz maximum, 8 GB, Ubuntu 26.04.1 LTS, USB3 SSD (CEN_I4_INPUT_CAP_DERIVATION.md ICD-R5)
 # git_rev=90bc1e5c3274bd38fffada25d111ddc82a30dd8f (#1838; no compiled source changes between it and the PR's later heads: their changes are docs, CI scripts and the branch gate's allowlists)
 # rustc=rustc 1.97.1 (8bab26f4f 2026-07-14), LLVM 22.1.6, the workspace pin
@@ -9,7 +9,7 @@
 # one_session_one_binary: every cell below and both terms come from this one build at git_rev, in one session with the node stopped (ICD-R5)
 # node: shekyld stopped 02:38:40Z to 06:35:05Z; no apt, unattended-upgrade or fwupdmgr process at the start
 # before_bench: the same claim ran CA-3's revision-4 timing (the crypto-pq example) from 02:40:10Z to 03:16:49Z at governor performance, restored to ondemand at 03:16:49Z; the bench then waited for the 5-minute load to fall below 0.5 and started at loadavg 0.02 0.44 0.76
-# logins_during_bench: none (the journal shows only the hourly root cron sessions at :17; the session's own sudo calls fall outside the benches)
+# logins_during_bench: none (the journal shows only cron sessions; the session's own sudo calls fall outside the benches)
 # thermal: 194 one-minute samples over the bench, 52.6 to 57.0 C, against the 80 C soft-throttle; the busier sampled core read 1.8 GHz in every sample (ondemand, one busy core); the firmware throttle flags were not readable (no /dev/vcio)
 # relay bench: cargo bench --locked -p shekyl-verify-cost --bench relay_admission_verify -- --noplot  (all 172 cells: d1, d2, d2spread, d3proj..d7proj at n_in = 1..=N(d), n_out = 2)
 # terms bench: cargo bench --locked -p shekyl-verify-cost --bench block_connect_verify -- --noplot 'block_connect_terms/(pqc_per_input|bp_lone)/in(1|22)_out2_'
