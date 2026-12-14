@@ -186,3 +186,10 @@ fips204-0.5.1/src/ntt.rs:0	1a057b812a86	inv_ntt: the stack probe at the function
 fips204-0.5.1/src/ntt.rs:0	4ead576020b7	HybridEd25519MlDsa::sign: the stack probe at the function's entry (aarch64: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
 fips204-0.5.1/src/ntt.rs:0	d7cd4e1f8a16	HybridEd25519MlDsa::sign on x86_64 macOS: its entry stack probe (`movq $0,(%rsp); cmpq %r11,%rsp; jne`, down to the constant frame size), which LLVM 14 attributes to the private key's validate at line 0, inlined at sign_nested's `secret_key.validate()?` (shekyl-crypto-pq signature.rs); the only jump under this binding on any target at rustc 1.97.1; no input is live there
 fips204-0.5.1/src/ntt.rs:165	4ff745ed7fdc	loop back-edge of `for i in &mut w_poly.0` over the fixed 256 coefficients (the slice iterator's end test), attributed to the `for` line at rustc 1.97.1 (the exit is :166's)
+# The 0.5.1 read of 2026-12-14 (#1838): the lines 0.5.1 rewrote that a release binary branches on, read
+# in the release twins of every target. Each is a public-count loop or the published hint; none is a
+# coefficient's value.
+fips204-0.5.1/src/conversion.rs:299	1ae129a16063	loop exit of hint_bit_pack's `for (j, &coeff) in h[i].0.iter().enumerate()` over the fixed 256 coefficients (the slice iterator's end test)
+fips204-0.5.1/src/conversion.rs:307	361d55ae5d3a	the test `coeff != 0` on the final hint h (CTEST is false in the shipped build), at each position of the unrolled loop, its jump back to the loop head included: hint_bit_pack receives h only from sig_encode after the loop accepted, so h is as finally output, published in the signature
+fips204-0.5.1/src/ml_dsa.rs:298	66a604822b4d	loop back-edge of core::array::from_fn over the fixed 256 coefficients of z = y + c*s1 (step 20; wrapping_add and partial_reduce32, no overflow check since 0.5.1)
+fips204-0.5.1/src/ntt.rs:106	860e9e481535	loop back-edges of core::array::from_fn over the fixed KL x 256 coefficients of inv_ntt's input reduction (partial_reduce32, branch-free)

@@ -172,3 +172,8 @@ fips203-0.5.0/src/ml_kem.rs:0	6b5ea0b54b32	fn_dsa_keygen: the stack probe at the
 fips203-0.5.0/src/ml_kem.rs:0	df57a87ac8f9	a LazyLock initialiser's FnOnce shim (curve25519-dalek's basepoint table on macOS; public): the stack probe at the function's entry (aarch64 macOS: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
 fips203-0.5.0/src/ml_kem.rs:0	f1bc4022342c	fn_dsa_sign: the stack probe at the function's entry (aarch64 macOS: a loop of page-sized stores down to the constant frame size), line 0 at rustc 1.97.1 where 1.94.0 gave it a source line; no input is live there
 fips203-0.5.0/src/types.rs:87	9948d6464d7e	aarch64, base_mul's overflow-checked `u128::from(prod) * M` (line 89, M = ceil(2^100/q)): LLVM tests the high word of the constant operand, held in a register loaded once with a nonzero constant and never written after (`cbz x9` in mul_mat_t_vec, `cbnz w17` with w17 = 1 in multiply_ntts_acc), so the direction is fixed for every product; read at rustc 1.97.1
+# The 0.5.1 read of 2026-12-14 (#1838): the lines 0.5.1 rewrote that a release binary branches on, read
+# in the release twins of every target. Each is a public-count loop or the published hint; none is a
+# coefficient's value.
+fips204-0.5.1/src/helpers.rs:141	db5f627e7b91	loop back-edge of to_mont's outer core::array::from_fn over the fixed L polynomials
+fips204-0.5.1/src/helpers.rs:142	5a9ea85de0a5	loop back-edge of to_mont's core::array::from_fn over the fixed 256 coefficients (partial_reduce64 of the shifted value, branch-free)
