@@ -555,7 +555,7 @@ your account's node on its owner socket or pipe. A system service publishes
 a loopback channel endpoint and its public bundle for local wallets.
 
 To connect two machines, enable `rpc-listen` on the node. Export its public
-bundle with `shekyl-cli rpc bundle show` on the node and transfer the output
+bundle with `shekyl-cli --network <network> rpc bundle show` on the node and transfer the output
 to the wallet over a trusted path. Supply that file and the channel endpoint
 to the wallet. For example, with an onion forwarded to the node's listener:
 
@@ -568,8 +568,9 @@ to the wallet. For example, with an onion forwarded to the node's listener:
 
 For a LAN connection, use the node's IP and channel port. The first channel
 use creates an owner-only key for this OS account and shows its fingerprint.
-On the node, run `shekyl-cli rpc client add <fingerprint> wallet` on the
-same network, then reopen the wallet connection. The daemon uses the
+On the node, run
+`shekyl-cli --network <network> rpc client add <fingerprint> wallet` with
+the wallet's network, then reopen the wallet connection. The daemon uses the
 enrolled permissions for the connection and checks every RPC call. You can set `rpc-key-file`
 to select an existing account key. Two wallets may use the same node and
 account key. The node sees their chain requests and signed submissions.
@@ -1190,7 +1191,8 @@ For the full RPC reference, see the wallet-RPC contract
 `shekyl-rpc-tunnel` lets a program on one computer, such as a miner or a
 script that speaks JSON-RPC over HTTP, use a node on another. The tunnel
 holds its own key, which the node's operator enrolls for the grants the
-program needs (`shekyl-cli rpc client add <fingerprint> <grants>`). It
+program needs (`shekyl-cli --network <network> rpc client add <fingerprint>
+--ceiling <grant>`, one `--ceiling` per grant). It
 carries each request to the node over the node's encrypted channel and
 listens on this computer for the programs it serves: on a loopback
 address and port (`listen`), or, on Linux, macOS and FreeBSD, on a socket
