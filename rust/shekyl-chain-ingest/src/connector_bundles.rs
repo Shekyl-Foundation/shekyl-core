@@ -331,11 +331,11 @@ impl Connector {
         Ok(())
     }
 
-    /// The open's reconcile of the queue and the body store (SI-41).
-    pub(crate) fn reconcile_queue(&mut self) -> Result<(), RunFault> {
-        let report = self
-            .writer
-            .write(|batch| batch.reconcile_bundle_queue().map_err(RunFault::Store))?;
+    /// The open's reconcile of the queue and the body store (SI-41), run by
+    /// [`Connector::launch`](super::Connector::launch) before the actor
+    /// exists.
+    pub(crate) fn reconcile_queue(store: &ChainStore) -> Result<(), StoreError> {
+        let report = store.write(|batch| batch.reconcile_bundle_queue())?;
         log_reconciled(&report);
         Ok(())
     }

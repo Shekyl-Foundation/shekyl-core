@@ -25,9 +25,6 @@ use crate::commands::scripted::PasswordSource;
 use crate::table::{PASSWORD_STDIN, TABLE};
 use shekyl_rpc_transport::channel::RemoteNode as Remote;
 
-/// The file suffix of a wallet, as the server names it from a wallet's name.
-const WALLET_EXTENSION: &str = "wallet";
-
 /// What this run of the program does.
 pub enum Action {
     /// `help`.
@@ -419,7 +416,7 @@ fn wallet_of(
         ));
         return (None, named_dir);
     }
-    let Some((folder, name)) = wallet_path_parts(&file) else {
+    let Some((folder, name)) = shekyl_engine_file::paths::wallet_file_parts(&file) else {
         faults.push(
             Diagnostic::new(Code::ValueSyntax, Source::Cli)
                 .option("wallet-file")
@@ -464,17 +461,6 @@ fn hosted_wallet_dir(
             None
         }
     }
-}
-
-fn wallet_path_parts(file: &Path) -> Option<(PathBuf, String)> {
-    if file.extension()?.to_str()? != WALLET_EXTENSION {
-        return None;
-    }
-    let name = file.file_stem()?.to_str()?;
-    if name.is_empty() {
-        return None;
-    }
-    Some((file.parent()?.to_path_buf(), name.to_owned()))
 }
 
 /// `wallet-password-file`. Standard input is refused when it carries the

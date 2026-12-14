@@ -270,7 +270,7 @@ mod tests {
             let shown = e.render();
             assert!(shown.contains(principal), "{shown}");
             assert!(
-                shown.contains("who is not permitted to change the daemon's data directory"),
+                shown.contains("who is not permitted to change this data directory"),
                 "{shown}"
             );
         }

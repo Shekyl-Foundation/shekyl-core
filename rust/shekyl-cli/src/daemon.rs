@@ -210,12 +210,10 @@ impl DaemonClient {
     /// A channel opens with the grants enrolled on the daemon. Later calls
     /// reuse the pool, including the status reads that disclose data by grant.
     fn open(&self) -> Result<Connection, DaemonError> {
-        let held = self.target.resolve_held().map_err(|fault| match fault {
-            ResolveFault::Channel(fault) => self.channel_error(fault),
-            ResolveFault::Service(view) => {
-                DaemonError::Service(shekyl_rpc_client::service_refusal(view))
-            }
-        })?;
+        let held = self
+            .target
+            .resolve_held()
+            .map_err(|fault| self.resolve_error(fault))?;
         let resolved = match held {
             Held::Ready(resolved) => resolved,
             Held::NoKey(path) => return Err(DaemonError::NoKey(path)),
@@ -227,6 +225,83 @@ impl DaemonClient {
             )),
             ResolvedDaemon::Owner(target) => Ok(Connection::Owner(target)),
         }
+    }
+
+    /// A target that did not resolve, in the shell's errors.
+    fn resolve_error(&self, fault: ResolveFault) -> DaemonError {
+        match fault {
+            ResolveFault::Channel(fault) => self.channel_error(fault),
+            ResolveFault::Service(view) => {
+                DaemonError::Service(shekyl_rpc_client::service_refusal(view))
+            }
+        }
+    }
+
+    /// `attempt` on the connection, and on this computer's service when the
+    /// owner's leg says the node is one (Rick, 2026-12-14). A shell opened
+    /// on the owner's socket before the service's record was there reads the
+    /// record again, through the checks a resolve runs, only when a call
+    /// meets the service; a record that names a channel replaces the
+    /// connection for the rest of the shell, and the call is made again on
+    /// it, after the handshake when `recheck`. Nothing else switches: a
+    /// failed peer check is never the service, a named owner's rendezvous
+    /// stays the owner's, and a channel never reads the record.
+    fn on_the_door<T>(
+        &self,
+        recheck: bool,
+        attempt: impl Fn(&Arc<Connection>) -> Result<T, DaemonError>,
+    ) -> Result<T, DaemonError> {
+        let connection = self.connect()?;
+        let first = attempt(&connection);
+        let (Err(DaemonError::Service(_)), Connection::Owner(local)) = (&first, &*connection)
+        else {
+            return first;
+        };
+        let Some(found) = self.found_service(local)? else {
+            return first;
+        };
+        let found = self.switch_to(&connection, found);
+        if recheck {
+            self.ensure_identity()?;
+        }
+        attempt(&found)
+    }
+
+    /// This computer's service, when its record names a channel: the
+    /// connection to it, opened with this shell's key, never creating one.
+    /// `None` when the target is not "this computer" or the record names no
+    /// door; the fault when the record or the key cannot be used.
+    fn found_service(&self, local: &LocalTarget) -> Result<Option<Connection>, DaemonError> {
+        let DaemonTarget::ThisComputer { network, key_file } = &self.target else {
+            return Ok(None);
+        };
+        let held = shekyl_rpc_transport::service_channel_held(local, *network, key_file.as_deref())
+            .map_err(|fault| self.resolve_error(fault))?;
+        match held {
+            None => Ok(None),
+            Some(Held::NoKey(path)) => Err(DaemonError::NoKey(path)),
+            Some(Held::Ready(target)) => ChannelDaemon::connect_enrolled(&target, DAEMON_TIMEOUT)
+                .map(|channel| Some(Connection::Channel(channel)))
+                .map_err(|fault| self.channel_error(fault)),
+        }
+    }
+
+    /// Keep `found` in place of `replaced`, and drop the handshake's verdict,
+    /// which was the owner's. A connection another call kept first wins.
+    fn switch_to(&self, replaced: &Arc<Connection>, found: Connection) -> Arc<Connection> {
+        let kept = {
+            let mut slot = lock(&self.connection);
+            match &*slot {
+                Some(current) if !Arc::ptr_eq(current, replaced) => return Arc::clone(current),
+                _ => {
+                    let found = Arc::new(found);
+                    *slot = Some(Arc::clone(&found));
+                    found
+                }
+            }
+        };
+        *lock(&self.identity) = None;
+        kept
     }
 
     /// The handshake, once. A later request reuses the verdict.
@@ -252,8 +327,7 @@ impl DaemonClient {
     }
 
     fn handshake(&self) -> Result<(), DaemonError> {
-        let connection = self.connect()?;
-        self.check_identity_on(&connection)
+        self.on_the_door(false, |connection| self.check_identity_on(connection))
     }
 
     fn check_identity_on(&self, connection: &Arc<Connection>) -> Result<(), DaemonError> {
@@ -333,7 +407,7 @@ impl DaemonClient {
     /// Call method `M` after the handshake.
     pub(crate) fn call<M: RpcMethod>(&self, request: &M::Request) -> Result<M::Reply, DaemonError> {
         self.ensure_identity()?;
-        self.call_on::<M>(request, &self.connect()?)
+        self.on_the_door(true, |connection| self.call_on::<M>(request, connection))
     }
 
     /// Call method `M` without the handshake. The `version` word reads
@@ -343,7 +417,7 @@ impl DaemonClient {
         &self,
         request: &M::Request,
     ) -> Result<M::Reply, DaemonError> {
-        self.call_on::<M>(request, &self.connect()?)
+        self.on_the_door(false, |connection| self.call_on::<M>(request, connection))
     }
 
     fn call_on<M: RpcMethod>(
@@ -376,7 +450,7 @@ impl DaemonClient {
     /// handshake hands it to [`IdentityExpectation::read`], and the `version`
     /// word to [`shekyl_rpc_types::daemon_rpc_version`].
     pub fn get_version_result(&self) -> Result<Value, DaemonError> {
-        self.read_version(&self.connect()?)
+        self.on_the_door(false, |connection| self.read_version(connection))
     }
 
     /// Operator coverage list (`shard_coverage`); the daemon orders the rows.
@@ -520,6 +594,100 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::DaemonError;
+
+    /// **A shell on "this computer" meets the service only through its
+    /// record** (Rick, 2026-12-14). The shell's owner's leg found the
+    /// service, so it reads the record, through the checks a resolve runs,
+    /// and never makes a key: no record is no door, a record that names no
+    /// channel is the service's refusal, a record that names one with no
+    /// key here is the missing key, and with the key the shell opens that
+    /// channel (here a silent one, so its first dial is the channel's own
+    /// fault, not the owner's). A shell on a named owner's rendezvous never
+    /// reads the record. Red edit: return `Ok(None)` from `found_service`
+    /// for a record that names a channel, and the last two cases fail.
+    #[test]
+    fn this_computer_finds_the_service_only_through_its_record() {
+        use super::{DaemonClient, Network};
+        use shekyl_rpc_channel::handshake::StaticKeypair;
+        use shekyl_rpc_rendezvous::{service_record_path, Instance, ServiceChannel, ServiceRecord};
+        use shekyl_rpc_transport::channel::{self, ChannelFault};
+        use shekyl_rpc_transport::local::LocalTarget;
+        use shekyl_rpc_transport::DaemonTarget;
+
+        let network = Network::Regtest;
+        let home = tempfile::tempdir().expect("the account's directory");
+        let services = tempfile::tempdir().expect("the service's directory");
+        let key_file = home.path().join("client.key");
+        let local = LocalTarget::test_override(
+            network,
+            &Instance::Default,
+            Some(home.path()),
+            Some(services.path()),
+        );
+        let record =
+            service_record_path(services.path(), &network.network_id(), &Instance::Default);
+        let shell = DaemonClient::new(
+            DaemonTarget::ThisComputer {
+                network,
+                key_file: Some(key_file.clone()),
+            },
+            None,
+            network,
+        );
+        let publish = |channel: Option<ServiceChannel>| {
+            std::fs::write(
+                &record,
+                ServiceRecord {
+                    channel,
+                    view: None,
+                }
+                .bytes(),
+            )
+            .expect("the record is published");
+        };
+
+        assert!(matches!(shell.found_service(&local), Ok(None)));
+
+        publish(None);
+        let off = shell.found_service(&local).err();
+        assert!(matches!(off, Some(DaemonError::Service(_))), "{off:?}");
+
+        let silent = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free loopback port");
+        let daemon = StaticKeypair::generate().expect("a daemon key");
+        publish(Some(ServiceChannel {
+            address: silent,
+            bundle: channel::bundle_bytes(daemon.public()),
+        }));
+        let no_key = shell.found_service(&local).err();
+        assert!(
+            matches!(&no_key, Some(DaemonError::NoKey(path)) if *path == key_file),
+            "{no_key:?}"
+        );
+        assert!(!key_file.exists(), "the shell never makes a key");
+
+        drop(channel::account_target(
+            network,
+            channel::Leg::ip(silent, None),
+            daemon.public().clone(),
+            Some(&key_file),
+        ));
+        let dialled = shell.found_service(&local).err();
+        assert!(
+            matches!(
+                &dialled,
+                Some(DaemonError::Channel {
+                    fault: ChannelFault::Unreachable { .. },
+                    ..
+                })
+            ),
+            "{dialled:?}"
+        );
+
+        let named = DaemonClient::new(DaemonTarget::Owner(local.clone()), None, network);
+        assert!(matches!(named.found_service(&local), Ok(None)));
+    }
 
     /// The mining gates read `synchronized` and the grant list from this
     /// reply. One missing either does not decode: a missing `grant` must

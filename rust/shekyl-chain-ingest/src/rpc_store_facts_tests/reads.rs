@@ -185,7 +185,8 @@ async fn a_spend_connected_between_the_reads_is_spent_in_the_chain() {
             pool: None,
             ..Default::default()
         },
-    );
+    )
+    .expect("the service starts");
     let door = service.door();
     let runtime = tokio::runtime::Handle::current();
     let block = landed.template.block.serialize();

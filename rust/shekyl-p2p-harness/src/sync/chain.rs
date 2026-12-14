@@ -282,7 +282,8 @@ impl Chain {
                 room: NonZeroUsize::new(64).expect("non-zero"),
             },
             follow,
-        );
+        )
+        .expect("the service starts");
         Self {
             store,
             service,
