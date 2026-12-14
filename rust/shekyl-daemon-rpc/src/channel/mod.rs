@@ -173,6 +173,11 @@ pub struct Channel {
     pub(crate) budget: HandshakeBudget,
     /// Where a service publishes its rendezvous record, when it listens.
     pub(crate) service_rendezvous: Option<shekyl_rpc_rendezvous::ServiceRecordAt>,
+    /// Where a service binds its presence socket (RT-W14 §3.1); `None`
+    /// for a daemon run as its user. Not on Windows, whose service manager
+    /// is the presence.
+    #[cfg(unix)]
+    pub(crate) service_presence: Option<PathBuf>,
     /// A service's data directory, where its console leg is bound
     /// ([`console_leg`]); `None` for a daemon run as its user.
     pub(crate) console_dir: Option<PathBuf>,
@@ -249,6 +254,8 @@ impl Channel {
             sessions: Arc::new(Sessions::default()),
             budget: HandshakeBudget::new(Instant::now()),
             service_rendezvous: service_record_at(setup),
+            #[cfg(unix)]
+            service_presence: service_presence_path(setup),
             console_dir: setup.service.then(|| setup.data_dir.clone()),
         }))
     }
@@ -465,6 +472,23 @@ fn service_record_at(setup: &ChannelSetup) -> Option<shekyl_rpc_rendezvous::Serv
             )
         })
     }
+}
+
+/// Where a service binds its presence socket: beside its record in the
+/// walk's checked rendezvous directory. `None` for a daemon run as its
+/// user.
+#[cfg(unix)]
+fn service_presence_path(setup: &ChannelSetup) -> Option<PathBuf> {
+    if !setup.service {
+        return None;
+    }
+    setup.service_rendezvous.as_deref().map(|dir| {
+        shekyl_rpc_rendezvous::service_presence_path(
+            dir,
+            &setup.network.network_id(),
+            &setup.instance,
+        )
+    })
 }
 
 /// The public bundle as it travels: the X25519 key, then the ML-KEM-768

@@ -41,6 +41,12 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
         Some(dir.path()),
         Some(service_dir.path()),
     );
+    // The service is there: its presence is read before its record
+    // (RT-W14 §3.1).
+    local
+        .service_presence()
+        .expect("a service place")
+        .stand(Some(shekyl_rpc_rendezvous::StandIn::Serving));
     let service = shekyl_rpc_rendezvous::ServiceRecord {
         channel: Some(shekyl_rpc_rendezvous::ServiceChannel {
             address: served.addr,

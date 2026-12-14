@@ -20,9 +20,10 @@ use std::io;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_INVALID_SERVICE_CONTROL,
-    ERROR_PROCESS_ABORTED, ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST,
-    ERROR_SERVICE_EXISTS, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE, HANDLE,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION,
+    ERROR_INVALID_PARAMETER, ERROR_INVALID_SERVICE_CONTROL, ERROR_PROCESS_ABORTED,
+    ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_EXISTS,
+    ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE, ERROR_SHUTDOWN_IN_PROGRESS, HANDLE,
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
@@ -137,6 +138,48 @@ pub enum State {
     Paused,
     /// A state this build does not name, by its number.
     Other(u32),
+}
+
+/// Why a service-manager query failed, for a presence check (RT-W14;
+/// Rick, 2026-12-14). The Win32 codes live here, beside the service
+/// manager; a caller matches the class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryFault {
+    /// `ERROR_ACCESS_DENIED`.
+    AccessDenied,
+    /// `ERROR_SHUTDOWN_IN_PROGRESS`: this computer is shutting down.
+    ShuttingDown,
+    /// Any other failure.
+    Other,
+}
+
+impl QueryFault {
+    /// The class of `error`.
+    #[must_use]
+    pub fn of(error: &io::Error) -> Self {
+        match error.raw_os_error() {
+            Some(code) if code == win32_error(ERROR_ACCESS_DENIED) => Self::AccessDenied,
+            Some(code) if code == win32_error(ERROR_SHUTDOWN_IN_PROGRESS) => Self::ShuttingDown,
+            _ => Self::Other,
+        }
+    }
+
+    /// An error [`Self::of`] classifies as `self`. [`Self::Other`] is
+    /// `ERROR_INVALID_FUNCTION`, which is neither a denial nor a shutdown.
+    #[must_use]
+    pub fn as_io_error(self) -> io::Error {
+        let code = match self {
+            Self::AccessDenied => ERROR_ACCESS_DENIED,
+            Self::ShuttingDown => ERROR_SHUTDOWN_IN_PROGRESS,
+            Self::Other => ERROR_INVALID_FUNCTION,
+        };
+        io::Error::from_raw_os_error(win32_error(code))
+    }
+}
+
+/// A Win32 error code as `io::Error::raw_os_error` reports it.
+fn win32_error(code: u32) -> i32 {
+    i32::try_from(code).expect("a Win32 error code fits in i32")
 }
 
 /// A pending service's progress, as it last reported it.
@@ -1060,6 +1103,30 @@ mod tests {
         #[allow(unsafe_code)]
         let read = unsafe { read_multi_string(list.as_ptr()) };
         assert_eq!(read, ["SeChangeNotifyPrivilege", "SeTimeZonePrivilege"]);
+    }
+
+    /// A query error is its class: access denied, the computer shutting
+    /// down, or anything else. The codes stay in this module. Red edit:
+    /// compare a raw `5` in the presence crate, and the next reader
+    /// re-mints the number.
+    #[test]
+    fn a_query_error_is_its_class() {
+        use std::io::Error;
+        use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
+
+        for fault in [
+            QueryFault::AccessDenied,
+            QueryFault::ShuttingDown,
+            QueryFault::Other,
+        ] {
+            assert_eq!(QueryFault::of(&fault.as_io_error()), fault);
+        }
+        assert_eq!(
+            QueryFault::of(&Error::from_raw_os_error(super::win32_error(
+                ERROR_INVALID_PARAMETER
+            ))),
+            QueryFault::Other
+        );
     }
 
     /// The numbers the install writes come back as the names it asked for.

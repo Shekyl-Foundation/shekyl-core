@@ -46,10 +46,6 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{install, remove, set_failure_policy};
 
-/// The node's service name for a network is this, then the network's name
-/// (D3: one service, account, directory and subkey per network).
-pub const DAEMON_SERVICE_PREFIX: &str = "shekyld-";
-
 /// The privileges the service's token keeps, and no others (D2):
 /// traversing a directory it cannot list, which its data home's path needs.
 pub const PRIVILEGES: &[&str] = &["SeChangeNotifyPrivilege"];
@@ -219,7 +215,9 @@ impl Plan {
     pub fn daemon(network: Network, exe: PathBuf, root: PathBuf, data_dir: PathBuf) -> Self {
         let tor = exe.with_file_name("tor").join("tor.exe");
         Self {
-            name: format!("{DAEMON_SERVICE_PREFIX}{}", network.name()),
+            // D3: one service, account, directory and subkey per network;
+            // the name every presence check opens.
+            name: shekyl_rpc_rendezvous::daemon_service_name(network),
             display_name: format!("Shekyl node ({})", network.name()),
             network,
             exe,

@@ -3285,6 +3285,7 @@ dependencies = [
  "hyper-util",
  "kameo",
  "libc",
+ "redb",
  "rustix",
  "serde_json",
  "sha2",
@@ -3320,6 +3321,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-version",
  "shekyl-win-sec",
+ "socket2",
  "tempfile",
  "tokio",
  "tracing",
@@ -4591,6 +4593,8 @@ dependencies = [
  "shekyl-network",
  "shekyl-os-account",
  "shekyl-win-sec",
+ "socket2",
+ "tempfile",
 ]
 
 [[package]]

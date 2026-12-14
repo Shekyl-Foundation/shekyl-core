@@ -13,7 +13,9 @@ use std::path::PathBuf;
 
 use shekyl_network::Network;
 use shekyl_rpc_client::{Rpc, RpcError, WalletChannelFault};
-use shekyl_rpc_rendezvous::{service_record_path, Instance, ServiceChannel, ServiceRecord};
+use shekyl_rpc_rendezvous::{
+    service_record_path, Instance, PresenceAt, ServiceChannel, ServiceRecord, StandIn,
+};
 use shekyl_rpc_transport::local::LocalTarget;
 use shekyl_rpc_transport::DaemonTransport;
 
@@ -74,8 +76,19 @@ impl Account {
         served.enroll(&key, &[CeilingWord::Wallet]);
     }
 
-    /// The record `served` publishes: its address, and the bundle of
-    /// `bundle_of`, which a swapped record makes another node's.
+    /// The service's presence, read before its record (RT-W14 §3.1).
+    fn presence(&self) -> PresenceAt {
+        PresenceAt::stand_in(
+            self.services.path(),
+            &NETWORK.network_id(),
+            &Instance::Default,
+        )
+    }
+
+    /// The service there, serving, with the record `served` publishes: its
+    /// address, and the bundle of `bundle_of`, which a swapped record makes
+    /// another node's. A service says it serves only once its record is
+    /// published.
     fn publish(&self, served: &Served, bundle_of: &Served) {
         let record = ServiceRecord {
             channel: Some(ServiceChannel {
@@ -85,6 +98,13 @@ impl Account {
             view: None,
         };
         std::fs::write(self.record(), record.bytes()).expect("the record is published");
+        self.presence().stand(Some(StandIn::Serving));
+    }
+
+    /// A clean stop: the service withdraws its record, then its presence.
+    fn withdraw(&self) {
+        std::fs::remove_file(self.record()).expect("a clean stop withdraws the record");
+        self.presence().stand(None);
     }
 
     /// The transport a wallet session opens for "this computer" when no
@@ -168,13 +188,14 @@ async fn a_wallet_opened_before_its_service_reaches_it_when_the_record_appears()
 }
 
 /// **(b) A failed peer check is never the service.** Something not this
-/// account's node is at the owner's rendezvous, and the service's record
-/// is there and names a node that would admit the wallet. The call is the
-/// failed peer check, and stays it after the rendezvous is gone: the
-/// transport never reads the record. Red edit: in
+/// account's node is at the owner's rendezvous, and a service's record is
+/// there and names a node that would admit the wallet, its service not
+/// present: the owner's leg is the door. The call is the failed peer
+/// check, and stays it after the rendezvous is gone and the service is
+/// there: the transport never reads the record. Red edit: in
 /// `LocalRpc::post_until_service`, spend the ticket of a failed peer check
-/// instead of latching it; once the rendezvous is gone the next call finds
-/// the record, switches, and this fails.
+/// instead of latching it; the next call finds the service, switches, and
+/// this fails.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_peer_check_with_a_record_present_never_switches() {
@@ -182,6 +203,8 @@ async fn a_failed_peer_check_with_a_record_present_never_switches() {
     let account = Account::new();
     account.enroll_on(&served);
     account.publish(&served, &served);
+    // A record left with no service present: the owner's leg is tried.
+    account.presence().stand(None);
     let rendezvous = account.owner_rendezvous();
     std::fs::write(&rendezvous, b"not a socket").expect("the wrong thing at the rendezvous");
     let transport = account.transport();
@@ -191,6 +214,7 @@ async fn a_failed_peer_check_with_a_record_present_never_switches() {
     assert!(!on_the_channel(&transport));
 
     std::fs::remove_file(&rendezvous).expect("the rendezvous is gone");
+    account.presence().stand(Some(StandIn::Serving));
     let again = transport.post(version()).await.unwrap_err();
     assert!(
         matches!(again, RpcError::PeerCheck(_)),
@@ -261,7 +285,7 @@ async fn a_node_restarted_under_a_running_wallet_is_reached_again_on_its_channel
     );
 
     let halted = served.halt().await;
-    std::fs::remove_file(account.record()).expect("a clean stop withdraws the record");
+    account.withdraw();
     for call in ["first", "second"] {
         let gap = transport.post(version()).await.unwrap_err();
         assert!(

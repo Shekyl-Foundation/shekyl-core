@@ -143,6 +143,31 @@ pub enum Code {
     /// Another daemon of this user, network and instance answers at the
     /// owner's socket.
     SocketRunning,
+    /// This computer's service node for the network is there, so a
+    /// run-as-me default daemon does not start beside it (RT-16;
+    /// `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D5).
+    ServicePresent,
+    /// This computer's service node for the network is there and its
+    /// presence socket's queue is full (`EAGAIN`): present, so a run-as-me
+    /// default daemon does not start (RT-W14 §3.1; Rick, 2026-12-14).
+    ServicePresenceQueueFull,
+    /// This computer's service node for the network took the presence
+    /// check's connection and said no state in time: present.
+    ServicePresenceNoState,
+    /// This computer is shutting down (Windows): a run-as-me default daemon
+    /// does not start.
+    ServicePresenceShuttingDown,
+    /// The check for this computer's service node failed with an error it
+    /// does not name: present, until it can be told.
+    ServicePresenceError,
+    /// The check for this computer's service node was denied: a fault.
+    ServicePresenceDenied,
+    /// Something other than this computer's service node is at its place:
+    /// a fault.
+    ServicePresenceOwner,
+    /// This computer's service node says a state this build does not know:
+    /// a fault.
+    ServicePresenceState,
     /// Something that is not this user's daemon holds the owner's socket
     /// path.
     SocketImpostor,
@@ -212,6 +237,14 @@ impl Code {
             Self::ServiceRendezvousKey => "config.service.rendezvous-key",
             Self::SocketDirPlatform => "config.socket-dir.platform",
             Self::SocketRunning => "config.socket.running",
+            Self::ServicePresent => "config.service.present",
+            Self::ServicePresenceQueueFull => "config.service.presence.queue-full",
+            Self::ServicePresenceNoState => "config.service.presence.no-state",
+            Self::ServicePresenceShuttingDown => "config.service.presence.shutting-down",
+            Self::ServicePresenceError => "config.service.presence.error",
+            Self::ServicePresenceDenied => "config.service.presence.denied",
+            Self::ServicePresenceOwner => "config.service.presence.owner",
+            Self::ServicePresenceState => "config.service.presence.state",
             Self::SocketImpostor => "config.socket.impostor",
             Self::OwningConnectionUnusable => "config.owning-connection.unusable",
             Self::OnionKeyMissing => "config.onion-key.missing",
@@ -524,6 +557,45 @@ impl Diagnostic {
                 p("instance"),
                 p("path")
             ),
+            Code::ServicePresent => format!(
+                "a Shekyl node is already running on this computer as a service for {} ({}); this computer's node is the service, so a node run as this user starts beside it only as a named `--instance` with its own `--data-dir`",
+                p("network"),
+                p("state")
+            ),
+            Code::ServicePresenceQueueFull => format!(
+                "a Shekyl node runs on this computer as a service for {}, and its presence socket's queue is full ({}); a node run as this user does not start beside it",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceNoState => format!(
+                "a Shekyl node runs on this computer as a service for {}, and it did not say its state in time ({}); a node run as this user does not start beside it",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceShuttingDown => format!(
+                "this computer is shutting down ({}); a node run as this user does not start",
+                p("found")
+            ),
+            Code::ServicePresenceError => format!(
+                "the check for a Shekyl node running on this computer as a service for {} failed ({}); a node run as this user does not start until the check can tell",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceDenied => format!(
+                "the check for a Shekyl node running on this computer as a service for {} was denied ({}); a node run as this user does not start until it can check",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceOwner => format!(
+                "something other than this computer's Shekyl service node for {} is at its place ({}); a node run as this user does not start; remove it once you know what put it there",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceState => format!(
+                "this computer's Shekyl service node for {} says a state this build does not know ({}); a node run as this user does not start beside it",
+                p("network"),
+                p("found")
+            ),
             Code::SocketImpostor => format!(
                 "the owner's socket path {} is held by something that is not this account's daemon ({}); remove it once you know what put it there",
                 p("path"),
@@ -661,6 +733,14 @@ mod tests {
             Code::ReplaceReadOnly,
             Code::ServiceRendezvousKey,
             Code::SocketRunning,
+            Code::ServicePresent,
+            Code::ServicePresenceQueueFull,
+            Code::ServicePresenceNoState,
+            Code::ServicePresenceShuttingDown,
+            Code::ServicePresenceError,
+            Code::ServicePresenceDenied,
+            Code::ServicePresenceOwner,
+            Code::ServicePresenceState,
             Code::SocketImpostor,
             Code::OwningConnectionUnusable,
             Code::OnionKeyMissing,
