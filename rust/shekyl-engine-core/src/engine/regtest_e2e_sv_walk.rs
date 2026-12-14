@@ -50,6 +50,9 @@ const SHARD: u64 = 0;
 /// `error.rs`): the amount cannot pay a bond and its fees, and the reply's
 /// data names what can.
 const STAKE_AMOUNT_CANNOT_BOND: i64 = -29546;
+/// How often [`stake`] follows the entry to a larger amount after the fee
+/// moved under its funding before the walk calls it a failure.
+const STAKE_REQUOTES: u32 = 4;
 /// `STAKE_SCAN_BEHIND`: the persona scan has not reached the finality
 /// horizon the bond's fill reads to.
 const STAKE_SCAN_BEHIND: i64 = -29538;
@@ -576,7 +579,7 @@ pub(super) async fn stake(rig: &Rig) -> u32 {
             "acknowledge_non_earning_unbounded": true,
         })
     };
-    let required = match rig.server.call("stake", request("1")) {
+    let mut required = match rig.server.call("stake", request("1")) {
         Err(RpcRefusal {
             code: STAKE_AMOUNT_CANNOT_BOND,
             data: Some(data),
@@ -589,6 +592,7 @@ pub(super) async fn stake(rig: &Rig) -> u32 {
     fund(&rig.daemon, &rig.server, required).await;
     let scan_deadline = Instant::now() + SCAN_BUDGET;
     let mut mined = 0u64;
+    let mut requoted = 0u32;
     loop {
         match rig.server.call("stake", request(&required.to_string())) {
             Ok(staked) => {
@@ -620,6 +624,24 @@ pub(super) async fn stake(rig: &Rig) -> u32 {
                 );
                 rig.round(MINE_BATCH).await;
                 mined += MINE_BATCH;
+            }
+            // The fee moved while the funding was mined (a young chain's
+            // does, block by block): the refusal names what can bond now,
+            // and the wallet is funded to that.
+            Err(RpcRefusal {
+                code: STAKE_AMOUNT_CANNOT_BOND,
+                data: Some(data),
+                ..
+            }) if requoted < STAKE_REQUOTES => {
+                let now = amount(&data, "required");
+                assert!(
+                    now > required,
+                    "a refused amount names a larger one: {required} then {now}"
+                );
+                eprintln!("stake: {required} no longer bonds at today's fee; {now} does");
+                required = now;
+                requoted += 1;
+                fund(&rig.daemon, &rig.server, required).await;
             }
             Err(other) => rig.fail(&format!("stake refused: {other:?}")),
         }
