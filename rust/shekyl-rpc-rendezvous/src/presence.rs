@@ -574,7 +574,7 @@ fn is_no_file(e: &std::io::Error) -> bool {
 #[cfg(unix)]
 fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presence, PresenceFault> {
     use std::io::{ErrorKind, Read};
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
     let place = socket.display();
     let meta = match std::fs::symlink_metadata(socket) {
@@ -597,11 +597,18 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
             meta.uid()
         )));
     }
+    // A file of the owner's that is not a socket is absent, as a socket a
+    // crash left is. It is read from the file's type, not from the
+    // connect's error, which differs by platform: Linux refuses the
+    // connection, and macOS says the file is not a socket (`ENOTSOCK`).
+    if !meta.file_type().is_socket() {
+        return Ok(Presence::Absent);
+    }
     // One connect that does not wait. A Unix socket's connect completes or
     // fails at once: a full queue is `EAGAIN` on Linux rather than a wait
     // (socket2's `connect_timeout` would poll on it and read the hang-up as
-    // an unnamed error). A file of the owner's that is not a listening
-    // socket refuses the connection: absent, as a socket a crash left is.
+    // an unnamed error). A socket nothing listens on refuses the
+    // connection: absent.
     //
     // The answer's timeout is set before the connect. A service answers
     // and closes at once, and macOS refuses to set a socket option

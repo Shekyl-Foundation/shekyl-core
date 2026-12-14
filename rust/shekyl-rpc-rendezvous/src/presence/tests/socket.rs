@@ -72,8 +72,14 @@ fn the_owner_answering_running_is_presence() {
 /// A service answers and closes at once, and its state is still read,
 /// every time. On macOS a socket whose peer has closed refuses a socket
 /// option (`EINVAL`), so the answer's timeout is set before the connect.
-/// Red edit: set it after the peer check, and on macOS some of these
-/// checks read an error instead of the service running.
+/// This test cannot place the service's close between the check's
+/// connect and a later option deterministically: on a macOS host the
+/// check won that race in every round with the option set after the
+/// connect too. So it guards the answer-and-close path on every
+/// platform, and the ordering rests on the platform fact, measured on a
+/// macOS host on 2026-12-14: the option fails once the peer has closed,
+/// the peer's account is still read, and a timeout set before the
+/// connect reads the byte.
 #[test]
 fn a_service_that_answers_and_closes_at_once_is_read() {
     const ROUNDS: usize = 200;
@@ -175,8 +181,11 @@ fn an_answer_with_no_state_is_unconfirmed_in_time() {
 /// Absent is exactly "refused" or "no file": nothing there, a
 /// socket left by a crash, a file of the owner's that is not a
 /// socket, no directory, and a file where the directory would be.
-/// Red edit: read a refused connection as a fault, and a crash
-/// blocks every run-as-me start.
+/// The file that is not a socket is read by its type: macOS answers a
+/// connect to it with `ENOTSOCK`, not a refusal. Red edits: read a
+/// refused connection as a fault, and a crash blocks every run-as-me
+/// start; drop the type check, and on macOS that file reads as an
+/// error.
 #[test]
 fn refused_and_no_file_are_absent() {
     let (dir, at) = place();
