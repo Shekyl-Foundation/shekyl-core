@@ -3,8 +3,8 @@
 **Status: OPEN** — RT-W14 (RT-16's service mode). Authorized 2026-12-10;
 the design's six questions ruled 2026-12-10 and the pre-flight's four
 on 2026-12-11 (Rick; §8). Step 1, the install library and
-`shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, is
-in progress in #1823. The steps are in §6; each is its own pull request,
+`shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
+#1823; step 3, side by side, is in progress. The steps are in §6; each is its own pull request,
 merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
@@ -54,6 +54,15 @@ library (§2, D2).
   network, composed by `shekyl-rpc-rendezvous`'s `network_key`.
 - **Enroll at install** (D4): the Windows word and macOS `shekyld-install`
   take `--rpc-client-fingerprint`; the Linux packages print the command.
+- **Presence and the side-by-side rule** (D5, §3.1, step 3).
+  `shekyl-rpc-rendezvous/src/presence.rs` is the one check (`PresenceAt`,
+  `Presence`); `shekyl-daemon-rpc/src/channel/rendezvous.rs` binds the
+  service's presence socket; `shekyl-daemon/src/side_by_side.rs` is the
+  run-as-me refusal and the watch. Both clients resolve through
+  `LocalTarget::service_here`, and only a `Present` token reads the
+  service's record.
+- **RT-P8 items 5, 6 and 8** ran on a Windows host in step 2 (`RPC_CHANNEL.md`
+  §9.1).
 
 **Not built (RT-W14's job):**
 - **The NSIS section.** The NSIS installer copies binaries and Tor and
@@ -61,15 +70,10 @@ library (§2, D2).
   inherited ACL, and its uninstall runs `DeleteRegKey HKLM
   "Software\Shekyl"`, which would also delete every network's rendezvous
   subkey (§2.6).
-- **The side-by-side rule** (RT-16), on every platform. The two clients
-  also disagree on order: the wallet's resolver is owner-first and the
-  CLI's console path (`shekyl-cli/src/node_leg.rs`) is service-first.
-- **A reader of the service record checks nothing.** A record left by a
-  crash reads as a live service, and the GUI latches on it until a person
-  presses Start. §2.1's presence check is the fix.
+- **The GUI's side of step 3** (§3.4), a paired GUI pull request.
 - **The tunnel's own account on Windows and macOS.** On Windows the tunnel
   serves consumers on loopback TCP only.
-- **RT-P8 items 5–8** are unrun on a real Windows host.
+- **RT-P8 item 7** is unrun on a real Windows host.
 - **Stale text** describing a Windows service rendezvous *directory*,
   which the registry replaced: `shekyl-daemon-config/src/platform.rs`,
   the `RENDEZVOUS_DIR` and `SERVICE_DATA_HOME` docs in
@@ -336,15 +340,27 @@ run.
   squat. The installer grants Authenticated Users `SERVICE_QUERY_STATUS`
   when the service's descriptor lacks it. For the run-as-me refusal and the
   watch, `START_PENDING`, `RUNNING`, `CONTINUE_PENDING` and `PAUSED` count
-  as present; a client uses `RUNNING` only.
+  as present, and so does `STOP_PENDING`: the service is still there. The
+  service accepts only stop and pre-shutdown, so it never pauses; the
+  pause states are classified only so that nothing it could report is
+  left out. A client uses `RUNNING` only: any other present state tells
+  the person the service is starting, stopping or paused, and the client
+  tries nothing else, so a run-as-me node about to stand down is never
+  dialled in the service's place.
 - **Absent** means only "refused" or "not found": connection refused or no
   socket file on Unix; `ERROR_SERVICE_DOES_NOT_EXIST` or `SERVICE_STOPPED`
   on Windows. Anything else, a permission error included, is a fault,
-  never absence.
+  never absence. The Unix connect is bounded (`PRESENCE_CONNECT_WITHIN`,
+  1 s), so a socket whose backlog is full is a fault in time, not a hang.
 - **Order:** the presence socket is bound before the record is published
   and closed only after a clean stop has removed it.
-- **The watch** polls the same check every 5 s (a named constant), on every
-  platform.
+- **The watch** polls the same check every 5 s (`PRESENCE_WATCH_EVERY`), on
+  every platform. A service seen present stops the node cleanly, with the
+  service's state in its words; a check that faults stops it as a failure,
+  with the fault's words, since a node that can no longer tell whether a
+  service runs beside it holds a place it may not hold. Both apply only to
+  a run-as-me node's default instance: a named instance has its own data
+  directory and rendezvous names, and runs beside a service by design.
 - A client reads the record only after the check says "present".
 
 ### 3.2 The names (Part N of `INPUT_GRAMMAR.md`, IG-Q123 onward)
