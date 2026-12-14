@@ -9,8 +9,8 @@
 //! design: the predicate is `M` misses inside the last `N` observations,
 //! one observation per `(P, shard, epoch)` settled 2-of-3, so no deadline
 //! scan has a slash to write before `M` epochs of settled misses exist, and
-//! the scan for epoch `E` runs only past `last_block(E + SLASH_GRACE_EPOCHS)`
-//! — one more epoch of grace. The cost of a slash is `M + 1` epochs, plus
+//! the scan for epoch `E` runs only in the block at
+//! `last_block(E + SLASH_GRACE_EPOCHS)` — one more epoch of grace. The cost of a slash is `M + 1` epochs, plus
 //! one, whatever the epoch is.
 //!
 //! The chain, under `RuleSet::GENESIS.with_levers(FORGED_DIFFICULTY, SEB 100 / cap 50)`:

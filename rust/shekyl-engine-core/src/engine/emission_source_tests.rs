@@ -47,7 +47,7 @@ fn decode(v: &Value) -> Result<EmissionClaimSource, Refused> {
 /// never received and tell a user an irreversible exit was safe to take.
 ///
 /// So: every exit operand is a required member, and its absence is no
-/// reply. `null` is the daemon's answer ("never served"); an absent member
+/// reply. `null` is the daemon's answer ("no pass inside the window"); an absent member
 /// is not. There is no `ServeAnchor` variant for "unknown" — a decode that
 /// cannot answer refuses instead of guessing.
 ///
@@ -143,31 +143,37 @@ fn the_interval_log_length_is_decoded_not_defaulted() {
 /// The anchor type renders its absent arm as a word, not a number.
 ///
 /// [`ServeAnchor`]'s doc turns on epoch 0 being a real settlement epoch, so
-/// the type keeps `NeverServed` and `ServedAt(0)` apart. Anything that
+/// the type keeps `OutsideWindow` and `ServedAt(0)` apart. Anything that
 /// prints them has to keep them apart too — a refusal that reports the
 /// anchor is read by a user deciding whether an irreversible exit is
 /// blocked, and `0` is the one rendering that could mean either.
 #[test]
 fn the_absent_arm_of_the_anchor_renders_distinctly_from_epoch_zero() {
     assert_ne!(
-        ServeAnchor::NeverServed.to_string(),
+        ServeAnchor::OutsideWindow.to_string(),
         ServeAnchor::ServedAt(0).to_string()
     );
     // The absent arm may not render as a bare number of any kind: a caller
     // interpolating it into "epoch {}" must not produce a readable lie.
-    let absent = ServeAnchor::NeverServed.to_string();
+    let absent = ServeAnchor::OutsideWindow.to_string();
     assert!(
         !absent.chars().any(|c| c.is_ascii_digit()),
         "absent arm rendered with a digit in it: {absent}"
     );
+    // A null anchor is no pass inside the window, which a record that served
+    // and then aged out of the window also reads: it never says "never".
+    assert!(
+        !absent.contains("never"),
+        "a null serve anchor rendered as a claim that the record never served: {absent}"
+    );
 }
 
 /// The value carries the fact; zero never encodes absence. A
-/// served-at-epoch-0 record decodes as *served*, not as "never served" —
+/// served-at-epoch-0 record decodes as *served*, not as outside the window —
 /// the collapse a zero-means-absent encoding would produce, and the one
 /// that would flip the cooldown check from "not elapsed" to permissive.
 #[test]
-fn served_at_epoch_zero_decodes_as_served_not_as_never_served() {
+fn served_at_epoch_zero_decodes_as_served_not_as_outside_the_window() {
     let mut v = fixture();
     v["served_epoch"] = json!(0);
     let src = decode(&v).expect("decodes");
@@ -180,15 +186,15 @@ fn served_at_epoch_zero_decodes_as_served_not_as_never_served() {
     );
 }
 
-/// `NeverServed` is a real daemon answer and must still reach the verifier as
+/// `OutsideWindow` is a real daemon answer and must still reach the verifier as
 /// `None` — the permissive branch is correct when the daemon *said* so. This
 /// is the other half of the pair: the mapping is not "always fail closed", it
 /// is "closed on unknown, faithful on known".
 #[test]
-fn never_served_reaches_the_verifier_as_the_permissive_none() {
+fn outside_the_window_reaches_the_verifier_as_the_permissive_none() {
     let src = decode(&fixture()).expect("decodes");
     let bond = src.bond.expect("fixture has a bond record");
-    assert_eq!(bond.last_served, ServeAnchor::NeverServed);
+    assert_eq!(bond.last_served, ServeAnchor::OutsideWindow);
     assert_eq!(bond.last_served.as_verify_operand(), None);
 }
 
@@ -210,7 +216,7 @@ fn fixture_source() -> EmissionClaimSource {
             // decode to if the read were ever defaulted, so a fixture
             // carrying 0 could not tell the two apart.
             bad_interval_count: 2,
-            last_served: ServeAnchor::NeverServed,
+            last_served: ServeAnchor::OutsideWindow,
         }),
         epochs: vec![
             EpochSnapshot {

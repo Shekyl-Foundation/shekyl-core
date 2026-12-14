@@ -161,7 +161,7 @@ impl ReleaseRecordState {
 
         // The predicate is called unconditionally, on the operand form
         // `as_verify_operand` produces and nothing else. A tempting shortening
-        // is to note that it cannot refuse a never-served record
+        // is to note that it cannot refuse a record with no pass in the window
         // (`release_cooldown_elapsed(None, ..)` is `true`) and wrap it in a
         // `ServedAt` match. That trades a wrong message for a missing check:
         // if the absent arm ever moved, the match would *skip* the predicate

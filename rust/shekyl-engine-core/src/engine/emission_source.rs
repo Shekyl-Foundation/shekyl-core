@@ -111,7 +111,9 @@ pub struct EpochSnapshot {
 /// arrived", and that fact must be *fail-closed*: it would otherwise flow into
 /// the same permissive branch and report an irreversible exit as ready on a
 /// value the wallet never received. The wire therefore says the distinction
-/// (`served_epoch: null` is "never served", RK-D23) instead of leaving it
+/// (`served_epoch: null` is "no pass inside the cooldown's window", RK-D23:
+/// the record never passed a draw, or its last pass is older than the
+/// window) instead of leaving it
 /// inferred, the strict decode requires the member (an absent one is no
 /// reply, never a default), and this type has no variant for "unknown" — so
 /// the unsafe state cannot be constructed here at all, rather than being
@@ -121,8 +123,9 @@ pub struct EpochSnapshot {
 /// have collapsed the same two facts one layer lower.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServeAnchor {
-    /// The daemon reported that no shard on this record has served.
-    NeverServed,
+    /// The daemon reported no pass inside the release cooldown's window: the
+    /// record never passed a draw, or its last pass is older than the window.
+    OutsideWindow,
     /// The daemon's folded whole-record anchor.
     ServedAt(u64),
 }
@@ -132,11 +135,11 @@ impl ServeAnchor {
     ///
     /// The single place this becomes an `Option`, so every `None` reaching
     /// `release_cooldown_elapsed` provably came from a daemon that said
-    /// "never served" — not from a missing field.
+    /// "no pass inside the window" — not from a missing field.
     #[must_use]
     pub const fn as_verify_operand(self) -> Option<u64> {
         match self {
-            Self::NeverServed => None,
+            Self::OutsideWindow => None,
             Self::ServedAt(epoch) => Some(epoch),
         }
     }
@@ -147,7 +150,7 @@ impl ServeAnchor {
 impl fmt::Display for ServeAnchor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NeverServed => f.write_str("never"),
+            Self::OutsideWindow => f.write_str("outside the cooldown's window"),
             Self::ServedAt(epoch) => write!(f, "epoch {epoch}"),
         }
     }
@@ -402,13 +405,14 @@ impl EmissionClaimSource {
                     claimed_settlement_epochs,
                     bonded_total_atomic: amount(&reply.bond_total),
                     bad_interval_count: to_usize(reply.failure_count.0, "failure_count")?,
-                    // `null` is the daemon's word for "never served" — a fact
+                    // `null` is the daemon's word for "no pass inside the
+                    // cooldown's window" — a fact
                     // only the daemon holds. An absent member never reaches
                     // here: the decode refused it (see `ServeAnchor`).
                     last_served: reply
                         .served_epoch
                         .0
-                        .map_or(ServeAnchor::NeverServed, |epoch| {
+                        .map_or(ServeAnchor::OutsideWindow, |epoch| {
                             ServeAnchor::ServedAt(epoch.0)
                         }),
                 })
