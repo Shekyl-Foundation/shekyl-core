@@ -14,7 +14,8 @@
 //! an operator. The walk is that life on the production schedule, which
 //! the wallet server never leaves:
 //!
-//! 1. one `stake` call, posture `support_complete_tree`, while no shard is
+//! 1. one `stake` call, posture `support_complete_tree`, at the height its
+//!    genesis funds unlock (the mined-money window), while no shard is
 //!    final;
 //! 2. the server restarted between the funding and the due, opening the
 //!    wallet at start, and the stake still in flight;
@@ -150,7 +151,12 @@ async fn a_seed_enrols_unattended_and_serves_past_the_discard() {
     let mut rig = Rig::start(SEED_BYTE).await;
     let logs = tempfile::tempdir().expect("log dir");
 
-    // (1) One call, while no shard is final.
+    // (1) One call, at the height a seed enrols: its genesis funds unlock
+    // after the mined-money window, and no shard is final yet.
+    let unlock = shekyl_chain_rules::RuleSet::GENESIS
+        .mined_money_unlock_window()
+        .to_raw();
+    rig.round(unlock).await;
     no_shard_final(&rig, "when the seed stakes").await;
     let slot = stake(&rig).await;
 
