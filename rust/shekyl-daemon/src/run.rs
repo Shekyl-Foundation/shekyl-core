@@ -30,7 +30,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 use shekyl_daemon_config::sections::{log_location_writable, DaemonConfig};
-use shekyl_daemon_config::{announce, marker, Lock, Platform, TABLE};
+use shekyl_daemon_config::{announce, marker, ConsoleSession, Lock, Platform, TABLE};
 use shekyl_options::{read_cli, Cli, Code, Diagnostic};
 use shekyl_runtime::{RuntimeBudget, ThreadName};
 use shekyl_spawn::owning::OwningConnection;
@@ -38,10 +38,18 @@ use shekyl_spawn::owning::OwningConnection;
 use shekyl_daemon_config::{load, Loaded};
 
 use crate::options::DaemonOptions;
+use crate::service::Starter;
 use crate::{help, levers, network, notify, stop, tor, verify};
 use shekyl_daemon_rpc::options::OptionsHandle;
 
 pub use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_REFUSED};
+
+/// Whether `cli` gave `session`. The name is the table's.
+fn gave(cli: &Cli, session: ConsoleSession) -> bool {
+    cli.given
+        .iter()
+        .any(|given| given.row.name == session.name())
+}
 
 /// One line for the operator. Help and version use standard output; a
 /// refusal or a failure uses standard error. A closed stream does not
@@ -146,9 +154,14 @@ pub type LoadStep = fn(Cli, &Platform) -> Result<Loaded, Vec<Diagnostic>>;
 
 /// The whole sequence, returning the exit status. `platform` is the
 /// account's and the machine's roots, so a test can run it without an
-/// account.
+/// account. On Windows a start with `service` runs under the service
+/// manager's dispatcher (RT-W14 D1).
 #[must_use]
 pub fn main(args: &[OsString], platform: &Platform) -> i32 {
+    #[cfg(windows)]
+    if crate::service::answers_the_service_manager(args) {
+        return crate::service::serve(args, platform);
+    }
     main_loading(args, platform, load)
 }
 
@@ -162,7 +175,23 @@ pub fn main(args: &[OsString], platform: &Platform) -> i32 {
 pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i32 {
     // Before any handler: what this process can know about an inherited
     // ignore. On Unix those are `SIGINT`'s and `SIGHUP`'s dispositions.
-    let inherited = shekyl_process::stop::Inherited::at_start();
+    sequence(
+        args,
+        platform,
+        load,
+        &Starter::console(shekyl_process::stop::Inherited::at_start()),
+    )
+}
+
+/// The sequence, reporting to `starter` as it goes: a step of the start,
+/// the node reachable, a step of the stop.
+pub(crate) fn sequence(
+    args: &[OsString],
+    platform: &Platform,
+    load: LoadStep,
+    starter: &Starter,
+) -> i32 {
+    let inherited = starter.inherited();
     let mut end = StartEnd::Stderr;
     let (program, rest) = match args.split_first() {
         Some((p, rest)) => (p.clone(), rest.to_vec()),
@@ -173,6 +202,11 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         Ok(cli) => cli,
         Err(ds) => return end.refuse(&ds),
     };
+    // A Windows service has no standard error anyone reads: until the
+    // configuration names its log file, a refusal goes to the default one.
+    if let Some(log) = starter.early_log(&cli, platform) {
+        end = StartEnd::LogFile(log);
+    }
     // The owning connection, adopted before anything else this process does
     // (IG-Q106): close-on-exec or not inheritable before any child can be
     // spawned, so none holds a copy that outlives the daemon.
@@ -195,14 +229,14 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     // The build identity, from the one home every binary reads (DC-Q20).
     let release_name = shekyl_version::RELEASE_NAME;
     let version_full = shekyl_version::VERSION_FULL;
-    if cli.given.iter().any(|g| g.row.name == "help") {
+    if gave(&cli, ConsoleSession::Help) {
         print!(
             "{}",
             help::render(&TABLE, &program, release_name, version_full)
         );
         return 0;
     }
-    if cli.given.iter().any(|g| g.row.name == "version") {
+    if gave(&cli, ConsoleSession::Version) {
         tell(
             &mut std::io::stdout(),
             &format!(
@@ -229,6 +263,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     if !config.session.verify {
         end = StartEnd::LogFile(config.logging.file.clone());
     }
+    starter.step();
 
     // The walk (IG-Q59): every refusal a start makes before it creates
     // anything, with nothing created. The check prints its verdict and
@@ -241,6 +276,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         return verify::accept(&resolved, &config_file, &config, &walked.warnings);
     }
     let network_id = walked.network_id;
+    starter.step();
 
     // The lock, the marker (read again under the lock, written when
     // absent), the log location.
@@ -295,6 +331,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     if let Err(d) = log_location_writable(&config.logging.file) {
         return end.refuse(&[d]);
     }
+    starter.step();
 
     // Logging, from its section; then the announcements, to standard error
     // and the log file whatever the level (IG-14).
@@ -349,7 +386,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     // first start, its enrolled set, a service's console key (RT-O34).
     let channel = shekyl_daemon_rpc::channel::ChannelSetup {
         data_dir: config.data_dir.clone(),
-        network_id,
+        network,
         service: config.run_mode == shekyl_daemon_config::RunMode::Service,
         service_rendezvous: walked.service_rendezvous.clone(),
         instance: config.rpc.instance.clone(),
@@ -370,6 +407,8 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
             return end.rpc_fault(e, &config.data_dir, "the RPC channel cannot start");
         }
     };
+
+    starter.step();
 
     // The settlement schedule, armed before the node whose first epoch
     // arithmetic would latch it exists; a value the owner refuses is the
@@ -403,6 +442,10 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         request_stop: Arc::new(stop::request_stop),
         plan: network::plan(&config, network_id),
         supervisor: Some(tor_feeds),
+        // The open of a store the last stop did not close is a repair
+        // as long as the file; under the service manager its work is the
+        // start's checkpoints.
+        progress: starter.store_progress(),
     }) {
         Ok(node) => node,
         Err(error) => {
@@ -421,6 +464,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     for bound in &node.network().listening().clearnet {
         tracing::info!(target: "global", "clearnet bound to {bound}");
     }
+    starter.step();
 
     // The supervision runtime: the stop latch's wait, the notify runner
     // (§2.10) and the Tor supervisor. The stop streams live on
@@ -459,7 +503,10 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
             return end.fail(format!("the owning connection could not be watched: {e}"));
         }
     };
-    let status = supervise(&config, &pool, options, node, tor_inbox, prepared, ready);
+    let status = supervise(
+        &config, &pool, options, node, tor_inbox, prepared, ready, starter,
+    );
+    starter.stopping();
     pool.shutdown_background();
     drop(lock);
     // Last: every sink is a queue, and the lines logged up to here (the
@@ -495,6 +542,10 @@ enum RunWait {
 /// The wait runs on `pool`. The teardown runs on this thread, outside any
 /// async context, because the RPC's stop blocks on its own runtime's drain
 /// and a runtime cannot be entered from inside another's `block_on`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the run's parts, each moved or borrowed once"
+)]
 fn supervise(
     config: &DaemonConfig,
     pool: &shekyl_runtime::Pool,
@@ -503,6 +554,7 @@ fn supervise(
     tor_inbox: tor::Prepared,
     prepared: shekyl_daemon_rpc::run::Prepared,
     ready: Option<OwningConnection>,
+    starter: &Starter,
 ) -> i32 {
     // The RPC, bound before anything is announced as up. A refusal is a
     // failed start: the node is torn down the one way. The owner's socket
@@ -529,8 +581,13 @@ fn supervise(
             Some(StartEnd::Logger.rpc_fault(fault, &config.data_dir, "the RPC did not start")),
         ),
     };
-    // The owner's leg is bound, served and published: the starting process
-    // may call. A failed write is that process gone, which the watch reports.
+    // The owner's leg is bound, served and published, and a service's
+    // record with it: the starting process, or any client of a service,
+    // may call. A failed write is that process gone, which the watch
+    // reports.
+    if rpc.is_some() {
+        starter.running();
+    }
     if let (Some(_), Some(mut ready)) = (&rpc, ready) {
         if let Err(e) = ready.write_ready() {
             tracing::debug!(target: "daemon", "the ready line was not written: {e}");
@@ -549,7 +606,7 @@ fn supervise(
         &config.tor,
         config.clearnet_on(),
         config.network.ports().p2p,
-        &config.data_dir,
+        tor::root(&config.data_dir, config.run_mode),
         pool.handle(),
         node.network().clone(),
     );
@@ -563,7 +620,7 @@ fn supervise(
         note_run(&mut preserve_status, wait);
     }
     notify_driver.abort();
-    let status = finish(pool, supervisor, rpc, preserve_status, node);
+    let status = finish(pool, supervisor, rpc, preserve_status, node, starter);
     exit_status(refused, status)
 }
 
@@ -590,16 +647,20 @@ fn finish(
     rpc: Option<shekyl_daemon_rpc::run::Running>,
     preserve_status: bool,
     node: shekyl_node::Node,
+    starter: &Starter,
 ) -> i32 {
     // Before the network closes. The owner's end reads a stop that is
     // already asked as a stop; a port dropped first would be a failure.
+    starter.stopping();
     node.request_sync_stop();
     if let Some(rpc) = rpc {
         rpc.stop();
     }
+    starter.stopping();
     let closing = std::time::Instant::now();
     drop(node);
     let closed_in = closing.elapsed();
+    starter.stopping();
     let managed = supervisor.managed();
     pool.block_on(supervisor.shutdown());
     if managed {

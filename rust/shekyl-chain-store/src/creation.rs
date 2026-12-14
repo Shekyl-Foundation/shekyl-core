@@ -48,11 +48,11 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read};
-use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
 use redb::ReadTransaction;
 
+use crate::backend::{Gate, Gated};
 use crate::store::{EngineError, StoreError};
 
 /// The bytes redb's initialization flushes, at the default page and region
@@ -296,7 +296,7 @@ fn probe_claim(path: &Path) -> Result<(), redb::DatabaseError> {
     let backend = redb::backends::FileBackend::new(file)?;
     let mut builder = redb::Builder::new();
     builder.set_repair_callback(redb::RepairSession::abort);
-    match builder.create_with_backend(ClaimProbe(backend)) {
+    match builder.create_with_backend(Gated::new(backend, ClaimProbe)) {
         Err(redb::DatabaseError::DatabaseAlreadyOpen) => {
             Err(redb::DatabaseError::DatabaseAlreadyOpen)
         }
@@ -304,79 +304,19 @@ fn probe_claim(path: &Path) -> Result<(), redb::DatabaseError> {
     }
 }
 
-/// A store file as the engine sees it during [`probe_claim`]: reads and
-/// locks reach the file, and every write is refused.
+/// The gate of a store file during [`probe_claim`]: reads and locks reach
+/// the file, and every write is refused.
 #[derive(Debug)]
-struct ClaimProbe(redb::backends::FileBackend);
+struct ClaimProbe;
 
-/// The refusal [`ClaimProbe`] answers a write with.
-fn write_refused() -> io::Error {
-    io::Error::new(ErrorKind::PermissionDenied, "a claim probe writes nothing")
-}
+impl Gate for ClaimProbe {
+    fn read(&self) {}
 
-impl redb::StorageBackend for ClaimProbe {
-    fn len(&self) -> io::Result<u64> {
-        self.0.len()
-    }
-
-    fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
-        self.0.read(offset, out)
-    }
-
-    fn set_len(&self, _len: u64) -> io::Result<()> {
-        Err(write_refused())
-    }
-
-    fn sync_data(&self) -> io::Result<()> {
-        Err(write_refused())
-    }
-
-    fn write(&self, _offset: u64, _data: &[u8]) -> io::Result<()> {
-        Err(write_refused())
-    }
-
-    fn close(&self) -> io::Result<()> {
-        self.0.close()
-    }
-
-    fn try_lock_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> Result<bool, redb::BackendError> {
-        self.0.try_lock_range(start, end)
-    }
-
-    fn try_lock_shared_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> Result<bool, redb::BackendError> {
-        self.0.try_lock_shared_range(start, end)
-    }
-
-    fn lock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<(), redb::BackendError> {
-        self.0.lock_range(start, end)
-    }
-
-    fn lock_shared_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> Result<(), redb::BackendError> {
-        self.0.lock_shared_range(start, end)
-    }
-
-    fn unlock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<(), redb::BackendError> {
-        self.0.unlock_range(start, end)
-    }
-
-    fn query_lock_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> Result<bool, redb::BackendError> {
-        self.0.query_lock_range(start, end)
+    fn write(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "a claim probe writes nothing",
+        ))
     }
 }
 

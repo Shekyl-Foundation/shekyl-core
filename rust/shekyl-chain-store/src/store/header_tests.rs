@@ -777,6 +777,7 @@ fn a_creation_cut_off_before_its_seal_is_finished_by_the_next_open() {
         ApplyPolicy::Full,
         production_horizons(),
         GenesisAdmission::Unpinned,
+        &OpenProgress::none(),
     )
     .expect("the creation is finished");
     assert_eq!(cut, Some(CutShort::Unsealed));

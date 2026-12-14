@@ -146,6 +146,30 @@ const STATE_FILES: &[CacheFile] = &[CacheFile {
 /// onion's service id. Not the per-boot sweep's prefix.
 pub const GUARD_STATE_PREFIX: &str = "tor-guard-state-";
 
+/// Who may reach a kept directory (the directory cache, a persistent
+/// onion's guard state) and each file this module writes, there or into a
+/// per-boot directory. The node's run mode decides it.
+///
+/// On Unix the two are the same: the directory is `0700` and each file
+/// `0600`, this account's alone. A service's home is its own account's
+/// there, and the superuser removes it. On Windows they differ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeptAccess {
+    /// This account alone: a node run by its operator, whose data directory
+    /// may sit under a parent other accounts can read. On Windows the
+    /// directory is created owner-only and protected, and each file
+    /// owner-only.
+    OwnerOnly,
+    /// The access list of the home above, inherited: a Windows service's.
+    /// Its network directory admits the service, SYSTEM and Administrators
+    /// alone and passes nothing broader down (D3 of
+    /// `RPC_CHANNEL_RT_W14_PREFLIGHT.md`). A directory there that shut out
+    /// SYSTEM and Administrators would protect nothing from them, who can
+    /// take ownership, and would keep `service daemon remove --data` from
+    /// deleting the service's data.
+    Home,
+}
+
 /// A persistent onion's guards across boots (`TSR-Q2` as amended, Rick,
 /// 2026-11-21): Tor's `state` file, kept in a directory named by the onion's
 /// service id.
@@ -166,15 +190,17 @@ pub const GUARD_STATE_PREFIX: &str = "tor-guard-state-";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuardState {
     path: PathBuf,
+    access: KeptAccess,
 }
 
 impl GuardState {
     /// The guard state of the onion `service_id`, under `parent` beside the
     /// directory cache.
     #[must_use]
-    pub fn for_onion(parent: &Path, service_id: &str) -> Self {
+    pub fn for_onion(parent: &Path, service_id: &str, access: KeptAccess) -> Self {
         Self {
             path: parent.join(format!("{GUARD_STATE_PREFIX}{service_id}")),
+            access,
         }
     }
 
@@ -184,8 +210,9 @@ impl GuardState {
         &self.path
     }
 
-    /// Create this directory owner-only, or accept it when it already is a
-    /// real directory. The guard manager's own state file is kept here too
+    /// Create this directory with its [`KeptAccess`], or accept it when it
+    /// already is a real directory. The guard manager's own state file is
+    /// kept here too
     /// (`TSR-W1`), beside Tor's `state`, so it is there before the first
     /// pin's save.
     ///
@@ -194,7 +221,7 @@ impl GuardState {
     /// The directory cannot be made, or the name is a symbolic link or not
     /// a directory.
     pub fn ensure(&self) -> io::Result<()> {
-        ensure_directory(&self.path)
+        ensure_directory(&self.path, self.access)
     }
 
     /// Copy the kept `state` into `data_dir`, a fresh per-boot directory.
@@ -204,19 +231,19 @@ impl GuardState {
     ///
     /// The copy's write into `data_dir` failed.
     pub fn copy_into(&self, data_dir: &Path) -> io::Result<bool> {
-        Ok(!copy_files(&self.path, data_dir, STATE_FILES)?.is_empty())
+        Ok(!copy_files(&self.path, data_dir, STATE_FILES, self.access)?.is_empty())
     }
 
     /// Keep `data_dir`'s `state`, replacing the previous one; the directory
-    /// is made owner-only first.
+    /// is made first ([`Self::ensure`]).
     ///
     /// # Errors
     ///
     /// The directory cannot be made, or the write-back failed; the previous
     /// file stays.
     pub fn save_from(&self, data_dir: &Path) -> io::Result<()> {
-        ensure_directory(&self.path)?;
-        save_files(data_dir, &self.path, STATE_FILES)
+        ensure_directory(&self.path, self.access)?;
+        save_files(data_dir, &self.path, STATE_FILES, self.access)
     }
 }
 
@@ -248,13 +275,18 @@ fn directory_nofollow() -> i32 {
 #[derive(Clone, Debug)]
 pub struct DirectoryCache {
     path: PathBuf,
+    access: KeptAccess,
 }
 
 impl DirectoryCache {
-    /// The cache at `path`. The directory need not exist yet.
+    /// The cache at `path`, its directory and the files it writes made with
+    /// `access`. The directory need not exist yet.
     #[must_use]
-    pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+    pub fn at(path: impl Into<PathBuf>, access: KeptAccess) -> Self {
+        Self {
+            path: path.into(),
+            access,
+        }
     }
 
     /// The directory this cache names.
@@ -263,10 +295,10 @@ impl DirectoryCache {
         &self.path
     }
 
-    /// Create this directory owner-only, or accept it when it already is a
-    /// real directory. A symbolic link is an error.
+    /// Create this directory with its [`KeptAccess`], or accept it when it
+    /// already is a real directory. A symbolic link is an error.
     pub fn ensure(&self) -> io::Result<()> {
-        ensure_directory(&self.path)
+        ensure_directory(&self.path, self.access)
     }
 
     /// Whether any of the four names is a regular file within its limit.
@@ -293,14 +325,14 @@ impl DirectoryCache {
     /// Copy the four names into `data_dir`. A refused file is skipped.
     /// `Err` is a failure to write `data_dir`.
     pub fn copy_into(&self, data_dir: &Path) -> io::Result<Vec<&'static str>> {
-        copy_files(&self.path, data_dir, FILES)
+        copy_files(&self.path, data_dir, FILES, self.access)
     }
 
     /// Write the four names from `data_dir` back here. This directory must
     /// already be a real directory ([`Self::ensure`]). A refused source leaves
     /// that name's previous file.
     pub fn save_from(&self, data_dir: &Path) -> io::Result<()> {
-        save_files(data_dir, &self.path, FILES)
+        save_files(data_dir, &self.path, FILES, self.access)
     }
 }
 
@@ -310,12 +342,8 @@ impl DirectoryCache {
 /// test build may install the job lane's seed. A production build with an
 /// empty own cache installs nothing. A data directory that already holds a
 /// copyable file installs nothing either: that is a boot already in progress.
-pub fn install_into(own_cache: &Path, data_dir: &Path) -> io::Result<Vec<&'static str>> {
-    install_from(
-        &DirectoryCache::at(own_cache),
-        job_cache().as_ref(),
-        data_dir,
-    )
+pub fn install_into(own_cache: &DirectoryCache, data_dir: &Path) -> io::Result<Vec<&'static str>> {
+    install_from(own_cache, job_cache().as_ref(), data_dir)
 }
 
 fn install_from(
@@ -324,7 +352,7 @@ fn install_from(
     data_dir: &Path,
 ) -> io::Result<Vec<&'static str>> {
     match source_for(own, job) {
-        Some(source) => copy_into_fresh(source, data_dir),
+        Some(source) => copy_into_fresh(source, data_dir, own.access),
         None => Ok(Vec::new()),
     }
 }
@@ -342,16 +370,21 @@ fn source_for<'a>(
     }
 }
 
-/// Copy `source` when `data_dir` does not already hold a cache file.
+/// Copy `source` when `data_dir` does not already hold a cache file, each
+/// file written with `access`, the run's.
 ///
 /// The second check is what keeps two sources from mixing: an own cache that
 /// supplied three names cannot be topped up from the job seed's fourth, and a
 /// respawn into a kept directory copies nothing.
-fn copy_into_fresh(source: &DirectoryCache, data_dir: &Path) -> io::Result<Vec<&'static str>> {
+fn copy_into_fresh(
+    source: &DirectoryCache,
+    data_dir: &Path,
+    access: KeptAccess,
+) -> io::Result<Vec<&'static str>> {
     if holds_a_cache_file(data_dir) {
         return Ok(Vec::new());
     }
-    source.copy_into(data_dir)
+    copy_files(&source.path, data_dir, FILES, access)
 }
 
 #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
@@ -360,7 +393,7 @@ fn job_cache() -> Option<DirectoryCache> {
     if path.is_empty() {
         return None;
     }
-    Some(DirectoryCache::at(path))
+    Some(DirectoryCache::at(path, KeptAccess::OwnerOnly))
 }
 
 #[cfg(not(any(test, feature = "unpinned-tor-for-tests")))]
@@ -368,35 +401,18 @@ fn job_cache() -> Option<DirectoryCache> {
     None
 }
 
-/// Copy the cache into `data_dir`.
-///
-/// A missing cache directory, a directory that is not a real directory, and
-/// each refused file are an empty contribution. `Err` is a failure to write
-/// `data_dir`, which the caller created and owns.
-pub fn copy_into(cache_dir: &Path, data_dir: &Path) -> io::Result<Vec<&'static str>> {
-    copy_files(cache_dir, data_dir, FILES)
-}
-
-/// After a clean stop, write the four names from `data_dir` back into
-/// `cache_dir`. `cache_dir` must already be a real directory
-/// ([`ensure_directory`]). A refused source leaves that name's previous file
-/// untouched.
-pub fn save_from(data_dir: &Path, cache_dir: &Path) -> io::Result<()> {
-    save_files(data_dir, cache_dir, FILES)
-}
-
-/// Create `path` as an owner-only directory, or accept it when it already is
-/// a real directory. A symbolic link is an error: the cache is never the
-/// directory a link points at. Unix sets the mode on an existing directory.
-/// Windows applies the owner-only access list at create and does not rewrite
-/// an existing directory's access list.
-pub fn ensure_directory(path: &Path) -> io::Result<()> {
+/// Create `path` with `access` ([`KeptAccess`]), or accept it when it
+/// already is a real directory. A symbolic link is an error: the cache is
+/// never the directory a link points at. Unix sets the mode on an existing
+/// directory. Windows applies the access list at create and does not
+/// rewrite an existing directory's.
+pub fn ensure_directory(path: &Path, access: KeptAccess) -> io::Result<()> {
     if open_real_dir(path).is_ok() {
         #[cfg(unix)]
         restrict_existing(path)?;
         return Ok(());
     }
-    match create_owner_only(path) {
+    match create_kept(path, access) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
@@ -409,9 +425,9 @@ pub fn ensure_directory(path: &Path) -> io::Result<()> {
 
 /// Set an existing directory to [`DIR_MODE`].
 ///
-/// Windows has no mode bits. The owner-only access list is applied by
-/// `CreateDirectoryW` in [`create_owner_only`], and [`open_real_dir`] has
-/// already refused a reparse point.
+/// Windows has no mode bits. The access list is applied at create
+/// ([`create_kept`]), and [`open_real_dir`] has already refused a reparse
+/// point.
 #[cfg(unix)]
 fn restrict_existing(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -427,7 +443,7 @@ pub fn copy_job_cache_into(data_dir: &Path) {
     let Some(job) = job_cache() else {
         return;
     };
-    drop(copy_into_fresh(&job, data_dir));
+    drop(copy_into_fresh(&job, data_dir, KeptAccess::OwnerOnly));
 }
 
 /// Publish `saved` as the job lane's seed. `saved` is the cache a clean stop
@@ -441,13 +457,14 @@ pub fn publish_job_seed(saved: &Path) {
     if job.ensure().is_err() {
         return;
     }
-    drop(DirectoryCache::at(saved).copy_into(job.path()));
+    drop(DirectoryCache::at(saved, KeptAccess::OwnerOnly).copy_into(job.path()));
 }
 
 fn copy_files(
     cache_dir: &Path,
     data_dir: &Path,
     files: &[CacheFile],
+    access: KeptAccess,
 ) -> io::Result<Vec<&'static str>> {
     if open_real_dir(cache_dir).is_err() {
         return Ok(Vec::new());
@@ -457,19 +474,24 @@ fn copy_files(
         let Some(bytes) = read_named(cache_dir, file.name, file.limit) else {
             continue;
         };
-        place(data_dir, file.name, &bytes, Durability::Launch)?;
+        place(data_dir, file.name, &bytes, Durability::Launch, access)?;
         copied.push(file.name);
     }
     Ok(copied)
 }
 
-fn save_files(data_dir: &Path, cache_dir: &Path, files: &[CacheFile]) -> io::Result<()> {
+fn save_files(
+    data_dir: &Path,
+    cache_dir: &Path,
+    files: &[CacheFile],
+    access: KeptAccess,
+) -> io::Result<()> {
     open_real_dir(data_dir)?;
     for file in files {
         let Some(bytes) = read_named(data_dir, file.name, file.limit) else {
             continue;
         };
-        place(cache_dir, file.name, &bytes, Durability::Save)?;
+        place(cache_dir, file.name, &bytes, Durability::Save, access)?;
     }
     Ok(())
 }
@@ -501,7 +523,13 @@ struct Staged {
 }
 
 /// Write `bytes` to the temporary name and leave the destination alone.
-fn stage(dir: &Path, name: &str, bytes: &[u8], durability: Durability) -> io::Result<Staged> {
+fn stage(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    durability: Durability,
+    access: KeptAccess,
+) -> io::Result<Staged> {
     let partial = dir.join(partial_name(name));
     // A leftover from a save that did not finish. `remove_file` on a symlink
     // removes the link, not whatever it names.
@@ -512,18 +540,23 @@ fn stage(dir: &Path, name: &str, bytes: &[u8], durability: Durability) -> io::Re
     }
     #[cfg(unix)]
     {
+        let _ = access;
         let mut file = create_exclusive(&partial)?;
         file.write_all(bytes)?;
         if durability == Durability::Save {
             file.sync_all()?;
         }
     }
-    // The owner-only, unlabelled descriptor a cache file has always had,
-    // set in the creating call.
+    // The owner-only, unlabelled descriptor, or none of its own under a
+    // service's home ([`KeptAccess`]), set in the creating call.
     #[cfg(windows)]
     let handle = {
         use shekyl_win_sec::replace::{create_staged, StagedDescriptor};
-        let handle = create_staged(&partial, StagedDescriptor::PrivateFile)?;
+        let descriptor = match access {
+            KeptAccess::OwnerOnly => StagedDescriptor::PrivateFile,
+            KeptAccess::Home => StagedDescriptor::Inherited,
+        };
+        let handle = create_staged(&partial, descriptor)?;
         let mut file = handle.file();
         file.write_all(bytes)?;
         if durability == Durability::Save {
@@ -585,8 +618,26 @@ fn commit(staged: Staged) -> io::Result<()> {
     }
 }
 
-fn place(dir: &Path, name: &str, bytes: &[u8], durability: Durability) -> io::Result<()> {
-    commit(stage(dir, name, bytes, durability)?)
+fn place(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    durability: Durability,
+    access: KeptAccess,
+) -> io::Result<()> {
+    commit(stage(dir, name, bytes, durability, access)?)
+}
+
+/// Create one kept directory: owner-only on Unix whatever `access` is; on
+/// Windows owner-only, or inheriting the home's access list.
+fn create_kept(path: &Path, access: KeptAccess) -> io::Result<()> {
+    #[cfg(windows)]
+    if access == KeptAccess::Home {
+        return fs::create_dir(path);
+    }
+    #[cfg(unix)]
+    let _ = access;
+    create_owner_only(path)
 }
 
 #[allow(unsafe_code)]
@@ -927,10 +978,16 @@ mod tests {
             .unwrap()
             .set_len(CONSENSUS_LIMIT + 1)
             .unwrap();
-        assert_eq!(DirectoryCache::at(&cache).copy_bytes(), 1000);
-        assert!(!DirectoryCache::at(parent.path().join("missing")).holds_a_file());
         assert_eq!(
-            DirectoryCache::at(parent.path().join("missing")).copy_bytes(),
+            DirectoryCache::at(&cache, KeptAccess::OwnerOnly).copy_bytes(),
+            1000
+        );
+        assert!(
+            !DirectoryCache::at(parent.path().join("missing"), KeptAccess::OwnerOnly)
+                .holds_a_file()
+        );
+        assert_eq!(
+            DirectoryCache::at(parent.path().join("missing"), KeptAccess::OwnerOnly).copy_bytes(),
             0
         );
     }
@@ -942,14 +999,21 @@ mod tests {
         let (_parent, cache, data) = dirs();
         let name = "cached-certs";
         fs::write(cache.join(name), b"abcd").unwrap();
-        let copied = copy_files(&cache, &data, &[cache_file(name, 4)]).unwrap();
+        let copied =
+            copy_files(&cache, &data, &[cache_file(name, 4)], KeptAccess::OwnerOnly).unwrap();
         assert_eq!(copied, vec![name]);
         assert_eq!(fs::read(data.join(name)).unwrap(), b"abcd");
 
         fs::write(cache.join(name), b"abcde").unwrap();
         let fresh = data.join("next");
         fs::create_dir(&fresh).unwrap();
-        let copied = copy_files(&cache, &fresh, &[cache_file(name, 4)]).unwrap();
+        let copied = copy_files(
+            &cache,
+            &fresh,
+            &[cache_file(name, 4)],
+            KeptAccess::OwnerOnly,
+        )
+        .unwrap();
         assert!(copied.is_empty());
         assert!(!fresh.join(name).exists());
         assert_eq!(fs::read(cache.join(name)).unwrap(), b"abcde");
@@ -961,7 +1025,9 @@ mod tests {
         // would gain an entry of that name.
         let (_parent, cache, data) = dirs();
         fs::create_dir(cache.join("cached-certs")).unwrap();
-        let copied = copy_into(&cache, &data).unwrap();
+        let copied = DirectoryCache::at(&cache, KeptAccess::OwnerOnly)
+            .copy_into(&data)
+            .unwrap();
         assert!(copied.is_empty());
         assert!(!data.join("cached-certs").exists());
     }
@@ -973,7 +1039,9 @@ mod tests {
         let (_parent, cache, data) = dirs();
         fs::write(cache.join("state"), b"guards").unwrap();
         fs::write(cache.join("cached-certs"), b"certs").unwrap();
-        let copied = copy_into(&cache, &data).unwrap();
+        let copied = DirectoryCache::at(&cache, KeptAccess::OwnerOnly)
+            .copy_into(&data)
+            .unwrap();
         assert_eq!(copied, vec!["cached-certs"]);
         assert!(!data.join("state").exists());
         assert_eq!(fs::read(data.join("cached-certs")).unwrap(), b"certs");
@@ -988,8 +1056,8 @@ mod tests {
     #[test]
     fn a_persistent_onions_guards_return_to_it_alone() {
         let (parent, cache, data) = dirs();
-        let ours = GuardState::for_onion(parent.path(), "ours");
-        let theirs = GuardState::for_onion(parent.path(), "theirs");
+        let ours = GuardState::for_onion(parent.path(), "ours", KeptAccess::OwnerOnly);
+        let theirs = GuardState::for_onion(parent.path(), "theirs", KeptAccess::OwnerOnly);
         assert!(
             !ours.copy_into(&data).unwrap(),
             "a first boot copies nothing"
@@ -1021,7 +1089,7 @@ mod tests {
     #[test]
     fn a_kept_state_that_is_a_link_or_oversize_is_missing() {
         let (parent, _cache, data) = dirs();
-        let ours = GuardState::for_onion(parent.path(), "ours");
+        let ours = GuardState::for_onion(parent.path(), "ours", KeptAccess::OwnerOnly);
         fs::create_dir(ours.path()).unwrap();
         let elsewhere = parent.path().join("elsewhere");
         fs::write(&elsewhere, b"not ours").unwrap();
@@ -1042,7 +1110,9 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let data = parent.path().join("data");
         fs::create_dir(&data).unwrap();
-        let copied = copy_into(&parent.path().join("absent"), &data).unwrap();
+        let copied = DirectoryCache::at(parent.path().join("absent"), KeptAccess::OwnerOnly)
+            .copy_into(&data)
+            .unwrap();
         assert!(copied.is_empty());
     }
 
@@ -1055,7 +1125,14 @@ mod tests {
         let name = "cached-certs";
         let dest = cache.join(name);
         fs::write(&dest, b"old-cache-complete").unwrap();
-        let staged = stage(&cache, name, b"new-cache-complete-bytes", Durability::Save).unwrap();
+        let staged = stage(
+            &cache,
+            name,
+            b"new-cache-complete-bytes",
+            Durability::Save,
+            KeptAccess::OwnerOnly,
+        )
+        .unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"old-cache-complete");
         assert!(cache.join(partial_name(name)).is_file());
         commit(staged).unwrap();
@@ -1070,7 +1147,9 @@ mod tests {
         fs::write(cache.join("state"), b"keep-me").unwrap();
         fs::write(data.join("cached-certs"), b"new").unwrap();
         fs::write(data.join("state"), b"guards").unwrap();
-        save_from(&data, &cache).unwrap();
+        DirectoryCache::at(&cache, KeptAccess::OwnerOnly)
+            .save_from(&data)
+            .unwrap();
         assert_eq!(fs::read(cache.join("cached-certs")).unwrap(), b"new");
         assert_eq!(fs::read(cache.join("state")).unwrap(), b"keep-me");
     }
@@ -1080,7 +1159,13 @@ mod tests {
         let (_parent, cache, data) = dirs();
         fs::write(cache.join("cached-certs"), b"kept").unwrap();
         fs::write(data.join("cached-certs"), b"too-big").unwrap();
-        save_files(&data, &cache, &[cache_file("cached-certs", 3)]).unwrap();
+        save_files(
+            &data,
+            &cache,
+            &[cache_file("cached-certs", 3)],
+            KeptAccess::OwnerOnly,
+        )
+        .unwrap();
         assert_eq!(fs::read(cache.join("cached-certs")).unwrap(), b"kept");
     }
 
@@ -1093,7 +1178,9 @@ mod tests {
         let canary = cache.join("canary");
         fs::write(&canary, b"do-not-follow").unwrap();
         std::os::unix::fs::symlink(&canary, cache.join("cached-certs")).unwrap();
-        let copied = copy_into(&cache, &data).unwrap();
+        let copied = DirectoryCache::at(&cache, KeptAccess::OwnerOnly)
+            .copy_into(&data)
+            .unwrap();
         assert!(copied.is_empty());
         assert!(!data.join("cached-certs").exists());
         assert_eq!(fs::read(&canary).unwrap(), b"do-not-follow");
@@ -1106,7 +1193,9 @@ mod tests {
         fs::write(cache.join("cached-certs"), b"certs").unwrap();
         let link = _parent.path().join("link");
         std::os::unix::fs::symlink(&cache, &link).unwrap();
-        let copied = copy_into(&link, &data).unwrap();
+        let copied = DirectoryCache::at(&link, KeptAccess::OwnerOnly)
+            .copy_into(&data)
+            .unwrap();
         assert!(copied.is_empty());
         assert!(!data.join("cached-certs").exists());
     }
@@ -1118,7 +1207,9 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         let (_parent, cache, data) = dirs();
         fs::write(cache.join("cached-certs"), b"certs").unwrap();
-        copy_into(&cache, &data).unwrap();
+        DirectoryCache::at(&cache, KeptAccess::OwnerOnly)
+            .copy_into(&data)
+            .unwrap();
         let source = fs::metadata(cache.join("cached-certs")).unwrap().ino();
         let copied = fs::metadata(data.join("cached-certs")).unwrap().ino();
         assert_ne!(source, copied);
@@ -1132,7 +1223,7 @@ mod tests {
         fs::create_dir(&real).unwrap();
         let link = parent.path().join("cache");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(ensure_directory(&link).is_err());
+        assert!(ensure_directory(&link, KeptAccess::OwnerOnly).is_err());
     }
 
     #[cfg(unix)]
@@ -1146,7 +1237,7 @@ mod tests {
         assert_eq!(created_mode, DIR_MODE);
 
         let ensured = parent.path().join("ensured");
-        ensure_directory(&ensured).unwrap();
+        ensure_directory(&ensured, KeptAccess::OwnerOnly).unwrap();
         let ensured_mode = fs::metadata(&ensured).unwrap().permissions().mode() & 0o777;
         assert_eq!(ensured_mode, DIR_MODE);
     }
@@ -1166,10 +1257,12 @@ mod tests {
         let created = unsafe { libc::mkfifo(name.as_ptr(), posix_mode(FILE_MODE)) };
         assert_eq!(created, 0, "{}", io::Error::last_os_error());
         assert!(!is_regular_file(&fifo));
-        let copied = copy_into(&cache, &data).unwrap();
+        let copied = DirectoryCache::at(&cache, KeptAccess::OwnerOnly)
+            .copy_into(&data)
+            .unwrap();
         assert!(copied.is_empty());
         assert!(!data.join("cached-certs").exists());
-        assert!(!DirectoryCache::at(&cache).holds_a_file());
+        assert!(!DirectoryCache::at(&cache, KeptAccess::OwnerOnly).holds_a_file());
     }
 
     fn three_dirs() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
@@ -1190,8 +1283,8 @@ mod tests {
         fs::write(job.join("cached-certs"), b"job").unwrap();
         fs::write(job.join("cached-microdescs"), b"extra").unwrap();
         let copied = install_from(
-            &DirectoryCache::at(&own),
-            Some(&DirectoryCache::at(&job)),
+            &DirectoryCache::at(&own, KeptAccess::OwnerOnly),
+            Some(&DirectoryCache::at(&job, KeptAccess::OwnerOnly)),
             &data,
         )
         .unwrap();
@@ -1205,8 +1298,8 @@ mod tests {
         let (_parent, own, job, data) = three_dirs();
         fs::write(job.join("cached-certs"), b"job").unwrap();
         let copied = install_from(
-            &DirectoryCache::at(&own),
-            Some(&DirectoryCache::at(&job)),
+            &DirectoryCache::at(&own, KeptAccess::OwnerOnly),
+            Some(&DirectoryCache::at(&job, KeptAccess::OwnerOnly)),
             &data,
         )
         .unwrap();
@@ -1217,7 +1310,12 @@ mod tests {
     #[test]
     fn an_empty_own_cache_installs_nothing_without_a_job_seed() {
         let (_parent, own, _job, data) = three_dirs();
-        let copied = install_from(&DirectoryCache::at(&own), None, &data).unwrap();
+        let copied = install_from(
+            &DirectoryCache::at(&own, KeptAccess::OwnerOnly),
+            None,
+            &data,
+        )
+        .unwrap();
         assert!(copied.is_empty());
         assert!(!data.join("cached-certs").exists());
     }
@@ -1232,8 +1330,8 @@ mod tests {
         fs::write(job.join("cached-certs"), b"job").unwrap();
         fs::write(data.join("cached-certs"), b"kept").unwrap();
         let copied = install_from(
-            &DirectoryCache::at(&own),
-            Some(&DirectoryCache::at(&job)),
+            &DirectoryCache::at(&own, KeptAccess::OwnerOnly),
+            Some(&DirectoryCache::at(&job, KeptAccess::OwnerOnly)),
             &data,
         )
         .unwrap();
@@ -1248,7 +1346,12 @@ mod tests {
         fs::write(source.join("cached-certs"), b"job").unwrap();
         fs::write(source.join("cached-microdescs"), b"fill").unwrap();
         fs::write(data.join("cached-certs"), b"own").unwrap();
-        let copied = copy_into_fresh(&DirectoryCache::at(&source), &data).unwrap();
+        let copied = copy_into_fresh(
+            &DirectoryCache::at(&source, KeptAccess::OwnerOnly),
+            &data,
+            KeptAccess::OwnerOnly,
+        )
+        .unwrap();
         assert!(copied.is_empty());
         assert_eq!(fs::read(data.join("cached-certs")).unwrap(), b"own");
         assert!(!data.join("cached-microdescs").exists());
@@ -1262,7 +1365,108 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let data = parent.path().join("data");
         fs::create_dir(&data).unwrap();
-        let copied = install_into(&parent.path().join("absent"), &data).unwrap();
+        let copied = install_into(
+            &DirectoryCache::at(parent.path().join("absent"), KeptAccess::OwnerOnly),
+            &data,
+        )
+        .unwrap();
         assert!(copied.is_empty());
+    }
+
+    /// The DACL of `path` as its entries: each entry's flags and SID.
+    #[cfg(windows)]
+    fn dacl_entries(path: &Path) -> (bool, Vec<(String, String)>) {
+        let sddl = shekyl_win_sec::install::path_sddl(path).unwrap();
+        let dacl = &sddl[sddl.find("D:").expect("a DACL") + 2..];
+        let protected = dacl.starts_with('P');
+        let entries = dacl
+            .split('(')
+            .skip(1)
+            .map(|ace| {
+                let fields: Vec<&str> = ace.trim_end_matches(')').split(';').collect();
+                (fields[1].to_owned(), fields[5].to_owned())
+            })
+            .collect();
+        (protected, entries)
+    }
+
+    /// `sid` as a DACL read back writes it: the OS gives some accounts an
+    /// alias there (the built-in Administrator, which CI's Windows runner
+    /// runs as, reads back as `LA`), so a literal SID is compared in that
+    /// form.
+    #[cfg(windows)]
+    fn sddl_sid(sid: &str) -> String {
+        let sddl = shekyl_win_sec::install::canonical_sddl(&format!("D:(A;;FA;;;{sid})")).unwrap();
+        let ace = &sddl[sddl.find('(').expect("one entry")..];
+        ace.trim_end_matches(')')
+            .rsplit(';')
+            .next()
+            .expect("the entry's SID")
+            .to_owned()
+    }
+
+    /// Under a service's home ([`KeptAccess::Home`]) the cache directory,
+    /// and each file a save writes in it, carry only what the home passes
+    /// down: no protected list of their own, and no account the home does
+    /// not admit (no Users, Authenticated Users or Everyone). The home here
+    /// is made as D3 makes a network's directory, protected, with this
+    /// account in the service's place. An operator's cache
+    /// ([`KeptAccess::OwnerOnly`]) stays protected and this account's
+    /// alone. Red edit: create a `Home` directory owner-only, as before
+    /// RT-W14 step 2, and the first assertion fails, and an administrator's
+    /// `service daemon remove --data` cannot delete the directory.
+    #[cfg(windows)]
+    #[test]
+    fn a_service_homes_cache_takes_the_homes_access_list() {
+        let me = shekyl_win_sec::current_user_sid().unwrap();
+        let me = me.as_str();
+        let parent = tempfile::tempdir().unwrap();
+        let home = parent.path().join("home");
+        shekyl_win_sec::install::create_directory(
+            &home,
+            &format!("D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{me})"),
+        )
+        .unwrap();
+        let data = home.join("data");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("cached-certs"), b"certs").unwrap();
+        let me_read_back = sddl_sid(me);
+        let admitted = ["BA".to_owned(), "SY".to_owned(), me_read_back.clone()];
+
+        let cache = DirectoryCache::at(home.join("cache"), KeptAccess::Home);
+        cache.ensure().unwrap();
+        cache.save_from(&data).unwrap();
+        for path in [
+            cache.path().to_path_buf(),
+            cache.path().join("cached-certs"),
+        ] {
+            let (protected, entries) = dacl_entries(&path);
+            assert!(!protected, "{path:?} has a protected list of its own");
+            let mut sids: Vec<String> = entries.iter().map(|(_, sid)| sid.clone()).collect();
+            sids.sort();
+            let mut expected = admitted.to_vec();
+            expected.sort();
+            assert_eq!(sids, expected, "{path:?}: {entries:?}");
+            assert!(
+                entries.iter().all(|(flags, _)| flags.contains("ID")),
+                "{path:?} has an entry of its own: {entries:?}"
+            );
+        }
+
+        let own = DirectoryCache::at(home.join("own"), KeptAccess::OwnerOnly);
+        own.ensure().unwrap();
+        own.save_from(&data).unwrap();
+        for path in [own.path().to_path_buf(), own.path().join("cached-certs")] {
+            let (protected, entries) = dacl_entries(&path);
+            assert!(protected, "{path:?}: {entries:?}");
+            assert_eq!(
+                entries
+                    .iter()
+                    .map(|(_, sid)| sid.as_str())
+                    .collect::<Vec<_>>(),
+                [me_read_back.as_str()],
+                "{path:?}"
+            );
+        }
     }
 }

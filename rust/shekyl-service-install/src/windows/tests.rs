@@ -88,18 +88,13 @@ impl Drop for Scratch {
     }
 }
 
-/// An install registers the service as D2 says and reads every setting
-/// back; its data home and subkey carry exactly their descriptors; every
-/// account may read its state; and a removal takes the service, the subkey
-/// and, asked to, the data away. Red edit: drop `set_delayed_start`, and
-/// the read-back refuses the install and undoes it.
 /// Two restarts, then no action: a service that keeps failing ends stopped
 /// (Rick, 2026-12-11). Red edit: drop the trailing `None`, and the service
 /// manager repeats the last restart for every later failure.
 #[test]
 fn a_service_that_keeps_failing_ends_stopped() {
     assert_eq!(
-        failure_actions(),
+        failure_actions(&RESTART_DELAYS),
         [
             FailureAction::Restart(Duration::from_secs(10)),
             FailureAction::Restart(Duration::from_secs(60)),
@@ -108,6 +103,11 @@ fn a_service_that_keeps_failing_ends_stopped() {
     );
 }
 
+/// An install registers the service as D2 says and reads every setting
+/// back; its data home and subkey carry exactly their descriptors; every
+/// account may read its state; and a removal takes the service, the subkey
+/// and, asked to, the data away. Red edit: drop `set_delayed_start`, and
+/// the read-back refuses the install and undoes it.
 #[test]
 fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     let scratch = Scratch::new("full");
@@ -126,7 +126,15 @@ fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
     assert_eq!(settings.sid, SidKind::Restricted);
     assert_eq!(settings.privileges, PRIVILEGES);
     assert_eq!(settings.failure_reset, FAILURE_RESET);
-    assert_eq!(settings.failure_actions, failure_actions());
+    assert_eq!(settings.failure_actions, failure_actions(&RESTART_DELAYS));
+    assert!(
+        settings.failure_on_error_stop,
+        "a refused start is a failure"
+    );
+    assert_eq!(
+        settings.preshutdown_timeout, PRESHUTDOWN_TIMEOUT,
+        "a shutdown waits for the clean stop"
+    );
     assert_eq!(
         settings.failure_actions.last(),
         Some(&FailureAction::None),
@@ -199,6 +207,39 @@ fn a_kept_home_is_kept_and_a_foreign_one_moves_aside() {
     assert_eq!(report.moved_aside[0].0, plan.root);
     assert!(report.moved_aside[0].1.exists());
     remove(plan, true).expect("the removal");
+}
+
+/// A foreign data home that cannot be moved aside, because a program holds
+/// a file in it without sharing its deletion, stops the install: it is
+/// never adopted, the install is undone, and the refusal names the folder
+/// (RT-P8 item 6: an unelevated racer holding its squat did this on a
+/// Windows host). Red edit: on a failed move, go on to create the home,
+/// and the install finds the foreign folder in place.
+#[test]
+fn a_foreign_home_held_open_stops_the_install() {
+    use shekyl_win_sec::replace::{create_staged, StagedDescriptor};
+
+    let scratch = Scratch::new("held");
+    let plan = &scratch.plan;
+    std::fs::create_dir_all(&plan.root).unwrap();
+    let planted = plan.root.join("planted");
+    // Open from here to the end, sharing reading alone.
+    let held = create_staged(&planted, StagedDescriptor::Inherited).unwrap();
+    let failed = prepared(plan).unwrap_err();
+    assert!(
+        matches!(&failed.refusal, Refusal::Aside { path, .. } if *path == plan.root),
+        "{failed}"
+    );
+    assert_eq!(failed.refusal.code(), "service.path");
+    assert!(failed.undone, "{failed}");
+    assert_eq!(failed.left, Vec::<String>::new(), "{failed}");
+    assert!(planted.exists(), "the foreign folder is left as it was");
+    assert!(Manager::to_install()
+        .unwrap()
+        .open(&plan.name)
+        .unwrap()
+        .is_none());
+    drop(held);
 }
 
 /// An executable a non-administrator can write is refused before anything

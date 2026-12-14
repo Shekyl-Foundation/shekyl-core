@@ -202,17 +202,10 @@ cd rust && cargo xtask build
 They come from one `cargo` invocation over the Rust workspace, and
 `rust/xtask/matrix.toml` names each host's set.
 
-**Platform note.** The wallet binaries are produced for Linux, macOS and
-FreeBSD. They are **not built for Windows**: the matrix's Windows rows name
-`shekyld` and `shekyl-rpc-tunnel`, and Windows release archives carry those
-two and no wallet.
-
-That is no longer because the code cannot be built: as of 2026-08-25 both
-`shekyl-cli` and `shekyl-wallet-rpc` compile and link for
-`x86_64-pc-windows-msvc`, and their end-to-end tests pass there. What is
-unverified is everything *after* compilation, the staging and the archive
-layout, so the rows stay as they are until that is done deliberately. See
-`docs/FOLLOWUPS.md`, "Rust wallet stack: no Windows support" (WP-W5).
+Every host's set is the same four, Windows included: the Windows archive
+and installer carry `shekyl-cli.exe` and `shekyl-wallet-rpc.exe` beside the
+daemon and the tunnel. On Windows the wallet reaches its RPC over a named
+pipe only its own account can open (`docs/design/WINDOWS_WALLET_SUPPORT.md`).
 
 The binaries are staged in `build/bin/`, or the directory `--out` names.
 
@@ -290,6 +283,23 @@ it (the wallet itself is never a system service). A daemon started by
 hand runs in your session and has no slice, and it stops when your
 session ends; the shipped unit passes `--service`, which marks the
 machine's service instance.
+
+The unit restarts the daemon 30 seconds after a failed exit or a refused
+check. It allows three starts in the 600 seconds that begin at the first
+of them. The next start in that window is refused, and the instance shows
+as failed (`systemctl status shekyld@testnet`, with the daemon's refusal
+in `journalctl -u shekyld@testnet`). The count does not clear because a
+run was long. It clears once those 600 seconds have passed, or when you
+reset it after fixing the cause:
+
+```bash
+sudo systemctl reset-failed shekyld@testnet
+sudo systemctl start shekyld@testnet
+```
+
+A start you run by hand counts too, so another start inside the same 600
+seconds is refused the same way. A refused check is not fixed by trying
+again. The RPC tunnel's unit has the same limit.
 
 On FreeBSD the release archive carries the daemon binary and an rc.d
 script, `rc.d/shekyld` (in the tree at

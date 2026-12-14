@@ -130,7 +130,9 @@ use shekyl_chain_ingest::{ChainRules, Metrics, ProductionPow, SubstrateFault};
 pub use shekyl_chain_ingest::{ChainTip, TipChanged};
 use shekyl_chain_rules::{AdmissionPolicy, CappedEpoch, GenesisPin, RuleSet};
 use shekyl_chain_store::apply_policy::ApplyPolicy;
-use shekyl_chain_store::store::{ChainStore, CutShort, Horizons, SnapshotView};
+use shekyl_chain_store::store::{
+    ChainStore, CutShort, Horizons, OpenProgress, OpenStep, SnapshotView,
+};
 use shekyl_chain_sync::{Requesting, SyncState};
 use shekyl_daemon_config::sections::{DaemonConfig, Dev};
 use shekyl_daemon_rpc::handles::Handles;
@@ -260,6 +262,13 @@ pub struct OpenArgs<'a> {
     /// opens, so the network's producers publish into it from the start
     /// (`TOR_SUPERVISOR.md` §5).
     pub supervisor: Option<SupervisorFeeds>,
+    /// Called on the opening thread while the chain store opens, at each
+    /// read and write of its file and each mark of a repair: the open's
+    /// progress, for a start that reports it to a supervisor (the Windows
+    /// service manager's checkpoints). A repair of a file the last stop
+    /// did not close reads the whole file three times, so no bound set
+    /// beforehand fits it. Called often; it keeps its own pace.
+    pub progress: Arc<dyn Fn() + Send + Sync>,
 }
 
 struct Slots {
@@ -355,7 +364,12 @@ impl Node {
         } = stores;
         std::fs::create_dir_all(&args.config.data_dir).map_err(OpenError::Directory)?;
         remove_leftover_pool_file(&args.config.data_dir);
-        let store = Arc::new(open_chain(&store_path, horizons, &genesis)?);
+        let store = Arc::new(open_chain(
+            &store_path,
+            horizons,
+            &genesis,
+            &store_progress(Arc::clone(&args.progress)),
+        )?);
         tracing::info!("{}", store_durability_line());
         let parallelism = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
         // The one hasher: the only owner of a RandomX cache in the
@@ -922,18 +936,35 @@ fn abandon_open(runtime: shekyl_runtime::Pool, unwind: OpenUnwind) {
     runtime.shutdown(RUNTIME_SHUTDOWN);
 }
 
+/// The chain store's open progress: a repair's marks are logged, and every
+/// step is handed to `progress` ([`OpenArgs::progress`]).
+fn store_progress(progress: Arc<dyn Fn() + Send + Sync>) -> OpenProgress {
+    OpenProgress::to(move |step| {
+        if let OpenStep::Repair { done } = step {
+            tracing::warn!(
+                "the chain file was not closed by the last stop; repairing it, which reads the \
+                 whole file: {:.0}% done",
+                done * 100.0
+            );
+        }
+        progress();
+    })
+}
+
 fn open_chain(
     path: &std::path::Path,
     horizons: Horizons,
     genesis: &GenesisPin,
+    progress: &OpenProgress,
 ) -> Result<ChainStore, OpenError> {
-    let refused = match ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis) {
-        Ok((store, cut)) => {
-            log_chain_cut(cut);
-            return Ok(store);
-        }
-        Err(error) => error,
-    };
+    let refused =
+        match ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis, progress) {
+            Ok((store, cut)) => {
+                log_chain_cut(cut);
+                return Ok(store);
+            }
+            Err(error) => error,
+        };
     match chain_refusal(refused) {
         ChainRefusal::Refuse(refusal) => Err(refusal),
         // TEMPORARY, pre-genesis only (FOLLOWUPS, trigger: before mainnet
@@ -948,7 +979,7 @@ fn open_chain(
             );
             std::fs::remove_file(path).map_err(OpenError::Wipe)?;
             let (store, cut) =
-                ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis)?;
+                ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis, progress)?;
             log_chain_cut(cut);
             Ok(store)
         }

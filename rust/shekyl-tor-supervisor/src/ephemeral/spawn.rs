@@ -218,11 +218,11 @@ impl DaemonTorControl {
         // A fresh directory takes the cache and, for a persistent onion, its
         // guards, in one copy. A kept directory already holds both.
         let copied = if install_cache {
-            let cache_dir = directory.dir.root().cache_dir();
+            let cache = directory.dir.root().cache();
             let data_path = directory.path().to_path_buf();
             let guards = guard_state.clone();
             match tokio::task::spawn_blocking(move || {
-                kept::install_into(&cache_dir, &data_path, guards.as_ref())
+                kept::install_into(&cache, &data_path, guards.as_ref())
             })
             .await
             {
