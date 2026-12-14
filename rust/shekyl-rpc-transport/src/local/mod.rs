@@ -972,7 +972,9 @@ fn concluded<T>(kind: DialKind, dialled: &Result<T, LocalFault>) -> latch::Verdi
 /// made with [`Self::new`] or [`Self::within`] has no keeper: its latch
 /// stands for its life. Overlapping dials are ordered by [`latch`]: the
 /// newest to finish decides, and a dial that ends without a refusal still
-/// spends its place.
+/// spends its place. A wallet session's "this computer"
+/// ([`crate::OwnerUntilService`]) does not latch a service whose record
+/// names a channel: it moves to that channel (Rick, 2026-12-14).
 #[derive(Clone, Debug)]
 pub struct LocalRpc {
     target: Arc<LocalTarget>,
@@ -1118,6 +1120,96 @@ impl Rpc for LocalRpc {
             let verdict = concluded(DialKind::Meeting, &dialled);
             refused.finish(ticket, &verdict);
             dialled.map(|reply| reply.to_vec()).map_err(rpc_error)
+        }
+    }
+}
+
+/// How a call on the owner's leg ended, for a client whose door is still
+/// the owner's and may become this computer's service
+/// ([`crate::OwnerUntilService`]).
+pub(crate) enum UntilService {
+    /// The owner's node answered, or the call failed as any owner's call
+    /// does: the reply or the fault, latched as [`LocalRpc`] latches it.
+    Owner(Result<Vec<u8>, RpcError>),
+    /// No node of this account, and this computer's service publishes a
+    /// channel, read through the checks a target's resolve runs. Nothing
+    /// was latched, and `body` was not sent.
+    Found {
+        /// The service's channel leg.
+        leg: crate::channel::Leg,
+        /// The service's bundle, boxed: it holds the daemon's ML-KEM key.
+        bundle: Box<shekyl_rpc_channel::handshake::StaticPublic>,
+        /// The call's body, for the channel.
+        body: Vec<u8>,
+    },
+}
+
+impl LocalRpc {
+    /// One call, as [`Rpc::post`], that may find this computer's service
+    /// (Rick, 2026-12-14). When the owner's leg says the node is a service,
+    /// the service's record is read again, on the same blocking task,
+    /// through the checks a target's resolve runs (`target::service_leg`):
+    ///
+    /// - a record that names a channel is [`UntilService::Found`], and the
+    ///   service is not latched;
+    /// - a record that names no channel is the service's refusal, latched as
+    ///   on every owner's client;
+    /// - a record that fails a check, or that is gone again, is that fault,
+    ///   not latched, so a later call reads the record again.
+    ///
+    /// A failed peer check is latched and never reads the record.
+    pub(crate) async fn post_until_service(&self, body: Vec<u8>) -> UntilService {
+        let ticket = match self.refused.begin_meeting() {
+            Ok(ticket) => ticket,
+            Err(fault) => return UntilService::Owner(Err(rpc_error(fault))),
+        };
+        let target = Arc::clone(&self.target);
+        let within = self.within;
+        let joined = tokio::task::spawn_blocking(move || {
+            let dialled = target.post(&body, within);
+            let found = match &dialled {
+                Err(LocalFault::Service { .. }) => Some(crate::target::service_leg(&target)),
+                _ => None,
+            };
+            (dialled, found, body)
+        })
+        .await;
+        let (dialled, found, body) = match joined {
+            Ok(ended) => ended,
+            Err(e) => {
+                self.refused.finish(ticket, &latch::Verdict::Spend);
+                return UntilService::Owner(Err(RpcError::InternalError(format!(
+                    "the local call's task: {e}"
+                ))));
+            }
+        };
+        let Some(found) = found else {
+            let verdict = concluded(DialKind::Meeting, &dialled);
+            self.refused.finish(ticket, &verdict);
+            return UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error));
+        };
+        match found {
+            Ok(Some((leg, bundle))) => {
+                self.refused.finish(ticket, &latch::Verdict::Spend);
+                UntilService::Found {
+                    leg,
+                    bundle: Box::new(bundle),
+                    body,
+                }
+            }
+            Err(crate::ResolveFault::Service(_)) => {
+                let verdict = concluded(DialKind::Meeting, &dialled);
+                self.refused.finish(ticket, &verdict);
+                UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error))
+            }
+            Ok(None) => {
+                self.refused.finish(ticket, &latch::Verdict::Spend);
+                UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error))
+            }
+            Err(fault) => {
+                self.refused.finish(ticket, &latch::Verdict::Spend);
+                UntilService::Owner(Err(fault.into()))
+            }
         }
     }
 }

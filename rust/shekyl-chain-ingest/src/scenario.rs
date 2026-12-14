@@ -73,8 +73,9 @@ use tokio::sync::Notify;
 
 use crate::connector::{
     AltBlocksHeld, Applied, Apply, BondRecordOf, BudgetAccruingOf, ChainFacts, Connector,
-    ConnectorArgs, Digest, HashAt, HeaderAt, OfferAlt, Offered, RefusePromotion, Reorganize,
-    Rewind, Rewound, RootAt, RunFault, SwitchPlan, Switched, TableRows, TemplateFacts,
+    ConnectorArgs, ConnectorTask, Digest, HashAt, HeaderAt, Launched, OfferAlt, Offered,
+    RefusePromotion, Reorganize, Rewind, Rewound, RootAt, RunFault, SwitchPlan, Switched,
+    TableRows, TemplateFacts,
 };
 use crate::pow::Pow;
 use crate::schedule::ChainRules;
@@ -89,17 +90,10 @@ pub use types::{
     CLOCK_START,
 };
 
-/// The connector actor's task handle.
-type ConnectorTask = tokio::task::JoinHandle<
-    Result<(Connector, kameo::error::ActorStopReason), kameo::error::PanicError>,
->;
-
-/// Spawn a connector whose task the caller keeps.
-fn spawn_connector(args: ConnectorArgs) -> (ActorRef<Connector>, ConnectorTask) {
-    let prepared = kameo::actor::PreparedActor::<Connector>::new(kameo::mailbox::unbounded());
-    let actor = prepared.actor_ref().clone();
-    let task = prepared.spawn(args);
-    (actor, task)
+/// Launch a connector whose task the caller keeps. The driver opens its
+/// own writable stores, so a start fault is a driver defect.
+fn launch_connector(args: ConnectorArgs) -> Launched {
+    Connector::launch(args).expect("the driver's store starts a connector")
 }
 
 /// The driver. Owns the connector (and through it the store) and the
@@ -270,7 +264,10 @@ impl<P: Pow> Scenario<P> {
         let path = tmp(name);
         let opened: Arc<ChainStore> = store(path.path()).into();
         let ranked = Arc::new(Notify::new());
-        let (connector, task) = spawn_connector(ConnectorArgs {
+        let Launched {
+            actor: connector,
+            task,
+        } = launch_connector(ConnectorArgs {
             store: Arc::clone(&opened),
             rules,
             bundle_queued: None,
@@ -986,7 +983,10 @@ impl<P: Pow> Scenario<P> {
     /// A connector over `store`, under the same rules, telling the wired
     /// pool's owner of each committed write.
     fn connector_over(&mut self, store: Arc<ChainStore>) {
-        let (connector, task) = spawn_connector(ConnectorArgs {
+        let Launched {
+            actor: connector,
+            task,
+        } = launch_connector(ConnectorArgs {
             store: Arc::clone(&store),
             rules: self.rules,
             bundle_queued: None,

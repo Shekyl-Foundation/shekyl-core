@@ -12,7 +12,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
+use std::io::IsTerminal as _;
+
 use shekyl_daemon_config::announce::effective_configuration;
+use shekyl_daemon_config::secret_text::{PasswordSource, PASSWORD_STDIN};
 use shekyl_daemon_config::{load_table, logging_to_named_file, paths, Platform, Resolved, RunMode};
 use shekyl_engine_core::{Network, TorFile};
 use shekyl_options::{read_cli, Code, Diagnostic, Source, Value};
@@ -46,6 +49,19 @@ pub struct Loaded {
     /// The account root and wallet directory to make at start, when the
     /// wallet directory is the default.
     pub default_wallet_dir: Option<(PathBuf, PathBuf)>,
+    /// The wallet opened at start (`wallet-file`, SWR-Q1), with where its
+    /// password is. `None`: the server starts with no wallet open.
+    pub open_at_start: Option<OpenAtStart>,
+}
+
+/// The wallet `wallet-file` names, opened before the server takes a request.
+#[derive(Debug)]
+pub struct OpenAtStart {
+    /// The wallet's name in the wallet directory (`<name>.wallet`).
+    pub name: String,
+    /// `wallet-password-file`. Read at the start and at `config-verify`,
+    /// never held in the configuration.
+    pub password: PasswordSource,
 }
 
 fn requires(option: &str, requires: &str) -> Diagnostic {
@@ -75,7 +91,14 @@ where
     let verify = given("config-verify");
     let loaded = load_table(&TABLE, TABLE.binary, cli, platform)?;
     let effective = effective_configuration(&TABLE, &loaded.resolved, &loaded.config_file);
-    let built = build(&loaded.resolved, loaded.network, platform, effective)?;
+    let stdin_is_terminal = std::io::stdin().is_terminal();
+    let built = build(
+        &loaded.resolved,
+        loaded.network,
+        platform,
+        effective,
+        stdin_is_terminal,
+    )?;
     Ok(if verify {
         Action::Verify(Box::new(built))
     } else {
@@ -102,6 +125,7 @@ fn build(
     network: Network,
     platform: &Platform,
     effective: String,
+    stdin_is_terminal: bool,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     let mut faults = Vec::new();
     let listen = listen_of(resolved, &mut faults);
@@ -119,7 +143,8 @@ fn build(
         faults.push(fault);
     }
     let daemon = daemon_of(resolved, network, &mut faults);
-    let (wallet_dir, default_wallet_dir) = match path_of(resolved, "wallet-dir") {
+    let (open_at_start, named_dir) = open_at_start_of(resolved, stdin_is_terminal, &mut faults);
+    let (wallet_dir, default_wallet_dir) = match named_dir {
         Some(dir) => (Some(dir), None),
         None => match paths::root(platform, RunMode::User, "wallet-dir") {
             Ok(root) => {
@@ -172,6 +197,7 @@ fn build(
             logging,
             effective,
             default_wallet_dir,
+            open_at_start,
         }),
         _ => Err(faults),
     }
@@ -179,6 +205,69 @@ fn build(
 
 /// `rpc-listen`, or `rpc-socket-file` in its place. The row has a default,
 /// so "both" is a socket file beside a listen address someone gave.
+/// `wallet-file` and `wallet-password-file`, and the wallet directory they
+/// leave: `wallet-dir`, or the folder of `wallet-file`. The CLI's rule
+/// (`shekyl-cli` `config::wallet_of`): the server knows a wallet by its
+/// name in one directory, so a path that is not `<dir>/<name>.wallet`, or
+/// whose folder disagrees with `wallet-dir`, is refused rather than read as
+/// something else. The two options are set together: a server opening a
+/// wallet at start has no one to ask for its password.
+fn open_at_start_of(
+    resolved: &Resolved,
+    stdin_is_terminal: bool,
+    faults: &mut Vec<Diagnostic>,
+) -> (Option<OpenAtStart>, Option<PathBuf>) {
+    let named_dir = path_of(resolved, "wallet-dir");
+    let password = match resolved.get("wallet-password-file") {
+        Some(Value::Path(path)) => Some(PasswordSource::File(path.clone())),
+        Some(Value::Word(word)) if *word == PASSWORD_STDIN => {
+            if stdin_is_terminal {
+                faults.push(
+                    Diagnostic::new(Code::ValueConflict, Source::Cli)
+                        .option("wallet-password-file")
+                        .param(
+                            "conflict",
+                            "standard input is a terminal, which would show the password: \
+                             name a file only this account can read",
+                        ),
+                );
+            }
+            Some(PasswordSource::Stdin)
+        }
+        _ => None,
+    };
+    let Some(file) = path_of(resolved, "wallet-file") else {
+        if password.is_some() {
+            faults.push(requires("wallet-password-file", "wallet-file"));
+        }
+        return (None, named_dir);
+    };
+    let Some((folder, name)) = shekyl_engine_file::paths::wallet_file_parts(&file) else {
+        faults.push(
+            Diagnostic::new(Code::ValueSyntax, Source::Cli)
+                .option("wallet-file")
+                .param("value", file.display().to_string())
+                .param("expected", "an absolute path ending in <name>.wallet"),
+        );
+        return (None, named_dir);
+    };
+    if named_dir.as_ref().is_some_and(|dir| *dir != folder) {
+        faults.push(
+            Diagnostic::new(Code::ValueConflict, Source::Cli)
+                .option("wallet-file")
+                .param(
+                    "conflict",
+                    "wallet-dir is set to another folder; set one of them",
+                ),
+        );
+    }
+    let Some(password) = password else {
+        faults.push(requires("wallet-file", "wallet-password-file"));
+        return (None, Some(folder));
+    };
+    (Some(OpenAtStart { name, password }), Some(folder))
+}
+
 fn listen_of(resolved: &Resolved, faults: &mut Vec<Diagnostic>) -> Option<ListenAddr> {
     let named = !matches!(resolved.source("rpc-listen"), None | Some(Source::Default));
     match (
@@ -398,6 +487,115 @@ mod tests {
         assert!(loaded.logging.file_sink.is_none(), "no file unless named");
         assert_eq!(loaded.logging.directive.as_str(), "warn");
         assert!(loaded.effective.starts_with("effective configuration: "));
+    }
+
+    /// An absolute path on this platform, for a test that names a file.
+    fn abs(tail: &str) -> String {
+        if cfg!(windows) {
+            format!(r"C:\srv\{}", tail.replace('/', r"\"))
+        } else {
+            format!("/srv/{tail}")
+        }
+    }
+
+    /// `wallet-file` with `wallet-password-file` opens that wallet at start,
+    /// and its folder is the wallet directory, made by no one but the
+    /// operator. Red edit: leave `wallet_dir` the default, and the folder
+    /// is not where the server looks.
+    #[test]
+    fn wallet_file_names_the_wallet_opened_at_start_and_its_folder() {
+        let file = abs("w/seed.wallet");
+        let pw = abs("pw");
+        let loaded = served(&[
+            "--network",
+            "testnet",
+            "--wallet-file",
+            &file,
+            "--wallet-password-file",
+            &pw,
+        ]);
+        let open = loaded.open_at_start.expect("a wallet opened at start");
+        assert_eq!(open.name, "seed");
+        assert_eq!(open.password, PasswordSource::File(PathBuf::from(&pw)));
+        assert_eq!(loaded.server.wallet_dir, PathBuf::from(abs("w")));
+        assert!(
+            loaded.default_wallet_dir.is_none(),
+            "a named folder is not made"
+        );
+        assert!(served(&["--network", "testnet"]).open_at_start.is_none());
+    }
+
+    /// The two options are set together: a server has no one to ask for a
+    /// password, and a password names no wallet. A path of another shape, or
+    /// one whose folder is not `wallet-dir`, is refused rather than read as
+    /// something else (the CLI's rule).
+    #[test]
+    fn wallet_file_and_its_password_file_are_set_together_and_agree_with_wallet_dir() {
+        let file = abs("w/seed.wallet");
+        let pw = abs("pw");
+        assert_eq!(
+            refused(&["--network", "testnet", "--wallet-file", &file]),
+            [Code::ValueRequires]
+        );
+        assert_eq!(
+            refused(&["--network", "testnet", "--wallet-password-file", &pw]),
+            [Code::ValueRequires]
+        );
+        assert_eq!(
+            refused(&[
+                "--network",
+                "testnet",
+                "--wallet-file",
+                &abs("w/seed.keys"),
+                "--wallet-password-file",
+                &pw,
+            ]),
+            [Code::ValueSyntax]
+        );
+        assert_eq!(
+            refused(&[
+                "--network",
+                "testnet",
+                "--wallet-file",
+                &file,
+                "--wallet-password-file",
+                &pw,
+                "--wallet-dir",
+                &abs("other"),
+            ]),
+            [Code::ValueConflict]
+        );
+    }
+
+    /// `stdin` is kept from the CLI's row, and refused at a terminal, where
+    /// the line would be shown; elsewhere it is the password's source. Red
+    /// edit: drop the terminal check, and a terminal is accepted.
+    #[test]
+    fn a_password_on_standard_input_is_refused_at_a_terminal() {
+        let file = abs("w/seed.wallet");
+        let args = [
+            "--network",
+            "testnet",
+            "--wallet-file",
+            &file,
+            "--wallet-password-file",
+            "stdin",
+        ];
+        let cli = read_cli(&TABLE, args.iter().map(OsString::from)).expect("parses");
+        let loaded = load_table(&TABLE, TABLE.binary, cli, &platform()).expect("loads");
+        let mut faults = Vec::new();
+        let (open, _) = open_at_start_of(&loaded.resolved, false, &mut faults);
+        assert!(faults.is_empty(), "{faults:?}");
+        assert_eq!(
+            open.expect("opened at start").password,
+            PasswordSource::Stdin
+        );
+
+        open_at_start_of(&loaded.resolved, true, &mut faults);
+        assert_eq!(
+            faults.iter().map(|d| d.code).collect::<Vec<_>>(),
+            [Code::ValueConflict]
+        );
     }
 
     /// The old spellings leave no trace (IG-5): each is an unknown name, and

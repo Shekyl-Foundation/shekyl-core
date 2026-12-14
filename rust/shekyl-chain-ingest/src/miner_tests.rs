@@ -901,7 +901,8 @@ async fn the_follower_waits_for_the_new_epochs_seed_and_the_miner_mines_its_firs
             pool: None,
             ..Default::default()
         },
-    );
+    )
+    .expect("the service starts");
     let miner = Miner::start(
         &MinerConfig {
             address: MiningAddress::decode(&harness_address(), Network::Mainnet)

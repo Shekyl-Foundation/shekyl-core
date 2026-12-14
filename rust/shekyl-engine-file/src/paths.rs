@@ -290,8 +290,53 @@ pub fn wallet_dir_in(root: &Path, network: Network) -> PathBuf {
     root.join(WALLET_DIR_NAME).join(network.name())
 }
 
+/// The extension of a wallet's state file, `<name>.wallet` (the keys file
+/// is that path plus [`KEYS_FILE_SUFFIX`]). A wallet binary knows a wallet
+/// by its name in one directory.
+pub const WALLET_FILE_EXTENSION: &str = "wallet";
+
+/// The base path of the wallet `name` in `wallet_dir`:
+/// `<wallet_dir>/<name>.wallet`.
+#[must_use]
+pub fn wallet_base_in(wallet_dir: &Path, name: &str) -> PathBuf {
+    wallet_dir.join(format!("{name}.{WALLET_FILE_EXTENSION}"))
+}
+
+/// `file` as the folder and name of a wallet: `<folder>/<name>.wallet`,
+/// the inverse of [`wallet_base_in`]. `None` for any other shape, so the
+/// `wallet-file` option is refused rather than read as something else.
+#[must_use]
+pub fn wallet_file_parts(file: &Path) -> Option<(PathBuf, String)> {
+    if file.extension()?.to_str()? != WALLET_FILE_EXTENSION {
+        return None;
+    }
+    let name = file.file_stem()?.to_str()?;
+    if name.is_empty() {
+        return None;
+    }
+    Some((file.parent()?.to_path_buf(), name.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
+    /// A wallet's base path and its parts are each other's inverse, and a
+    /// path of another shape is no wallet.
+    #[test]
+    fn a_wallet_file_is_its_folder_and_name() {
+        use super::{wallet_base_in, wallet_file_parts};
+        use std::path::Path;
+        let dir = Path::new("/srv/wallets/testnet");
+        let base = wallet_base_in(dir, "seed");
+        assert_eq!(base, Path::new("/srv/wallets/testnet/seed.wallet"));
+        assert_eq!(
+            wallet_file_parts(&base),
+            Some((dir.to_path_buf(), "seed".to_owned()))
+        );
+        assert_eq!(wallet_file_parts(Path::new("/srv/seed.keys")), None);
+        assert_eq!(wallet_file_parts(Path::new("/srv/.wallet")), None);
+        assert_eq!(wallet_file_parts(Path::new("/srv/seed")), None);
+    }
+
     /// Two wallets must never derive the same Tor directory: a shared
     /// `DataDirectory` is a shared entry-guard set, which links every persona
     /// served through it.

@@ -19,29 +19,17 @@
 use std::fs::File;
 #[cfg(unix)]
 use std::fs::OpenOptions;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::path::Path;
 
 use serde::Serialize;
-use shekyl_options::{Code, Diagnostic, Source};
+use shekyl_options::Diagnostic;
 use zeroize::Zeroizing;
 
 use crate::outcome::{refusal, CommandFailed, CommandResult, Presentation};
 use crate::rpc_client::{params, RpcSession};
 
 type BoxErr = Box<dyn std::error::Error>;
-
-/// Who may read a password or recovery-words file, as a refusal names them:
-/// the configuration file's rule for a file holding a secret.
-#[cfg(unix)]
-const SECRET_FILE_READERS: &str =
-    "this account and root (0600, or 0640 with a group only this account is in)";
-#[cfg(windows)]
-const SECRET_FILE_READERS: &str = "this account, SYSTEM and Administrators";
-
-/// The longest password or recovery-words file read. Recovery words are
-/// a few hundred bytes, and a file past this is not one of these.
-const SECRET_FILE_BYTES_MAX: u64 = 64 * 1024;
 
 /// What `wallet create --mnemonic-file` tells a script. The words stay in
 /// the file.
@@ -63,101 +51,14 @@ pub struct RestoredWallet {
     pub restore_height: u64,
 }
 
-/// Where `wallet-password-file` says the password is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PasswordSource {
-    /// A file only this account can read.
-    File(PathBuf),
-    /// One line of standard input.
-    Stdin,
-}
+/// Where `wallet-password-file` says the password is: the server's row's
+/// type and reader too (`shekyl_daemon_config::secret_text`).
+pub use shekyl_daemon_config::secret_text::PasswordSource;
 
-impl PasswordSource {
-    /// Read the password into a wiped buffer. A single trailing newline
-    /// (`\n` or `\r\n`) is stripped, the common shape of a piped line, and
-    /// no other whitespace, so a password may hold spaces.
-    ///
-    /// # Errors
-    ///
-    /// The file is missing, another account can read it, it is not text, or
-    /// standard input has no line left.
-    pub fn read(&self) -> Result<Zeroizing<String>, CommandFailed> {
-        let mut password = match self {
-            Self::File(path) => read_secret_text(path, "wallet-password-file")?,
-            Self::Stdin => {
-                let mut line = Zeroizing::new(String::new());
-                let read = std::io::stdin()
-                    .read_line(&mut line)
-                    .map_err(|e| refusal(format!("cannot read the password from stdin: {e}")))?;
-                if read == 0 {
-                    return Err(refusal(
-                        "wallet-password-file is stdin, and standard input has no line left",
-                    ));
-                }
-                line
-            }
-        };
-        strip_one_trailing_newline(&mut password);
-        Ok(password)
-    }
-}
-
-/// The text of a secret file, refused with a typed code when anyone but
-/// this account can read it. Checked and read through one handle, so the
-/// file judged is the file read.
-pub(crate) fn read_secret_text(
-    path: &Path,
-    option: &str,
-) -> Result<Zeroizing<String>, CommandFailed> {
-    let shown = path.display().to_string();
-    let unreadable = |error: String| {
-        refusal(
-            Diagnostic::new(Code::FileUnreadable, Source::Machine)
-                .option(option)
-                .param("path", shown.clone())
-                .param("error", error)
-                .render(),
-        )
-    };
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(refusal(
-                Diagnostic::new(Code::FileMissing, Source::Cli)
-                    .option(option)
-                    .param("path", shown)
-                    .render(),
-            ));
-        }
-        Err(e) => return Err(unreadable(e.to_string())),
-    };
-    if let Some(principal) = shekyl_daemon_config::file::secret_file_reader(&file, path) {
-        return Err(refusal(
-            Diagnostic::new(Code::FileSecretReadable, Source::Machine)
-                .option(option)
-                .param("path", shown)
-                .param("principal", principal)
-                .param("permitted", SECRET_FILE_READERS)
-                .render(),
-        ));
-    }
-    // Sized up front: a buffer that grew would leave a copy of the secret in
-    // the allocation it left, which `Zeroizing` never sees.
-    let capacity = usize::try_from(SECRET_FILE_BYTES_MAX).map_or(usize::MAX, |max| max + 1);
-    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
-    file.take(SECRET_FILE_BYTES_MAX + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| unreadable(e.to_string()))?;
-    if bytes.len() as u64 > SECRET_FILE_BYTES_MAX {
-        return Err(unreadable(format!(
-            "it is longer than {SECRET_FILE_BYTES_MAX} bytes"
-        )));
-    }
-    match std::str::from_utf8(&bytes) {
-        Ok(text) => Ok(Zeroizing::new(text.to_owned())),
-        // Never what the bytes were.
-        Err(_) => Err(unreadable("it is not UTF-8 text".to_owned())),
-    }
+/// The shared secret reader's refusal, as this program says it.
+#[must_use]
+pub fn secret_refused(fault: &Diagnostic) -> CommandFailed {
+    refusal(fault.render())
 }
 
 /// The password for a file-backed create or restore: the named source, or
@@ -167,7 +68,7 @@ pub(crate) fn new_wallet_password(
     source: Option<&PasswordSource>,
 ) -> Result<Zeroizing<String>, CommandFailed> {
     if let Some(source) = source {
-        return source.read();
+        return source.read().map_err(|fault| secret_refused(&fault));
     }
     if !presentation.interactive() {
         return Err(refusal(
@@ -286,15 +187,6 @@ pub fn run_restore(
     )
 }
 
-fn strip_one_trailing_newline(s: &mut String) {
-    if s.ends_with('\n') {
-        s.pop();
-        if s.ends_with('\r') {
-            s.pop();
-        }
-    }
-}
-
 /// Open the seed-out path 0600 with O_EXCL semantics: refuse to overwrite an
 /// existing file and refuse to follow a symlink on the final component.
 fn open_seed_out(path: &Path) -> Result<File, BoxErr> {
@@ -340,85 +232,4 @@ fn write_seed(file: &mut File, seed: &str) -> Result<(), std::io::Error> {
     // fsync so a scripted create that reports success has durably persisted the
     // only copy of the seed before the process exits.
     file.sync_all()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::strip_one_trailing_newline;
-    #[cfg(unix)]
-    use super::{read_secret_text, PasswordSource};
-
-    /// A password or recovery-words file another account can read is
-    /// refused with the typed code, naming the file and not its contents;
-    /// a private one is read with one trailing newline off. Red edit: drop
-    /// the `secret_file_reader` check, and the 0644 file is read.
-    #[cfg(unix)]
-    #[test]
-    fn a_secret_file_another_account_can_read_is_refused() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("pw");
-        std::fs::write(&path, "hunter2\n").expect("write");
-
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
-        let refused = format!(
-            "{:?}",
-            PasswordSource::File(path.clone())
-                .read()
-                .expect_err("a world-readable file")
-        );
-        assert!(refused.contains("config.file.secret-readable"), "{refused}");
-        assert!(refused.contains("pw"), "{refused}");
-        assert!(!refused.contains("hunter2"), "{refused}");
-
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
-        let password = PasswordSource::File(path).read().expect("a private file");
-        assert_eq!(password.as_str(), "hunter2");
-    }
-
-    /// A missing file and an oversized one are refused by name, and neither
-    /// is taken for an empty password.
-    #[cfg(unix)]
-    #[test]
-    fn a_missing_or_oversized_secret_file_is_refused() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let missing = format!(
-            "{:?}",
-            read_secret_text(&dir.path().join("none"), "wallet-password-file")
-                .expect_err("a missing file")
-        );
-        assert!(missing.contains("config.file.missing"), "{missing}");
-
-        let long = dir.path().join("long");
-        let size = usize::try_from(super::SECRET_FILE_BYTES_MAX).expect("fits") + 1;
-        std::fs::write(&long, vec![b'a'; size]).expect("write");
-        std::fs::set_permissions(&long, std::fs::Permissions::from_mode(0o600)).expect("chmod");
-        let oversized = format!(
-            "{:?}",
-            read_secret_text(&long, "wallet-password-file").expect_err("an oversized file")
-        );
-        assert!(oversized.contains("longer than"), "{oversized}");
-    }
-
-    #[test]
-    fn strips_exactly_one_trailing_newline() {
-        let mut s = "hunter2\n".to_string();
-        strip_one_trailing_newline(&mut s);
-        assert_eq!(s, "hunter2");
-
-        let mut crlf = "hunter2\r\n".to_string();
-        strip_one_trailing_newline(&mut crlf);
-        assert_eq!(crlf, "hunter2");
-
-        // Only one newline is stripped, and internal/leading spaces survive.
-        let mut spaced = " pass word \n\n".to_string();
-        strip_one_trailing_newline(&mut spaced);
-        assert_eq!(spaced, " pass word \n");
-
-        // No trailing newline: unchanged (supports `printf '%s'`).
-        let mut bare = "nonewline".to_string();
-        strip_one_trailing_newline(&mut bare);
-        assert_eq!(bare, "nonewline");
-    }
 }

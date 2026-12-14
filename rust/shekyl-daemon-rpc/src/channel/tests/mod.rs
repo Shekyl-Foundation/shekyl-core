@@ -90,6 +90,55 @@ impl Served {
             std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
                 .expect("the data directory's mode");
         }
+        let at = "127.0.0.1:0".parse().expect("a loopback address");
+        Self::serve_in(dir, at, service, handshake_deadline, layer, wrap).await
+    }
+
+    /// The node stopped: its data directory and the address it served,
+    /// for [`Self::resume`].
+    async fn halt(self) -> (tempfile::TempDir, SocketAddr) {
+        let Self {
+            _dir: dir,
+            addr,
+            stop,
+            serving,
+            ..
+        } = self;
+        stop.send_replace(true);
+        serving
+            .await
+            .expect("the listener's task")
+            .expect("the listener");
+        (dir, addr)
+    }
+
+    /// A halted node started again in its data directory, on its address:
+    /// a restart, with the key and the enrollments it keeps there.
+    async fn resume((dir, addr): (tempfile::TempDir, SocketAddr)) -> Self {
+        Self::serve_in(
+            dir,
+            addr,
+            false,
+            shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+            |router| router,
+            |listener, _| listener,
+        )
+        .await
+    }
+
+    /// The channel of the data directory `dir`, served at `at`.
+    async fn serve_in<L>(
+        dir: tempfile::TempDir,
+        at: SocketAddr,
+        service: bool,
+        handshake_deadline: Duration,
+        layer: impl FnOnce(axum::Router) -> axum::Router,
+        wrap: impl FnOnce(crate::bind::ChannelListener, &Arc<Channel>) -> L,
+    ) -> Self
+    where
+        L: crate::conn_limit::AdmitAs<Addr = SocketAddr> + Send + 'static,
+        L::Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
         let data_dir = dir.path().to_path_buf();
         let channel = Channel::open(&ChannelSetup {
             data_dir: data_dir.clone(),
@@ -101,9 +150,7 @@ impl Served {
         .expect("the channel opens");
         let state = app_state(Arc::clone(&channel));
         let router = layer(crate::server::channel_router(state, &[]));
-        let bound = crate::bind::bind_channel_listener("127.0.0.1:0".parse().unwrap())
-            .await
-            .expect("bind");
+        let bound = crate::bind::bind_channel_listener(at).await.expect("bind");
         let addr = bound.local_addr();
         let (_, listener) = bound.into_parts();
         let listener = wrap(listener, &channel);
@@ -864,4 +911,5 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
 
 mod handshake_close;
 mod pool;
+mod this_computer;
 mod wallet_client;

@@ -63,7 +63,7 @@ const fn rejected(name: &'static str, takes: Takes, reason: &'static str) -> Row
 }
 
 /// The keyword `wallet-password-file` takes for standard input.
-pub const PASSWORD_STDIN: &str = "stdin";
+pub use shekyl_daemon_config::secret_text::PASSWORD_STDIN;
 
 const ROWS: &[Row] = &[
     row("help", Kind::Switch, Default::Unset, Surface::Cli, "Print the options and exit."),

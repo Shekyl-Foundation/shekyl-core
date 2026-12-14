@@ -1057,7 +1057,8 @@ async fn a_spend_on_a_followed_copy(
             }),
             ..Default::default()
         },
-    );
+    )
+    .expect("the service starts");
     (scenario, mined, spend, pool, service)
 }
 

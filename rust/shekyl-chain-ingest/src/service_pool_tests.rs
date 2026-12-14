@@ -50,7 +50,8 @@ impl Pooled {
                 pool: Some(PoolWiring { node: owner.node() }),
                 ..Default::default()
             },
-        );
+        )
+        .expect("the service starts");
         Self {
             service,
             operator: owner.operator(),
