@@ -18,10 +18,19 @@ fn fixture() -> shekyl_wire::Transaction {
 
 /// Hold the fixture in `doors`' pool, shown or held.
 fn plant(doors: &shekyl_mempool::owner::DoorMaker, public: bool) -> shekyl_types::TxHash {
+    plant_body(doors, fixture(), public)
+}
+
+/// Hold `tx` in `doors`' pool, shown or held.
+fn plant_body(
+    doors: &shekyl_mempool::owner::DoorMaker,
+    tx: shekyl_wire::Transaction,
+    public: bool,
+) -> shekyl_types::TxHash {
     doors
         .node()
         .plant(
-            fixture(),
+            tx,
             shekyl_mempool::PoolRecord {
                 received: shekyl_mempool::ReceivedHour::from_raw(1),
                 public,
@@ -30,6 +39,103 @@ fn plant(doors: &shekyl_mempool::owner::DoorMaker, public: bool) -> shekyl_types
         .expect("the owner runs")
         .recv()
         .expect("planted")
+}
+
+/// Wait until the chain follower has ended a pass at `node`'s tip, so the
+/// pool has been reconciled against it.
+fn followed(node: &Node) {
+    let seq = node.tips().borrow().seq;
+    let mut followed = node
+        .service
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .expect("the service runs")
+        .followed();
+    let started = std::time::Instant::now();
+    while !followed.borrow_and_update().is_some_and(|at| at >= seq) {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the follower has not passed publication {seq}: {:?}",
+            *followed.borrow()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Wait until `node`'s tip has moved past publication `before`, then
+/// until the chain follower has ended a pass at the new tip: a reconcile
+/// that ran after whatever the test did before the tip moved.
+fn followed_past(node: &Node, before: u64) {
+    let mut tips = node.tips();
+    let started = std::time::Instant::now();
+    while tips.borrow_and_update().seq <= before {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the tip has not moved past publication {before}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    followed(node);
+}
+
+/// Block `height` of `node`'s chain, as the chain holds it.
+fn block_at(node: &Node, height: u64) -> shekyl_wire::Block {
+    use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect};
+    use shekyl_rpc_types::wire::shared::Selector;
+    let handles = node.handles();
+    let shown = shekyl_daemon_rpc::reads::block_show(
+        handles.chain.as_chain_facts(),
+        handles.chain.as_read_facts(),
+        &BlockShowSelect(BlockSelect {
+            select: Selector::Height(shekyl_rpc_types::kinds::Height(height)),
+            pow: false,
+            prune: Some(false),
+        }),
+    )
+    .unwrap_or_else(|_| panic!("block {height} reads"));
+    assert!(shown.tx.is_empty(), "block {height} lists nothing");
+    shekyl_wire::Block::from_bytes(&shown.body.0).expect("the block decodes")
+}
+
+/// A spend `node`'s chain keeps: `node` mines to the harness's regtest
+/// miner until block 1's coinbase has matured for the next block, and the
+/// spend of it, built over the node's own blocks, pays the node's high fee
+/// tier. Every reconcile keeps it, so a test that holds it does not race
+/// the follower. Answers the spend and the tip it was built at.
+fn kept_spend(node: &Node) -> (shekyl_wire::Transaction, u64) {
+    use shekyl_harness_spender::{first_spending_height, Linked, MinerWallet, Spender};
+    let first = first_spending_height(&shekyl_chain_rules::RuleSet::GENESIS).to_raw();
+    let mut blocks = vec![block_at(node, 0)];
+    for above in 0..first {
+        blocks.push(mine_block(node, above));
+    }
+    let linked: Vec<_> = blocks.iter().map(|block| Linked::new(block, &[])).collect();
+    let network = shekyl_network::network_id_from_genesis(&blocks[0].hash().to_bytes());
+    let spender = Spender::on(network, &linked);
+    let wallet = MinerWallet::harness_regtest();
+    let coinbase = shekyl_types::BlockHeight::from_raw(1);
+    let connecting = shekyl_types::BlockHeight::from_raw(first + 1);
+    let rate = node
+        .handles()
+        .chain
+        .fee_estimate()
+        .unwrap_or_else(|_| panic!("a fee estimate"))
+        .fees[2];
+    // Priced as a wallet prices it: the fee whose weight, at that fee,
+    // the tier's rate prices at the fee.
+    let sized = spender.spend_coinbase(wallet, coinbase, connecting, 0);
+    let weight = u64::try_from(sized.weight()).expect("a weight fits u64");
+    let fee = shekyl_tx_weight::converge_fee_by(
+        |fee| shekyl_tx_weight::weight_at_fee(weight, 0, fee),
+        0,
+        |weight| shekyl_economics::quantized_fee(weight, rate),
+    )
+    .expect("the spend is priceable");
+    (
+        spender.spend_coinbase(wallet, coinbase, connecting, fee),
+        first,
+    )
 }
 
 /// Everything `doors`' pool holds.
@@ -44,25 +150,43 @@ fn held(doors: &shekyl_mempool::owner::DoorMaker) -> shekyl_mempool::owner::Pool
 
 /// **A restarted node starts with an empty pool**: what the pool held
 /// before the stop is gone after the start, and nothing was written for
-/// it. Red edit: give the node a pool file again.
+/// it. The entry is a spend the chain keeps, and a block connected after
+/// the plant shows a reconcile keeping it, so only the restart can empty
+/// the pool. The restart opens the same chain, at the block after the
+/// plant. Red edit: give the node a pool file again.
 #[test]
 fn a_restarted_node_starts_with_an_empty_pool() {
     let dir = tempfile::tempdir().expect("temp");
-    let node = open_at(dir.path(), Arc::new(|| {}));
+    let address = harness_address();
+    let node = open_posted_to(dir.path(), &address, &[]);
+    let (spend, tip) = kept_spend(&node);
     let doors = node.pool_doors().expect("the pool's owner runs");
-    plant(&doors, false);
-    assert_eq!(held(&doors).len(), 1);
+    let planted = plant_body(&doors, spend, false);
+    let before = node.tips().borrow().seq;
+    let after_plant = mine_block(&node, tip).hash();
+    followed_past(&node, before);
+    let kept = held(&doors);
     drop(doors);
     node.stop();
+    assert!(
+        kept.iter().any(|row| row.id == planted),
+        "the reconcile keeps the spend: {kept:?}"
+    );
     assert!(
         !dir.path().join("pool.db").exists(),
         "the pool writes no file"
     );
-    let node = open_at(dir.path(), Arc::new(|| {}));
+    let node = open_posted_to(dir.path(), &address, &[]);
+    let reopened = node.tips().borrow().tip.map(|tip| tip.top_id);
     let doors = node.pool_doors().expect("the pool's owner runs");
     let after = held(&doors);
     drop(doors);
     node.stop();
+    assert_eq!(
+        reopened,
+        Some(after_plant),
+        "the restart opens the same chain"
+    );
     assert!(after.is_empty(), "the restarted pool holds {after:?}");
 }
 

@@ -1,1 +1,0 @@
-- **Constant-time branch gate: fips204 `bit_unpack`'s closing brace is a reviewed line.** The GUI wallet's MSVC build files the function's hoisted tests of its public parameters and input length under `conversion.rs:262`. Each was read in the function's full listing, and none reads a byte of the input.
