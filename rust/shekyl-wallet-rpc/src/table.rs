@@ -8,6 +8,7 @@
 //! (`shekyl_daemon_config::logging_to_named_file`), and the daemon-connection
 //! rows mean what they mean in `shekyl-cli`.
 
+use shekyl_daemon_config::secret_text::PASSWORD_STDIN;
 use shekyl_daemon_config::{log_category, BYTES, LEVEL, NETWORKS};
 use shekyl_logging::subsystem::{names, Subsystem};
 use shekyl_options::{
@@ -71,6 +72,8 @@ const ROWS: &[Row] = &[
     row("network", Kind::OneOf(NETWORKS), Default::Value("mainnet"), Surface::Cli, "The network every wallet binds to: mainnet, testnet, stagenet or regtest. Chooses the configuration file."),
     row("config-file", Kind::PATH, Default::Derived("this account's root and shekyl-wallet-rpc-<network>.toml"), Surface::Cli, "The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused."),
     row("wallet-dir", Kind::PATH, Default::Derived("this account's root and wallets/<network>"), Surface::Both, "The directory of wallet files."),
+    row("wallet-file", Kind::PATH, Default::Unset, Surface::Both, "The wallet to open at start, as the absolute path of its <name>.wallet file. Its folder is the wallet directory. Set with wallet-password-file. A wallet or password file that is refused ends the start with status 4."),
+    row("wallet-password-file", Kind::Path { keywords: &[PASSWORD_STDIN] }, Default::Unset, Surface::Both, "The password of wallet-file: a file only this account can read, or `stdin` for one line of standard input when it is not a terminal. Set with wallet-file."),
     row("rpc-listen", Kind::Endpoint(EndpointRule::Any), Default::Value("127.0.0.1:29500"), Surface::Both, "A loopback IP address and port. For remote access, forward the local listener over your own encrypted transport."),
     row("rpc-socket-file", Kind::PATH, Default::Unset, Surface::Both, "A Unix socket to listen on in place of rpc-listen, in a directory only this account can enter. Not on Windows."),
     row("rpc-username", Kind::Secret, Default::Unset, Surface::File, "The HTTP basic user clients must give. Set with rpc-password, or neither."),

@@ -135,12 +135,24 @@ pub fn directory_write_grantees(path: &Path) -> Result<Vec<Grantee>, DaclError> 
     grantees(path, DIRECTORY_WRITE_MASK, true)
 }
 
-/// Who may read `path`: every allow entry carrying a read right.
+/// Who may read `path`: the owner, who can always rewrite the access list
+/// and so read, and every allow entry carrying a read right. The rule a
+/// file holding a secret is read by, which has no write check before it.
 ///
 /// # Errors
 /// [`DaclError`] when the descriptor cannot be read.
 pub fn read_grantees(path: &Path) -> Result<Vec<Grantee>, DaclError> {
-    grantees(path, READ_MASK, false)
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    Ok(read_grantees_in(&read_descriptor(&wide, SE_FILE_OBJECT)?))
+}
+
+/// [`read_grantees`] of a descriptor in hand: the owner first.
+fn read_grantees_in(view: &DescriptorView) -> Vec<Grantee> {
+    grantees_in(view, READ_MASK, true)
 }
 
 /// Whether a SID is one of the platform's own principals: SYSTEM,
@@ -389,5 +401,38 @@ mod tests {
         ));
         assert!(!opaque_entry(ACCESS_ALLOWED_ACE_TYPE, 0));
         assert!(!opaque_entry(ACCESS_DENIED_ACE_TYPE, 0));
+    }
+
+    /// **The owner of a secret file is one of its readers**: it can always
+    /// rewrite the access list. A file another account owns, whose list
+    /// grants only this account, names that owner; the same file owned by
+    /// this account or SYSTEM names no one. Red edit: build
+    /// [`read_grantees_in`] without the owner, and the foreign-owned file
+    /// is read.
+    #[test]
+    fn a_secret_files_owner_is_one_of_its_readers() {
+        let me = current_user_sid().expect("this account's SID");
+        let other = SidString::from_raw("S-1-5-21-1-2-3-4242".to_owned());
+        let owned_by = |owner: SidString| DescriptorView {
+            owner: Some(owner),
+            allowed: Some(vec![(me.clone(), FILE_READ_DATA)]),
+            denied: Vec::new(),
+            opaque: false,
+        };
+        let others = |view: &DescriptorView| -> Vec<String> {
+            read_grantees_in(view)
+                .into_iter()
+                .filter_map(|g| match g {
+                    Grantee::Permitted => None,
+                    Grantee::Other(sid) => Some(sid),
+                })
+                .collect()
+        };
+        assert_eq!(
+            others(&owned_by(other.clone())),
+            vec![other.as_str().to_owned()]
+        );
+        assert!(others(&owned_by(me.clone())).is_empty());
+        assert!(others(&owned_by(SidString::from_raw(SYSTEM.to_owned()))).is_empty());
     }
 }

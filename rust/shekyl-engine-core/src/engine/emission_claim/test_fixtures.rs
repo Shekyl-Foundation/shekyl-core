@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 use crate::engine::emission_source::{
-    BondContext, BondRow, EmissionClaimSource, EpochSnapshot, ServeAnchor, SlashWatermark,
+    BondContext, BondRow, EmissionClaimSource, EpochSnapshot, ServeAnchor,
 };
 use shekyl_archival_retention::{
     as_of_e_served_work, epoch_close_height, settlement_epoch_at_height, sigma_work_milli,
@@ -132,7 +132,6 @@ pub(crate) fn source_with(
             bonded_total_atomic: 0,
             bad_interval_count: 0,
             last_served: ServeAnchor::NeverServed,
-            last_settled_slash: SlashWatermark::NothingSettled,
         }),
         epochs,
     }
@@ -245,10 +244,6 @@ pub(crate) fn source_reply(source: &EmissionClaimSource) -> reply::ClaimSource {
         ),
         served_epoch: bond
             .and_then(|b| b.last_served.as_verify_operand())
-            .map(integer)
-            .into(),
-        slash_epoch: bond
-            .and_then(|b| b.last_settled_slash.as_verify_operand())
             .map(integer)
             .into(),
         epoch: source.epochs.iter().map(epoch_reply).collect(),

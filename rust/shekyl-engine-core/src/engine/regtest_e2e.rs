@@ -7338,17 +7338,14 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
 ///   never row absence), observed as a transition from the pre-submit
 ///   read's positive balance.
 ///
-/// **The cooldown predicates are vacuous on this walk, by design.** The
+/// **The cooldown predicate is vacuous on this walk, by design.** The
 /// persona never serves (serve credit comes only from admitted draws, and
-/// this walk files no bundle), so
-/// `release_cooldown_elapsed(None, _)` and `slashes_settled_through(_, None)`
-/// are both `true`. A *served* persona's exit waits on the slash
-/// watermark, which advances one settlement epoch
-/// (`SLASH_GRACE_EPOCHS · SEB`) past the anchor epoch's close — denominated
-/// in epochs since DRS-E4 commit 5, so a levered SEB shortens it with the
-/// epoch and the L16 pin (`RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS`)
-/// holds on every schedule. The served-exit arms (cooldown, watermark,
-/// interval log) are PR-A's unit battery (`submit_verifier.rs`), NOT this
+/// this walk files no bundle), so `release_cooldown_elapsed(None, _)` is
+/// `true`. A *served* persona's exit waits out the cooldown, which with the
+/// L16 pin (`RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS`, both in epochs,
+/// so it holds on every schedule) also waits out the slash fold of the
+/// anchor epoch. The served-exit arms (cooldown, interval log) are PR-A's
+/// unit battery (`submit_verifier.rs`), NOT this
 /// walk — "the walk ran" must never be read as "the served-exit arc is
 /// covered".
 ///

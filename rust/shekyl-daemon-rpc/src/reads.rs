@@ -904,10 +904,6 @@ pub fn archival_claim_show(
         bond_total: amount(bond.map_or(0, |b| b.bonded_total.to_raw())),
         failure_count: usize_count(bond.map_or(0, |b| b.bad_interval_count)),
         served_epoch: bond.and_then(|b| b.last_served).map(Integer).into(),
-        slash_epoch: bond
-            .and_then(|b| b.last_settled_slash)
-            .map(|e| Integer(e.to_raw()))
-            .into(),
         epoch: source.epochs.into_iter().map(claim_epoch).collect(),
     })
 }

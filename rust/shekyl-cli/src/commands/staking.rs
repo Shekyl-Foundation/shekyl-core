@@ -132,7 +132,9 @@ pub fn cmd_stake_add(
     super::confirm_money(presentation, "Stake these funds?", "stake add", yes)?;
 
     let password = match source {
-        Some(source) => source.read()?,
+        Some(source) => source
+            .read()
+            .map_err(|fault| super::scripted::secret_refused(&fault))?,
         None if presentation.interactive() => super::read_password("Wallet password: ")?,
         None => {
             return Err(nothing_sent(

@@ -435,7 +435,7 @@ Per entry, each reconcile makes these reads, by transaction kind. The pool holds
 | J14 (Join) | `bond_record` | the persona | a mined join for the persona | `tx_bond.rs:331-335` |
 | J15 (Join, compact set) | `last_settled_slash_epoch`, `final_close_height` (a `block_at` search), `r_market`, the age at the parent | the shard, the parent, the global watermark | the parent moves every block; the watermark at a slash pass | `tx_bond.rs:383-409` |
 | J13 (Release) | `bond_record` → its spend key | the persona | a change to the record | `tx_bond.rs:424-438` |
-| J16 (Release) | `bond_record`, `last_settled_slash_epoch`, `issued_draws` or `support_issued` over the cooldown's epochs, each read whole and filtered by persona | the persona, the epochs, the watermark | a draw, an epoch boundary, the watermark | `tx_bond.rs:519-622` |
+| J16 (Release) | `bond_record`, `issued_draws` or `support_issued` over the cooldown's epochs, each read whole and filtered by persona | the persona, the epochs | a draw, an epoch boundary | `tx_bond.rs:491-623` |
 | J18 (Reinstate) | `bond_record` | the persona | a change to the record | `tx_bond.rs:463-465` |
 
 **An emission claim.** I7 on its fee inputs, then J21 (a spend's I10-I13), then `judge_emission_claim` (`tx_emission_against.rs:613-652`).

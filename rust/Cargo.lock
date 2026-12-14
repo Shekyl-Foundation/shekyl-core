@@ -2940,6 +2940,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "zeroize",
 ]
 
@@ -3344,6 +3345,7 @@ dependencies = [
  "tempfile",
  "toml",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -3387,6 +3389,7 @@ dependencies = [
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
  "shekyl-rpc-channel",
+ "shekyl-rpc-client",
  "shekyl-rpc-grants",
  "shekyl-rpc-rendezvous",
  "shekyl-rpc-stream",

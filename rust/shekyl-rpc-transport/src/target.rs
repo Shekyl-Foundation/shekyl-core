@@ -145,9 +145,29 @@ pub fn service_channel(
     )?))
 }
 
+/// [`service_channel`] for a read that must leave nothing behind: the
+/// account key is read, never created ([`channel::held_target`]).
+///
+/// # Errors
+///
+/// As [`service_channel`], except that a missing key is
+/// [`Held::NoKey`].
+pub fn service_channel_held(
+    local: &local::LocalTarget,
+    network: shekyl_network::Network,
+    key_file: Option<&std::path::Path>,
+) -> Result<Option<Held<channel::ChannelTarget>>, ResolveFault> {
+    let Some((leg, bundle)) = service_leg(local)? else {
+        return Ok(None);
+    };
+    Ok(Some(channel::held_target(network, leg, bundle, key_file)?))
+}
+
 /// A local service's channel leg and bundle, read from its record, or
-/// `None` when the owner rendezvous is the door ([`service_channel`]).
-fn service_leg(
+/// `None` when the owner rendezvous is the door ([`service_channel`]). An
+/// owner's call that meets the service reads it again through these same
+/// checks ([`OwnerUntilService`]).
+pub(crate) fn service_leg(
     local: &local::LocalTarget,
 ) -> Result<Option<(channel::Leg, StaticPublic)>, ResolveFault> {
     if let Some(owner) = local.path() {
@@ -302,9 +322,172 @@ impl DaemonTarget {
         runtime: &tokio::runtime::Handle,
         timeout: Option<Duration>,
     ) -> Result<DaemonTransport, RpcError> {
-        Ok(self
-            .resolve()?
-            .open(runtime, timeout.unwrap_or(local::CALL_WITHIN)))
+        let within = timeout.unwrap_or(local::CALL_WITHIN);
+        Ok(match (self, self.resolve()?) {
+            (Self::ThisComputer { network, key_file }, ResolvedDaemon::Owner(local)) => {
+                DaemonTransport::OwnerUntilService(OwnerUntilService::new(
+                    local,
+                    *network,
+                    key_file.clone(),
+                    runtime,
+                    within,
+                ))
+            }
+            (_, resolved) => resolved.open(runtime, within),
+        })
+    }
+}
+
+/// "This computer" for a wallet session that opened when no service was
+/// there (Rick, 2026-12-14): the owner's socket, until a call on it finds
+/// this computer's service publishing a channel; then that channel, for the
+/// rest of this transport's life.
+///
+/// The door is decided again only when the service's record appears, and
+/// only by a call: never on a timer, and never after a failed peer check,
+/// which stays a hard stop on the owner's leg as on every owner's client.
+/// The record is read through the same checks a target's resolve runs
+/// (`service_leg`), and a record that names no channel is the service's
+/// refusal, latched as today. A record that fails a check, or an account
+/// key the switch cannot use, is that call's fault, and a later call reads
+/// the record again. Once on the channel, nothing reads the record again: a
+/// fault on the channel, including a node that is not the one the record
+/// named, is the fault it is on every channel. A node restarted under a
+/// running wallet is reached again on the same channel, with no reopen.
+///
+/// Only [`DaemonTarget::ThisComputer`] opens one ([`DaemonTarget::connect`]).
+/// A named owner's rendezvous ([`DaemonTarget::Owner`]) and a program's
+/// kept client ([`LocalRpc::kept`]) stay on the owner's leg.
+#[derive(Clone, Debug)]
+pub struct OwnerUntilService {
+    owner: LocalRpc,
+    within: Duration,
+    door: std::sync::Arc<ServiceDoor>,
+}
+
+/// The channel an [`OwnerUntilService`] and its clones switch to, once.
+#[derive(Debug)]
+struct ServiceDoor {
+    network: shekyl_network::Network,
+    key_file: Option<PathBuf>,
+    runtime: tokio::runtime::Handle,
+    /// The bound the channel opens under; a clone re-bounds its own posts.
+    within: Duration,
+    channel: std::sync::Mutex<Option<WalletChannel>>,
+}
+
+impl ServiceDoor {
+    /// The channel, when the switch has been made.
+    fn channel(&self) -> Option<WalletChannel> {
+        self.slot().clone()
+    }
+
+    /// The service's channel: the one already switched to, or a new one to
+    /// `leg` and `bundle`, kept for the transport's life. Two calls that
+    /// both find the service build one channel: the slot is held across the
+    /// key's read, which creates the key on first use as a wallet's resolve
+    /// does. Blocking: the key is a file.
+    fn open(
+        &self,
+        leg: channel::Leg,
+        bundle: StaticPublic,
+    ) -> Result<WalletChannel, channel::ChannelFault> {
+        let mut slot = self.slot();
+        if let Some(channel) = &*slot {
+            return Ok(channel.clone());
+        }
+        let target = channel::account_target(self.network, leg, bundle, self.key_file.as_deref())?;
+        let channel = WalletChannel::new(self.runtime.clone(), target, self.within);
+        *slot = Some(channel.clone());
+        Ok(channel)
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<WalletChannel>> {
+        self.channel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl OwnerUntilService {
+    fn new(
+        local: local::LocalTarget,
+        network: shekyl_network::Network,
+        key_file: Option<PathBuf>,
+        runtime: &tokio::runtime::Handle,
+        within: Duration,
+    ) -> Self {
+        Self {
+            owner: LocalRpc::within(local, within),
+            within,
+            door: std::sync::Arc::new(ServiceDoor {
+                network,
+                key_file,
+                runtime: runtime.clone(),
+                within,
+                channel: std::sync::Mutex::new(None),
+            }),
+        }
+    }
+
+    /// **A test's door.** The transport [`DaemonTarget::connect`] opens for
+    /// "this computer", on a test's own rendezvous directory and service
+    /// record ([`local::LocalTarget::test_override`]).
+    #[cfg(any(test, feature = "test-override"))]
+    #[must_use]
+    pub fn for_test(
+        local: local::LocalTarget,
+        network: shekyl_network::Network,
+        key_file: Option<PathBuf>,
+        runtime: &tokio::runtime::Handle,
+        within: Duration,
+    ) -> DaemonTransport {
+        DaemonTransport::OwnerUntilService(Self::new(local, network, key_file, runtime, within))
+    }
+
+    /// Whether the switch to the service's channel has been made. Tests pin
+    /// that a door, once the channel, stays it.
+    #[cfg(any(test, feature = "test-override"))]
+    #[must_use]
+    pub fn on_the_channel(&self) -> bool {
+        self.door.channel().is_some()
+    }
+
+    /// This transport with each later call bounded by `within`: the same
+    /// owner's latch and the same switch, so a clone switched by another
+    /// clone's call is on the channel too.
+    #[must_use]
+    pub fn bounded(&self, within: Duration) -> Self {
+        Self {
+            owner: self.owner.bounded(within),
+            within,
+            door: std::sync::Arc::clone(&self.door),
+        }
+    }
+
+    /// POST `body` on the door as it is now.
+    pub(crate) async fn post(&self, body: Vec<u8>) -> Result<Vec<u8>, RpcError> {
+        if let Some(channel) = self.door.channel() {
+            return channel
+                .bounded(self.within)
+                .post(body)
+                .await
+                .map_err(RpcError::from);
+        }
+        let (leg, bundle, body) = match self.owner.post_until_service(body).await {
+            local::UntilService::Owner(ended) => return ended,
+            local::UntilService::Found { leg, bundle, body } => (leg, bundle, body),
+        };
+        let door = std::sync::Arc::clone(&self.door);
+        let channel = tokio::task::spawn_blocking(move || door.open(leg, *bundle))
+            .await
+            .map_err(|e| RpcError::InternalError(format!("the service's channel task: {e}")))?
+            .map_err(RpcError::from)?;
+        channel
+            .bounded(self.within)
+            .post(body)
+            .await
+            .map_err(RpcError::from)
     }
 }
 

@@ -270,6 +270,28 @@ refusal from landing after it. A re-check whose own refusal lost to a
 newer pass reports the clear latch. A client with no keeper (the wallet
 RPC, the CLI) keeps its latch for its life.
 
+**A service that starts after the wallet (Rick, 2026-12-14).** A wallet
+session opened on "this computer" while no service record was there opens
+on the owner's leg (`shekyl-rpc-transport` `OwnerUntilService`). Its door is
+decided again once, in the transport, and only when the record appears: a
+call on the owner's leg that finds the service reads the record through the
+checks a resolve runs, and when the record names a channel, makes that call
+and every later one on the channel. This is not a ladder: until the record
+there was no node to reach, so nothing is switched away from. A record that
+names no channel is the service's refusal, latched as above. A record that
+fails a check, or an account key the switch cannot use, is that call's
+fault, and a later call reads the record again. A failed peer check on the
+owner's leg is never the service: it is latched and the record is never
+read, so a swapped record or socket cannot win by a retry. Once on the
+channel, nothing reads the record again. Every fault is then the channel's
+own, and a node restarted under the running wallet is reached on the same
+channel, with no reopen. Nothing switches on a timer. The service's unit
+does not wait for its record before the wallet starts: that would miss a
+node restarted under a running wallet, and a wallet must open while its
+node is down. A named owner's rendezvous and a program's kept client (the
+GUI's) never switch. The CLI's shell makes the same one switch on its
+connection.
+
 **A wallet that starts its own daemon (GS-C3, ruled 2026-11-12).** The
 GUI's child holds an **owning connection** for its life
 ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) IG-Q106): one end of a connected

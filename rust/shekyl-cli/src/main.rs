@@ -507,7 +507,12 @@ fn open_at_start(
     let password = match &options.password {
         Some(source) => match source.read() {
             Ok(password) => password,
-            Err(error) => stop_session(rpc, presentation, "wallet open", error),
+            Err(error) => stop_session(
+                rpc,
+                presentation,
+                "wallet open",
+                commands::scripted::secret_refused(&error),
+            ),
         },
         None => match prompt_password("Wallet password: ") {
             Ok(password) => password,

@@ -51,7 +51,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use kameo::actor::PreparedActor;
 use kameo::error::SendError;
 use shekyl_chain_rules::{
     form, Candidate, Corrupt, FormAttempt, FormClaims, InvalidBlock, PaidEmission, ReferenceClaims,
@@ -69,9 +68,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
 use crate::connector::{
-    Apply, CheckpointState, Connector, ConnectorArgs, Digest, HashAt, HeaderAt, ObserveTarget,
-    OfferAlt, Offered, PopBeyondReorgCap, RefusePromotion, Reorganize, Rewind, Rewound, RunFault,
-    SwitchDone, SwitchPlan, Switched, TablesDigest,
+    Apply, CheckpointState, Connector, ConnectorArgs, Digest, HashAt, HeaderAt, Launched,
+    ObserveTarget, OfferAlt, Offered, PopBeyondReorgCap, RefusePromotion, Reorganize, Rewind,
+    Rewound, RunFault, SwitchDone, SwitchPlan, Switched, TablesDigest,
 };
 use crate::metrics::{Concurrency, Metrics, MetricsArtifact};
 use crate::plan_form::{form_plan, FormedPlan, PlanStop};
@@ -697,7 +696,9 @@ pub enum PipelineFault<SrcF, SubF> {
         /// What the ledger's derivation observed.
         corrupt: shekyl_chain_rules::Corrupt,
     },
-    /// A store read outside the actor failed.
+    /// The store failed outside the actor: a read of the run's own, or the
+    /// connector's start ([`Connector::launch`]: its reads and the bundle
+    /// queue's reconcile).
     #[error(transparent)]
     Store(#[from] StoreError),
     /// The connector replied with a fault.
@@ -894,23 +895,23 @@ where
         window: cfg.window.get(),
     });
 
-    // Prepared rather than `Connector::spawn`, so the task handle is ours:
-    // the actor owns the store, and `run` must not return before the task
-    // has dropped it (a caller reopening the file would otherwise race the
-    // engine's lock).
-    let prepared = PreparedActor::<Connector>::new(kameo::mailbox::unbounded());
-    let connector = prepared.actor_ref().clone();
     // The run reads the store beside the actor for an offer's claims, as
     // the node's router does (`router::claim_alt`); the actor is its one
     // writer. The run's handle is dropped before the actor is waited for.
+    // The task handle is ours: the actor owns the store, and `run` must not
+    // return before the task has dropped it (a caller reopening the file
+    // would otherwise race the engine's lock).
     let store = Arc::new(store);
-    let actor_task = prepared.spawn(ConnectorArgs {
+    let Launched {
+        actor: connector,
+        task: actor_task,
+    } = Connector::launch(ConnectorArgs {
         store: Arc::clone(&store),
         rules,
         bundle_queued: None,
         ranked: None,
         pool: None,
-    });
+    })?;
 
     let mut drive = Drive {
         source,

@@ -510,10 +510,12 @@ impl SlashChain {
 
     /// J16's accept over a served anchor. The anchor is the last epoch in
     /// which a draw on the kept shard passed: the persona serves through
-    /// `after_close` and withholds after it. The two serving operands lift
-    /// at one height: the slash fold settles `after_close` in the block at
-    /// its deadline, and the next block is the first of the cooldown's
-    /// boundary epoch. The pair is one block apart.
+    /// `after_close` and withholds after it. The slash fold settles
+    /// `after_close` in the block at its deadline, and the next block is the
+    /// first of the cooldown's boundary epoch: the L16 pin at the shipped
+    /// constants. A Release in the deadline block is refused on the
+    /// cooldown; the next block's, judged against the folded parent, is
+    /// admitted.
     async fn assert_j16_accepts_over_the_served_anchor(
         &mut self,
         join: &Joined,

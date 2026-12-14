@@ -28,8 +28,14 @@
 //! that is host compromise for this purpose); `LockFileEx` on Windows,
 //! which is mandatory for byte 0. The lock file is empty and nothing reads
 //! it, so the mandatory lock only stops it being opened through another
-//! handle. Closing the handle releases the lock on both, so the lock is
-//! held exactly as long as the root.
+//! handle. On POSIX the lock belongs to the open file, and a child forked
+//! on another thread holds a copy of it from its `fork` to its `exec`:
+//! closing this process's handle alone would leave the lock held through
+//! that copy, and a claim made just after it would read
+//! [`RootRefused::Held`]. An unlock through any copy releases it for all of
+//! them, so a root unlocks before it closes; once a root has dropped, its
+//! lock is free. On Windows the handle is not inherited, so closing it
+//! releases the lock.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -56,9 +62,35 @@ pub struct InstanceRoot {
 pub struct ClaimedRoot {
     dir: PathBuf,
     access: KeptAccess,
-    // Held, not read: dropping it closes the handle, which releases the
-    // lock (module doc).
-    _lock: RwLock<File>,
+    // Held, not read: dropping it releases the lock (module doc).
+    _lock: HeldLock,
+}
+
+/// The root's lock file, locked. On Unix it unlocks before it closes, so a
+/// child still holding a copy of the file does not keep the lock; on
+/// Windows the handle is never inherited, and the close releases it (module
+/// doc).
+struct HeldLock(
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "held, not read: the close releases the lock")
+    )]
+    RwLock<File>,
+);
+
+#[cfg(unix)]
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        // Taking the lock again through the same open file succeeds, as
+        // flock(2) converts a lock the file already holds; dropping that
+        // guard is the unlock, for every copy of the file. The one way the
+        // take can fail is ENOLCK, the kernel out of lock records. The close
+        // then releases the lock once no child holds a copy, and a claim
+        // inside that window is refused as held, loudly. Nothing to report it
+        // to: a drop can run while a panic unwinds, and this crate speaks
+        // only through its host.
+        drop(self.0.try_write());
+    }
 }
 
 impl std::fmt::Debug for ClaimedRoot {
@@ -262,7 +294,7 @@ impl InstanceRoot {
         Ok(ClaimedRoot {
             dir,
             access: self.access,
-            _lock: lock,
+            _lock: HeldLock(lock),
         })
     }
 }
@@ -346,6 +378,31 @@ mod tests {
         InstanceRoot::at(&dir)
             .claim()
             .expect("a dropped root can be claimed again");
+    }
+
+    /// A dropped root is free while a copy of its lock file is still open,
+    /// as a child forked on another thread holds one until it execs (module
+    /// doc). The copy is a duplicate of the root's descriptor: the same open
+    /// file, as the child's is.
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_root_is_free_while_a_copy_of_its_lock_file_is_open() {
+        let parent = tempfile::tempdir().expect("tempdir");
+        let dir = parent.path().join("tor");
+        let mut first = InstanceRoot::at(&dir).claim().expect("the first claim");
+        let guard = first
+            ._lock
+            .0
+            .try_write()
+            .expect("the root's own open file takes its lock again");
+        let child_copy = guard.try_clone().expect("a copy of the lock file");
+        // Kept locked: dropping this guard would unlock before the drop does.
+        std::mem::forget(guard);
+        drop(first);
+        InstanceRoot::at(&dir)
+            .claim()
+            .expect("the root is free while the copy is open");
+        drop(child_copy);
     }
 
     #[test]

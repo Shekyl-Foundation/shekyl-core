@@ -458,7 +458,7 @@ impl Node {
             &ThreadName::new("shekyl-node").expect("the name is static"),
         )?;
         let started = runtime.block_on(async {
-            let service = Service::start(Arc::clone(&store), rules, pow, service_config, follow);
+            let service = Service::start(Arc::clone(&store), rules, pow, service_config, follow)?;
             if let Err(error) = connect_genesis(&service, nettype).await {
                 if let Err(stop) = service.stop().await {
                     tracing::error!("genesis did not connect, and the service stopped on {stop}");
@@ -914,7 +914,7 @@ fn uninstall_process_doors() {
 /// How far [`Node::open`] got when it fails, so the service is stopped
 /// once. Genesis connect stops the service itself before it returns.
 enum OpenUnwind {
-    /// The service already stopped.
+    /// The service already stopped, or its connector never started.
     ServiceStopped,
     /// The service is still running.
     StillRunning {

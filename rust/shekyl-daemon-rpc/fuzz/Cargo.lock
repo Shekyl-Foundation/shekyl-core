@@ -1513,6 +1513,7 @@ dependencies = [
  "shekyl-service-install",
  "shekyl-win-sec",
  "toml",
+ "zeroize",
 ]
 
 [[package]]

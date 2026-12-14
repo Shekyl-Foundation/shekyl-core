@@ -61,8 +61,8 @@ const POST_ROWS: [CenRow; 5] = [
 // arm (a slot carrying a key other than the post's identity key); and the
 // two `RecordMissing` refusals — a Release is J16's, a Reinstate J18's.
 // Every arm that reads a record — J13's Release pin over the committed
-// `bond_spend_pk`, J14's `RecordExists`, J16's full exit, cooldown and
-// settlement, J18's open interval and holdings, J13's Reinstate arm (J18
+// `bond_spend_pk`, J14's `RecordExists`, J16's full exit and cooldown,
+// J18's open interval and holdings, J13's Reinstate arm (J18
 // runs first and refuses the missing record) — is the ingest driver's,
 // over a chain that posted the bond (`archival_slash_tests.rs`,
 // `scenario_archival_tests.rs`).
@@ -567,8 +567,7 @@ fn unit_kind_post(chain: &MockChain, kind: u8, debit: u64) -> Transaction {
 /// verify refuses the missing record — the row that stands ahead of the
 /// fold's L7 since row 5. (Row 4 recorded this body as *"the fold's L7"*;
 /// true until J16 landed — records-was.) With a record, the terms the
-/// verify reads — the full exit, the cooldown, the settlement — are the
-/// driver's.
+/// verify reads — the full exit and the cooldown — are the driver's.
 #[test]
 fn j16_a_release_with_no_record_is_refused_on_the_missing_record() {
     let chain = spendable_chain();

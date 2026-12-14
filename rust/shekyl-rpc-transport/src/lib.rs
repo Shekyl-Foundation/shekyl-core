@@ -32,7 +32,10 @@ mod target;
 pub mod wallet_http;
 
 use http_client::{error_chain, HttpClient, HttpError};
-pub use target::{service_channel, DaemonTarget, ResolveFault, ResolvedDaemon};
+pub use target::{
+    service_channel, service_channel_held, DaemonTarget, OwnerUntilService, ResolveFault,
+    ResolvedDaemon,
+};
 
 /// A failure of a view reader's connection, classified where it is raised.
 /// [`HttpRpc`] folds it into its [`RpcError`].
@@ -102,6 +105,10 @@ pub enum DaemonTransport {
     ThisComputer(local::LocalRpc),
     /// An enrolled channel to the operator’s node.
     Channel(channel::WalletChannel),
+    /// "This computer" opened when no service was there: the owner's
+    /// socket until a call finds this computer's service, then its channel
+    /// for life ([`OwnerUntilService`], Rick 2026-12-14).
+    OwnerUntilService(OwnerUntilService),
 }
 
 impl From<local::LocalRpc> for DaemonTransport {
@@ -121,6 +128,7 @@ impl DaemonTransport {
         match self {
             Self::ThisComputer(rpc) => Self::ThisComputer(rpc.bounded(within)),
             Self::Channel(rpc) => Self::Channel(rpc.bounded(within)),
+            Self::OwnerUntilService(rpc) => Self::OwnerUntilService(rpc.bounded(within)),
         }
     }
 }
@@ -131,6 +139,7 @@ impl Rpc for DaemonTransport {
             match self {
                 Self::ThisComputer(rpc) => rpc.post(body).await,
                 Self::Channel(rpc) => rpc.post(body).await.map_err(RpcError::from),
+                Self::OwnerUntilService(rpc) => rpc.post(body).await,
             }
         }
     }

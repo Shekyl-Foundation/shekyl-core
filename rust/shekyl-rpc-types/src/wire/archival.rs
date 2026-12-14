@@ -103,8 +103,6 @@ crate::wire_object! {
         /// `null`: it never passed one, or its last pass is older than the
         /// window — for a release the two are one fact (CEN-J16).
         pub served_epoch: Nullable<Integer>,
-        /// `null`: never slashed.
-        pub slash_epoch: Nullable<Integer>,
         pub epoch: Vec<Epoch>,
     }
 }

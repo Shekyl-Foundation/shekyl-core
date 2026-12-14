@@ -9,7 +9,6 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use kameo::actor::Spawn;
 use kameo::error::SendError;
 use redb::ReadableTable;
 use shekyl_chain_rules::harness::MockSubstrate;
@@ -375,13 +374,15 @@ async fn a_wrong_seed_is_a_driver_defect_surfaced_on_first_occurrence() {
     // connector surfaces it and stays up.
     let path = tmp("connector-stale-seed");
     let chain = chain(2);
-    let connector = Connector::spawn(ConnectorArgs {
+    let connector = Connector::launch(ConnectorArgs {
         store: open_store(&path).into(),
         rules: GENESIS_RULES,
         bundle_queued: None,
         ranked: None,
         pool: None,
-    });
+    })
+    .expect("a test store starts a connector")
+    .actor;
     let (h0, f0) = formed(0, candidate(&chain[0].0, &chain[0].1), BlockHash::NULL, &[]);
     connector.ask(Apply(vec![(h0, f0)])).await.expect("genesis");
     let wrong = BlockHash::from_bytes([0xee; 32]);
@@ -438,13 +439,15 @@ async fn a_source_claiming_the_wrong_height_is_a_driver_defect_before_anything_i
     // both heights and the writer stays up (#852 review).
     let path = tmp("connector-height-claim");
     let chain = chain(2);
-    let connector = Connector::spawn(ConnectorArgs {
+    let connector = Connector::launch(ConnectorArgs {
         store: open_store(&path).into(),
         rules: GENESIS_RULES,
         bundle_queued: None,
         ranked: None,
         pool: None,
-    });
+    })
+    .expect("a test store starts a connector")
+    .actor;
     let (h0, f0) = formed(0, candidate(&chain[0].0, &chain[0].1), BlockHash::NULL, &[]);
     connector.ask(Apply(vec![(h0, f0)])).await.expect("genesis");
     let (_, f1) = formed(
@@ -491,13 +494,15 @@ async fn a_refusal_is_a_verdict_and_the_writer_stays_up() {
     // later Apply at the same height can still run (DRS-X / mutation family).
     let path = tmp("connector-refusal");
     let chain = chain(2);
-    let connector = Connector::spawn(ConnectorArgs {
+    let connector = Connector::launch(ConnectorArgs {
         store: open_store(&path).into(),
         rules: GENESIS_RULES,
         bundle_queued: None,
         ranked: None,
         pool: None,
-    });
+    })
+    .expect("a test store starts a connector")
+    .actor;
     let (h0, f0) = formed(0, candidate(&chain[0].0, &chain[0].1), BlockHash::NULL, &[]);
     connector.ask(Apply(vec![(h0, f0)])).await.expect("genesis");
     let refused = InvalidBlock::new(CenRow::A1, Locus::Block);
