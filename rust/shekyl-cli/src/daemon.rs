@@ -778,11 +778,12 @@ mod tests {
             super::Network::Testnet,
         );
         let enrolled = client.channel_error(ChannelFault::NotEnrolled {
+            network: super::Network::Testnet,
             fingerprint: [9; 32],
         });
         let shown = enrolled.to_string();
         assert!(
-            shown.contains("shekyl-cli rpc client add"),
+            shown.contains("shekyl-cli --network testnet rpc client add"),
             "the enrollment command is the sentence: {shown}"
         );
         assert!(

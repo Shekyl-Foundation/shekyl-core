@@ -1232,10 +1232,14 @@ mod tests {
                 ])),
             shekyl_rpc_grants::GrantSet::ALL,
         ] {
-            let printed = shekyl_rpc_client::ceiling_command(&raw, ceiling);
+            let printed = shekyl_rpc_client::ceiling_command(
+                shekyl_rpc_client::Network::Mainnet,
+                &raw,
+                ceiling,
+            );
             let words = printed
-                .strip_prefix("shekyl-cli ")
-                .expect("the CLI's command");
+                .strip_prefix("shekyl-cli --network mainnet ")
+                .expect("the CLI's command, its network named");
             match parse(words) {
                 ResolvedCommand::Enroll(Enroll::ClientSet {
                     fingerprint: got,

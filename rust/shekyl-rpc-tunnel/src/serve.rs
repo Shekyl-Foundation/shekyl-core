@@ -71,7 +71,7 @@ pub async fn run(
 ) -> Result<(), String> {
     let fingerprint = shekyl_rpc_transport::channel::fingerprint_hex(key.public());
     let target = ChannelTarget::new(
-        config.network.network_id(),
+        config.network,
         config.bundle.clone(),
         key,
         config.leg.clone(),
@@ -554,7 +554,7 @@ mod tests {
         Pool::new(
             tokio::runtime::Handle::current(),
             ChannelTarget::new(
-                shekyl_daemon_config::Network::Regtest.network_id(),
+                shekyl_daemon_config::Network::Regtest,
                 StaticKeypair::generate()
                     .expect("a node key")
                     .public()

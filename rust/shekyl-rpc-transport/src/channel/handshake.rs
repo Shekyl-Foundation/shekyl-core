@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use rand_core::OsRng;
+use shekyl_network::Network;
 use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
 use shekyl_rpc_channel::handshake::{
     Client, StaticKeypair, StaticPublic, MESSAGE2_LEN, MESSAGE4_LEN,
@@ -133,14 +134,17 @@ async fn read_up_to<S: AsyncRead + Unpin>(io: &mut S, buf: &mut [u8]) -> std::io
 
 /// What a finished [`Attempt`] asks of the caller: retry busy, and report
 /// every other ending. `at` is the leg as the person named it.
-fn step_of(attempt: Attempt, at: &str, fingerprint: [u8; 32]) -> Step {
+fn step_of(attempt: Attempt, at: &str, network: Network, fingerprint: [u8; 32]) -> Step {
     match attempt {
         Attempt::Busy => Step::Retry(AttemptEnd::Busy),
         Attempt::ClosedAfterMessage1 => {
             Step::Stop(ChannelFault::NotRecognised { at: at.to_owned() })
         }
         Attempt::NotTheDaemon => Step::Stop(ChannelFault::NotTheDaemon { at: at.to_owned() }),
-        Attempt::ClosedAfterMessage3 => Step::Stop(ChannelFault::NotEnrolled { fingerprint }),
+        Attempt::ClosedAfterMessage3 => Step::Stop(ChannelFault::NotEnrolled {
+            network,
+            fingerprint,
+        }),
         Attempt::Io(cause) => Step::Stop(ChannelFault::Unreachable {
             at: at.to_owned(),
             cause,
@@ -152,19 +156,21 @@ fn step_of(attempt: Attempt, at: &str, fingerprint: [u8; 32]) -> Step {
 /// A daemon's channel, and this client's key for it.
 #[derive(Clone)]
 pub struct ChannelTarget {
-    network_id: NetworkId,
+    network: Network,
     daemon: StaticPublic,
     key: Arc<StaticKeypair>,
     leg: Leg,
 }
 
 impl ChannelTarget {
-    /// The daemon of `network_id` whose public bundle is `daemon`, reached
-    /// at `leg`, with this client's `key`.
+    /// The daemon of `network` whose public bundle is `daemon`, reached at
+    /// `leg`, with this client's `key`. The network is kept whole, not only
+    /// its id: a refusal names the command that enrolls this client on that
+    /// network's node.
     #[must_use]
-    pub fn new(network_id: NetworkId, daemon: StaticPublic, key: StaticKeypair, leg: Leg) -> Self {
+    pub fn new(network: Network, daemon: StaticPublic, key: StaticKeypair, leg: Leg) -> Self {
         Self {
-            network_id,
+            network,
             daemon,
             key: Arc::new(key),
             leg,
@@ -191,9 +197,10 @@ impl ChannelTarget {
             Ok(io) => io,
             Err(fault) => return Step::Stop(fault),
         };
-        match handshake_over(io, &self.network_id, &self.key, &self.daemon, request).await {
+        let network_id = self.network.network_id();
+        match handshake_over(io, &network_id, &self.key, &self.daemon, request).await {
             Ok(opened) => Step::Opened(Box::new(opened)),
-            Err(attempt) => step_of(attempt, &at, self.fingerprint()),
+            Err(attempt) => step_of(attempt, &at, self.network, self.fingerprint()),
         }
     }
 

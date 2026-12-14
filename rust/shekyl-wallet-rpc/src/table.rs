@@ -80,7 +80,7 @@ const ROWS: &[Row] = &[
     row("rpc-password", Kind::Secret, Default::Unset, Surface::File, "The HTTP basic password clients must give. Set with rpc-username, or neither."),
     rejected("daemon-address", Takes::Value, "use daemon-endpoint and daemon-bundle-file for the node’s authenticated channel"),
     rejected("proxy", Takes::Value, "use daemon-socks with daemon-endpoint to reach the node through SOCKS5"),
-    row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle exported by shekyl-cli rpc bundle show. Required with daemon-endpoint."),
+    row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle, as `rpc bundle show` prints it on that node's network. Required with daemon-endpoint."),
     row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client-<network>.key"), Surface::Both, "The owner-only account key, created on first channel use."),
     row("daemon-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "The daemon on another computer: an IP address and a port, or an onion and a port (reached through daemon-socks). Unset is this computer's node."),
     rejected("daemon-socket-file", Takes::Value, NO_DAEMON_SOCKET),

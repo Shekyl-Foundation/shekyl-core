@@ -31,8 +31,12 @@ use crate::options::OptionsAbsent;
 use crate::server::AppState;
 use crate::shard_view::ShardViewAbsent;
 
+fn network() -> shekyl_network::Network {
+    shekyl_network::Network::Regtest
+}
+
 fn network_id() -> NetworkId {
-    shekyl_network::Network::Regtest.network_id()
+    network().network_id()
 }
 
 /// The host's administrator, as the owner's leg stamps it.
@@ -463,7 +467,7 @@ fn pool_to(served: &Served, key: StaticKeypair, request: GrantSet) -> Arc<client
     client::Pool::new(
         tokio::runtime::Handle::current(),
         client::ChannelTarget::new(
-            network_id(),
+            network(),
             served.bundle(),
             key,
             client::Leg::ip(served.addr, None),

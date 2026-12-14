@@ -71,7 +71,7 @@ fn ensure_parent_key() {
 /// An install without the start: everything [`install`] makes, undone on
 /// a failure as it is.
 fn prepared(plan: &Plan) -> Result<Report, Box<Failed>> {
-    undoing(|made, report| prepare(plan, made, report))
+    undoing(plan.network, |made, report| prepare(plan, made, report))
 }
 
 impl Drop for Scratch {

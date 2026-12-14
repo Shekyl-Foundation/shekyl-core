@@ -157,7 +157,7 @@ fn resolve_leg(options: &EnrollOptions) -> Result<NodeLeg, String> {
     let target = match held_target(
         options.network,
         remote.leg.clone(),
-        remote.bundle().map_err(|e| e.to_string())?,
+        remote.bundle(options.network).map_err(|e| e.to_string())?,
         options.key_file.as_deref(),
     )
     .map_err(|e| e.to_string())?

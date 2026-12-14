@@ -238,7 +238,7 @@ fn call_over_the_channel(
     let console =
         StaticKeypair::from_key_file(&std::fs::read(console_file).expect("the console key"))
             .expect("a key");
-    let target = ChannelTarget::new(Network::Regtest.network_id(), daemon.clone(), console, leg);
+    let target = ChannelTarget::new(Network::Regtest, daemon.clone(), console, leg);
     let channel = ChannelDaemon::connect(
         &target,
         GrantSet::ALL,

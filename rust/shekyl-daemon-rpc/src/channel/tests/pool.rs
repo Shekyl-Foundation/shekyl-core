@@ -25,7 +25,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{watch, Semaphore};
 
-use super::{connect, network_id, open_over, pool_to, Served, HOST};
+use super::{connect, network, open_over, pool_to, Served, HOST};
 
 /// **The pool reuses a session, holds at most `SESSIONS_PER_CLIENT`, and a
 /// lend past them waits for one to come back** (§8, RT-O37). Red edit:
@@ -327,7 +327,10 @@ async fn a_kept_pool_opens_its_session_again_and_says_a_revocation() {
         .expect("the pool lives");
     assert_eq!(
         *said.borrow(),
-        Some(client::ChannelFault::Revoked { fingerprint })
+        Some(client::ChannelFault::Revoked {
+            network: super::network(),
+            fingerprint
+        })
     );
     assert_eq!(sessions.open(&fingerprint), 0);
 }
@@ -425,7 +428,7 @@ async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
     let pool = client::Pool::new(
         tokio::runtime::Handle::current(),
         client::ChannelTarget::new(
-            network_id(),
+            network(),
             served.bundle(),
             key,
             client::Leg::ip(served.addr, proxy),
@@ -812,15 +815,27 @@ async fn a_revocation_stops_the_pool_and_it_does_not_dial_again() {
             Err(fault) => break fault,
         }
     };
-    assert_eq!(refused, client::ChannelFault::Revoked { fingerprint });
+    assert_eq!(
+        refused,
+        client::ChannelFault::Revoked {
+            network: super::network(),
+            fingerprint
+        }
+    );
     assert_eq!(
         pool.stopped(),
-        Some(client::ChannelFault::Revoked { fingerprint })
+        Some(client::ChannelFault::Revoked {
+            network: super::network(),
+            fingerprint
+        })
     );
     let before = Instant::now();
     assert_eq!(
         call().await.err(),
-        Some(client::ChannelFault::Revoked { fingerprint })
+        Some(client::ChannelFault::Revoked {
+            network: super::network(),
+            fingerprint
+        })
     );
     assert!(before.elapsed() < Duration::from_millis(100), "no new dial");
 }
@@ -838,6 +853,7 @@ async fn a_stopped_pool_does_not_lend_the_session_it_holds() {
     let lent = admitted_lend(Arc::clone(&pool)).await;
     pool.give_back(lent);
     let revoked = client::ChannelFault::Revoked {
+        network: super::network(),
         fingerprint: [9; 32],
     };
     pool.stop_for_test(revoked.clone());
@@ -935,7 +951,10 @@ async fn a_stopped_pool_lends_no_session_it_handed() {
     let mut held = at_the_cap(&served, &pool, &fingerprint).await;
     let waiting = a_waiting_lend(&pool).await;
     pool.give_back(held.pop().expect("held"));
-    let revoked = client::ChannelFault::Revoked { fingerprint };
+    let revoked = client::ChannelFault::Revoked {
+        network: super::network(),
+        fingerprint,
+    };
     pool.stop_for_test(revoked.clone());
     let answered = tokio::time::timeout(Duration::from_secs(5), waiting)
         .await
@@ -1110,7 +1129,10 @@ fn a_stopped_pool_whose_runtime_has_gone_tells_a_handed_lend_so() {
     });
     let waiting = node.block_on(a_waiting_lend(&pool));
     pool.give_back(held.pop().expect("held"));
-    pool.stop_for_test(client::ChannelFault::Revoked { fingerprint });
+    pool.stop_for_test(client::ChannelFault::Revoked {
+        network: super::network(),
+        fingerprint,
+    });
     drop(home);
     let answered = node.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), waiting)

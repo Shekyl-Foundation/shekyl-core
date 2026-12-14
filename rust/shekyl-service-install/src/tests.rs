@@ -529,6 +529,7 @@ fn each_refusal_kind_has_its_own_code() {
 fn a_failed_install_says_what_it_left() {
     let refusal = Refusal::NotElevated;
     let before = Failed {
+        network: Network::Testnet,
         refusal: refusal.clone(),
         report: Report::default(),
         undone: false,
@@ -557,6 +558,9 @@ fn a_failed_install_says_what_it_left() {
         text.contains("could not undo the service shekyld-testnet"),
         "{text}"
     );
-    assert!(text.ends_with("shekyl-cli service daemon remove"), "{text}");
+    assert!(
+        text.ends_with("shekyl-cli --network testnet service daemon remove"),
+        "{text}"
+    );
     assert!(!text.contains("was undone"), "{text}");
 }

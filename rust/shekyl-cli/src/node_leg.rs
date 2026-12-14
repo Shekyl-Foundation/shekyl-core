@@ -170,7 +170,7 @@ pub(crate) fn console_leg(
         .and_then(|bytes| bundle_from_bytes(&bytes))
         .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned())?;
     let leg = console_leg_of(&shekyl_rpc_rendezvous::console_leg_place(dir))?;
-    let target = ChannelTarget::new(network.network_id(), daemon, console, leg);
+    let target = ChannelTarget::new(network, daemon, console, leg);
     ChannelDaemon::connect(&target, request, CALL_WITHIN)
         .map(NodeLeg::Channel)
         .map_err(|fault| fault.to_string())

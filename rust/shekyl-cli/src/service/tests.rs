@@ -64,6 +64,10 @@ fn an_install_that_runs_enrolls_the_fingerprint_once() {
         said.ends_with("shekyl-cli --network testnet rpc client add <fingerprint> wallet"),
         "{said}"
     );
+    assert!(
+        said.contains("`shekyl-cli --network testnet rpc key show`"),
+        "the key shown is the testnet one: {said}"
+    );
 }
 
 /// An install that did not happen exits with the failure status and its
@@ -75,6 +79,7 @@ fn a_failed_install_enrolls_no_one() {
         &plan(),
         Some(FINGERPRINT),
         Err(Box::new(Failed {
+            network: Network::Testnet,
             refusal: Refusal::NotElevated,
             report: Report::default(),
             undone: false,
@@ -148,16 +153,27 @@ fn the_enrolled_refusal_is_the_daemons_code() {
     assert_eq!(ENROLLED, shekyl_daemon_rpc::channel::codes::ENROLLED);
 }
 
-/// The enrollment command is the one spelling `shekyl-rpc-client` prints,
-/// with the network named when it is not the default.
+/// Mainnet names its network too. The CLI's default is mainnet, so the
+/// sentence would work without it, but one spelling on every network is
+/// what keeps a testnet command from ever losing it. Red edit: leave the
+/// option out on mainnet (the old spelling), and this fails.
 #[test]
-fn the_enrollment_command_is_the_one_spelling() {
-    let mut bytes = [0_u8; 32];
-    bytes[0] = 0xaa;
-    bytes[31] = 0x01;
-    assert_eq!(
-        enroll_command(Network::Mainnet, FINGERPRINT),
-        shekyl_rpc_client::enrollment_command(&bytes)
+fn mainnet_names_its_network_too() {
+    let ended = installed(
+        Network::Mainnet,
+        &plan(),
+        None,
+        Ok(Report::default()),
+        |_| unreachable!("no fingerprint, no enrollment"),
+    );
+    let said = ended.result.unwrap();
+    assert!(
+        said.ends_with("shekyl-cli --network mainnet rpc client add <fingerprint> wallet"),
+        "{said}"
+    );
+    assert!(
+        said.contains("`shekyl-cli --network mainnet rpc key show`"),
+        "{said}"
     );
 }
 

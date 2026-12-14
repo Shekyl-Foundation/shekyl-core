@@ -169,8 +169,8 @@ fn main() {
 /// the only place the CLI shows it, and the exposure warnings a start would
 /// give are on standard error.
 fn verify(options: &Options) {
-    if let DaemonTarget::Channel { node, .. } = &options.daemon {
-        if let Err(e) = node.bundle() {
+    if let DaemonTarget::Channel { network, node, .. } = &options.daemon {
+        if let Err(e) = node.bundle(*network) {
             shekyl_cli::err_line!("{PROGRAM}: {e}");
             std::process::exit(EXIT_REFUSED);
         }

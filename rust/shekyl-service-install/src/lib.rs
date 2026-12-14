@@ -772,10 +772,20 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// The word that removes `network`'s node service, spelled with its
+/// network: the CLI's default is mainnet, so a bare word would remove
+/// mainnet's service after a testnet install failed.
+pub fn remove_command(network: Network) -> String {
+    format!("shekyl-cli --network {network} service daemon remove")
+}
+
 /// An install that did not finish: why, what it moved aside before it
 /// stopped, and whatever the undo of what it made could not remove.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failed {
+    /// The network whose service it was installing: the removal it names
+    /// is that network's, one service per network (D3).
+    pub network: Network,
     /// Why it stopped.
     pub refusal: Refusal,
     /// Each data home it found in place and moved aside.
@@ -800,9 +810,9 @@ impl fmt::Display for Failed {
         if !self.left.is_empty() {
             write!(
                 f,
-                " The install could not undo {}; take them away with: shekyl-cli service \
-                 daemon remove",
-                self.left.join(", ")
+                " The install could not undo {}; take them away with: {}",
+                self.left.join(", "),
+                remove_command(self.network)
             )
         } else if self.undone {
             f.write_str(" The install was undone.")

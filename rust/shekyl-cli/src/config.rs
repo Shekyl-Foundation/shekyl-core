@@ -535,6 +535,96 @@ mod tests {
         }
     }
 
+    /// Every operator command a client prints reaches the client's own
+    /// network: on each network, the printed enrollment, ceiling, key-show,
+    /// bundle-show and service-removal commands load as that network's run and parse
+    /// back to what they were spelled from. The CLI's default is mainnet, so
+    /// a command printed without its network sends a testnet operator to
+    /// mainnet's node. Red edit: drop `--network` from `shekyl-rpc-client`'s
+    /// or `shekyl-service-install`'s spelling, and every network but mainnet
+    /// fails here.
+    #[test]
+    fn every_printed_command_reaches_its_own_network() {
+        use crate::grammar::parse;
+        use crate::resolve::{Enroll, ResolvedCommand, Service};
+        use shekyl_rpc_types::wire::rpc::CeilingWord;
+
+        let raw = [0xab_u8; 32];
+        let fingerprint = hex::encode(raw);
+        let ceiling =
+            shekyl_rpc_grants::Preset::Wallet
+                .grants()
+                .union(shekyl_rpc_grants::GrantSet::of(&[
+                    shekyl_rpc_grants::Grant::MiningControl,
+                ]));
+        let loaded = |printed: &str| {
+            let args: Vec<&str> = printed
+                .strip_prefix("shekyl-cli ")
+                .unwrap_or_else(|| panic!("the CLI's command: {printed}"))
+                .split(' ')
+                .collect();
+            let (options, words) = run(&args);
+            (options.network, parse(&words.join(" ")))
+        };
+        for network in Network::ALL {
+            let printed = shekyl_rpc_client::enrollment_command(network, &fingerprint);
+            let (on, resolved) = loaded(&printed);
+            assert_eq!(on, network, "{printed}");
+            match resolved {
+                ResolvedCommand::Enroll(enroll) => assert_eq!(
+                    enroll,
+                    Enroll::ClientAdd {
+                        fingerprint: fingerprint.clone(),
+                        ceiling: vec![CeilingWord::Wallet],
+                    },
+                    "{printed}"
+                ),
+                other => panic!("expected rpc client add from {printed}, got {other:?}"),
+            }
+
+            let printed = shekyl_rpc_client::ceiling_command(network, &raw, ceiling);
+            let (on, resolved) = loaded(&printed);
+            assert_eq!(on, network, "{printed}");
+            match resolved {
+                ResolvedCommand::Enroll(Enroll::ClientSet {
+                    fingerprint: got,
+                    ceiling: parsed,
+                }) => {
+                    assert_eq!(got, fingerprint, "{printed}");
+                    assert_eq!(CeilingWord::expand(&parsed), ceiling, "{printed}");
+                }
+                other => panic!("expected rpc client set from {printed}, got {other:?}"),
+            }
+
+            let printed = shekyl_rpc_client::key_show_command(network);
+            let (on, resolved) = loaded(&printed);
+            assert_eq!(on, network, "{printed}");
+            assert!(
+                matches!(resolved, ResolvedCommand::Enroll(Enroll::KeyShow)),
+                "expected rpc key show from {printed}, got {resolved:?}"
+            );
+
+            let printed = shekyl_rpc_client::bundle_show_command(network);
+            let (on, resolved) = loaded(&printed);
+            assert_eq!(on, network, "{printed}");
+            assert!(
+                matches!(resolved, ResolvedCommand::Enroll(Enroll::BundleShow)),
+                "expected rpc bundle show from {printed}, got {resolved:?}"
+            );
+
+            let printed = shekyl_service_install::remove_command(network);
+            let (on, resolved) = loaded(&printed);
+            assert_eq!(on, network, "{printed}");
+            assert!(
+                matches!(
+                    resolved,
+                    ResolvedCommand::Service(Service::DaemonRemove { data: false })
+                ),
+                "expected service daemon remove from {printed}, got {resolved:?}"
+            );
+        }
+    }
+
     /// The default run is mainnet, this computer's node, no wallet, no log
     /// file, and the per-network wallet directory under the account root.
     /// Red edit: leave `wallet_dir` unset, and the session resolves it again.

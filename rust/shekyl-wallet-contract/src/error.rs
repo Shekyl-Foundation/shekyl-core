@@ -344,7 +344,7 @@ wallet_rpc_error_codes! {
     /// "This computer"'s node runs as a service, which a wallet reaches
     /// over the enrolled channel. Nothing was dialled.
     DaemonIsAService = -29214 => "DAEMON_IS_A_SERVICE",
-    /// Enroll this wallet on your node with: shekyl-cli rpc client add the client fingerprint wallet
+    /// Enroll this wallet on your node with: shekyl-cli --network the wallet's network rpc client add the client fingerprint wallet
     ChannelNotEnrolled = -29215 => "CHANNEL_NOT_ENROLLED",
     /// The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain the bundle from your node.
     ChannelNotTheDaemon = -29216 => "CHANNEL_NOT_THE_DAEMON",
@@ -366,7 +366,7 @@ wallet_rpc_error_codes! {
     ChannelLocal = -29224 => "CHANNEL_LOCAL",
     /// The call exceeded its time limit. The node may still be working. Check its status before repeating a submission.
     ChannelBudget = -29225 => "CHANNEL_BUDGET",
-    /// The node revoked this client's enrollment. Enroll it again with: shekyl-cli rpc client add the client fingerprint wallet
+    /// The node revoked this client's enrollment. Enroll it again with: shekyl-cli --network the wallet's network rpc client add the client fingerprint wallet
     ChannelRevoked = -29226 => "CHANNEL_REVOKED",
     /// This program's connection to the node has stopped working and cannot be opened again. Restart the program.
     ChannelRuntimeGone = -29227 => "CHANNEL_RUNTIME_GONE",
@@ -1821,8 +1821,8 @@ impl WalletRpcError {
             })),
             Self::SubmitLoopBreakerTripped { cause } => Some(json!({ "cause": cause })),
             Self::Channel(
-                shekyl_rpc_client::WalletChannelFault::NotEnrolled(fingerprint)
-                | shekyl_rpc_client::WalletChannelFault::Revoked(fingerprint),
+                shekyl_rpc_client::WalletChannelFault::NotEnrolled { fingerprint, .. }
+                | shekyl_rpc_client::WalletChannelFault::Revoked { fingerprint, .. },
             ) => Some(serde_json::json!({"fingerprint": HashHex::from_bytes(*fingerprint)})),
             Self::DaemonIsAService { view } => {
                 Some(json!({ "view": view.map(|view| view.to_string()) }))
@@ -2162,7 +2162,7 @@ impl From<SignFault> for WalletRpcError {
 const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> WalletRpcErrorCode {
     use shekyl_rpc_client::WalletChannelFault as Fault;
     match fault {
-        Fault::NotEnrolled(_) => WalletRpcErrorCode::ChannelNotEnrolled,
+        Fault::NotEnrolled { .. } => WalletRpcErrorCode::ChannelNotEnrolled,
         Fault::NotTheDaemon => WalletRpcErrorCode::ChannelNotTheDaemon,
         Fault::NotRecognised => WalletRpcErrorCode::ChannelNotRecognised,
         Fault::Unreachable => WalletRpcErrorCode::ChannelUnreachable,
@@ -2172,7 +2172,7 @@ const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> Walle
         Fault::SessionCap => WalletRpcErrorCode::ChannelSessionCap,
         Fault::Closed => WalletRpcErrorCode::ChannelClosed,
         Fault::Budget => WalletRpcErrorCode::ChannelBudget,
-        Fault::Revoked(_) => WalletRpcErrorCode::ChannelRevoked,
+        Fault::Revoked { .. } => WalletRpcErrorCode::ChannelRevoked,
         Fault::RuntimeGone => WalletRpcErrorCode::ChannelRuntimeGone,
         Fault::Local => WalletRpcErrorCode::ChannelLocal,
     }
@@ -4776,7 +4776,10 @@ mod tests {
         use shekyl_rpc_client::WalletChannelFault as Channel;
         vec![
             (
-                DaemonFault::Channel(Channel::NotEnrolled([9; 32])),
+                DaemonFault::Channel(Channel::NotEnrolled {
+                    network: shekyl_rpc_client::Network::Testnet,
+                    fingerprint: [9; 32],
+                }),
                 C::ChannelNotEnrolled,
                 Some(json!({"fingerprint": digest(9)})),
             ),
@@ -4822,7 +4825,10 @@ mod tests {
                 None,
             ),
             (
-                DaemonFault::Channel(Channel::Revoked([9; 32])),
+                DaemonFault::Channel(Channel::Revoked {
+                    network: shekyl_rpc_client::Network::Testnet,
+                    fingerprint: [9; 32],
+                }),
                 C::ChannelRevoked,
                 Some(json!({"fingerprint": digest(9)})),
             ),

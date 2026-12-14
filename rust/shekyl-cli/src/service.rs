@@ -170,9 +170,11 @@ fn installed(
     said.push_str(&format!("The node runs as the service {}.", plan.name));
     let Some(fingerprint) = fingerprint else {
         said.push_str(&format!(
-            " No one was enrolled. A wallet shows its fingerprint with `rpc key show`; \
-             enroll it here, as an administrator, with: {}",
-            enroll_command(network, "<fingerprint>")
+            " No one was enrolled. A wallet shows its fingerprint with `{}`, run as the \
+             wallet's account (`rpc key create` makes the key if it has none); enroll it \
+             here, as an administrator, with: {}",
+            shekyl_rpc_client::key_show_command(network),
+            shekyl_rpc_client::enrollment_command(network, "<fingerprint>")
         ));
         return Ended {
             result: Ok(said),
@@ -197,7 +199,7 @@ fn installed(
             said.push_str(&format!(
                 " Enrolling {fingerprint} failed: {error}. Enroll it, as an administrator, \
                  with: {}",
-                enroll_command(network, fingerprint)
+                shekyl_rpc_client::enrollment_command(network, fingerprint)
             ));
             Ended {
                 result: Err(failure("service.enroll", said)),
@@ -281,16 +283,5 @@ fn moved_aside(report: &Report) -> String {
 }
 
 #[cfg(any(windows, test))]
-/// The command that enrolls `fingerprint` as a wallet on this network's
-/// node: `shekyl_rpc_client::enrollment_command`'s, with the network named
-/// when it is not the default.
-fn enroll_command(network: Network, fingerprint: &str) -> String {
-    let option = match network {
-        Network::Mainnet => String::new(),
-        other => format!(" --network {other}"),
-    };
-    format!("shekyl-cli{option} rpc client add {fingerprint} wallet")
-}
-
 #[cfg(test)]
 mod tests;

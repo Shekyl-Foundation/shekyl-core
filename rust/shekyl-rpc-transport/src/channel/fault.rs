@@ -33,12 +33,16 @@ pub enum ChannelFault {
     /// The node answered and closed after message 3: this key is not
     /// enrolled there.
     NotEnrolled {
+        /// The network the client is on, whose node enrolls it.
+        network: shekyl_network::Network,
         /// This client's fingerprint, for the operator's `rpc client add`.
         fingerprint: [u8; 32],
     },
     /// The node revoked this client: a session it held was closed and the
     /// next one was refused at message 3. The pool does not dial again.
     Revoked {
+        /// The network the client is on, whose node enrolls it again.
+        network: shekyl_network::Network,
         /// The key to enroll again.
         fingerprint: [u8; 32],
     },
@@ -75,8 +79,20 @@ impl ChannelFault {
     pub fn wallet_fault(&self) -> shekyl_rpc_client::WalletChannelFault {
         use shekyl_rpc_client::WalletChannelFault as Wallet;
         match self {
-            Self::NotEnrolled { fingerprint } => Wallet::NotEnrolled(*fingerprint),
-            Self::Revoked { fingerprint } => Wallet::Revoked(*fingerprint),
+            Self::NotEnrolled {
+                network,
+                fingerprint,
+            } => Wallet::NotEnrolled {
+                network: *network,
+                fingerprint: *fingerprint,
+            },
+            Self::Revoked {
+                network,
+                fingerprint,
+            } => Wallet::Revoked {
+                network: *network,
+                fingerprint: *fingerprint,
+            },
             Self::NotTheDaemon { .. } => Wallet::NotTheDaemon,
             Self::NotRecognised { .. } => Wallet::NotRecognised,
             Self::Unreachable { .. } => Wallet::Unreachable,
