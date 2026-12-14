@@ -643,6 +643,15 @@ pub(super) async fn stake(rig: &Rig) -> u32 {
                 requoted += 1;
                 fund(&rig.daemon, &rig.server, required).await;
             }
+            Err(RpcRefusal {
+                code: STAKE_AMOUNT_CANNOT_BOND,
+                data: Some(data),
+                ..
+            }) => rig.fail(&format!(
+                "stake: the amount still cannot bond after {requoted} re-quotes; the last \
+                 refusal asks {} (shortfall {}) after {required}",
+                data["required"], data["shortfall"]
+            )),
             Err(other) => rig.fail(&format!("stake refused: {other:?}")),
         }
     }
