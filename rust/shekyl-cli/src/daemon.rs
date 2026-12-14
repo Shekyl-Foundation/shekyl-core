@@ -234,6 +234,7 @@ impl DaemonClient {
             ResolveFault::Service(view) => {
                 DaemonError::Service(shekyl_rpc_client::service_refusal(view))
             }
+            ResolveFault::Local(fault) => self.owner_fault(fault),
         }
     }
 
@@ -562,13 +563,19 @@ pub(crate) fn identity_line(mismatch: &IdentityMismatch, url: &str) -> String {
 }
 
 impl DaemonClient {
-    /// The owner's leg's fault, in the shell's errors. A service is not a
-    /// refused connection: the start-the-daemon hint would name the wrong
-    /// remedy.
+    /// The owner's leg's fault, in the shell's errors. A service, serving
+    /// or not yet, is not a refused connection: the start-the-daemon hint
+    /// would name the wrong remedy. A presence check that could not tell is
+    /// a failed peer check's hard stop (RT-W14 D5).
     fn owner_fault(&self, fault: LocalFault) -> DaemonError {
         match fault {
-            LocalFault::PeerCheck(_) => DaemonError::PeerCheck(fault.to_string()),
-            LocalFault::Service { .. } => DaemonError::Service(fault.to_string()),
+            LocalFault::PeerCheck(_) | LocalFault::ServiceCheck(_) => {
+                DaemonError::PeerCheck(fault.to_string())
+            }
+            LocalFault::Service { .. }
+            | LocalFault::ServiceNotServing { .. }
+            | LocalFault::ServiceUnconfirmed { .. }
+            | LocalFault::ServiceChannelOff { .. } => DaemonError::Service(fault.to_string()),
             other => self.with_down_hint(DaemonError::ConnectionRefused {
                 detail: other.to_string(),
                 hint: None,
@@ -647,6 +654,19 @@ mod tests {
         };
 
         assert!(matches!(shell.found_service(&local), Ok(None)));
+
+        // The service is there from here on: its presence is read before
+        // its record (RT-W14 §3.1). Serving with no record is its channel
+        // off.
+        local
+            .service_presence()
+            .expect("a test account names its service's place")
+            .stand(Some(shekyl_rpc_rendezvous::StandIn::Serving));
+        let channel_off = shell.found_service(&local).err();
+        assert!(
+            matches!(channel_off, Some(DaemonError::Service(_))),
+            "{channel_off:?}"
+        );
 
         publish(None);
         let off = shell.found_service(&local).err();

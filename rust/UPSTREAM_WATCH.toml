@@ -251,11 +251,9 @@ package = "fips203"
 reviewed = "0.5.0"
 record = "docs/CRYPTOGRAPHIC_INVENTORY.md"
 
-# The workspace builds fips204 from the Shekyl fork (`[patch.crates-io]`, a rebase of upstream's
-# 0.5.0); upstream's crates.io releases are what the fork is rebased on, so they are watched.
 [[dependency]]
 package = "fips204"
-reviewed = "0.5.0"
+reviewed = "0.5.1"
 record = "docs/CRYPTOGRAPHIC_INVENTORY.md"
 
 [[dependency]]

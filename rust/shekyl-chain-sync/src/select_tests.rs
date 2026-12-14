@@ -26,6 +26,8 @@ use shekyl_levin::SYNC_RATE_FLOOR;
 
 #[path = "fork_span_tests.rs"]
 mod fork_span_tests;
+#[path = "unsent_tests.rs"]
+mod unsent_tests;
 
 fn issued(_: BlockHeight) -> RuleSet {
     RuleSet::GENESIS

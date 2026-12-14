@@ -18,15 +18,17 @@ fn seb() -> SettlementEpochBlocks {
     SettlementEpochBlocks::new(SEB).expect("non-zero")
 }
 
-fn params() -> ArchivalParams {
-    ArchivalParams::SHIPPED
+fn params() -> ValidArchivalParams {
+    ValidArchivalParams::SHIPPED
 }
 
 fn sizes(pairs: u64, support_members: u64) -> DrawableSizes {
-    DrawableSizes {
-        pairs,
-        support_members,
-    }
+    DrawableSizes::new(pairs, support_members).expect("within the bondable maximum")
+}
+
+/// The parts of a bound, for comparison.
+fn parts(bound: SectionBytes) -> (u64, u64, u64) {
+    (bound.references(), bound.bodies(), bound.elements())
 }
 
 /// A reference with `count` economy draws and `support` support draws, all
@@ -99,16 +101,9 @@ fn admissible_shapes(budget: u64, members: u32) -> Vec<Vec<(u32, u32)>> {
 /// Red if a term of §18.2 changes: the design note's worked example.
 #[test]
 fn the_design_notes_worked_example() {
-    let bound = section_byte_bound(&params(), sizes(324_000, 100), seb()).expect("fits");
-    assert_eq!(
-        bound,
-        SectionBytes {
-            references: 41_197,
-            bodies: 5_206_348,
-            elements: 500,
-        }
-    );
-    assert_eq!(bound.references_and_bodies(), Ok(5_247_545));
+    let bound = section_byte_bound(sizes(324_000, 100), seb());
+    assert_eq!(parts(bound), (41_197, 5_206_348, 500));
+    assert_eq!(bound.references_and_bodies(), 5_247_545);
 }
 
 /// Red if the bound undercounts any admissible section: a fixed width, a
@@ -124,24 +119,23 @@ fn every_admissible_section_encodes_within_the_bound() {
         (324_000, 7),
         (600_000, 2),
     ] {
-        let budget = section_budget(&params(), pairs, seb()).get();
-        let bound =
-            section_byte_bound(&params(), sizes(pairs, u64::from(members)), seb()).expect("fits");
+        let budget = section_budget(params().params(), pairs, seb()).get();
+        let bound = section_byte_bound(sizes(pairs, u64::from(members)), seb());
         for shape in admissible_shapes(budget, members) {
             let refs: Vec<BundleRef> = shape.iter().map(|&(c, s)| full_ref(c, s)).collect();
             let charged: u64 = refs.iter().map(BundleRef::charge).sum();
             assert!(charged <= budget, "the shape itself must be admissible");
-            assert!(refs.len() as u64 <= bound.elements);
+            assert!(refs.len() as u64 <= bound.elements());
             let (references, bodies) = measured(&refs);
             assert!(
-                references <= bound.references,
+                references <= bound.references(),
                 "D={pairs} M={members}: references {references} > {}",
-                bound.references
+                bound.references()
             );
             assert!(
-                bodies <= bound.bodies,
+                bodies <= bound.bodies(),
                 "D={pairs} M={members}: bodies {bodies} > {}",
-                bound.bodies
+                bound.bodies()
             );
         }
     }
@@ -152,25 +146,25 @@ fn every_admissible_section_encodes_within_the_bound() {
 #[test]
 fn a_section_of_zero_draw_bundles_is_within_the_bound() {
     assert_eq!(bundle_charge(0), 1);
-    let budget = section_budget(&params(), 0, seb()).get();
-    let bound = section_byte_bound(&params(), sizes(0, 0), seb()).expect("fits");
+    let budget = section_budget(params().params(), 0, seb()).get();
+    let bound = section_byte_bound(sizes(0, 0), seb());
     let refs: Vec<BundleRef> = (0..budget).map(|_| full_ref(0, 0)).collect();
     let (references, bodies) = measured(&refs);
-    assert!(references <= bound.references);
-    assert!(bodies <= bound.bodies);
-    assert_eq!(bound.elements, budget);
+    assert!(references <= bound.references());
+    assert!(bodies <= bound.bodies());
+    assert_eq!(bound.elements(), budget);
 }
 
 /// Red if the reference count is not capped at [`MAX_SECTION_REFERENCES`]:
 /// past the cap only the bitmaps and records grow.
 #[test]
 fn references_stop_at_the_section_cap() {
-    let big = section_byte_bound(&params(), sizes(10_000_000, 0), seb()).expect("fits");
-    assert_eq!(big.elements, MAX_SECTION_REFERENCES as u64);
-    let budget = section_budget(&params(), 10_000_000, seb()).get();
+    let big = section_byte_bound(sizes(10_000_000, 0), seb());
+    assert_eq!(big.elements(), MAX_SECTION_REFERENCES as u64);
+    let budget = section_budget(params().params(), 10_000_000, seb()).get();
     assert!(budget > MAX_SECTION_REFERENCES as u64);
     assert_eq!(
-        big.bodies,
+        big.bodies(),
         BUNDLE_WITNESS_LEN as u64 * MAX_SECTION_REFERENCES as u64
             + BUNDLE_RECORD_LEN as u64 * budget
     );
@@ -182,13 +176,13 @@ fn references_stop_at_the_section_cap() {
 fn support_draws_take_the_smaller_of_the_two_limits() {
     let per_record = BUNDLE_RECORD_LEN as u64;
     // D = 0: two references, so R·M = 2·50 = 100 < 2·10·50 = 1,000.
-    let few = section_byte_bound(&params(), sizes(0, 50), seb()).expect("fits");
-    let none = section_byte_bound(&params(), sizes(0, 0), seb()).expect("fits");
-    assert_eq!(few.bodies - none.bodies, 100 * per_record);
+    let few = section_byte_bound(sizes(0, 50), seb());
+    let none = section_byte_bound(sizes(0, 0), seb());
+    assert_eq!(few.bodies() - none.bodies(), 100 * per_record);
     // R = 500: the schedule binds, 2·10·50 = 1,000 < 500·50.
-    let many = section_byte_bound(&params(), sizes(10_000_000, 50), seb()).expect("fits");
-    let bare = section_byte_bound(&params(), sizes(10_000_000, 0), seb()).expect("fits");
-    assert_eq!(many.bodies - bare.bodies, 1_000 * per_record);
+    let many = section_byte_bound(sizes(10_000_000, 50), seb());
+    let bare = section_byte_bound(sizes(10_000_000, 0), seb());
+    assert_eq!(many.bodies() - bare.bodies(), 1_000 * per_record);
 }
 
 /// Red if one bundle's bound is not exactly the widest bundle an epoch of
@@ -196,18 +190,10 @@ fn support_draws_take_the_smaller_of_the_two_limits() {
 #[test]
 fn one_bundles_bound_is_the_widest_bundle_exactly() {
     for (pairs, members) in [(0u64, 0u32), (50_000, 3), (324_000, 100), (1_000_000, 17)] {
-        let bound =
-            bundle_byte_bound(&params(), sizes(pairs, u64::from(members)), seb()).expect("fits");
-        let cap = u32::try_from(count_cap(&params(), pairs, seb())).expect("small");
+        let bound = bundle_byte_bound(sizes(pairs, u64::from(members)), seb());
+        let cap = u32::try_from(count_cap(params().params(), pairs, seb())).expect("small");
         let (references, bodies) = measured(&[full_ref(cap, members)]);
-        assert_eq!(
-            bound,
-            SectionBytes {
-                references,
-                bodies,
-                elements: 1,
-            }
-        );
+        assert_eq!(parts(bound), (references, bodies, 1));
     }
 }
 
@@ -228,59 +214,153 @@ fn the_bound_never_falls_as_the_sizes_grow() {
     for (i, &d) in points.iter().enumerate() {
         for &d2 in &points[i..] {
             for (m, m2) in [(0u64, 0u64), (0, 1), (3, 3), (3, 400)] {
-                let lo = section_byte_bound(&params(), sizes(d, m), seb()).expect("fits");
-                let hi = section_byte_bound(&params(), sizes(d2, m2), seb()).expect("fits");
-                assert!(lo.references <= hi.references);
-                assert!(lo.bodies <= hi.bodies);
-                assert!(lo.elements <= hi.elements);
-                let lo = bundle_byte_bound(&params(), sizes(d, m), seb()).expect("fits");
-                let hi = bundle_byte_bound(&params(), sizes(d2, m2), seb()).expect("fits");
-                assert!(lo.references <= hi.references);
-                assert!(lo.bodies <= hi.bodies);
+                let lo = section_byte_bound(sizes(d, m), seb());
+                let hi = section_byte_bound(sizes(d2, m2), seb());
+                assert!(lo.references() <= hi.references());
+                assert!(lo.bodies() <= hi.bodies());
+                assert!(lo.elements() <= hi.elements());
+                let lo = bundle_byte_bound(sizes(d, m), seb());
+                let hi = bundle_byte_bound(sizes(d2, m2), seb());
+                assert!(lo.references() <= hi.references());
+                assert!(lo.bodies() <= hi.bodies());
             }
         }
     }
 }
 
-/// Red if a bound past `u64::MAX` wraps or saturates instead of refusing.
+/// A count at the bondable maximum, `u64::MAX ÷ bond_floor_atomic`,
+/// constructs, and one above it is refused, for both counts.
+///
+/// Red edit: compare with `>=` in `bonded`; the maximum itself is refused.
 #[test]
-fn a_bound_past_64_bits_is_refused() {
-    // The support term: 2·10·M records of 1,397 bytes.
+fn a_count_at_the_bondable_maximum_constructs_and_one_above_is_refused() {
+    let max = params().bondable_max();
+    assert_eq!(max, u64::MAX / params().params().bond_floor_atomic);
     assert_eq!(
-        section_byte_bound(&params(), sizes(0, u64::MAX), seb()),
-        Err(SectionBytesTooLarge)
+        DrawablePairs::<Shipped>::new(max).map(DrawablePairs::get),
+        Ok(max)
     );
     assert_eq!(
-        bundle_byte_bound(&params(), sizes(0, u64::MAX), seb()),
-        Err(SectionBytesTooLarge)
+        SupportMembers::<Shipped>::new(max).map(SupportMembers::get),
+        Ok(max)
     );
-    // The budget itself: at one block an epoch the count cap is 9·D + 1.
+    let past = PastBondable {
+        count: max + 1,
+        max,
+    };
+    assert_eq!(DrawablePairs::<Shipped>::new(max + 1), Err(past));
+    assert_eq!(SupportMembers::<Shipped>::new(max + 1), Err(past));
+    assert_eq!(DrawableSizes::<Shipped>::new(0, max + 1), Err(past));
+}
+
+/// The bound at the bondable maximum fits [`SECTION_BYTES_MAX`], at the shipped schedule
+/// and at one block an epoch, the shortest a schedule can be: the const
+/// assertion beside the bound, read at run time, with both parts and their
+/// sum.
+///
+/// Red edit: drop the floor from `ValidArchivalParams::bondable_max`
+/// (`u64::MAX`); the const assertion then stops the build, and this test
+/// panics in `narrow`.
+#[test]
+fn the_bound_at_the_bondable_maximum_fits_its_maximum() {
+    let max = params().bondable_max();
+    let widest = sizes(max, max);
     let one = SettlementEpochBlocks::new(1).expect("non-zero");
+    for seb in [seb(), one] {
+        let section = section_byte_bound(widest, seb);
+        let bundle = bundle_byte_bound(widest, seb);
+        assert!(section.references_and_bodies() >= bundle.references_and_bodies());
+        assert!(section.references_and_bodies() >= section.bodies());
+    }
+    // Near seven hundred terabytes at the shipped floor and one block an
+    // epoch: four orders of magnitude inside `u64`.
+    let at_one = section_byte_bound(widest, one).references_and_bodies();
+    assert!(at_one < u64::MAX / 10_000, "{at_one}");
+    assert!(at_one <= SECTION_BYTES_MAX);
+    assert!(fits_at_bondable_max(params().params()));
+}
+
+/// `validate` refuses a floor so small that the bound at its bondable
+/// maximum passes `u64`, and names the floor.
+///
+/// Red edit: drop the `fits_at_bondable_max` check from
+/// `ArchivalParams::validate`; the floor of 2 is then accepted.
+#[test]
+fn validate_refuses_a_floor_that_overflows_the_bound() {
+    let low = ArchivalParams {
+        bond_floor_atomic: 2,
+        ..ArchivalParams::SHIPPED
+    };
     assert_eq!(
-        section_byte_bound(&params(), sizes(u64::MAX, 0), one),
-        Err(SectionBytesTooLarge)
+        ValidArchivalParams::new(low),
+        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge(2))
     );
-    assert_eq!(
-        bundle_byte_bound(&params(), sizes(u64::MAX, 0), one),
-        Err(SectionBytesTooLarge)
-    );
-    // On the shipped schedule the bodies term is about 2.51 bytes a pair,
-    // so the bound stops fitting near `D = 7.3·10¹⁸`: it fits below and is
-    // refused at the top of `u64`.
-    assert!(section_byte_bound(&params(), sizes(7_000_000_000_000_000_000, 0), seb()).is_ok());
-    assert_eq!(
-        section_byte_bound(&params(), sizes(u64::MAX, 0), seb()),
-        Err(SectionBytesTooLarge)
+    assert!(ValidArchivalParams::new(ArchivalParams::SHIPPED).is_ok());
+}
+
+/// A set with a far lower floor than the shipped one, so a far larger
+/// bondable maximum, and the smallest cap and section multiples, which
+/// keep its own bound inside `u64` there: it passes `validate`. The
+/// shipped multiples at its maximum do not fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Lower;
+
+impl ParamSet for Lower {
+    const SET: ValidArchivalParams = match ValidArchivalParams::new(ArchivalParams {
+        bond_floor_atomic: 120_000,
+        count_cap_multiple: 1,
+        bundle_section_budget_multiple: 1,
+        ..ArchivalParams::SHIPPED
+    }) {
+        Ok(set) => set,
+        Err(_) => panic!("a floor of 120,000 at the smallest multiples passes validate"),
+    };
+}
+
+/// Sizes under a set carry it to the bound: counts at the lower floor's
+/// maximum, thousands of times the shipped one, are bounded under that set
+/// and fit, at one block an epoch. Under the shipped set's multiples they
+/// would not; that mismatch, which a separate set argument allowed, cannot
+/// be written now (the `compile_fail` example on `DrawableSizes`).
+///
+/// Red edit: take the bound under `Shipped::SET` in `section_byte_bound`
+/// rather than `P::SET`; `narrow` then panics on these counts.
+#[test]
+fn the_bound_is_taken_under_the_set_the_sizes_carry() {
+    let max = Lower::SET.bondable_max();
+    assert!(max > Shipped::SET.bondable_max() * 1_000);
+    let widest = DrawableSizes::<Lower>::new(max, max).expect("at the maximum");
+    let one = SettlementEpochBlocks::new(1).expect("non-zero");
+    let section = section_byte_bound(widest, one);
+    assert!(
+        section.references_and_bodies() >= bundle_byte_bound(widest, one).references_and_bodies()
     );
 }
 
-/// Red if the sum of the two parts wraps.
+/// `validate` holds the bound to [`SECTION_BYTES_MAX`], a third of `u64`,
+/// not to `u64` itself: the framing crate's caps add the section's parts
+/// to fixed parts of their own, and need the rest. A floor of 100,000 at
+/// the shipped multiples gives a bound inside `u64` and past that third.
+///
+/// Red edit: compare with `u64::MAX` in `fits_at_bondable_max`; this floor
+/// is then accepted.
 #[test]
-fn references_and_bodies_refuse_a_sum_past_64_bits() {
-    let at_edge = SectionBytes {
-        references: u64::MAX,
-        bodies: 1,
-        elements: 1,
-    };
-    assert_eq!(at_edge.references_and_bodies(), Err(SectionBytesTooLarge));
+fn validate_holds_the_bound_to_a_third_of_u64() {
+    let floor = 100_000;
+    let max = u64::MAX / floor;
+    let one = SettlementEpochBlocks::new(1).expect("non-zero");
+    let shipped = ArchivalParams::SHIPPED;
+    let (references, budget, support) = section_terms(&shipped, count_cap(&shipped, max, one), max);
+    let (reference_bytes, body_bytes) = bound_wide(references, budget, support);
+    let bound = reference_bytes + body_bytes;
+    assert!(bound > u128::from(SECTION_BYTES_MAX) && bound <= u128::from(u64::MAX));
+    assert_eq!(
+        ValidArchivalParams::new(ArchivalParams {
+            bond_floor_atomic: floor,
+            ..ArchivalParams::SHIPPED
+        }),
+        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge(
+            floor
+        ))
+    );
 }

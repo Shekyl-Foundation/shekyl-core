@@ -80,11 +80,14 @@ fn plan(dir: &std::path::Path, clearnet: Option<ClearnetPlan>) -> NetworkPlan {
 
 fn parts(plan: NetworkPlan) -> NetworkParts {
     let (_, node_sync) = watch::channel(NodeSync::Unsynchronised);
-    let (_, tip) = watch::channel(CoreSyncData {
-        current_height: 1,
-        cumulative_difficulty: 1,
-        cumulative_difficulty_top64: 0,
-        top_id: [1; 32],
+    let (_, tip) = watch::channel(shekyl_p2p_session::AdvertisedTip {
+        sync: CoreSyncData {
+            current_height: 1,
+            cumulative_difficulty: 1,
+            cumulative_difficulty_top64: 0,
+            top_id: [1; 32],
+        },
+        caps: shekyl_levin::TipCaps::of_empty_sections(),
     });
     NetworkParts {
         plan,

@@ -1503,17 +1503,22 @@ persona's is `<wallet>.tor`. The host names the root (`InstanceRoot::at`,
 or `InstanceRoot::in_service_home` for a node the Windows service manager
 runs), and only the driver claims it, once, at its first launch, beside
 the space check. On Unix the claim creates the root private (0700), or
-refuses one that exists and another account can write. On Windows the
-root takes the access list its parent passes down: an operator's data
+refuses one that exists and another account can write. On Windows the root
+takes the access list its parent passes down: an operator's data
 directory, or a service home's (Administrators, SYSTEM and the service).
-The claim takes an exclusive lock on its
-`instance.lock`, held while the instance runs. Nothing is written in the
-root before the claim: a persistent onion's guard state is read at the
-claim, not at the start. The sweep and every directory take the claimed
-root, so no instance's sweep reaches another's directories. A root another
-process holds, or one another account can write, ends the instance (§5).
-One that cannot be made holds Tor as an unusable directory, and the next
-launch claims again.
+The claim takes an exclusive lock on its `instance.lock`, held while the
+instance runs. On Unix the root unlocks it before it closes the file: a
+child forked on another thread holds a copy of the lock file until it
+execs, and a close alone would leave the lock held through that copy, so a
+claim just after it would be refused as held. An unlock through any copy
+releases it for all
+(`a_dropped_root_is_free_while_a_copy_of_its_lock_file_is_open`). Nothing
+is written in the root before the claim: a persistent onion's guard state
+is read at the claim, not at the start. The sweep and every directory take
+the claimed root, so no instance's sweep reaches another's directories. A
+root another process holds, or one another account can write, ends the
+instance (§5). One that cannot be made holds Tor as an unusable directory,
+and the next launch claims again.
 
 ### 4.8 Identity across a respawn
 

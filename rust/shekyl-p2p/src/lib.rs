@@ -39,8 +39,8 @@ pub use tor::{SupervisorFeeds, TOR_DIAL_WITHIN, TOR_SOCKS_TIMEOUT};
 pub use path::{PathFact, PathFactsSink};
 pub use shekyl_dialer::{session_of, LinkCensus, LinkTally, TallySink};
 pub use shekyl_p2p_session::{
-    Board, ClaimCarrier, CoreSyncData, Endpoint, Established, PerConnector, ProbeArrival,
-    ProbeHandshake, ProbeSink, Row, SessionsSink, SyncInbound, SyncOwner, Taken,
+    AdvertisedTip, Board, ClaimCarrier, CoreSyncData, Endpoint, Established, PerConnector,
+    ProbeArrival, ProbeHandshake, ProbeSink, Row, SessionsSink, SyncInbound, SyncOwner, Taken,
 };
 pub use shekyl_peer_policy::InboundCeiling;
 pub use shekyl_relay::owner::{

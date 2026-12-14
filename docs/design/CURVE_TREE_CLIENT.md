@@ -1353,9 +1353,9 @@ before `on_stop` has run; `wait_for_shutdown_result` waits for
 - **A failed open does not spawn.** The curve-tree client stays a value
   until the body store has opened and the persona bundles are derived.
   Drop of that value closes the file. The actors are spawned only after
-  those opens succeed. The conformance self-cert is the one fallible step
-  left, and its failure awaits the same shutdown `Engine::release` does
-  before the error returns.
+  those opens succeed, and nothing after the spawn fails. The conformance
+  self-cert runs before the body store opens, so its refusal leaves no
+  actor to stop.
 - **An engine dropped without `close`** still stops its actor when its
   last `ActorRef` drops, asynchronously. A reopen that races that is
   refused with `LockedElsewhere`, not waited on; every production close

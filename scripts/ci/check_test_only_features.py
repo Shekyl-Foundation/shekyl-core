@@ -230,6 +230,16 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "2026-11-18). Enabled from the transport's own, the CLI's, the tunnel's, "
     "the engine's and the daemon's dev edges",
     (
+        "shekyl-rpc-rendezvous",
+        "test-override",
+    ): "PresenceAt::StandIn: a marker file a test writes to say whether a "
+    "service node runs, in place of the service's presence socket or the "
+    "service control manager's state. Production asks this computer "
+    "(presence_at, by network alone), so no build that ships can be told a "
+    "service runs, or does not, by a file. Forwarded by shekyl-rpc-transport's "
+    "TEST_ONLY test-override only (LocalTarget::test_override stands the "
+    "service through it)",
+    (
         "shekyl-curve-tree",
         "test-tamper",
     ): "LeafStore::test_tamper_clear_prune_disabled and "
@@ -760,6 +770,9 @@ PERMANENT: dict[tuple[str, str], str] = {
 # `shekyl-fcmp-proofs` forward it). Its features are `std` and `alloc`.
 # The optional `std-shims` and `shekyl-ec-divisors` dependencies are `dep:` names,
 # not features: the code is cfg'd on `alloc`.
+# `shekyl-rpc-rendezvous` joined 2026-12-13 (RT-W14 step 3), the commit that
+# declared `test-override` for the presence stand-in shekyl-rpc-transport's
+# test-override forwards. That is its only feature, and it is test-only.
 #
 # serai's nine crypto crates (shekyl-frost, shekyl-schnorr, shekyl-dkg,
 # shekyl-dkg-dealer, shekyl-dkg-recovery, shekyl-multiexp, shekyl-ed25519,
@@ -783,6 +796,7 @@ GOVERNED_OWNERS: frozenset[str] = frozenset(
         "shekyl-win-sec",
         "shekyl-processor-budget",
         "shekyl-rpc-transport",
+        "shekyl-rpc-rendezvous",
         "shekyl-wire",
         "shekyl-archival-retention",
         "shekyl-chain-store",

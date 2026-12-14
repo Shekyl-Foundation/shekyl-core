@@ -648,9 +648,9 @@ required-features = ["bench-internals"]
 default = []
 multisig = ["dep:shekyl-multisig"]
 # Internal feature (S6): enables the StakeEngine session RNG self-cert. Wires
-# `shekyl-standoff`'s `conformance` grader (`certify_draw`) into
-# `StakeEngine::on_start` over the production `OsRngGapAdapter`, fail-stopping the
-# spawn (and so wallet-open) on a non-conformant CSPRNG. **x86-only** — the grade
+# `shekyl-standoff`'s `conformance` grader (`certify_draw`) into the wallet open
+# over the production `OsRngGapAdapter`, refusing a staker's open on a
+# non-conformant CSPRNG before its stake engine exists. **x86-only** — the grade
 # is float (see `compile_error!` guard in `stake_engine.rs`). NOT in `default`:
 # the grader pulls `shekyl-stats` and float, so production builds stay float-free
 # and stats-free (`ARCHIVAL_BOND_S6_CERTIFY_DRAW_PLAN.md` §0). For CI's x86 lane

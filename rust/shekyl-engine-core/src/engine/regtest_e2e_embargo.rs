@@ -268,7 +268,7 @@ async fn an_origin_with_no_alternate_fluffs_at_its_first_fire_and_is_mined() {
 /// later than that limit is a disarmed origin fluffing, and fails at once.
 ///
 /// **The race needs a slow walk, not a short draw.** The walk's sessions
-/// are clearnet, whose adopted embargo is a 36.5 s floor plus a memoryless
+/// are clearnet, whose adopted embargo is a 36.25 s floor plus a memoryless
 /// draw of mean 193 s (`DAEMON_RELAY_PRIVACY.md` §100). The second embargo
 /// cannot fire inside the floor, and the gap is one [`POLL`] and two
 /// loopback round trips, a second or two. So the race is open only to a

@@ -893,19 +893,6 @@ pub(crate) struct StakeEngineArgs {
     /// The id of the network the personas are on; the spends the engine
     /// assembles sign under it (`NETWORK_IDENTITY.md` NI-Q4).
     pub network: shekyl_network::NetworkId,
-    /// **Test + conformance only.** Selects the `on_start` session self-cert (S6)
-    /// behavior. Defaults to [`TestSelfCert::Skip`] so the bulk of the stake
-    /// tests — which are **not** about the self-cert — do not run a real ~15 ms
-    /// statistical grade in every spawn: that is both slow and, because the
-    /// uniformity chi-square has a nonzero false-positive rate at α=1e-6, an
-    /// occasional-flake source (a stray false-fail kills the actor and cascades
-    /// into unrelated assertions). The dedicated S6 tests opt in explicitly. The
-    /// field exists only in `test + conformance` builds. In a **non-test
-    /// `conformance`** build the self-cert always runs (the real `OsRng` grade,
-    /// no selector); in the **default** build the self-cert is compiled out
-    /// entirely and there is no grade.
-    #[cfg(all(test, feature = "conformance"))]
-    pub self_cert: TestSelfCert,
     /// GF-7 measurement-hook observer (`ARCHIVAL_BOND_2C_GF7_HOOKS.md` §3) —
     /// **injected**, `ScanSchedule`-discipline: no hardwired sink. Every
     /// production construction path injects [`shekyl_standoff::gf7::NoOpObserver`]; only the sim
@@ -915,20 +902,6 @@ pub(crate) struct StakeEngineArgs {
     /// field, no calls, no vocabulary.
     #[cfg(feature = "gf7-hooks")]
     pub observer: Box<dyn BroadcastTimelineObserver>,
-}
-
-/// Test-only selector for the S6 session self-cert (see [`StakeEngineArgs`]).
-#[cfg(all(test, feature = "conformance"))]
-#[derive(Clone, Copy, Default)]
-pub(crate) enum TestSelfCert {
-    /// Skip the self-cert entirely (default — every stake test that is not about
-    /// the self-cert, so the real grade's α=1e-6 false-positive cannot flake them).
-    #[default]
-    Skip,
-    /// Grade the real `OsRng` adapter (the S6 pass-path test).
-    RealOsRng,
-    /// Grade a degenerate constant source to force fail-stop (the S6 fail test).
-    Degenerate,
 }
 
 /// The entry-gap guard refused: every pair in the run had equal spreads.

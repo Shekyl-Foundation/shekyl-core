@@ -39,7 +39,12 @@ use shekyl_units::AtomicUnits;
 /// If `OsRng::next_u64` panics (the entropy source dies mid-draw), the panic
 /// is **loud, never silent**: the stake actor fail-stops (Round-3 acceptance
 /// condition), and the dispatch tick unwinds its sweep — neither proceeds on a
-/// low-entropy draw.
+/// low-entropy draw. The entry-gap draw probes the source first with
+/// `try_fill_bytes`, so a source that is already dead refuses there with a
+/// typed error instead. The open's self-cert does not draw through this
+/// adapter: it reads the OS source fallibly on every draw
+/// (`lifecycle::assemble`'s `EntropySource`), so a source that dies during
+/// the grade refuses the open.
 pub(crate) struct OsRngGapAdapter;
 
 impl GapRng for OsRngGapAdapter {
@@ -51,7 +56,7 @@ impl GapRng for OsRngGapAdapter {
 /// Canonical session self-cert sample size (S6), **single-sourced** from
 /// [`shekyl_standoff::conformance::CERTIFY_SAMPLE_N`] — the same `n` the reference
 /// conformance KAT grades at, so the `8/√n` tolerance contract cannot fork between
-/// the reference grade and the wallet's `on_start` self-cert. **The self-cert is
+/// the reference grade and the wallet's open-time self-cert. **The self-cert is
 /// a `conformance`-feature (dev/test) build only — the default shipping binary
 /// compiles it out (`stake_engine.rs` S6 note), so there is no production
 /// self-cert; the grader is a tool an operator runs, not a shipped invariant.**
@@ -62,6 +67,30 @@ impl GapRng for OsRngGapAdapter {
 /// the const lives in standoff's feature-gated grader module.
 #[cfg(feature = "conformance")]
 pub(crate) use shekyl_standoff::conformance::CERTIFY_SAMPLE_N;
+
+/// S6 — grade `rng` with the session self-cert: `Ok` when it draws
+/// conformant entry gaps, the grade's report when it does not. Conformance
+/// build only.
+///
+/// The wallet open runs it over the OS random source, read fallibly, while
+/// it prepares a staker's stake engine, before the body store opens and
+/// before any actor exists (`lifecycle::assemble`), so a refusal has nothing
+/// to stop. Generic over the source so a test grades a degenerate one.
+#[cfg(feature = "conformance")]
+pub(crate) fn run_session_self_cert<R: GapRng>(
+    rng: &mut R,
+) -> Result<(), shekyl_standoff::conformance::CertifyReport> {
+    let report = shekyl_standoff::conformance::certify_draw(
+        rng,
+        DEFAULT_ENTRY_GAP.as_blocks(),
+        CERTIFY_SAMPLE_N,
+    );
+    if report.passed() {
+        Ok(())
+    } else {
+        Err(report)
+    }
+}
 
 /// An additional amount of value sent with the bond transaction to decouple the
 /// observed transaction amount from `bond_floor`.

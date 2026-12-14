@@ -15,9 +15,9 @@ re-measured with mac1 on 2026-10-20. RT-P9, the handshake's round trips
 on an onion leg and a LAN leg to the floor device, ran on 2026-10-20, and
 the handshake's deadlines come from it: message 1 within 4 s of `accept`,
 the whole handshake within 11 s (§4.3). RT-P8's items 5, 6 and 8 ran on
-2026-12-13 on an installed service, elevated (§9.1); the other items are
-the Windows lane's report of 2026-10-08, not reproduced, and item 7 waits
-for the side-by-side refusal.
+2026-12-13 on an installed service, elevated, and item 7 on 2026-12-14 on
+Windows and Linux (§9.1); the other items are the Windows lane's report of
+2026-10-08, not reproduced.
 **Verified against:** `shekyl-core` @ `a86ba6d13f` (`dev`). Every
 `file:line` into this repository was read at that commit. Citations into
 clatter name their own commit (§4.1).
@@ -436,16 +436,20 @@ type and the minimal required-privilege list (RT-P8 confirms both).
   user's session to look for one. So the rule is symmetric in effect
   rather than in mechanism:
   - **A run-as-me default daemon refuses to start** while a service
-    default instance for its network is answering at the machine-wide
-    rendezvous (§7.1), which every user can read.
-  - **A run-as-me default daemon watches the machine-wide rendezvous**, as
-    it watches its own (§7.1). When a service default instance appears
-    there, it logs why and shuts down cleanly. The service never has to
+    default instance for its network is present (§7.1, "Presence"), which
+    every user can check.
+  - **A run-as-me default daemon watches for the service's presence**
+    (§7.1). The watch is armed before the store opens, checks at once, and
+    then every 5 s, so a service that appears during a store repair is
+    already a stop when the open returns. When a service default instance
+    appears, it logs why and shuts down cleanly. The service never has to
     find it.
-  - **Clients resolve one way during any overlap:** a rendezvous counts
-    only while its listener answers and passes the peer check; if both a
-    service and a run-as-me default answer, "this computer" is the
-    service. A failed peer check on either is still a hard stop (RT-15).
+  - **Clients resolve one way during any overlap:** the service's
+    presence first, then its record, then the owner's socket or pipe. A
+    record counts only once presence says the service is there, so a
+    record a crash left counts for nothing. If both a service and a
+    run-as-me default answer, "this computer" is the service. A failed
+    presence or peer check on either is still a hard stop (RT-15).
 
   The service wins because installing and starting it is the machine
   administrator's deliberate act — the daemon knowing its own
@@ -1279,8 +1283,13 @@ internals); the log may be specific.
 | A call outside the connection's grant | Yes | "This connection is not granted METHOD (granted: GRANT)." — never "method not found" | — |
 | Handshake deadline expired | Yes, after one retry with a fresh ephemeral that also ran out (§4.3) | "The node did not complete the handshake in time." | Timeout, with the stage reached |
 | The node's handshake budget is spent (§4.3) | Yes — a busy reply, verified, in place of message 2. The client backs off and retries, and says so only when its handshake deadline expires | "The node is busy and did not accept the connection in time. Try again shortly." | Aggregated: "answered N handshakes busy in the last minute (budget: B a second)" |
-| Both a service and a run-as-me default daemon answer for one network (the overlap before the run-as-me daemon stands down) | Yes — both rendezvous answer | Nothing: "this computer" resolves to the service (RT-16). A client enrolled only with the run-as-me node is told "The node answered but has not enrolled this client", as that row | Run-as-me daemon: "a service node for NETWORK is now running on this computer; shutting down" then a clean shutdown |
-| Starting a run-as-me default daemon while a service default instance answers for its network | (Daemon, at start) "A Shekyl node is already running on this computer as a service for NETWORK." Refuses to start | Same line |
+| Both a service and a run-as-me default daemon answer for one network (the overlap before the run-as-me daemon stands down) | Yes — the service is present and both rendezvous answer | Nothing: "this computer" resolves to the service (RT-16). A client enrolled only with the run-as-me node is told "The node answered but has not enrolled this client", as that row | Run-as-me daemon: "a service node for NETWORK is now running on this computer; shutting down" then a clean shutdown |
+| Starting a run-as-me default daemon while a service default instance is present for its network | Yes — presence | (Daemon, at start, `config.service.present`) "a Shekyl node is already running on this computer as a service for NETWORK (STATE); this computer's node is the service, so a node run as this user starts beside it only as a named `--instance` with its own `--data-dir`". Refuses to start, exit 2 | Same line |
+| The service says it serves no client now (starting, stopping, or on Windows another state but stopped and running) | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service and is starting. Try again shortly." (or stopping, or not serving clients). The client tries nothing else | — |
+| The service is present and cannot be confirmed now (its presence socket's queue is full, it said no state in time, any other error the check cannot name) | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service, and whether it is serving cannot be told now: WHY. Try again shortly." The client tries nothing else. A run-as-me daemon at start refuses, each with its own code (`config.service.presence.queue-full`, `.no-state`, `.error`) | A run-as-me daemon already running logs "CODE: a service node for NETWORK is on this computer and cannot be confirmed now: WHY; this node keeps running" once per change, and never stops for it |
+| The service runs with no record | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service with its channel off: no wallet can reach it." `shekyl-cli` still reaches its console leg | — |
+| The computer is shutting down (Windows) | Yes — presence | A run-as-me daemon at start refuses (`config.service.presence.shutting-down`) | A run-as-me daemon already running takes the normal stop, clean: "presence.shutting-down: this computer is shutting down; shutting down" |
+| The check finds something wrong at the service's place (a denied check, another account at its place, a state this build does not know) | Yes — presence | Client, each with what was found: "This computer's Shekyl service node could not be checked: access was denied. Not connecting.", "Something other than this computer's Shekyl service node is at its place. Not connecting.", or "This computer's Shekyl service node says a state this build does not know. Not connecting." A run-as-me daemon at start refuses (`config.service.presence.denied`, `.owner`, `.state`) | A run-as-me daemon already running stops, and its exit fails: "CODE: WHAT: FOUND; the daemon stops" |
 | Session closed by revocation (§5) | Yes | "The node revoked this client's enrollment. Enroll it again on the node with: `shekyl-cli rpc client add FINGERPRINT wallet`." | "revoked FINGERPRINT; closed N open sessions" |
 
 **The local leg and target resolution (RT-15).**
@@ -2316,11 +2325,40 @@ client never reaches the wrong network's node.
   condition (`config.service.rendezvous`), so a non-service account that
   gives `service` is refused. **On Windows the record is a registry
   value** (amended 2026-11-18, withdrawing the 2026-11-14
-  `%ProgramData%\shekyl\rendezvous` directory). On Windows the service's rendezvous record is a registry value under `HKLM\SOFTWARE\Shekyl\Rendezvous`, always in the 64-bit view, named for the network and instance as the file is elsewhere (Rick, 2026-11-18). **The threat that decided it:** a local account can hold a world-readable file open without delete sharing, and then nothing can replace or remove it, so any local account could block the service's publish; a registry value is written whole and removed whatever readers hold the key. The value is written at each publish and removed at a clean stop only while it still holds this daemon's record. The Windows installer creates the key, once, together with the service account (RT-W14), with its final DACL: owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write; no installer amends an existing key's DACL. The daemon checks the key before it publishes and never creates it: a missing key, or one whose owner, readers or writers differ, refuses the start (`config.service.rendezvous-key`), naming the key and what its DACL must be, as `config.service.root` names the data home. `shekyl-rpc-rendezvous` keeps one reader API over the value and the file. Nothing publishes or reads it until RT-W14 builds the Windows service. RT-P8 measures
-  it when RT-W14 builds the service (item 8). **A client that cannot open a service's record for lack of access
+  `%ProgramData%\shekyl\rendezvous` directory). On Windows the service's rendezvous record is a registry value under `HKLM\SOFTWARE\Shekyl\Rendezvous`, always in the 64-bit view, named for the network and instance as the file is elsewhere (Rick, 2026-11-18). **The threat that decided it:** a local account can hold a world-readable file open without delete sharing, and then nothing can replace or remove it, so any local account could block the service's publish; a registry value is written whole and removed whatever readers hold the key. The value is written at each publish and removed at a clean stop only while it still holds this daemon's record. The Windows installer creates the key, once, together with the service account (RT-W14), with its final DACL: owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write; no installer amends an existing key's DACL. The daemon checks the key before it publishes and never creates it: a missing key, or one whose owner, readers or writers differ, refuses the start (`config.service.rendezvous-key`), naming the key and what its DACL must be, as `config.service.root` names the data home. `shekyl-rpc-rendezvous` keeps one reader API over the value and the file. RT-W14 step 2 built the Windows service that publishes it, and RT-P8 item 8 measured
+  it (§9.1). **A client that cannot open a service's record for lack of access
   reports an access failure, never "not running"**: a denied read is not
   an absent node. A same-user socket or pipe is never served by a
   service.
+- **Presence, every platform** (RT-W14 D5,
+  [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md)
+  §3.1). A record says where the service listens, not that it runs: a
+  crash leaves one behind. So a client reads it only after a presence
+  check says the service is there, and the check reads something only the
+  service could produce. On Linux, FreeBSD and macOS it is a Unix socket
+  beside the record, `shekyl-<name>.presence`, bound before the store
+  opens and the record is published, and released last, after the record
+  is removed and the store has closed (Rick, 2026-12-14). At each
+  connection it sends one byte, the service's own state (starting,
+  running once the record is published, stopping from the start of a
+  stop), and closes; it answers from a thread of its own. The client
+  connects without waiting, takes the peer's uid from the connection
+  (`SO_PEERCRED`, `getpeereid`), requires it to be the directory's owner,
+  the service's account, and only then reads the byte, waiting at most one
+  second and at most the call's remaining time when the caller has a
+  shorter bound. On Windows it is
+  the service manager's state of `shekyld-<network>`, which only an
+  administrator can register and which D1 reports `RUNNING` only once the
+  record is published. Absent is exactly "stopped" or "not found" (a
+  refused connection or no file; `SERVICE_STOPPED` or no such service).
+  Every other state is present, and "starting" is only ever the service's
+  own word, never inferred from a missing record. A full queue (`EAGAIN`),
+  no state in time, or any other error is present and unconfirmed: never
+  a fault, never absence, and it never stops a node. Only a denied
+  access, another account at the place, or an unknown state byte is a
+  fault and a hard stop; on Windows only `ERROR_ACCESS_DENIED` is a
+  fault, and `ERROR_SHUTDOWN_IN_PROGRESS` takes the normal stop
+  (`shekyl-rpc-rendezvous`'s `PresenceAt`, `Presence`).
 - **Named instances.** The rendezvous above is the **default
   instance**: one per user and network, or one per machine and network for
   a service, and the only thing "this computer" resolves to. A daemon
@@ -2528,7 +2566,7 @@ user process; their service support is RT-W14's.
   change.
 - **Not runnable yet:** item 1 is blocked on RT-W10 — no rendezvous exists
   in the tree, and the lane declined to substitute a model and report it as
-  item 1; item 7 is unimplemented. Items 5, 6 and 8 are below.
+  item 1. Items 5 to 8 are below.
 
 **Items 5, 6 and 8 (2026-12-13, at `ed9f44604d`, RT-W14 step 2).** Run
 elevated on a Windows host of the estate, on the service
@@ -2608,6 +2646,115 @@ second standard account.
   takes no stop while starting (that head's cli on the previous head's
   daemon, run at `7c45ae1092`) ends its process, says so, and the service,
   marked for deletion first, does not restart.
+
+**Item 7 (2026-12-14, at `d06ac99c0e`, RT-W14 step 3).** The side-by-side
+refusal, the watch and the clients' precedence, on a Windows host of the
+estate and on a Linux build host, each on a real regtest service made from
+the release-profile build of that head. On Windows the service is the one
+`shekyl-cli service daemon install` makes; on Linux it is a transient
+systemd unit running as a system account `shekyl`, with `/var/lib/shekyl`
+and `/run/shekyl`. Each run-as-me node is the host's login, offline on
+Linux, with Tor managed on Windows. Every refusal below ends its line with
+its code; on Linux each exits 2 (the Windows script did not keep the exit
+codes).
+
+- **Windows, the watch.** A run-as-me node was serving when the install
+  began. It stood down 8.8 s later, saying "a service node for regtest is
+  now starting on this computer; shutting down": the watch read
+  `START_PENDING`. The install finished and the service reached
+  `RUNNING`.
+- **Windows, the refusal and the clients.** `sc sdshow` reads
+  `(A;;LC;;;AU)`: every signed-in account may query the service's state.
+  A run-as-me start beside the running service is refused with
+  `config.service.present` ("running"). The same holds for three other
+  tokens:
+  - a basic-trust token of the login, with Administrators deny-only, at
+    High integrity;
+  - a temporary standard account through a batch logon, at Medium;
+  - that account through an interactive logon (type 2, `INTERACTIVE` in
+    its token, not an administrator).
+
+  For the first two, `sc query` reads `RUNNING`, `sc sdshow` is denied,
+  and their own node is refused as above. Their `shekyl-cli daemon status`
+  reached the service's channel: it answered for the login, and for the
+  standard account it stopped at "no key", that account not being
+  enrolled. The interactive token queried the state alone, and read
+  `RUNNING`.
+- **Windows, stop, start and removal.** The service stopped in 1.6 s, and
+  `daemon status` then said "No Shekyl node is running". A run-as-me node
+  started; ended by force, its owner record stayed, and `daemon status`
+  read it as "not running (it stopped unexpectedly)". Right after
+  `sc start` (`START_PENDING`), `daemon status` said "runs as a service
+  and is starting. Try again shortly", not the stale owner record. Once
+  `RUNNING` (1.6 s), it reached the service. `shekyl-cli service daemon
+  remove --data` removed the service, its registry key and its data
+  directory, and a run-as-me node started again.
+- **Windows, a record from another sign-in session.** At the run's start,
+  with nothing running, `daemon status` said "Your Shekyl node is running
+  in another sign-in session". A node the previous run ended by force had
+  left an owner record naming that run's session, and the client decides
+  this from the record before any dial (§4.5). A run-as-me node then
+  started and replaced the record.
+- **Linux, the watch, the refusal and the clients.** The presence socket
+  `/run/shekyl/shekyl-<hash>.presence` is `srw-rw-rw-`, owned by
+  `shekyl`. A run-as-me node stood down 4 s after the service started,
+  saying "a service node for regtest is now running on this computer;
+  shutting down". A run-as-me start beside the service was refused with
+  `config.service.present` ("running"). So was another user's start; the
+  script cut that line before its code. `daemon status`, for the login and
+  for the other user, reached the service's channel and stopped at "no
+  key".
+- **Linux, stop and start.** At the stop, `/run/shekyl` went. The client
+  sampled through the stop read the service's channel and then "connection
+  refused". The regtest stop was faster than the samples, so "stopping" was
+  not seen; the tests pin it. With a stale owner socket, `daemon status`
+  run the moment `systemctl start` returned read the owner leg ("stopped
+  unexpectedly"). The service had not yet bound its presence socket, and
+  before that bind it is absent. A moment later the record and the socket
+  were there.
+- **Linux, a service ended from outside.** With systemd's
+  `RuntimeDirectoryPreserve=no`, a killed service leaves nothing in
+  `/run/shekyl`. With the directory kept, it leaves its record and its
+  presence socket. A run-as-me node started over them: a refused connect
+  is absent.
+- **Linux, each outcome the ruling names (2026-12-14, §7.1).** A stand-in
+  at the presence place, running as the service's account:
+  - with its queue full, a start is refused with
+    `config.service.presence.queue-full`, and `daemon status` says
+    "whether it is serving cannot be told now: … has a full queue of
+    connections waiting";
+  - silent, `config.service.presence.no-state` ("said no state within
+    1 s");
+  - answering byte 9, `config.service.presence.state` ("says state 9,
+    which this build does not know");
+  - with `/run/shekyl` at `0700`, `config.service.presence.denied`
+    ("Permission denied (os error 13)"), and `daemon status` says
+    "could not be checked: access was denied";
+  - a root-owned socket at the place: `config.service.presence.owner`
+    ("belongs to uid 0, not the service's account").
+
+  A run-as-me node already serving beside a full queue kept serving for
+  20 s, four watch periods, and logged `presence.queue-full` once: "…
+  cannot be confirmed now: …; this node keeps running".
+- **The tests on the host.** On Linux, `shekyl-daemon`'s `side_by_side`
+  integration tests passed 6 of 6 as the login, and
+  `a_service_binds_its_presence_and_removes_it_after_its_record` passed as
+  root. On Windows, the rendezvous, options, RPC transport, daemon,
+  daemon-rpc and cli tests passed, and so did the service-install tests
+  except one, which failed once. That test checked at once that
+  an undone install's service was gone, and the service manager's
+  deletion lags. The test now asks again until the service is gone.
+- **Again at `05de252b56`** (with #1830 and the review commit), on the
+  Windows host: the same results. The run-as-me node stood down 13.2 s
+  after the install began; the refusal, the four tokens, the stop, the
+  "is starting" status and the removal read as above. With no leftover
+  record, status with nothing running said "No Shekyl node is running".
+  The touched crates' tests passed, and the service-install tests passed
+  three times.
+- **After.** Both hosts were left with no service, no data and the
+  Windows testnet node untouched. The temporary Windows account is
+  deleted; its profile's registry hive was still held by the system at
+  the end, so its profile directory goes at the host's next restart.
 
 **The label re-run on the rendezvous subdirectory (2026-11-12, at
 `acd3114d4`; Rick's ruling of that day).** Run by the Windows agent on the

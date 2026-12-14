@@ -388,3 +388,144 @@ fn an_unjudged_input_leaves_the_rest_unread() {
         "the latch watch was marked seen"
     );
 }
+
+/// A body or bundle body request this node cannot serve is still answered:
+/// a body request with every hash missed, a bundle body request with
+/// nothing. The asker holds the answer's cap until an answer comes.
+///
+/// Red edit: drop the `or_else` from `answer_bodies` or
+/// `answer_bundle_bodies`. The fault then comes back and nothing is sent.
+#[test]
+fn a_body_request_not_served_is_answered() {
+    let request = shekyl_levin::RequestBodies {
+        hashes: vec![[1; 32], [2; 32]],
+    };
+    let missed = super::encode(&shekyl_p2p_session::Message::ResponseBodies(
+        shekyl_levin::ResponseBodies {
+            bodies: Vec::new(),
+            deferred: Vec::new(),
+            missed_ids: request.hashes.clone(),
+        },
+    ));
+    assert_eq!(
+        super::answer_bodies(&request, Err("the store did not read".into())),
+        missed,
+        "every hash missed"
+    );
+    let nothing = super::encode(&shekyl_p2p_session::Message::ResponseBundleBodies(
+        shekyl_levin::ResponseBundleBodies { bodies: Vec::new() },
+    ));
+    assert_eq!(
+        super::answer_bundle_bodies(Err("the store did not read".into())),
+        nothing,
+        "nothing"
+    );
+}
+
+/// What the model is told when a body request's cap did not read
+/// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). The command arm sends and arms
+/// a deadline only for a cap that read; every arm here is a request that
+/// is not sent and not armed. A branch's missing claims are the branch's.
+/// A recorded read that failed is the store's, on a branch span as on the
+/// local chain. A refused claim is the invalid block, with the consensus
+/// refusal its claim is (§18.4).
+///
+/// Red edits: class a refused claim as the branch's unread cap (the block
+/// is then a stall, never invalid); class a recorded read on the branch as
+/// the branch's stall (a store fault then stalls the branch).
+#[test]
+fn a_cap_that_does_not_read_names_who_it_belongs_to() {
+    use crate::caps::{BranchClaimsFault, CapDisposition, CapNotRead, CapsFault};
+    use shekyl_chain_rules::{CenRow, ClaimRefused, InvalidBlock, Locus};
+    use shekyl_chain_store::store::{AltCannot, StoreCannot, StoreError};
+
+    let branch = CapNotRead::Claims(BranchClaimsFault::NoBodies(BlockHash::from_bytes([3; 32])));
+    assert_eq!(branch.disposition(), CapDisposition::Branch);
+    let unlinked = CapNotRead::Claims(BranchClaimsFault::Store(
+        AltCannot::Unlinked {
+            at: BlockHash::from_bytes([9; 32]),
+        }
+        .into(),
+    ));
+    assert_eq!(unlinked.disposition(), CapDisposition::Branch);
+    let block = BlockHash::from_bytes([4; 32]);
+    let refused = CapNotRead::Claims(BranchClaimsFault::Refused {
+        block,
+        why: ClaimRefused::TooManyTransactions {
+            listed: shekyl_wire::transaction::weight::MAX_BLOCK_TXS + 1,
+        },
+    });
+    assert!(refused.to_string().contains("claims what no valid block"));
+    assert_eq!(
+        refused.disposition(),
+        CapDisposition::Refused {
+            block,
+            verdict: InvalidBlock::new(CenRow::F14, Locus::Block),
+        }
+    );
+    let fork = CapsFault::Branch(shekyl_chain_rules::BranchSizesFault::ForkAboveTip {
+        fork: BlockHeight::from_raw(5),
+        tip: None,
+    });
+    assert_eq!(
+        CapNotRead::BranchSizes(fork).disposition(),
+        CapDisposition::Branch
+    );
+    let corrupt = || {
+        shekyl_chain_rules::ViewRead::Corrupt(shekyl_chain_rules::Corrupt::DrawableEpoch {
+            epoch: shekyl_types::SettlementEpoch::from_raw(2),
+            why: shekyl_chain_rules::DrawableEpochFault::PastBondable(
+                shekyl_archival_retention::PastBondable { count: 1, max: 0 },
+            ),
+        })
+    };
+    assert_eq!(
+        CapNotRead::LocalChain(CapsFault::Read(corrupt())).disposition(),
+        CapDisposition::Store
+    );
+    assert_eq!(
+        CapNotRead::BranchSizes(CapsFault::Branch(
+            shekyl_chain_rules::BranchSizesFault::Read(corrupt())
+        ))
+        .disposition(),
+        CapDisposition::Store,
+        "a recorded read on a branch span is the store's"
+    );
+    assert_eq!(
+        CapNotRead::Claims(BranchClaimsFault::Store(StoreError::Cannot(
+            StoreCannot::ReadOnly
+        )))
+        .disposition(),
+        CapDisposition::Store
+    );
+}
+
+/// The stall line names its cause: the branch whose span's cap does not
+/// read, by its fork and the fault, beside the cause it had before, no
+/// session covering what is wanted. A fork the runtime does not hold a
+/// fault for is named without one.
+///
+/// Red edit: answer the second cause's text whatever the model's
+/// `uncapped` fork.
+#[test]
+fn a_stall_names_the_branch_whose_cap_does_not_read() {
+    use crate::caps::{stall_cause, BranchClaimsFault, CapNotRead};
+
+    let fault = CapNotRead::Claims(BranchClaimsFault::Fork {
+        named: BlockHeight::from_raw(17),
+        stored: BlockHeight::from_raw(16),
+    });
+    let cause = stall_cause(Some(BlockHeight::from_raw(17)), Some(&fault));
+    assert!(
+        cause.contains("branch leaving the chain at 17") && cause.contains("Fork"),
+        "{cause}"
+    );
+    assert_eq!(
+        stall_cause(Some(BlockHeight::from_raw(17)), None),
+        "the body cap of the branch leaving the chain at 17 does not read"
+    );
+    assert_eq!(
+        stall_cause(None, None),
+        "no session's chain serves what the node still needs"
+    );
+}

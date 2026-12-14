@@ -754,15 +754,8 @@ fn an_admitted_section_encodes_within_its_byte_bound() {
     let seb = SettlementEpochBlocks::new(10_000).expect("non-zero");
     let rules = rules_of(seb.get());
     let view = view_holding(&[(0, 10_000)]);
-    let bound = section_byte_bound(
-        shekyl_archival_retention::archival_params(),
-        DrawableSizes {
-            pairs: 10_000,
-            support_members: 0,
-        },
-        seb,
-    )
-    .expect("fits");
+    let sizes: DrawableSizes = DrawableSizes::new(10_000, 0).expect("within the bondable maximum");
+    let bound = section_byte_bound(sizes, seb);
     for counts in [vec![1u32; 20], vec![10, 10]] {
         let refs: Vec<BundleRef> = counts
             .iter()
@@ -785,12 +778,12 @@ fn an_admitted_section_encodes_within_its_byte_bound() {
         );
         let references: u64 = refs.iter().map(|r| r.encode().len() as u64).sum();
         let bodies: u64 = refs.iter().map(BundleRef::body_len).sum();
-        assert!(refs.len() as u64 <= bound.elements);
+        assert!(refs.len() as u64 <= bound.elements());
         assert!(
-            references <= bound.references,
+            references <= bound.references(),
             "{references} > {}",
-            bound.references
+            bound.references()
         );
-        assert!(bodies <= bound.bodies, "{bodies} > {}", bound.bodies);
+        assert!(bodies <= bound.bodies(), "{bodies} > {}", bound.bodies());
     }
 }

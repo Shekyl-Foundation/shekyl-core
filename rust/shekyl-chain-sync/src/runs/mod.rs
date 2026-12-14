@@ -51,6 +51,59 @@ where
     K: Copy + Ord + std::hash::Hash + std::fmt::Debug,
     R: Fn(BlockHeight) -> RuleSet,
 {
+    /// A body request the owner did not send ([`Event::Unsent`]): its
+    /// answer's cap did not read (§18.5). The span leaves the session,
+    /// which is not blamed and stays a body source. A store that did not
+    /// read stops body planning, as [`Outcome::StoreUnreadable`] does. A
+    /// branch whose claims or sizes did not read is marked at the state
+    /// its span was planned at, and is not asked again until that moves.
+    /// A request id the session no longer holds changes nothing.
+    ///
+    /// [`Event::Unsent`]: crate::Event::Unsent
+    /// [`Outcome::StoreUnreadable`]: crate::Outcome::StoreUnreadable
+    pub(crate) fn on_unsent(&mut self, session: K, request: u64, cause: crate::CapUnread) {
+        let Some(peer) = self.peers.get_mut(&session) else {
+            return;
+        };
+        if peer.span.as_ref().is_none_or(|span| span.id != request) {
+            return;
+        }
+        let Some(span) = peer.span.take() else {
+            return;
+        };
+        match (cause, span.branch) {
+            (crate::CapUnread::Branch, Some(branch)) => self.uncapped = Some(branch),
+            // A span on the local chain has no branch to wait on: a cap
+            // there that does not read is this node's store.
+            (crate::CapUnread::Store | crate::CapUnread::Branch, _) => self.unreadable = true,
+        }
+    }
+
+    /// A body request the owner did not send because a block on its
+    /// branch claims what no valid block claims
+    /// ([`Event::ClaimRefused`]). The span leaves the session, which is not
+    /// blamed, whatever the request id: the block is invalid either way,
+    /// and is refused as a refused promotion's block is
+    /// ([`Self::refuse_stored`]).
+    ///
+    /// [`Event::ClaimRefused`]: crate::Event::ClaimRefused
+    pub(crate) fn on_claim_refused<'id, H: HeaderView<'id>>(
+        &mut self,
+        main: &H,
+        session: K,
+        request: u64,
+        block: BlockHash,
+        verdict: shekyl_chain_rules::InvalidBlock,
+        out: &mut Vec<Command<K>>,
+    ) -> Result<(), H::Fault> {
+        if let Some(peer) = self.peers.get_mut(&session) {
+            if peer.span.as_ref().is_some_and(|span| span.id == request) {
+                peer.span = None;
+            }
+        }
+        self.refuse_stored(main, block, verdict, out)
+    }
+
     pub(crate) fn on_deadline(&mut self, session: K, request: u64) {
         // The opening's bound: fixed from its first session, so it fires
         // whether or not that session is still open.

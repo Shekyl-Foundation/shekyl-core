@@ -21,7 +21,7 @@
 //! the writer halts, and the block is not refused.
 
 use shekyl_archival_retention::{
-    draw_count, draw_horizon, DrawableEpoch, DrawableSizes, SettlementSchedule,
+    draw_count, draw_horizon, DrawableEpoch, DrawableSizes, PastBondable, SettlementSchedule,
 };
 use shekyl_types::archival::{BlockDraws, SupportCarryAfter, SupportRow, COUNTED_DRAWS};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, SettlementEpoch};
@@ -519,7 +519,12 @@ pub(super) fn snapshot_transition<'id, V: ChainView<'id>>(
 /// Each epoch is filed into `memo` the way [`remember_window_epochs`] files
 /// it, so a caller that keeps one memo across calls pays a header read per
 /// epoch, and a cold memo rebuilds once and is checked against the recorded
-/// digest. The rebuild reads at the snapshot's next block
+/// digest. The memo is first evicted at the span's first block: no section
+/// of the span names an epoch that eviction drops, since a section names
+/// back `W₂` and an epoch is kept through `W₂` past its close. A caller that
+/// keeps one memo for its life holds the epochs its last span named, not
+/// every epoch it ever read. A later, lower span misses on the epochs an
+/// earlier one dropped and rebuilds them. The rebuild reads at the snapshot's next block
 /// ([`snapshot_transition`]), not at the span's end. Every epoch named must
 /// be opened on `view` and inside that horizon: a caller asks only for
 /// blocks whose windows the chain `view` holds (the chain-sync clip
@@ -542,30 +547,49 @@ pub fn span_section_sizes<'id, V: ChainView<'id>>(
     rule_set: &crate::rule_set::RuleSet,
     memo: &mut DrawableMemo,
 ) -> Result<DrawableSizes, ViewRead<V::Fault>> {
-    let Some(epochs) = section_epochs(blocks, rule_set.settlement_schedule()) else {
+    let schedule = rule_set.settlement_schedule();
+    memo.evict(blocks.first(), schedule);
+    let Some(epochs) = section_epochs(blocks, schedule) else {
         return Ok(DrawableSizes::ZERO);
     };
     let transition = snapshot_transition(view, rule_set)?;
     let mut sizes = DrawableSizes::ZERO;
     for epoch in epochs.each() {
-        let read = transition.remember_epoch(view, epoch, memo, epoch_sizes)?;
-        sizes = sizes.covering(read);
+        sizes = sizes.covering(recorded_sizes(&transition, view, epoch, memo)?);
     }
     Ok(sizes)
 }
 
-/// `D` and the support roster's length of one epoch's drawable set.
-pub(super) fn epoch_sizes(drawable: &DrawableEpoch) -> DrawableSizes {
+/// `D` and the support roster's length of a recorded epoch's drawable set,
+/// rebuilt through `memo`. A count past what bonds can lock is the store's:
+/// its records contradict consensus ([`DrawableEpochFault::PastBondable`]).
+pub(super) fn recorded_sizes<'id, V: ChainView<'id>>(
+    transition: &super::Transition,
+    view: &V,
+    epoch: SettlementEpoch,
+    memo: &mut DrawableMemo,
+) -> Result<DrawableSizes, ViewRead<V::Fault>> {
+    transition
+        .remember_epoch(view, epoch, memo, epoch_sizes)?
+        .map_err(|past| {
+            ViewRead::Corrupt(Corrupt::DrawableEpoch {
+                epoch,
+                why: DrawableEpochFault::PastBondable(past),
+            })
+        })
+}
+
+/// `D` and the support roster's length of one epoch's drawable set, held
+/// to the shipped set's bondable maximum.
+fn epoch_sizes(drawable: &DrawableEpoch) -> Result<DrawableSizes, PastBondable> {
     let members = drawable
         .support_roster()
         .map_or(0, |roster| roster.members().len());
     // The roster is keys this process holds. Its length fits `u64` on every
     // target the workspace builds; it is not a size we invent.
-    DrawableSizes {
-        pairs: drawable.len(),
-        support_members: u64::try_from(members)
-            .expect("a support roster held in memory has a length that fits u64"),
-    }
+    let members =
+        u64::try_from(members).expect("a support roster held in memory has a length that fits u64");
+    DrawableSizes::new(drawable.len(), members)
 }
 
 /// The drawable sizes every section a block relayed to a node at `tip` can

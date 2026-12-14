@@ -79,8 +79,8 @@
 //!    referential borrow (guard borrows from the `RwLock` in the same
 //!    struct); `mem::forget` is the safe Rust alternative. The guard is
 //!    that borrow and nothing else — it owns no allocation — so
-//!    forgetting it leaks nothing; what it skips is the explicit unlock,
-//!    which step 4 below makes unnecessary.
+//!    forgetting it leaks nothing; what it skips is the unlock, which the
+//!    drop issues (the release paragraph below).
 //!
 //! A lock is held on an *inode*, and `.wallet.keys` is replaced by a
 //! fresh inode on every password rotation (`atomic_write_file`: staged,
@@ -92,15 +92,21 @@
 //! the path names the new file, it is already locked. A rename of the
 //! *path* (relocation) keeps the inode and needs nothing.
 //!
-//! Lock release on `Drop` is guaranteed without an explicit
-//! `UnlockFileEx`/`flock(LOCK_UN)` call: dropping the inner `File`
-//! closes the underlying OS handle, and both POSIX (open-file-
-//! description close releases `flock(2)`) and Windows (handle close
-//! releases `LockFileEx`) treat handle-close as an authoritative lock-
-//! release signal. `fd_lock`'s guard `Drop` would normally call the
-//! explicit unlock, but since we `mem::forget` it, we rely on the
-//! close-on-drop path instead. Rust's `Drop` semantics guarantee this
-//! runs on all exit paths including panic-unwind.
+//! Release on `Drop` differs by platform, because a lock belongs to the
+//! open file and a child process can hold a copy of it. On POSIX a
+//! child forked on another thread holds a duplicate of every descriptor
+//! from the fork until it execs, and `flock(2)` is released only when the
+//! last copy closes. Closing ours is then not a release: a wallet closed
+//! and reopened inside that window is refused as already open. So on
+//! POSIX the drop unlocks first: taking the lock again through the same
+//! open file succeeds (`flock(2)` converts a lock the file already
+//! holds), and dropping that guard issues `flock(LOCK_UN)`, which
+//! releases the lock for every copy. The one way that take can fail is
+//! `ENOLCK`, the kernel out of lock records; the drop logs it and the
+//! close releases the lock once no child holds a copy. On Windows std
+//! opens every handle non-inheritable, so no child holds one, and closing
+//! the handle releases `LockFileEx`. Rust's `Drop` semantics guarantee
+//! the release runs on all exit paths including panic-unwind.
 //!
 //! # Platform coverage
 //!
@@ -126,14 +132,35 @@ use crate::error::WalletFileError;
 /// Exclusive lock held on a `.wallet.keys` file for the lifetime of a
 /// wallet handle — advisory on POSIX, access-denying on Windows (module
 /// doc, *Platform semantics*). The underlying `File` is kept open inside the
-/// [`fd_lock::RwLock`] so that on `Drop` the handle closes and the OS
-/// releases the lock.
+/// [`fd_lock::RwLock`]; on `Drop` it unlocks on POSIX and closes (module
+/// doc, the release paragraph).
 pub(crate) struct KeysFileLock {
-    // Order matters: `_lock` drops *after* `path`, which is irrelevant
-    // for correctness but preserves the natural "release-as-late-as-
-    // possible" semantic.
-    _lock: RwLock<File>,
+    // Read only by the POSIX drop; on Windows the close releases it.
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "held, not read: the close releases the lock")
+    )]
+    lock: RwLock<File>,
     path: PathBuf,
+}
+
+#[cfg(unix)]
+impl Drop for KeysFileLock {
+    fn drop(&mut self) {
+        // Unlock before the close, so a child still holding a copy of the
+        // file does not keep the lock (module doc, the release paragraph).
+        // Taking the lock again through the same open file succeeds, and
+        // dropping the guard is the unlock. Never a panic: a drop can run
+        // while a panic unwinds.
+        if let Err(error) = self.lock.try_write() {
+            tracing::warn!(
+                %error,
+                "the keys file lock was not released before its close (ENOLCK, the kernel \
+                 out of lock records); the close releases it once no child process holds \
+                 a copy of the file"
+            );
+        }
+    }
 }
 
 impl std::fmt::Debug for KeysFileLock {
@@ -218,8 +245,7 @@ impl KeysFileLock {
         // touch the locked byte on Windows, so whatever the caller needs to
         // read happens through it. On success the guard is `mem::forget`-ed:
         // that ends its borrow of `lock` without unlocking, and the lock
-        // then stays held until the inner `File` closes on `KeysFileLock`
-        // drop. On a callback failure the guard simply drops — unlocking —
+        // then stays held until `KeysFileLock` drops. On a callback failure the guard simply drops — unlocking —
         // and `lock` drops with it; nothing is returned that could hold it.
         let out = match lock.try_write() {
             Ok(mut guard) => match with_locked(&mut guard) {
@@ -239,7 +265,7 @@ impl KeysFileLock {
 
         Ok((
             Self {
-                _lock: lock,
+                lock,
                 path: path.to_path_buf(),
             },
             out,
@@ -266,8 +292,7 @@ mod tests {
         {
             let _lock = KeysFileLock::acquire(&path).expect("first acquire");
         }
-        // On drop, the lock should have been released (via close-on-drop
-        // of the inner `File`).
+        // On drop, the lock should have been released.
         let _lock2 = KeysFileLock::acquire(&path).expect("re-acquire after drop");
     }
 
@@ -378,5 +403,29 @@ mod tests {
             WalletFileError::AlreadyLocked { path: p } => assert_eq!(p, path),
             other => panic!("expected AlreadyLocked, got {other:?}"),
         }
+    }
+
+    /// A dropped lock is free while a copy of the keys file is still open,
+    /// as a child forked on another thread holds one until it execs (module
+    /// doc, the release paragraph). The copy is a duplicate of the lock's
+    /// descriptor: the same open file, as the child's is.
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_lock_is_free_while_a_copy_of_the_file_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.keys");
+        std::fs::write(&path, b"placeholder").unwrap();
+
+        let mut first = KeysFileLock::acquire(&path).expect("first acquire");
+        let guard = first
+            .lock
+            .try_write()
+            .expect("the lock's own open file takes its lock again");
+        let child_copy = guard.try_clone().expect("a copy of the keys file");
+        // Kept locked: dropping this guard would unlock before the drop does.
+        std::mem::forget(guard);
+        drop(first);
+        let _again = KeysFileLock::acquire(&path).expect("the lock is free while the copy is open");
+        drop(child_copy);
     }
 }

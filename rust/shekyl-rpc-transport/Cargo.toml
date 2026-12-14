@@ -24,7 +24,9 @@ workspace = true
 # TEST_ONLY (scripts/ci/check_test_only_features.py): `LocalTarget::test_override`,
 # a test node's own directories in place of "this computer"'s. Enabled on
 # dev-dependency edges alone, so no production client can name a directory.
-test-override = []
+# It forwards the rendezvous crate's, whose stand-in is a test service's
+# presence.
+test-override = ["shekyl-rpc-rendezvous/test-override"]
 
 [dependencies]
 # Publish complete owner-only client keys without replacing another wallet's key.

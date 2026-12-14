@@ -522,10 +522,16 @@ impl BundleRef {
         self.kept.charge()
     }
 
+    /// The longest body a reference can name: the witness, and a record
+    /// for every bit of both bitmaps, each popcount a `u32`. Every
+    /// [`Self::body_len`] is at most this.
+    pub const MAX_BODY_LEN: u64 =
+        BUNDLE_WITNESS_LEN as u64 + 2 * (u32::MAX as u64) * BUNDLE_RECORD_LEN as u64;
+
     /// The length of the body this reference names: the witness, then one
-    /// record per set bit of the economy bitmap and of the support bitmap.
-    /// The reference fixes it, so a longer fetch is refused before it
-    /// completes (§7.5).
+    /// record per set bit of the economy bitmap and of the support bitmap,
+    /// at most [`Self::MAX_BODY_LEN`]. The reference fixes it, so a longer
+    /// fetch is refused before it completes (§7.5).
     #[must_use]
     pub fn body_len(&self) -> u64 {
         // Each popcount is a `u32`. Their sum times [`BUNDLE_RECORD_LEN`]
@@ -1034,8 +1040,11 @@ pub fn section_budget(
 
 /// `⌊9·D / SEB⌋ + 1`, the count cap: the most economy draws one block
 /// issues. A `u64` times the multiple fits 128 bits, so it is exact.
-pub(crate) fn count_cap(params: &ArchivalParams, d: u64, seb: SettlementEpochBlocks) -> u128 {
-    u128::from(d) * u128::from(params.count_cap_base_multiple()) / u128::from(seb.get()) + 1
+/// `const` so `ArchivalParams::validate` bounds the section bytes with the
+/// formula the bound itself uses.
+pub(crate) const fn count_cap(params: &ArchivalParams, d: u64, seb: SettlementEpochBlocks) -> u128 {
+    // Widening casts: `From` is not callable in a `const fn`.
+    (d as u128) * (params.count_cap_base_multiple() as u128) / (seb.get() as u128) + 1
 }
 
 /// [`section_budget`] unsaturated: `None` past `u64::MAX`.

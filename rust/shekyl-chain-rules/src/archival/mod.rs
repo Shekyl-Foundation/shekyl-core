@@ -123,7 +123,7 @@ mod support_seats;
 
 pub use admission::{admission_plan, AdmissionPlan, AdmissionPlanFault, EpochIssues, SupportIssue};
 pub(crate) use arm::BondArm;
-pub use branch::{branch_span_section_sizes, BranchSizesFault, ClaimedJoins};
+pub use branch::{branch_span_section_sizes, BranchSizesFault, ClaimRefused, ClaimedJoins};
 pub use bundle::{
     check_section, check_section_stateless, draw_targets, fill_section, judge_bundles, open_body,
     open_reference, seats_with_carry, support_step, verify_bundle, AdmissionFault, Admitted,

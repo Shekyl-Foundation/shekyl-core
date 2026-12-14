@@ -24,7 +24,7 @@ use crate::fault::{CorpusFault, RecordAt};
 use crate::lineage::{Lineage, Placed};
 use crate::record::{note_one_more, Record};
 use crate::verify::{parse_block, verified_section, verified_tx, Verified};
-use crate::{header, tag, CORPUS_FORMAT_VERSION, HEADER_LEN, LEN_PREFIX, MAX_SECTION_BLOB};
+use crate::{header, tag, CORPUS_FORMAT_VERSION, HEADER_LEN, LEN_PREFIX};
 
 /// Reads a corpus, re-verifying every record.
 pub struct CorpusReader<R: BufRead> {
@@ -226,15 +226,11 @@ impl<R: BufRead> CorpusReader<R> {
         }
         let mut references = Vec::with_capacity(ref_count);
         for _ in 0..ref_count {
-            references.push(read_blob(
-                &mut self.input,
-                "bundle reference",
-                MAX_SECTION_BLOB,
-            )?);
+            references.push(read_section_blob(&mut self.input, "bundle reference")?);
         }
         let mut bodies = Vec::with_capacity(ref_count);
         for _ in 0..ref_count {
-            bodies.push(read_blob(&mut self.input, "bundle body", MAX_SECTION_BLOB)?);
+            bodies.push(read_section_blob(&mut self.input, "bundle body")?);
         }
         let (bundle_references, bundle_bodies) = verified_section(at, &references, &bodies)?;
         Ok(Verified {
@@ -271,11 +267,7 @@ fn read_count<R: Read>(r: &mut R, what: &'static str) -> Result<usize, CorpusFau
 }
 
 fn read_blob<R: Read>(r: &mut R, what: &'static str, cap: usize) -> Result<Vec<u8>, CorpusFault> {
-    let raw = read_u32(r)?;
-    let len = usize::try_from(raw).map_err(|_| CorpusFault::Oversized {
-        what,
-        len: u64::from(raw),
-    })?;
+    let (raw, len) = read_len(r, what)?;
     if len > cap {
         return Err(CorpusFault::Oversized {
             what,
@@ -285,4 +277,31 @@ fn read_blob<R: Read>(r: &mut R, what: &'static str, cap: usize) -> Result<Vec<u
     let mut blob = vec![0u8; len];
     r.read_exact(&mut blob)?;
     Ok(blob)
+}
+
+/// A section blob: a bundle reference or body. Its length has no ceiling
+/// of its own: the section's byte bound is a function of the chain's
+/// drawable sets, which this codec does not read, and the replay validates
+/// the section before it connects. So the claimed length never sizes an
+/// allocation. The blob grows with the bytes actually read, and a length
+/// past the input's end is an early end, not a buffer of that length.
+fn read_section_blob<R: Read>(r: &mut R, what: &'static str) -> Result<Vec<u8>, CorpusFault> {
+    let (raw, len) = read_len(r, what)?;
+    let mut blob = Vec::new();
+    r.by_ref().take(u64::from(raw)).read_to_end(&mut blob)?;
+    if blob.len() != len {
+        return Err(CorpusFault::Io(std::io::ErrorKind::UnexpectedEof.into()));
+    }
+    Ok(blob)
+}
+
+/// A blob's length prefix, raw and as a `usize`, refused when it does not
+/// fit one.
+fn read_len<R: Read>(r: &mut R, what: &'static str) -> Result<(u32, usize), CorpusFault> {
+    let raw = read_u32(r)?;
+    let len = usize::try_from(raw).map_err(|_| CorpusFault::Oversized {
+        what,
+        len: u64::from(raw),
+    })?;
+    Ok((raw, len))
 }

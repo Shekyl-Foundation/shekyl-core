@@ -26,13 +26,29 @@ shekyl-os-account = { path = "../shekyl-os-account" }
 # `shekyl-crypto-hash`, already a dependency here.
 shekyl-network = { path = "../shekyl-network" }
 
+[target.'cfg(unix)'.dependencies]
+# The presence check's connect to the service's socket, made without
+# waiting: std's `UnixStream::connect` blocks on a full accept queue, which
+# would hang a start or a watch, and reads `EAGAIN` as nothing it can name.
+# The version `shekyl-rpc-transport` already bounds its socket probe with.
+socket2 = { version = "0.6", features = ["all"] }
+
 [target.'cfg(windows)'.dependencies]
 # `%ProgramData%`, the root of the service's rendezvous directory on
 # Windows (`place::service_rendezvous`). A leaf: it has no workspace
 # dependency of its own, so there is no cycle (Rick, 2026-11-18).
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
+[features]
+# `PresenceAt::StandIn`: a test's stand-in for a service it cannot register
+# (on Windows, the service manager's entry needs an administrator). Test
+# only: `scripts/ci/check_test_only_features.py` holds it to dev edges, and
+# `shekyl-rpc-transport`'s `test-override` forwards it.
+test-override = []
+
 [dev-dependencies]
+# The presence tests' service directories.
+tempfile = "3"
 # The known-answer vectors are JSON with hex fields.
 serde_json = "1"
 hex = "0.4"

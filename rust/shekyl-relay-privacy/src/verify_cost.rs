@@ -50,8 +50,8 @@
 //! cells). Each row's length *is* its depth's legal count, so a count past it
 //! is refused by name ([`VerifyCostRefusal::NoLegalShapeAtDepth`]), never
 //! answered. All 128 were measured on the floor device in one session on one
-//! binary (`CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`, 2026-12-07;
-//! `docs/benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt`).
+//! binary (`CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`, 2026-12-14;
+//! `docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt`).
 //! `tests/spec_decision_matrix.rs` pins each row's length to the wire's
 //! legal-shape function and each operand to that capture.
 
@@ -548,7 +548,7 @@ pub const fn transit_ms_for_connector(connector: MeasuredConnector) -> Derivatio
 /// anonymity path to *"ten times clearnet latency"*, `hop = 1750 ms`, as its
 /// worst case. This constant is that hop less the membership-proof cell it
 /// was swept beside (1750 − 124.5 = 1625.5 → 1625); paired with the door's
-/// whole sequence (§72.2, BA-Q9) the Tor hop is 1768 ms.
+/// whole sequence (§72.2, BA-Q9) the Tor hop is 1767 ms.
 ///
 /// **§63.2's conclusion is retired and its sweep is not, and the distinction is
 /// the whole reason this citation is usable.** What §63.2 concluded — that the
@@ -769,10 +769,10 @@ mod tests {
     }
 
     /// The adopted modal hop is the priced value: the modal cell's door
-    /// sequence (141.67 ms: 121.7 membership proof and masks, 0.99 one hybrid
-    /// signature, 18.98 the lone range proof), plus 0.96 ms of node crypto
+    /// sequence (141.08 ms: 121.12 membership proof and masks, 1.00 one hybrid
+    /// signature, 18.96 the lone range proof), plus 0.96 ms of node crypto
     /// over its 13,311 B message, plus the 50 ms transit assumption, is
-    /// 192.63 ms, 193. If a table cell or the transit assumption moves, this
+    /// 192.04 ms, 192. If a table cell or the transit assumption moves, this
     /// pin moves with the §80.2 price list, deliberately.
     ///
     /// The inherited `175` it replaced was ~80 ms of Monero-era verification
@@ -780,17 +780,17 @@ mod tests {
     /// the same crossing comes close to it, and the door's two further terms
     /// (§72.2) are the 20 ms between them.
     #[test]
-    fn the_adopted_modal_hop_is_the_priced_193() {
+    fn the_adopted_modal_hop_is_the_priced_192() {
         assert_eq!(
             adopted_hop_ms(1, GENESIS_TREE_DEPTH).map(DerivationMs::ms),
-            Ok(193)
+            Ok(192)
         );
-        // And the consensus tail at genesis, 22 inputs: 1 267.36 ms door
-        // sequence (1 226.5 + 22 × 0.99491 + 18.976) + 10.26 ms node crypto
-        // over that shape's 142,642 B message + 50 ms transit = 1 327.63.
+        // And the consensus tail at genesis, 22 inputs: 1 264.06 ms door
+        // sequence (1 223.2 + 22 × 0.99527 + 18.964) + 10.26 ms node crypto
+        // over that shape's 142,642 B message + 50 ms transit = 1 324.32.
         assert_eq!(
             adopted_hop_ms(MAX_TABLE_INPUTS, GENESIS_TREE_DEPTH).map(DerivationMs::ms),
-            Ok(1328)
+            Ok(1324)
         );
     }
 
@@ -857,13 +857,13 @@ mod tests {
     /// drift silently even though no bar guards them.
     ///
     /// For the record, like-for-like: 0.68 % (1-in, genesis), 0.56 % (1-in,
-    /// depth 7), 1.00 % (4-in, genesis), **1.00 %** (8-in at genesis depth,
-    /// the worst), 0.81 % (22-in, genesis), 0.44 % (20-in, depth 7). The worst
+    /// depth 7), **1.01 %** (4-in at genesis depth, the worst), 1.00 % (8-in,
+    /// genesis), 0.81 % (22-in, genesis), 0.44 % (20-in, depth 7). The worst
     /// cell is at genesis depth because verification grows faster with depth
     /// than message size does. Along the input axis the proof's cost moves in
     /// padding steps while the message grows by every input, so the worst
-    /// fraction sits on a shape just below a step (8 inputs) — and it is a
-    /// shape that exists today.
+    /// fraction sits on a shape just below a step (4 inputs, with 8 a
+    /// hundredth of a point behind) — and it is a shape that exists today.
     ///
     /// What edit reds this: changing `NODE_CRYPTO_PASSES`,
     /// `PI4_AES_BYTES_PER_SEC`, or any cell's `msg_bytes` without updating the
@@ -879,13 +879,13 @@ mod tests {
         }
         assert_eq!(
             (worst.0, worst.1),
-            (8, GENESIS_TREE_DEPTH),
-            "the worst crypto fraction should be 8 inputs at genesis depth"
+            (4, GENESIS_TREE_DEPTH),
+            "the worst crypto fraction should be 4 inputs at genesis depth"
         );
         assert!(
             (0.0099..0.0102).contains(&worst.2),
             "worst-cell crypto fraction is {:.4} — outside the recorded \
-             1.00 % band, so the arithmetic moved",
+             1.01 % band, so the arithmetic moved",
             worst.2
         );
     }
