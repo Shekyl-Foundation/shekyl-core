@@ -125,7 +125,6 @@ fn daemon_of_kind(
             bonded_total_atomic: 0,
             bad_interval_count: 0,
             last_served: crate::engine::emission_source::ServeAnchor::OutsideWindow,
-            last_settled_slash: crate::engine::emission_source::SlashWatermark::NothingSettled,
         }),
         epochs: Vec::new(),
     })))
@@ -615,8 +614,6 @@ impl Rpc for ScheduledDaemon {
                     bonded_total_atomic: 0,
                     bad_interval_count: 0,
                     last_served: crate::engine::emission_source::ServeAnchor::OutsideWindow,
-                    last_settled_slash:
-                        crate::engine::emission_source::SlashWatermark::NothingSettled,
                 }),
                 epochs: Vec::new(),
             })

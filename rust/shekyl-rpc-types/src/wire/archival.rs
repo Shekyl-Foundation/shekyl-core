@@ -103,11 +103,6 @@ crate::wire_object! {
         /// `null`: it never passed one, or its last pass is older than the
         /// window — for a release the two are one fact (CEN-J16).
         pub served_epoch: Nullable<Integer>,
-        /// The slash scheduler's watermark: every settlement epoch through
-        /// it has been judged at its slash deadline, whatever the verdict.
-        /// It says nothing about this record. `null`: no epoch has been
-        /// judged yet.
-        pub slash_epoch: Nullable<Integer>,
         pub epoch: Vec<Epoch>,
     }
 }

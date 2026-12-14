@@ -22,7 +22,7 @@ use shekyl_types::{PCanonicalId, SettlementEpoch};
 use crate::engine::bond_assembly::BondAssemblyError;
 use crate::engine::drain_assembly::DrainAssemblyError;
 use crate::engine::emission_claim::EmissionClaimError;
-use crate::engine::emission_source::{ServeAnchor, SlashWatermark};
+use crate::engine::emission_source::ServeAnchor;
 use crate::engine::pscan::persona_scanner::PersonaScanError;
 use crate::engine::pscan::scan_step::DualExtractError;
 
@@ -589,8 +589,8 @@ pub(crate) enum ReleaseNotReady {
     },
 
     /// The release cooldown has not elapsed past the record's last served
-    /// epoch. The grace window is sized so every epoch up to the anchor reaches
-    /// its slash deadline before a release can verify.
+    /// epoch. The grace window is sized so every epoch up to the anchor has
+    /// been folded for slashes before a release can connect (the L16 pin).
     #[error(
         "release cooldown has not elapsed: last served {last_served}, \
          current settlement epoch {current_settlement_epoch}"
@@ -611,29 +611,6 @@ pub(crate) enum ReleaseNotReady {
         last_served: ServeAnchor,
         /// The daemon's settled epoch at the read view.
         current_settlement_epoch: u64,
-    },
-
-    /// The slash scheduler has not settled every epoch through the anchor.
-    ///
-    /// Distinct from the cooldown, and not implied by it: the cooldown alone
-    /// leaves a one-block connect-ordering race open, because a `Release` in the
-    /// anchor's slash-deadline block connects *before* that block's slash fold.
-    /// `watermark` is [`SlashWatermark::NothingSettled`]
-    /// when nothing has settled at all — the fail-closed reading, and the one
-    /// case where an absent operand is restrictive rather than permissive.
-    #[error(
-        "slash settlement is pending through {last_served} \
-         (watermark: {watermark})"
-    )]
-    SlashSettlementPending {
-        /// The anchor that must be covered. Typed for the reason given on
-        /// [`Self::CooldownNotElapsed`].
-        last_served: ServeAnchor,
-        /// The scheduler's watermark. Typed as well, so `NothingSettled` names
-        /// itself instead of arriving as a `Debug`-rendered `None` — this is
-        /// the operand whose absence is *restrictive*, and a refusal that turns
-        /// on it should say so in words.
-        watermark: SlashWatermark,
     },
 }
 

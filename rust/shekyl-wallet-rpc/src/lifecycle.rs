@@ -312,14 +312,31 @@ pub(crate) async fn open_wallet(
     params: &Value,
 ) -> Result<Value, WalletRpcError> {
     let p: OpenWalletParams = parse_required_object(params, "open_wallet")?;
-    validate_wallet_name(&p.name)?;
+    // Same password hand-off as create: consume the serde String into
+    // Zeroizing before daemon connect / Argon2.
+    let password = Zeroizing::new(p.password.into_bytes());
+    let handle = open_named(tenants, p.name, &password).await?;
+    Ok(json!({ "wallet": handle }))
+}
+
+/// Open the wallet `name` in the wallet directory as this server's tenant:
+/// the one open body, for `open_wallet` and for the wallet the server opens
+/// at start (`wallet-file`, SWR-Q1). The single-tenant slot, the P-scan
+/// start that rebuilds a staker's plan, and serving's start (fail-closed at
+/// open) all run here, so neither caller can skip one.
+pub(crate) async fn open_named(
+    tenants: &tokio::sync::Mutex<TenantState>,
+    name: String,
+    password: &[u8],
+) -> Result<WalletHandle, WalletRpcError> {
+    validate_wallet_name(&name)?;
 
     let (base, network, daemon, tor_file) = {
         let mut state = tenants.lock().await;
         if state.tenant.is_busy() {
             return Err(WalletRpcError::WalletAlreadyOpen);
         }
-        let base = wallet_base(&state.wallet_dir, &p.name);
+        let base = wallet_base(&state.wallet_dir, &name);
         if !keys_path_from(&base).exists() {
             return Err(WalletRpcError::WalletFileNotFound);
         }
@@ -332,11 +349,8 @@ pub(crate) async fn open_wallet(
         )
     };
 
-    // Same password hand-off as create: consume the serde String into
-    // Zeroizing before daemon connect / Argon2.
-    let password = Zeroizing::new(p.password.into_bytes());
     let opened = make_daemon(&tokio::runtime::Handle::current(), &daemon, network)
-        .and_then(|daemon| open_wallet_engine(&base, network, daemon, &password));
+        .and_then(|daemon| open_wallet_engine(&base, network, daemon, password));
     let (engine, restore_hint) = match opened {
         Ok(v) => v,
         Err(e) => {
@@ -345,7 +359,7 @@ pub(crate) async fn open_wallet(
         }
     };
 
-    let handle = wallet_handle(&p.name, &engine, restore_hint);
+    let handle = wallet_handle(&name, &engine, restore_hint);
     // Auto-start the P-scan task for a staker (WI-1); a non-staker parks `None`.
     // A corrupt sealed P-scan state fails the open closed (see
     // `wrap_and_start_pscan`).
@@ -356,8 +370,8 @@ pub(crate) async fn open_wallet(
             return Err(e);
         }
     };
-    tenants.lock().await.tenant.set_open(p.name, shared, tasks);
-    Ok(json!({ "wallet": handle }))
+    tenants.lock().await.tenant.set_open(name, shared, tasks);
+    Ok(handle)
 }
 
 /// Slow half of open: Argon2 `Engine::open_full`.
@@ -566,7 +580,7 @@ fn wallet_handle(
 }
 
 fn wallet_base(wallet_dir: &Path, name: &str) -> PathBuf {
-    wallet_dir.join(format!("{name}.wallet"))
+    shekyl_engine_file::paths::wallet_base_in(wallet_dir, name)
 }
 
 fn validate_wallet_name(name: &str) -> Result<(), WalletRpcError> {

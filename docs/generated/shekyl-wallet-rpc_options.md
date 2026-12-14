@@ -6,6 +6,8 @@
 | `network` | `mainnet` / `testnet` / `stagenet` / `regtest` | `mainnet` | command line | no | The network every wallet binds to: mainnet, testnet, stagenet or regtest. Chooses the configuration file. |
 | `config-file` | absolute path | this account's root and shekyl-wallet-rpc-\<network>.toml | command line | no | The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused. |
 | `wallet-dir` | absolute path | this account's root and wallets/\<network> | both | no | The directory of wallet files. |
+| `wallet-file` | absolute path | — | both | no | The wallet to open at start, as the absolute path of its \<name>.wallet file. Its folder is the wallet directory. Set with wallet-password-file. A wallet or password file that is refused ends the start with status 4. |
+| `wallet-password-file` | absolute path, or `stdin` | — | both | no | The password of wallet-file: a file only this account can read, or `stdin` for one line of standard input when it is not a terminal. Set with wallet-file. |
 | `rpc-listen` | IP endpoint (`address:port`) | `127.0.0.1:29500` | both | no | A loopback IP address and port. For remote access, forward the local listener over your own encrypted transport. |
 | `rpc-socket-file` | absolute path | — | both | no | A Unix socket to listen on in place of rpc-listen, in a directory only this account can enter. Not on Windows. |
 | `rpc-username` | secret (file only, never shown) | — | file | no | The HTTP basic user clients must give. Set with rpc-password, or neither. |

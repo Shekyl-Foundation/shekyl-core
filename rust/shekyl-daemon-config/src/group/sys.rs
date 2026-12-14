@@ -114,17 +114,17 @@ pub(super) fn account(uid: u32) -> Result<Account, String> {
         }
         if found.is_null() {
             return BufferRead::Done(Err(format!(
-                "the daemon's account, uid {uid}, is not known to the system"
+                "this account, uid {uid}, is not known to the system"
             )));
         }
         // SAFETY: `pw_name` is null or a NUL-terminated string inside
         // `buffer`, which is live.
         let Some(name) = (unsafe { read_name(entry.pw_name) }) else {
-            return BufferRead::Done(Err(format!("the daemon's account, uid {uid}, has no name")));
+            return BufferRead::Done(Err(format!("this account, uid {uid}, has no name")));
         };
         if entry.pw_uid != uid {
             return BufferRead::Done(Err(format!(
-                "the daemon's account, uid {uid}, was reported as uid {}",
+                "this account, uid {uid}, was reported as uid {}",
                 entry.pw_uid
             )));
         }
@@ -136,7 +136,7 @@ pub(super) fn account(uid: u32) -> Result<Account, String> {
     }) {
         Ok(account) => account,
         Err(rc) => Err(format!(
-            "the daemon's account, uid {uid}, could not be read: {}",
+            "this account, uid {uid}, could not be read: {}",
             os_error(rc)
         )),
     }

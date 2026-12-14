@@ -280,7 +280,8 @@ async fn pop_blocks_refuses_genesis_and_returns_two_blocks_bodies_to_the_pool() 
             pool: Some(PoolWiring { node: owner.node() }),
             ..Default::default()
         },
-    );
+    )
+    .expect("the service starts");
     let rewinder = service.rewinder();
     let tip = b.height;
     let refused = rewinder

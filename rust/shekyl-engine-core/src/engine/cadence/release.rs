@@ -58,9 +58,9 @@ enum NextLook {
     /// The cooldown has not elapsed. It counts settled epochs, so nothing
     /// changes before the next settlement close.
     NextClose,
-    /// A refusal that can lift at any block: the slash watermark, a
-    /// confirming bond post, a sealed exit, a syncing daemon, a race with
-    /// another record, or a user operation in flight.
+    /// A refusal that can lift at any block: a confirming bond post, a
+    /// sealed exit, a syncing daemon, a race with another record, or a user
+    /// operation in flight.
     NextAdvance,
     /// A fault: a refusal no wait lifts by itself. Logged, and tried again on
     /// the next advance.
@@ -73,13 +73,10 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
         ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
             ReleaseNotReady::CooldownNotElapsed { .. },
         )) => NextLook::NextClose,
-        ReleaseRequestError::Stake(
-            StakeEngineError::ReleaseNotReady(ReleaseNotReady::SlashSettlementPending { .. })
-            | StakeEngineError::Assembly(
-                BondAssemblyError::ReferenceResyncing { .. }
-                | BondAssemblyError::OutputNotYetRegistered { .. },
-            ),
-        )
+        ReleaseRequestError::Stake(StakeEngineError::Assembly(
+            BondAssemblyError::ReferenceResyncing { .. }
+            | BondAssemblyError::OutputNotYetRegistered { .. },
+        ))
         | ReleaseRequestError::DaemonSyncing
         | ReleaseRequestError::ReleasePending
         | ReleaseRequestError::BondPostPending

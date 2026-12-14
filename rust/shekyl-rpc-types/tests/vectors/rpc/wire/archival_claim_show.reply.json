@@ -15,7 +15,6 @@
   "bond_total": "1000000000000",
   "failure_count": 1,
   "served_epoch": 6,
-  "slash_epoch": null,
   "epoch": [
     {
       "id": 6,

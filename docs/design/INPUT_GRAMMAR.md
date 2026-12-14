@@ -551,7 +551,7 @@ Legend as §5: **R** rename or fold, **K** kept, **X** REJECTED row, **–** rem
 | `proxy` | `daemon-socks` | endpoint | unset | both | | R; SOCKS5, names resolved by the proxy |
 | `daemon-ca-cert` | — | | | | | X (RT-O8: the `https://` arm is deleted in RT-W12; the channel replaces TLS) |
 | `debug` | `debug` | switch | off | both | | K; prints the machine detail (`error.data`) of a failure |
-| `password-file` | `wallet-password-file` | path, or `stdin` | unset | both | | R (IG-5): one option; `stdin` reads the password from standard input; a file another account can read refuses with a typed code, as the config file does; required when stdin is not a terminal. `stdin` is refused at a terminal, which would show the password, and when standard input carries the commands |
+| `password-file` | `wallet-password-file` | path, or `stdin` | unset | both | | R (IG-5): one option; `stdin` reads the password from standard input; a file another account owns or can read refuses with a typed code, as the config file does; required when stdin is not a terminal. `stdin` is refused at a terminal, which would show the password, and when standard input carries the commands |
 | `json` | `json` | switch | off | CLI | | K |
 | `script` | `script-file` | path | unset | CLI | | R |
 | — | `log-file`, `log-level`, `log-category`, `log-size-max` | as §5 | `log-file` unset: **no file**; the others as §5 | both | | N; the daemon's rows apply; `log-category` takes this binary's own subsystems (§5), `wallet` among them. A wallet's log can say which wallet ran and when, so none is written unless one is named (Rick, 2026-11-23) |
@@ -562,7 +562,7 @@ Legend as §5: **R** rename or fold, **K** kept, **X** REJECTED row, **–** rem
 | Today | New | Kind | Surface | Notes |
 |---|---|---|---|---|
 | `create --seed-out` | `wallet create --mnemonic-file` | path | CLI | R (IG-Q24): the recovery words are written to a new `0600` file |
-| `restore --seed-file` | `wallet restore --mnemonic-file` | path | CLI | R (IG-Q24): a group- or world-readable file refuses with a typed code |
+| `restore --seed-file` | `wallet restore --mnemonic-file` | path | CLI | R (IG-Q24): a file another account owns, or a group- or world-readable one, refuses with a typed code |
 | `create`, `restore`: `--password-file`, `--password-stdin` | `--wallet-password-file` | path, or `stdin` | CLI | R (IG-5): one option (§12.1) |
 | `restore --restore-height` | `--wallet-restore-height` | integer | CLI | R |
 
@@ -627,6 +627,8 @@ A command's last term is a verb or a view, and a command that changes state ends
 | — | `config-file` | path | the account root (IG-13) + `shekyl-wallet-rpc-<network>.toml` | CLI | | N (IG-Q29) |
 | — | `config-verify` | switch | | CLI | | N (IG-Q63): the checks a start makes, then the effective configuration; binds nothing and creates nothing |
 | `wallet-dir` | `wallet-dir` | path | the account root + `wallets/<network>` | both | | K; the default is no longer the working directory (IG-Q9) |
+| — | `wallet-file` | path | unset | both | | N (SWR-Q1; Rick, 2026-12-13): the wallet opened at start, as `shekyl-cli`'s row; its folder is the wallet directory, and a `wallet-dir` that differs is refused. Set with `wallet-password-file`. A wallet or password file the open refuses ends the start, and `config-verify`, with status 4 (`EXIT_WALLET_REFUSED`) |
+| — | `wallet-password-file` | path, or `stdin` | unset | both | | N (SWR-Q2; Rick, 2026-12-13): the row and owner-only checks of `shekyl-cli`'s (IG-Q24, §12.1); `stdin` is refused at a terminal. Set with `wallet-file` |
 | `rpc-bind` (IP:port) | `rpc-listen` | endpoint | `127.0.0.1:29500` | both | | R. Only loopback TCP is accepted, with or without credentials (RT-W12 D13). Use an encrypted forward for remote wallet access. |
 | `rpc-bind` (`uds://`) | `rpc-socket-file` | path | unset | both | | N; Unix only; refused on Windows; its directory is the account's alone, made 0700 if missing and refused otherwise, and a socket there is replaced only when its server refuses the connection (`shekyl_rpc_transport::listen`, the tunnel's rule; Rick, 2026-11-21) |
 | `rpc-login` | `rpc-username`, `rpc-password` | secret | unset | file | | R (IG-Q29); both set or neither |
@@ -909,7 +911,7 @@ Each shape's fields today, and their names under this Part. The names the types 
 
 **Curve tree** (`curve_show`): `root` (free-length hex today) → `root` (hash); `depth` → `layers`; `leaf_count` → `leaf_count`; `height` (`chain_height - 1` in one method) and `block_height` (the other) → `height`, ordinal.
 
-**Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `failure_count`; `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); `has_last_settled_slash_epoch`, `last_settled_slash_epoch` → `slash_epoch`, the slash scheduler's watermark, the last epoch judged at its slash deadline whatever the verdict (`null`: no epoch judged yet; it never says whether the record was slashed); `epochs` → `epoch` (a list).
+**Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `failure_count`; `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); `epochs` → `epoch` (a list).
 - Its epoch element: `settlement_epoch` → `id`; `close_block_height` → `closing_height`; `sigma_work_milli` → `work` (milli, IG-Q54); `budget_atomic`, `has_budget_row` → `budget` (amount, `null`: no budget row); `bonds` → `bond`; `shards` → `shard`; `credit_pairs` → `credit`; `claimant_bond_idx` (`u64::MAX` for none) → `claimant` (an index into `bond`, `null` for none).
 - Its bond element: `join_settlement_epoch` → `joined_epoch`; `bad_intervals_flat` (flattened pairs) → `failure`, a list of `{from, to}`, inclusive: the intervals the bond failed.
 - Its shard element: `shard_id` → `id`; `freeze_height` → `freeze_height`; `has_segment` → `segment` (switch). Its credit element: `bond_idx`, `shard_idx` → `bond`, `shard` (indices).

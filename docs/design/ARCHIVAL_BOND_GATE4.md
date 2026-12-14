@@ -379,23 +379,21 @@ direction was in-place growth, which the ruling forbids.*
 1. `P` has initiated exit (drain confirmed — the "decorrelated" qualifier was retired
    2026-07-16 as phantom under FCMP++, F-W10 / gate-6 §12.9) **or** is in `Exited` posture, and
 2. **Release cooldown** elapsed: grace window past `P`'s last served settlement epoch
-   (gate-4; **shorter than `W`**), **and**
-3. **Slash settlement** reached the anchor: the slash scheduler's settled watermark
-   (`archival_last_slash_epoch`) is `>=` `P`'s last-served anchor, so every epoch up to
-   the anchor has been slash-processed on still-bonded collateral before the release
-   verifies.
+   (gate-4; **shorter than `W`**).
+3. **SUPERSEDED 2026-12-13 (Rick): the slash-settlement check** (the scheduler's settled
+   watermark `>=` `P`'s last-served anchor) is deleted. The L16 pin makes it always hold at
+   any block the cooldown admits, below.
 
-The two-part gate is load-bearing (ratified 2026-07-12). The cooldown alone leaves a
-one-block race: the block's inputs are applied before its slash fold
-(`archival::transition` applies inputs, then scans slashes), so in the anchor
-epoch's slash-deadline block a `Release` is judged against the parent and would
-exit the record ahead of the fold that settles it — the settlement gate closes
-exactly that. Together they
-guarantee: every epoch through the last serve is slash-settled while bonded (a
-held-but-unserved failure at or before the last serve is already slashed); the epochs
-*after* the last serve — at most the cooldown window, unserved by definition, earning
-nothing — are **exit-forgiven by construction**, because slashability ends at the `Release`
-connect and the refund is never clawed back.
+The cooldown carries the guarantee ratified 2026-07-12 on its own. The slash fold for epoch
+`E` runs in the block at `last_block(E + k)`, `k = SLASH_GRACE_EPOCHS`; a `Release` is judged
+against its parent; and the first block the cooldown admits for anchor `L` has the parent
+`last_block(L + RELEASE_COOLDOWN_EPOCHS − 1)`, which has folded `L` exactly when
+`RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS` (the L16 pin, refused by
+`ArchivalParams::validate` and asserted at compile time). So every epoch through the last
+serve is slash-settled while bonded (a held-but-unserved failure at or before the last serve
+is already slashed); the epochs *after* the last serve — at most the cooldown window,
+unserved by definition, earning nothing — are **exit-forgiven by construction**, because
+slashability ends at the `Release` connect and the refund is never clawed back.
 
 On confirm: `bond_debit == bonded_total`; refund output(s) to `P`; zero
 `bonded_total_atomic`; decrement `total_bonded_atomic`; append **clean interval-close** to

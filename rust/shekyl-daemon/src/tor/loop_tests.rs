@@ -519,7 +519,7 @@ fn a_held_root_ends_the_supervisor_and_launches_nothing() {
         );
         let root = dir.path().join("data").join(super::TOR_ROOT_NAME);
         let _held = InstanceRoot::at(&root)
-            .held_elsewhere()
+            .claim_for_tests()
             .expect("the test's claim");
         let mut supervisor = supervise(dir.path(), tor, super::policy());
         let end = tokio::time::timeout(Duration::from_secs(5), supervisor.ended())

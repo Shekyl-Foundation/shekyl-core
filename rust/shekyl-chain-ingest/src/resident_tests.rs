@@ -132,7 +132,8 @@ async fn a_fresh_store_derives_the_null_seed_and_block_zeros_and_keeps_one() {
         ahead_of_the_drivers(&own),
         ServiceConfig::default(),
         Follow::default(),
-    );
+    )
+    .expect("the service starts");
     assert!(
         quiet(&own, "nothing is ranked on an empty store")
             .await
@@ -407,7 +408,8 @@ async fn a_connect_past_the_windows_end_frees_the_previous_epochs_cache() {
         ahead_of_the_drivers(&own),
         ServiceConfig::default(),
         Follow::default(),
-    );
+    )
+    .expect("the service starts");
     // Up to three blocks short of the release: both seeds are in the window.
     let short = usize::try_from(release - 3).expect("fits");
     connect_all(&service, &own, &blocks[..short]).await;

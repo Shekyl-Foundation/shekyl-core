@@ -310,7 +310,7 @@ pub fn verify_credit_funding(
 /// does not sign.
 ///
 /// The remaining verify arms — `IntervalLogFull`, `CooldownNotElapsed`,
-/// `SlashSettlementPending`, `RecordMissing` — are **record state this function
+/// `RecordMissing` — are **record state this function
 /// does not set and cannot fix**. They belong to the caller's precondition
 /// check; see `AssembleRelease`. The one exception is a zero bonded total, which
 /// is refused here because it is the operand this function consumes.

@@ -20,13 +20,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kameo::actor::Spawn;
 use tokio::sync::{oneshot, watch};
 
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{
-    BootstrapReadiness, Command, DiskWrites, EventSink, HandshakeWait, ManagedTor, SocksPort,
-    SocksTimeout, TorControlClient, TorControlClientConfig, TorLaunch,
+    BootstrapReadiness, DiskWrites, EventSink, HandshakeWait, ManagedTor, SocksPort, SocksTimeout,
+    TorControlClient, TorControlClientConfig, TorLaunch,
 };
 use shekyl_tor_control_client::directory_cache;
 
@@ -251,8 +250,8 @@ impl DaemonTorControl {
             }
         });
         let (readiness, ready) = BootstrapReadiness::new();
-        let (handshake, abandoned) = oneshot::channel();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let (handshake, abandoned) = oneshot::channel::<()>();
+        let launch = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 tor_binary,
                 data_dir: directory.path().to_path_buf(),
@@ -267,6 +266,29 @@ impl DaemonTorControl {
             events,
             readiness,
         });
+        tokio::pin!(launch);
+        // Past `until`, the launch is told to stop waiting and is still
+        // awaited: it kills and reaps its tor before it returns. A tor that
+        // answered in that same moment is stopped below, as a launch that came
+        // too late.
+        let (launched, late) = tokio::select! {
+            launched = &mut launch => (launched, false),
+            () = until => {
+                drop(handshake);
+                (launch.await, true)
+            }
+        };
+        let actor = match launched {
+            Ok(actor) => actor,
+            Err(error) => {
+                let error = if late {
+                    DaemonTorStartError::Unanswered
+                } else {
+                    DaemonTorStartError::Control(error)
+                };
+                return Err(LaunchFailure { error, directory });
+            }
+        };
         let handle = Self {
             actor,
             exit_watch,
@@ -276,19 +298,15 @@ impl DaemonTorControl {
             copied,
             bootstrapped: false,
             ready,
-            handshake: Some(handshake),
             data_dir: Some(directory.dir),
             guard_state,
         };
-        let asker = handle.asker();
-        let first = asker.ask(Command::GetInfo(vec!["version".to_owned()]));
-        let answered = tokio::select! {
-            reply = first => reply.map(drop),
-            () = until => Err(DaemonTorStartError::Unanswered),
-        };
-        if let Err(error) = answered {
+        if late {
             let directory = handle.abandon().await;
-            return Err(LaunchFailure { error, directory });
+            return Err(LaunchFailure {
+                error: DaemonTorStartError::Unanswered,
+                directory,
+            });
         }
         Ok(handle)
     }

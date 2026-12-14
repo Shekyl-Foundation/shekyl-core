@@ -67,7 +67,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use kameo::actor::{ActorRef, PreparedActor};
+use kameo::actor::ActorRef;
 use shekyl_chain_rules::InvalidBlock;
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_hasher::Class;
@@ -79,8 +79,8 @@ use tokio::task::JoinSet;
 
 use crate::admission::{ArrivalBound, Buckets};
 use crate::connector::{
-    BundleOffered, Connector, ConnectorArgs, FiledBundle, OfferBundle, OfferFault,
-    PopBeyondReorgCap, PopBlocks, Rewound, RunFault, WatchTip, FILED_FEED_CAPACITY,
+    BundleOffered, Connector, ConnectorArgs, ConnectorTask, FiledBundle, Launched, OfferBundle,
+    OfferFault, PopBeyondReorgCap, PopBlocks, Rewound, RunFault, WatchTip, FILED_FEED_CAPACITY,
 };
 use crate::follower::JobSeat;
 use crate::pow::Pow;
@@ -1200,9 +1200,7 @@ pub struct Service<P: Pow> {
     door: Door,
     shared: Arc<Shared<P>>,
     task: tokio::task::JoinHandle<()>,
-    connector_task: tokio::task::JoinHandle<
-        Result<(Connector, kameo::error::ActorStopReason), kameo::error::PanicError>,
-    >,
+    connector_task: ConnectorTask,
 }
 
 impl<P> Service<P>
@@ -1211,14 +1209,18 @@ where
 {
     /// Start the service over `store`: the connector actor that alone writes
     /// it, and the loop that works each accepted span.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// The store's fault at the connector's start ([`Connector::launch`]);
+    /// nothing has started then.
     pub fn start(
         store: Arc<ChainStore>,
         rules: ChainRules,
         pow: Arc<P>,
         config: ServiceConfig,
         follow: Follow,
-    ) -> Self {
+    ) -> Result<Self, StoreError> {
         let started = std::time::Instant::now();
         Self::start_with_clock(
             store,
@@ -1232,7 +1234,10 @@ where
 
     /// [`Self::start`] under `clock`, the reading the session buckets
     /// refill by: a test's clock it advances itself.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
     pub fn start_with_clock(
         store: Arc<ChainStore>,
         rules: ChainRules,
@@ -1240,7 +1245,7 @@ where
         config: ServiceConfig,
         follow: Follow,
         clock: Clock,
-    ) -> Self {
+    ) -> Result<Self, StoreError> {
         let admission = Arc::new(Admission {
             store: Arc::clone(&store),
             bound: Mutex::new(None),
@@ -1254,15 +1259,16 @@ where
         // the queue admits both rebuild the posted job through it.
         let pending_ready = follow.shown.unwrap_or_else(|| Arc::new(Notify::new()));
         let ranked = Arc::new(Notify::new());
-        let prepared = PreparedActor::<Connector>::new(kameo::mailbox::unbounded());
-        let connector = prepared.actor_ref().clone();
-        let connector_task = prepared.spawn(ConnectorArgs {
+        let Launched {
+            actor: connector,
+            task: connector_task,
+        } = Connector::launch(ConnectorArgs {
             store: Arc::clone(&store),
             rules,
             bundle_queued: Some(Arc::clone(&pending_ready)),
             ranked: Some(Arc::clone(&ranked)),
             pool: follow.pool.as_ref().map(|wiring| wiring.node.clone()),
-        });
+        })?;
         let shared = Arc::new(Shared {
             store,
             rules,
@@ -1392,12 +1398,12 @@ where
                 }
             }
         });
-        Self {
+        Ok(Self {
             door,
             shared,
             task,
             connector_task,
-        }
+        })
     }
 
     /// A receiver of `TipChanged` (`connector` module docs).

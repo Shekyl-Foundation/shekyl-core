@@ -1495,7 +1495,7 @@ needs a discriminating argument, not a line number.
 | UB3 | Cold authority: the record commits a canonical-length `bond_spend_pk`, **and** the bond slot's `pqc_auths` pubkey equals it | `archival_cold_authority_pin(record, post_kind, bond_debit, auth_pubkey, "Release")` (2026-09-11; was `archival_debit_auth_pin(record, auth_pubkey, "Release")` — same pin, the selector moved into Rust) | **C over a B fact** — native `cold_authority_pin` (`shekyl-archival-retention`), the same composed gate the block path calls over FFI: `requires_cold_authority` (Release is **unconditional** there, which is why this row sits ahead of UB9's debit-term guards) then the pin; both pin arms `Malformed`. A record committing **no** key authorizes nothing — fail closed, never an identity-key fallback |
 | UB4 | Per-shard last-served epochs, gathered by the scan `HoldingsKind::last_served_scan()` selects (`HeldShards` / `AllShards`) | `shekyl_archival_last_served_scan` (deleted, `DEL-008`) → `archival_bond_{all_,}last_served_epochs` | **C**, no D re-check (see the Phase-D scope note) — the door's step 2 runs `release_last_served` (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:584`), the function block validation calls; never at the first reading (ruling D, §3.2); see the permissive-direction note |
 | UB5 | Whole-record cooldown anchor = the fold of UB4's slice; release cooldown elapsed vs the current settlement epoch | `whole_record_last_served` → `release_cooldown_elapsed` | **C**, no D re-check — native fold; `Malformed`. **Contingent** in both directions: a serve landing during C re-closes the window (see the Phase-D scope note), and a later resubmission of the same bytes can pass once the window reopens |
-| UB6 | Slash-settlement watermark (`get_archival_last_slash_epoch`), `u64::MAX` = nothing settled | `get_archival_last_slash_epoch` | **B fact, no D re-check** — the watermark only advances, so a Phase-B read can only be *behind* the truth, which fails **closed**; `Malformed`, contingent |
+| UB6 | **RETIRED 2026-12-13 (Rick):** the slash-settlement watermark check. No Release reads the watermark: the L16 pin (`RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS`, refused by `ArchivalParams::validate` and asserted at compile time) makes every Release UB5 admits connect after the block that folds its anchor epoch, so the check could never refuse (`shekyl-archival-retention` `release_cooldown` module docs). The ID is not reused | — | — |
 | UB7 | Interval log not full (`record_bad_interval_count < MAX_BOND_BAD_INTERVALS`) — a full log makes the tx unconnectable, so it is unverifiable | `record.bad_intervals.size()` → `bond_post.rs` | **B fact** — no D re-check: the count only grows, and growth can only keep it full; `Malformed` |
 | UB8 | Current settlement epoch = `settlement_epoch_at_height(chain_height)` | `shekyl_archival_settlement_epoch_at_height` (deleted, `DEL-008`) | **C over the existing `chain_height` fact** — no new fact. **The raw `m_db->height()` count is fed to an "at height" helper deliberately**: that is the consensus shape (the same count-into-height posture the ref-age window documents), and the engine mirrors it rather than correcting it |
 | UB9 | Economic battery: post-kind, `bond_credit == 0`, floor equality on the post-connect state, full-exit (`bonded_total_atomic == 0`), `bond_debit ==` the record's whole balance, UB5/UB6/UB7 | `shekyl_archival_verify_release_bond_post` (deleted, `DEL-008`) → `verify_release_bond_post` | **C** — already Rust, native call; the identical function the C++ oracle dispatches to, so the two paths cannot diverge semantically |
@@ -1676,9 +1676,6 @@ move during Phase C:
   (`FOLLOWUPS.md`, the #572 residue) is a *security* item and not just hygiene:
   it is what removes the retained copy. The row's continued presence is not
   evidence against terminality; the exit preserves it.
-- **UB6 can only fail closed.** The watermark advances monotonically, so a
-  Phase-B read is at worst *behind* the truth — it refuses an exit that had
-  become legal, never admits one that had not.
 - **UB4/UB5/UB7 are contingent, and a stale pass costs pool space, not
   safety.** A serve landing during Phase C re-arms the cooldown; an interval
   appended during Phase C can fill the log. Either way the block path refuses
@@ -1692,10 +1689,10 @@ Reopening criterion (rule 21): a measured pool-occupancy problem from
 cooldown-raced Releases, or a commit path that already re-marshals archival
 bundles for another arm — at which point the bundle rides along for free.
 
-**One lock scope, whole bundle.** The record value, the UB4 slice and the UB6
-watermark are read under the *same* pool→blockchain lock scope as the rest of
-`SubmitFacts` — a record from before a block paired with a watermark from after
-it describes a state the chain never occupied.
+**One lock scope, whole bundle.** The record value and the UB4 slice are read
+under the *same* pool→blockchain lock scope as the rest of `SubmitFacts` — a
+record from before a block paired with a slice from after it describes a state
+the chain never occupied.
 
 At Phase D the same rule applies to what *is* re-gathered — the POD, per the
 scope note above — and the fields the commit does not re-read are simply
@@ -1819,7 +1816,7 @@ A duplicate held unshown, offered by a caller who may not know it, walks step
 | UB3 | J13 (`cold_authority_pin`), before J16 | `Malformed` |
 | UB4 | J16's `release_last_served`, after the guards | via UB5 |
 | UB5 | J16 (`CooldownNotElapsed`) | `Malformed` |
-| UB6 | J16 (`SlashSettlementPending`), the watermark read in the same snapshot | `Malformed` |
+| UB6 | **RETIRED 2026-12-13 (Rick):** J16 reads no slash watermark; the L16 pin makes UB5 the settlement guarantee (the UB6 row above) | — |
 | UB7 | J16 (`IntervalLogFull`), before the scan | `Malformed` |
 | UB8 | J16: the rule set's schedule at the connecting height, which is the C++'s block count | (operand) |
 | UB9 | J16 (`verify_release_bond_post`) | `Malformed` |

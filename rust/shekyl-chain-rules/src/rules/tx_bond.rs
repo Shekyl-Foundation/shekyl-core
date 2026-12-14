@@ -187,16 +187,21 @@ impl Rule for J15 {
 /// `NotFullRelease`) — a Release is the whole exit, never a partial one;
 /// the **cooldown** has elapsed since the persona last served
 /// (`CooldownNotElapsed`, [`whole_record_last_served`] over the per-shard
-/// maxima and `RELEASE_COOLDOWN_EPOCHS`), so a slash for the last epochs
-/// served can still land on the collateral; and every epoch served has
-/// been **settled** for slashes (`SlashSettlementPending`, the view's
-/// slash watermark against the last served). The record's interval log is
-/// not full (`IntervalLogFull`).
+/// maxima and `RELEASE_COOLDOWN_EPOCHS`). The record's interval log is not
+/// full (`IntervalLogFull`).
+///
+/// The cooldown is the settlement guarantee as well. The slash fold for
+/// epoch `E` runs in the block at `last_block(E + k)`; the parent of the
+/// first block the cooldown admits is `last_block(L + c − 1)` for anchor
+/// `L` and cooldown `c`, and the L16 pin (`c > k`, refused by
+/// `ArchivalParams::validate` and asserted in the retention crate) puts
+/// that parent at or past the fold of `L`. So every epoch served has been
+/// settled for slashes on the collateral before a Release connects, and
+/// J16 reads no slash watermark (`release_cooldown` module docs).
 ///
 /// Beyond J13's record, the view reads the record's last passed draws
 /// ([`release_last_served`]: the economy's issued-draw index for a compact
-/// record, the support index for a complete tree) and the slash watermark
-/// ([`ChainView::last_settled_slash_epoch`]). The **current epoch** is the
+/// record, the support index for a complete tree). The **current epoch** is the
 /// rule set's schedule at the connecting height — the C++'s
 /// `settlement_epoch_at_height(chain_height)` — the first transaction rule
 /// (4.I/4.J) to read a parameter off the rule set; `tx_against` itself only
@@ -516,9 +521,6 @@ fn release_terms_hold<'id, V: ChainView<'id>>(
             )
         }
     };
-    let last_settled_slash_epoch = view
-        .last_settled_slash_epoch()?
-        .map(SettlementEpoch::to_raw);
     let connecting = Tip::connecting_height(view.tip()?.as_ref());
     let current_epoch = rule_set
         .settlement_schedule()
@@ -528,7 +530,6 @@ fn release_terms_hold<'id, V: ChainView<'id>>(
         bonded_total,
         bad_interval_count,
         last_served,
-        last_settled_slash_epoch,
         current_epoch,
     )
     .is_ok())

@@ -19,25 +19,31 @@
 //! persona never served: an earlier pass has had its cooldown elapse and its
 //! epoch reach its slash deadline, so it changes neither predicate. This module
 //! owns the decisions on top: the whole-record anchor (max over shards, for
-//! `Release`), the cooldown predicate, and the slash-settlement predicate.
+//! `Release`) and the cooldown predicate.
 //!
 //! ## The guarantee (ratified 2026-07-12, maintainer)
 //!
-//! Together the two predicates ([`release_cooldown_elapsed`] and
-//! [`slashes_settled_through`]) guarantee: **at `Release` legality, every settlement
-//! epoch up to and including the record's last-served anchor has passed its slash
-//! deadline and been processed by the deterministic slash scheduler** — any
-//! held-but-unserved failure at or before the last serve has already been slashed
-//! on still-bonded collateral. Epochs *after* the last serve (at most the cooldown
-//! window, unserved by definition, earning nothing) are **exit-forgiven by
-//! construction**: slashability ends at the `Release` connect, and the refund is
-//! never clawed back. The epoch-distance predicate alone is not sufficient — the
-//! release is judged against the parent's state, *before* this block's slash
-//! fold (CEN-J16 reads the parent's watermark), so in the anchor epoch's
-//! slash-deadline block a `Release` would exit the record ahead of the fold that
-//! settles the anchor epoch; [`slashes_settled_through`] closes exactly that
-//! one-block race by requiring the scheduler's settled watermark to have reached
-//! the anchor before the release verifies.
+//! **At `Release` legality, every settlement epoch up to and including the
+//! record's last-served anchor has passed its slash deadline and been processed by
+//! the deterministic slash scheduler**: any held-but-unserved failure at or before
+//! the last serve has already been slashed on still-bonded collateral. Epochs
+//! *after* the last serve (at most the cooldown window, unserved by definition,
+//! earning nothing) are **exit-forgiven by construction**: slashability ends at the
+//! `Release` connect, and the refund is never clawed back.
+//!
+//! [`release_cooldown_elapsed`] and the L16 pin hold it together, on every
+//! schedule. The fold for epoch `E` runs in the block at
+//! `slash_deadline_height(E) = last_block(E + k)`, `k` the slash grace
+//! ([`SLASH_GRACE_EPOCHS`](crate::constants::SLASH_GRACE_EPOCHS)): the scheduler
+//! folds every epoch whose deadline the connecting count (height plus one)
+//! passes, with no cap per block. The cooldown first admits a `Release` for
+//! anchor `L` in the first block of epoch `L + c`, `c` the cooldown in epochs. A
+//! `Release` is judged against its parent's state (CEN-J16 reads the parent), and
+//! that parent is `last_block(L + c − 1)`, at or past `last_block(L + k)` exactly
+//! when `c > k`: the L16 pin (`ARCHIVAL_TIMING_CONSTANTS.md` §2.2), refused by
+//! [`ArchivalParams::validate`](crate::ArchivalParams::validate) and asserted at
+//! compile time beside `k ≥ 1` (`failure_window.rs`). So the block that folds
+//! the anchor epoch has connected before any `Release` the cooldown admits.
 
 /// The whole-record last-served settlement epoch: the max over the record's current
 /// shards of each shard's last-served epoch (P2B-8 Q2 — the `Release` cooldown
@@ -67,9 +73,8 @@ pub fn whole_record_last_served(per_shard_served: &[u64]) -> Option<u64> {
 /// serving either was already slashed at its deadline while bonded or falls in the
 /// exit-forgiven tail (module docs) — so the cooldown is vacuously elapsed.
 ///
-/// This predicate is necessary but not sufficient on its own; pair it with
-/// [`slashes_settled_through`] (see the module docs for the combined guarantee and
-/// the one-block connect-ordering race the second predicate closes).
+/// With the L16 pin it is the whole guarantee (module docs): every `Release` it
+/// admits connects after the block that folds the anchor epoch.
 #[must_use]
 pub fn release_cooldown_elapsed(
     last_served_epoch: Option<u64>,
@@ -99,34 +104,6 @@ pub fn release_cooldown_elapsed(
 // consts at its own site, boundary-tests against `release_cooldown_elapsed` (the two
 // must agree at the boundary, including the overflow arm), and specs its own
 // requirements — this comment is the pointer, git history is the reference.
-
-/// Whether the deterministic slash scheduler has settled every settlement epoch up
-/// to and including the record's last-served anchor.
-///
-/// `last_settled_slash_epoch` is the scheduler's monotone watermark (the chain
-/// store's `archival_last_slash_epoch` cell): `Some(S)` means every epoch
-/// `<= S` has been scanned at its slash deadline; `None` means no epoch has
-/// been settled yet.
-///
-/// Settled iff the anchor is `None` (no pass in the window — nothing the exit could
-/// outrun beyond the exit-forgiven tail) or `watermark >= anchor`. Without this
-/// predicate, a `Release` in the anchor epoch's slash-deadline block is judged
-/// against the parent's watermark, before that block's slash fold, and exits
-/// the record ahead of the fold that would have slashed a held-but-unserved
-/// shard at the anchor epoch — the one-block race the module docs name.
-#[must_use]
-pub fn slashes_settled_through(
-    last_settled_slash_epoch: Option<u64>,
-    last_served_epoch: Option<u64>,
-) -> bool {
-    match last_served_epoch {
-        None => true,
-        Some(anchor) => match last_settled_slash_epoch {
-            Some(watermark) => watermark >= anchor,
-            None => false,
-        },
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -203,31 +180,6 @@ mod tests {
             0,
             &crate::ArchivalParams::SHIPPED
         ));
-    }
-
-    #[test]
-    fn settled_through_requires_watermark_at_or_past_the_anchor() {
-        // The one-block race: anchor L, watermark L-1 (epoch L's deadline block has
-        // not folded yet) must reject; watermark L (and beyond) accepts.
-        let anchor = Some(100);
-        assert!(!slashes_settled_through(Some(99), anchor));
-        assert!(slashes_settled_through(Some(100), anchor));
-        assert!(slashes_settled_through(Some(101), anchor));
-    }
-
-    #[test]
-    fn settled_through_rejects_before_any_epoch_settles() {
-        // A served record with no scheduler watermark yet: the anchor epoch cannot
-        // have settled, so the release must wait (fail-closed).
-        assert!(!slashes_settled_through(None, Some(0)));
-    }
-
-    #[test]
-    fn settled_through_vacuous_for_never_served() {
-        // No pass in the window: no anchor to settle through, with or without a
-        // watermark.
-        assert!(slashes_settled_through(None, None));
-        assert!(slashes_settled_through(Some(7), None));
     }
 
     #[test]

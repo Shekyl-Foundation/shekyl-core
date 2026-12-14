@@ -641,7 +641,6 @@ impl ChainReadFacts for StoreFacts {
                     bonded_total: record.bonded_total,
                     bad_interval_count: record.bad_intervals.len(),
                     last_served: whole_record_last_served(&maxima),
-                    last_settled_slash: view.last_settled_slash_epoch().map_err(store_fault)?,
                 })
             }
         };
