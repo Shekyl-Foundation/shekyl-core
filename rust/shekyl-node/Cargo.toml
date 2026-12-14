@@ -84,8 +84,16 @@ shekyl-chain-sync-runtime = { path = "../shekyl-chain-sync-runtime", features = 
 # check_test_only_features.py holds that the normal dependency above leaves
 # it off.
 shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
-# The planted entry's body, a harness spend.
+# The planted entries' bodies: a harness spend the chain refuses, and a
+# spend of the node's own coinbase the chain keeps (the harness's regtest
+# miner, its wallet-side tree over the node's blocks, the network id of
+# the node's genesis, and the fee a wallet prices it at).
 shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
+shekyl-harness-spender = { path = "../shekyl-harness-spender" }
+shekyl-harness-wallet = { path = "../shekyl-harness-wallet" }
+shekyl-network = { path = "../shekyl-network" }
+shekyl-economics = { path = "../shekyl-economics" }
+shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 # A mining address for the template tests, from a fixed seed's keys.
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-difficulty = { path = "../shekyl-difficulty" }
