@@ -137,6 +137,11 @@ socket2 = { version = "0.6", features = ["all"] }
 # production build (F41). Dev edge only; TEST_ONLY.
 shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
+# The `Rpc` trait and its errors, for the tests that call the wallet's own
+# transport for "this computer" against a served channel
+# (src/channel/tests/this_computer.rs). No feature of its own: `std` comes
+# with shekyl-rpc-transport's normal edge. Dev edge only.
+shekyl-rpc-client = { path = "../shekyl-rpc-client", default-features = false }
 # `seeded-rng` (TEST_ONLY): `submit_verifier`'s transaction keys come from its
 # seeded stream (`TxKey::seeded`, R-21); a dev edge only.
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["seeded-rng", "test-utils"] }
