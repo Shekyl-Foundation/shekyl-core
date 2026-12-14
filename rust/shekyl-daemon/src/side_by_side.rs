@@ -137,8 +137,9 @@ fn seen(checked: Result<Presence, PresenceFault>) -> Seen {
     }
 }
 
-/// While the daemon runs, check for the service `at` every
-/// [`PRESENCE_WATCH_EVERY`] on `pool`: stand down cleanly when one appears
+/// While the daemon runs, check for the service `at` on `pool`: once as
+/// the task starts, then every [`PRESENCE_WATCH_EVERY`]. Stand down cleanly
+/// when one appears
 /// with its state known ([`stop::service_started`]), take the normal stop
 /// when the computer is shutting down ([`stop::computer_shutting_down`]),
 /// stop as a failure on a fault ([`stop::service_fault`]), and keep
@@ -157,7 +158,9 @@ pub fn watch(
         // when it changes, so a service that stays busy is one line.
         let mut said: Option<&'static str> = None;
         loop {
-            tokio::time::sleep(PRESENCE_WATCH_EVERY).await;
+            // Check, then sleep, so the first look is not a blind period
+            // and a service that appears during the store's open is already
+            // a stop when the open returns.
             let place = at.clone();
             let checked = match tokio::task::spawn_blocking(move || place.check()).await {
                 Ok(checked) => checked,
@@ -166,6 +169,7 @@ pub fn watch(
                         target: "daemon",
                         "the check for a service node beside this one did not finish: {e}; checking again"
                     );
+                    tokio::time::sleep(PRESENCE_WATCH_EVERY).await;
                     continue;
                 }
             };
@@ -195,6 +199,7 @@ pub fn watch(
                     }
                 }
             }
+            tokio::time::sleep(PRESENCE_WATCH_EVERY).await;
         }
     })
 }

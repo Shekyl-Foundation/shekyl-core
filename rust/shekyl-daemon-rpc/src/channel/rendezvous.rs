@@ -30,7 +30,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 #[cfg(unix)]
 use shekyl_rpc_rendezvous::ServiceState;
-use shekyl_rpc_rendezvous::{ServiceChannel, ServiceRecord, ServiceRecordAt};
+use shekyl_rpc_rendezvous::{PublishedBytes, ServiceChannel, ServiceRecord, ServiceRecordAt};
 
 use shekyl_os_account::private_file::{Access, Replace, StagedWrite};
 
@@ -129,11 +129,10 @@ impl ServiceRendezvous {
 
 impl Drop for ServiceRendezvous {
     fn drop(&mut self) {
-        if !self
-            .at
-            .read_published()
-            .is_ok_and(|held| held.as_ref() == Some(&self.record))
-        {
+        if !matches!(
+            self.at.published_bytes(&self.record),
+            Ok(PublishedBytes::Same)
+        ) {
             return;
         }
         match &self.at {
@@ -290,11 +289,11 @@ impl ServicePresence {
                     // takes one byte; a peer already gone is its loss.
                     Ok((stream, _)) => {
                         if let Err(e) = stream.try_write(&[answering.byte()]) {
-                            tracing::debug!(target: "daemon-rpc", "the presence socket's answer was not sent: {e}");
+                            tracing::debug!(target: "global", "the presence socket's answer was not sent: {e}");
                         }
                     }
                     Err(e) => {
-                        tracing::debug!(target: "daemon-rpc", "the presence socket's accept failed: {e}");
+                        tracing::debug!(target: "global", "the presence socket's accept failed: {e}");
                         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     }
                 }
@@ -499,14 +498,12 @@ mod tests {
         let good = ScratchKey::new("daemon-good", &ScratchKey::installer_sddl(""));
         let at = ServiceRecordAt::registry(good.subkey(), &network_id, &instance);
         let published = ServiceRendezvous::publish(&at, None, &view).unwrap();
-        assert_eq!(
-            at.read_published().unwrap().as_deref(),
-            Some(&b"shekyl-service-rendezvous 2\nview 127.0.0.1:11030\n"[..])
-        );
+        let written = b"shekyl-service-rendezvous 2\nview 127.0.0.1:11030\n";
+        assert_eq!(at.published_bytes(written).unwrap(), PublishedBytes::Same);
         drop(published);
         assert_eq!(
-            at.read_published().unwrap(),
-            None,
+            at.published_bytes(written).unwrap(),
+            PublishedBytes::Clear,
             "a clean stop removes the value"
         );
 
@@ -521,7 +518,11 @@ mod tests {
         };
         assert_eq!(key, exposed.key().name());
         assert!(found.contains("S-1-5-32-545"), "{found}");
-        assert_eq!(at.read_published().unwrap(), None, "nothing was written");
+        assert_eq!(
+            at.published_bytes(b"").unwrap(),
+            PublishedBytes::Clear,
+            "nothing was written"
+        );
 
         let missing = r"SOFTWARE\Shekyl\Test-daemon-missing-never-created";
         let at = ServiceRecordAt::registry(missing, &network_id, &instance);

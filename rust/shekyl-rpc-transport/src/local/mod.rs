@@ -37,9 +37,12 @@
 //! [`LocalFault::ServiceUnconfirmed`]; one running with no record is
 //! [`LocalFault::ServiceChannelOff`]; a check that finds something wrong at
 //! the service's place is [`LocalFault::ServiceCheck`], a hard stop as a
-//! failed peer check is. Only an absent service lets the owner's leg be
-//! dialled, so a stale owner's socket never masks a service, and a record a
-//! crash left is never read.
+//! failed peer check is. [`LocalTarget::resolve`] is that order as a value,
+//! so a service whose channel is off is not an error a caller has to
+//! unwrap. The presence read waits at most the call's remaining time, and
+//! never longer than a second. Only an absent service lets the owner's leg
+//! be dialled, so a stale owner's socket never masks a service, and a
+//! record a crash left is never read.
 //!
 //! [`LocalRpc`] is the target behind the async [`Rpc`] trait, for the wallet
 //! engine: each call runs on the blocking pool, one connection each.
@@ -61,8 +64,8 @@ use std::sync::Arc;
 use shekyl_network::Network;
 use shekyl_rpc_client::{Rpc, RpcError};
 use shekyl_rpc_rendezvous::{
-    rendezvous_name, Held, Instance, Presence, PresenceAt, PresenceFault, ServiceRecord,
-    ServiceRecordAt, Unconfirmed,
+    rendezvous_name, Held, Instance, Presence, PresenceAt, PresenceFault, Present, ServiceRecord,
+    ServiceRecordAt, Unconfirmed, PRESENCE_ANSWER_WITHIN,
 };
 use shekyl_rpc_types::endpoint::JSON_RPC_PATH;
 use zeroize::Zeroizing;
@@ -231,6 +234,74 @@ impl fmt::Display for LocalFault {
 
 impl std::error::Error for LocalFault {}
 
+/// Who holds "this computer" for a [`LocalTarget`].
+///
+/// The service and the owner's leg are the two doors. A service that is
+/// here is not an error of the resolution: each caller decides what it
+/// does with [`ServiceNode`]. The owner's dial is the one that turns a
+/// service into [`LocalFault`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum ThisComputer {
+    /// No service is there. The owner's leg is the door.
+    Owner,
+    /// The service holds this computer.
+    Service(ServiceNode),
+}
+
+/// What a service that holds this computer is doing, and what its record did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ServiceNode {
+    /// Serving. The record parsed, is absent, or could not be read.
+    Serving(ServingRecord),
+    /// Serves no client now.
+    NotServing(Held),
+    /// There, and no more can be told.
+    Unconfirmed(Unconfirmed),
+    /// The check found something wrong at its place.
+    Check(PresenceFault),
+}
+
+/// What a serving service's record did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ServingRecord {
+    /// The record parsed.
+    Parsed(ServiceRecord),
+    /// Serving, and it has published no record. The channel is off.
+    /// The console leg is still the door.
+    ChannelOff,
+    /// Serving, and the record cannot be read or is not one this build reads.
+    /// No other node is tried.
+    Unusable(String),
+}
+
+impl ServiceNode {
+    /// The owner's-leg refusal: the service holds this computer, so that
+    /// leg is not dialled. `node` is the network, and the instance when
+    /// it is named, as the refusal says it.
+    #[must_use]
+    pub fn owner_refusal(&self, node: &str) -> LocalFault {
+        match self {
+            Self::Serving(ServingRecord::Parsed(record)) => LocalFault::Service {
+                node: node.to_owned(),
+                view: record.view,
+            },
+            Self::Serving(ServingRecord::ChannelOff) => LocalFault::ServiceChannelOff {
+                node: node.to_owned(),
+            },
+            Self::Serving(ServingRecord::Unusable(why)) => LocalFault::Unreachable(why.clone()),
+            Self::NotServing(held) => LocalFault::ServiceNotServing {
+                node: node.to_owned(),
+                held: *held,
+            },
+            Self::Unconfirmed(why) => LocalFault::ServiceUnconfirmed {
+                node: node.to_owned(),
+                why: why.clone(),
+            },
+            Self::Check(fault) => LocalFault::ServiceCheck(fault.clone()),
+        }
+    }
+}
+
 /// A run-as-me daemon's owner's leg: "this computer" (the default instance
 /// in the account's own directory), or an instance or a directory named by
 /// the caller; and, when given, this computer's service, checked first.
@@ -350,57 +421,39 @@ impl LocalTarget {
         self.path.as_deref()
     }
 
-    /// This computer's service, checked before anything of this account's
-    /// own node (RT-W14 §3.4): `None` when it is absent, so the owner's leg
-    /// is the door; its record when it serves. The record is read only
-    /// through the presence check's proof, so a record a crash left is not
-    /// a service. [`crate::service_channel`], the owner's dial and the
-    /// CLI's node words all read it here: one order for every client.
+    /// The network, and the instance when it is named, as a refusal says it.
+    #[must_use]
+    pub fn node_name(&self) -> &str {
+        &self.node
+    }
+
+    /// Who holds "this computer" (RT-W14 §3.4). The service's presence is
+    /// checked first, waiting at most `within` (and never longer than
+    /// [`PRESENCE_ANSWER_WITHIN`]) for its state. Its record is read only
+    /// through that check's proof, so a record a crash left is not a
+    /// service. [`crate::service_channel`], the owner's dial and the CLI's
+    /// node words all read it here: one order for every client.
     ///
-    /// # Errors
-    ///
-    /// [`LocalFault::ServiceNotServing`], [`LocalFault::ServiceUnconfirmed`],
-    /// [`LocalFault::ServiceChannelOff`] for a service running with no
-    /// record, [`LocalFault::ServiceCheck`], or [`LocalFault::Unreachable`]
-    /// for a serving service's record that cannot be read or is not one
-    /// this build reads. Each is a refusal: no caller falls through to
-    /// another node.
-    pub fn service_here(&self) -> Result<Option<ServiceRecord>, LocalFault> {
+    /// [`ThisComputer::Owner`] is the owner's leg. [`ThisComputer::Service`]
+    /// is the service, including one whose channel is off: that is not an
+    /// error of the resolution. A caller that dials the owner's leg turns
+    /// it into [`LocalFault`] with [`ServiceNode::owner_refusal`].
+    #[must_use]
+    pub fn resolve(&self, within: Duration) -> ThisComputer {
         let Some(place) = &self.service else {
-            return Ok(None);
+            return ThisComputer::Owner;
         };
-        let present = match place.presence.check() {
-            Ok(Presence::Absent) => return Ok(None),
-            Ok(Presence::Held(held)) => {
-                return Err(LocalFault::ServiceNotServing {
-                    node: self.node.clone(),
-                    held,
-                })
-            }
-            Ok(Presence::Unconfirmed(why)) => {
-                return Err(LocalFault::ServiceUnconfirmed {
-                    node: self.node.clone(),
-                    why,
-                })
-            }
-            Ok(Presence::Serving(present)) => present,
-            Err(fault) => return Err(LocalFault::ServiceCheck(fault)),
+        let opened = match place.presence.open(place.record.clone(), within) {
+            Ok(opened) => opened,
+            Err(fault) => return ThisComputer::Service(ServiceNode::Check(fault)),
         };
-        let record = &place.record;
-        match present.record(record) {
-            Ok(Some(bytes)) => ServiceRecord::parse(&bytes).map(Some).ok_or_else(|| {
-                LocalFault::Unreachable(format!(
-                    "{record} is not a service's rendezvous record this build reads"
-                ))
-            }),
-            // Running, its own word, and no record: "starting" is never
-            // inferred from a missing record (Rick, 2026-12-14).
-            Ok(None) => Err(LocalFault::ServiceChannelOff {
-                node: self.node.clone(),
-            }),
-            Err(e) => Err(LocalFault::Unreachable(format!(
-                "the service's record {record} cannot be read: {e}"
-            ))),
+        match opened {
+            Presence::Absent => ThisComputer::Owner,
+            Presence::Held(held) => ThisComputer::Service(ServiceNode::NotServing(held)),
+            Presence::Unconfirmed(why) => ThisComputer::Service(ServiceNode::Unconfirmed(why)),
+            Presence::Serving(present) => {
+                ThisComputer::Service(ServiceNode::Serving(serving_record(&present)))
+            }
         }
     }
 
@@ -417,19 +470,31 @@ impl LocalTarget {
     }
 
     /// The dial, bounded by `deadline` when given: this computer's service
-    /// first, and the owner's leg only when no service is there.
+    /// first, and the owner's leg only when no service is there. The
+    /// presence read waits at most the time left before `deadline`, so a
+    /// short call does not sit out [`PRESENCE_ANSWER_WITHIN`].
     fn dial_by(&self, deadline: Option<Instant>) -> Result<LocalStream, LocalFault> {
-        if let Some(record) = self.service_here()? {
-            return Err(LocalFault::Service {
-                node: self.node.clone(),
-                view: record.view,
-            });
-        }
-        match &self.path {
-            Some(path) => dial(&self.node, path, deadline),
-            None => Err(LocalFault::NoPlace {
-                node: self.node.clone(),
-            }),
+        let within = match deadline {
+            None => PRESENCE_ANSWER_WITHIN,
+            Some(deadline) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(LocalFault::Unreachable(
+                        "the call's time ran out before this computer's service was checked"
+                            .to_owned(),
+                    ));
+                }
+                deadline.saturating_duration_since(now)
+            }
+        };
+        match self.resolve(within) {
+            ThisComputer::Owner => match &self.path {
+                Some(path) => dial(&self.node, path, deadline),
+                None => Err(LocalFault::NoPlace {
+                    node: self.node.clone(),
+                }),
+            },
+            ThisComputer::Service(service) => Err(service.owner_refusal(&self.node)),
         }
     }
 
@@ -488,6 +553,25 @@ impl LocalTarget {
         crate::json_rpc_via(method, request, |body| {
             self.post(&body, within).map(|reply| reply.to_vec())
         })
+    }
+}
+
+/// What a serving service's record did. "Starting" is never inferred from
+/// a missing record (Rick, 2026-12-14): no record is the channel off.
+fn serving_record(present: &Present) -> ServingRecord {
+    match present.record() {
+        Ok(Some(bytes)) => ServiceRecord::parse(&bytes).map_or_else(
+            || {
+                ServingRecord::Unusable(format!(
+                    "{present} is not a service's rendezvous record this build reads"
+                ))
+            },
+            ServingRecord::Parsed,
+        ),
+        Ok(None) => ServingRecord::ChannelOff,
+        Err(e) => ServingRecord::Unusable(format!(
+            "the service's record {present} cannot be read: {e}"
+        )),
     }
 }
 
@@ -1173,7 +1257,7 @@ mod tests {
     /// the node serves no wallet leg and names `rpc-view-listen`; no
     /// service is "not running"; and a record this build does not read is
     /// not taken for a service. Nothing the record names is dialled. Red
-    /// edit: return `Ok(None)` from `service_here` for a serving service,
+    /// edit: return `ThisComputer::Owner` from `resolve` for a serving service,
     /// and both service cases are "not running".
     #[test]
     fn a_service_here_is_named_by_its_record_and_nothing_is_dialled() {
@@ -1299,7 +1383,7 @@ mod tests {
 
     /// **A record a crash left is not a service** (RT-W14 §3.1): with no
     /// presence the record is not read, and this computer's node is "not
-    /// running". Red edit: read the record in `service_here` before the
+    /// running". Red edit: read the record in `resolve` before the
     /// presence check, and a crash's record reads as a running service.
     #[test]
     fn a_record_without_presence_is_not_a_service() {
@@ -1318,7 +1402,7 @@ mod tests {
     /// other node is tried: starting, stopping, or another state the
     /// service manager names. Not a security failure, and to the wallet a
     /// connection error it may retry. Red edit: return `Ok(None)` for
-    /// `Presence::Held` in `service_here`, and this computer's node reads
+    /// `Presence::Held` in `resolve`, and this computer's node reads
     /// as "not running" while its service repairs its store.
     #[test]
     fn a_service_that_serves_no_client_now_is_said_and_nothing_else_is_tried() {
@@ -1356,7 +1440,7 @@ mod tests {
     /// no state in time) is said in its own words, and no other node is
     /// tried: present, never absent, never a security failure (Rick,
     /// 2026-12-14). Red edit: return `Ok(None)` for
-    /// `Presence::Unconfirmed` in `service_here`, and a busy service's
+    /// `Presence::Unconfirmed` in `resolve`, and a busy service's
     /// computer dials the account's own node.
     #[test]
     fn an_unconfirmed_service_is_said_and_nothing_else_is_tried() {
@@ -1390,7 +1474,7 @@ mod tests {
     /// (Rick, 2026-12-14): its own words, never "starting", which is only
     /// ever the service's own word; to the wallet a service it has no door
     /// to. Red edit: map a missing record to `Held::Starting` in
-    /// `service_here`, and a service with its channel off reads as one
+    /// `resolve`, and a service with its channel off reads as one
     /// that is about to serve.
     #[test]
     fn a_service_running_with_no_record_runs_with_its_channel_off() {
@@ -1422,7 +1506,7 @@ mod tests {
     /// **A stale owner's socket does not mask a serving service** (RT-W14
     /// §3.4): this account's socket, left by a node that stopped
     /// unexpectedly, beside a serving service; the service is said. Red
-    /// edit: dial the owner's leg before `service_here`, and the client
+    /// edit: dial the owner's leg before `resolve`, and the client
     /// says the node "stopped unexpectedly".
     #[cfg(unix)]
     #[test]

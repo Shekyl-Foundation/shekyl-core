@@ -59,8 +59,8 @@ library (§2, D2).
   `Presence`); `shekyl-daemon-rpc/src/channel/rendezvous.rs` binds the
   service's presence socket; `shekyl-daemon/src/side_by_side.rs` is the
   run-as-me refusal and the watch. Both clients resolve through
-  `LocalTarget::service_here`, and only a `Present` token reads the
-  service's record.
+  `LocalTarget::resolve`, and a `Present` reads only the record
+  `PresenceAt::open` named.
 - **RT-P8 items 5, 6 and 8** ran on a Windows host in step 2, and item 7
   in step 3 on a Windows host and a Linux host (`RPC_CHANNEL.md` §9.1).
 

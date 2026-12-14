@@ -446,6 +446,32 @@ pub(crate) fn sequence(
     // it from its first value (`TOR_SUPERVISOR.md` §5). The supervisor
     // starts on it once the node is open.
     let (tor_inbox, tor_feeds) = tor::prepare(walked.persistent_onion);
+    // The supervision runtime, before the store opens. The side-by-side
+    // watch runs on it during the open, which is a repair as long as the
+    // file: a service that appears then is already a stop when the open
+    // returns, rather than after another watch period. The stop streams
+    // live on `shekyl-process`'s `shekyl-stops` thread. This runtime keeps
+    // the name `shekyld-signals`: TOR_SUPERVISOR.md §10 (TSR-M15) measured
+    // it under that name, and the latch wait still runs here.
+    stop::install_dispositions();
+    let budget = RuntimeBudget {
+        workers: NonZeroUsize::MIN,
+        blocking: NonZeroUsize::MIN,
+    };
+    let name = ThreadName::new("shekyld-signals").expect("a non-empty name");
+    let pool = match shekyl_runtime::runtime(budget, &name) {
+        Ok(p) => p,
+        Err(e) => {
+            return end.fail(format!("the supervision runtime could not start: {e}"));
+        }
+    };
+    // `own` clears a latched stop, so the watch starts after it: a stop the
+    // watch latches during the open is this start's.
+    if let Err(e) = stop::own(pool.handle(), inherited) {
+        pool.shutdown_background();
+        return end.fail(format!("the stop triggers could not be owned: {e}"));
+    }
+    let _beside_watch = beside.map(|at| crate::side_by_side::watch(&pool, at, network));
     // The node, after the marker (DX-Q6): the store, ingest, the pool,
     // chain sync, and the network built from the plan (§2). The network's
     // ban file entries are applied before its first accept, and its
@@ -467,6 +493,8 @@ pub(crate) fn sequence(
     }) {
         Ok(node) => node,
         Err(error) => {
+            drop(_beside_watch);
+            pool.shutdown_background();
             return end.fail(format!("the node did not start: {error}"));
         }
     };
@@ -476,6 +504,8 @@ pub(crate) fn sequence(
     // the same stop would run twice.
     if config.mine.start {
         if let Err(refused) = node.mining().start(None) {
+            drop(_beside_watch);
+            pool.shutdown_background();
             return end.fail(format!("the miner did not start: {refused}"));
         }
     }
@@ -484,29 +514,6 @@ pub(crate) fn sequence(
     }
     starter.step();
 
-    // The supervision runtime: the stop latch's wait, the notify runner
-    // (§2.10) and the Tor supervisor. The stop streams live on
-    // `shekyl-process`'s `shekyl-stops` thread for the life of the process.
-    // This thread keeps the name `shekyld-signals`: TOR_SUPERVISOR.md §10
-    // (TSR-M15) measured it under that name, and the latch wait still runs here.
-    stop::install_dispositions();
-    let budget = RuntimeBudget {
-        workers: NonZeroUsize::MIN,
-        blocking: NonZeroUsize::MIN,
-    };
-    let name = ThreadName::new("shekyld-signals").expect("a non-empty name");
-    let pool = match shekyl_runtime::runtime(budget, &name) {
-        Ok(p) => p,
-        Err(e) => {
-            return end.fail(format!("the supervision runtime could not start: {e}"));
-        }
-    };
-    if let Err(e) = stop::own(pool.handle(), inherited) {
-        return end.fail(format!("the stop triggers could not be owned: {e}"));
-    }
-    // The side-by-side watch, after the stop owner as the owning
-    // connection's is: `own` clears a latched stop. It ends with the pool.
-    let _beside_watch = beside.map(|at| crate::side_by_side::watch(&pool, at, network));
     // The options handle: the resolved values, the runtime rows' owners
     // behind the RPC's two methods (§2.7). The link rows reach the
     // network's gate.
@@ -521,6 +528,8 @@ pub(crate) fn sequence(
     let ready = match owning.map(watch_owning_connection).transpose() {
         Ok(ready) => ready,
         Err(e) => {
+            drop(_beside_watch);
+            pool.shutdown_background();
             return end.fail(format!("the owning connection could not be watched: {e}"));
         }
     };

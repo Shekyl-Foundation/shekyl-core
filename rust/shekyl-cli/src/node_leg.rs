@@ -8,7 +8,7 @@
 //!
 //! 1. **This computer's service** (RT-16: "this computer" is the service
 //!    when one runs; RT-W14 §3.4): the one order every client resolves
-//!    "this computer" in, `LocalTarget::service_here`'s, which the wallet's
+//!    "this computer" in, `LocalTarget::resolve`'s, which the wallet's
 //!    resolver reads too: the service's presence, then its machine-wide
 //!    record (§7.1), read only once the service serves. The service's data
 //!    home is private, so nothing inside it says whether one runs. Then the
@@ -35,7 +35,9 @@ use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_transport::channel::{
     bundle_from_bytes, ChannelDaemon, ChannelFault, ChannelTarget, Leg,
 };
-use shekyl_rpc_transport::local::{LocalFault, LocalTarget, CALL_WITHIN};
+use shekyl_rpc_transport::local::{
+    LocalFault, LocalTarget, ServiceNode, ServingRecord, ThisComputer, CALL_WITHIN,
+};
 use shekyl_rpc_transport::JsonRpcError;
 use shekyl_wallet_rpc::Network;
 
@@ -116,7 +118,7 @@ impl NodeLeg {
 }
 
 /// The data directory of this computer's service for `network`, when one
-/// serves here (`LocalTarget::service_here`, the order every client reads):
+/// serves here (`LocalTarget::resolve`, the order every client reads):
 /// `None` when none is there, so `target`'s owner's leg is the door. The
 /// service's data directory is under `root`, the service's data home,
 /// which is private: nothing in it is read to learn whether a service
@@ -135,14 +137,18 @@ fn service_dir(
     root: Option<PathBuf>,
     network: Network,
 ) -> Result<Option<PathBuf>, String> {
-    match target.service_here() {
-        Ok(None) => Ok(None),
+    match target.resolve(shekyl_rpc_rendezvous::PRESENCE_ANSWER_WITHIN) {
+        ThisComputer::Owner => Ok(None),
         // Serving, or running with its channel off: the console leg is in
         // its data directory either way, and needs no record.
-        Ok(Some(_)) | Err(LocalFault::ServiceChannelOff { .. }) => root
+        ThisComputer::Service(ServiceNode::Serving(
+            ServingRecord::Parsed(_) | ServingRecord::ChannelOff,
+        )) => root
             .map(|root| Some(paths::data_dir_default(&root, network)))
             .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned()),
-        Err(fault) => Err(fault.to_string()),
+        ThisComputer::Service(service) => {
+            Err(service.owner_refusal(target.node_name()).to_string())
+        }
     }
 }
 

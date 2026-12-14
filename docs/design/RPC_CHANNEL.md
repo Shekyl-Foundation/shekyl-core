@@ -417,8 +417,11 @@ type and the minimal required-privilege list (RT-P8 confirms both).
     default instance for its network is present (§7.1, "Presence"), which
     every user can check.
   - **A run-as-me default daemon watches for the service's presence**
-    every 5 s (§7.1). When a service default instance appears, it logs why
-    and shuts down cleanly. The service never has to find it.
+    (§7.1). The watch is armed before the store opens, checks at once, and
+    then every 5 s, so a service that appears during a store repair is
+    already a stop when the open returns. When a service default instance
+    appears, it logs why and shuts down cleanly. The service never has to
+    find it.
   - **Clients resolve one way during any overlap:** the service's
     presence first, then its record, then the owner's socket or pipe. A
     record counts only once presence says the service is there, so a
@@ -2319,7 +2322,9 @@ client never reaches the wrong network's node.
   stop), and closes; it answers from a thread of its own. The client
   connects without waiting, takes the peer's uid from the connection
   (`SO_PEERCRED`, `getpeereid`), requires it to be the directory's owner,
-  the service's account, and only then reads the byte. On Windows it is
+  the service's account, and only then reads the byte, waiting at most one
+  second and at most the call's remaining time when the caller has a
+  shorter bound. On Windows it is
   the service manager's state of `shekyld-<network>`, which only an
   administrator can register and which D1 reports `RUNNING` only once the
   record is published. Absent is exactly "stopped" or "not found" (a

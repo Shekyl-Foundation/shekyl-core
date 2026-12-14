@@ -158,8 +158,16 @@ pub fn service_channel(
 fn service_leg(
     local: &local::LocalTarget,
 ) -> Result<Option<(channel::Leg, StaticPublic)>, ResolveFault> {
-    let Some(record) = local.service_here().map_err(ResolveFault::Local)? else {
-        return Ok(None);
+    let record = match local.resolve(shekyl_rpc_rendezvous::PRESENCE_ANSWER_WITHIN) {
+        local::ThisComputer::Owner => return Ok(None),
+        local::ThisComputer::Service(local::ServiceNode::Serving(
+            local::ServingRecord::Parsed(record),
+        )) => record,
+        local::ThisComputer::Service(service) => {
+            return Err(ResolveFault::Local(
+                service.owner_refusal(local.node_name()),
+            ))
+        }
     };
     let Some(service) = record.channel else {
         return Err(ResolveFault::Service(record.view));
@@ -347,7 +355,7 @@ mod tests {
     /// **The service is the door whatever this account's rendezvous
     /// holds** (RT-W14 §3.4): this account's own rendezvous is there too,
     /// and the service still wins. Red edit: return the owner's door when
-    /// its path exists, before `service_here`, as the wallet did.
+    /// its path exists, before `resolve`, as the wallet did.
     #[test]
     fn a_service_with_no_channel_is_the_service_s_refusal() {
         let owner = tempfile::tempdir().unwrap();

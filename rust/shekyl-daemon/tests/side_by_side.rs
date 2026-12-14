@@ -506,10 +506,11 @@ fn a_service_binds_its_presence_and_removes_it_after_its_record() {
         if let Some(status) = service.child.try_wait().expect("the child's state") {
             panic!("the service ended: {status}\n{}", service.evidence());
         }
-        if let Ok(Presence::Serving(present)) = presence(dir.path()).check() {
-            if let Ok(Some(bytes)) = present.record(&shekyl_rpc_rendezvous::ServiceRecordAt::File(
-                record.clone(),
-            )) {
+        if let Ok(Presence::Serving(present)) = presence(dir.path()).open(
+            shekyl_rpc_rendezvous::ServiceRecordAt::File(record.clone()),
+            shekyl_rpc_rendezvous::PRESENCE_ANSWER_WITHIN,
+        ) {
+            if let Ok(Some(bytes)) = present.record() {
                 if shekyl_rpc_rendezvous::ServiceRecord::parse(&bytes).is_some() {
                     break;
                 }

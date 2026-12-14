@@ -113,13 +113,25 @@ pub fn network_key(rendezvous_key: &str, network: shekyl_network::Network) -> St
     format!(r"{rendezvous_key}\{}", network.name())
 }
 
+/// How the bytes at a service's record compare with the ones a publisher wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublishedBytes {
+    /// Nothing is published.
+    Clear,
+    /// The published bytes are the ones compared.
+    Same,
+    /// Something else is published.
+    Other,
+}
+
 /// Where a service's rendezvous record is: a file in the service's
 /// rendezvous directory on Linux, FreeBSD and macOS, and on Windows a value
 /// under its network's subkey of [`RENDEZVOUS_KEY`] (Rick, 2026-11-18): a local
 /// account can hold a world-readable file open without delete sharing and
 /// so block the service's publish, and nothing holds a registry value.
-/// [`Self::read_published`] and [`crate::Present::record`] read both
-/// through one reader.
+/// [`Self::published_bytes`] compares what a publisher wrote, and
+/// [`crate::Present::record`] is how a client reads the bytes, after a
+/// presence check opened this place. Both go through one reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServiceRecordAt {
     /// A file.
@@ -160,17 +172,21 @@ impl ServiceRecordAt {
         }
     }
 
-    /// The record's bytes, or `None` when there is none, for the daemon
-    /// that published it: it removes the record on a clean stop only while
-    /// it is still the one it wrote. A client reads the record through
-    /// [`crate::Present::record`] alone, once a presence check has found
-    /// the service serving: a record a crash left is not a service.
+    /// How the bytes published here compare with `expected`, for the daemon
+    /// that wrote them: it removes the record on a clean stop only while
+    /// this is [`PublishedBytes::Same`]. The bytes themselves are not
+    /// returned. A client reads them through [`crate::Present::record`],
+    /// once a presence check opened this place.
     ///
     /// # Errors
     ///
     /// The record is there and could not be read.
-    pub fn read_published(&self) -> std::io::Result<Option<Vec<u8>>> {
-        self.read_through_presence()
+    pub fn published_bytes(&self, expected: &[u8]) -> std::io::Result<PublishedBytes> {
+        match self.read_through_presence()? {
+            None => Ok(PublishedBytes::Clear),
+            Some(held) if held == expected => Ok(PublishedBytes::Same),
+            Some(_) => Ok(PublishedBytes::Other),
+        }
     }
 
     /// The record's bytes, or `None` when there is none.
@@ -574,7 +590,7 @@ mod service_directories {
 
     use super::{
         fixed_service_rendezvous, network_key, service_record_at, service_rendezvous,
-        ServiceRecordAt, RENDEZVOUS_KEY,
+        PublishedBytes, ServiceRecordAt, RENDEZVOUS_KEY,
     };
     use crate::Instance;
 
@@ -641,13 +657,15 @@ mod service_directories {
         std::fs::create_dir_all(&dir).unwrap();
         let network_id = [1u8; crate::NETWORK_ID_LEN];
         let at = ServiceRecordAt::file(&dir, &network_id, &Instance::Default);
-        assert_eq!(at.read_published().unwrap(), None);
+        assert_eq!(at.read_through_presence().unwrap(), None);
         let path = super::service_record_path(&dir, &network_id, &Instance::Default);
         std::fs::write(&path, b"record").unwrap();
         assert_eq!(
-            at.read_published().unwrap().as_deref(),
+            at.read_through_presence().unwrap().as_deref(),
             Some(&b"record"[..])
         );
+        assert_eq!(at.published_bytes(b"record").unwrap(), PublishedBytes::Same);
+        assert_eq!(at.published_bytes(b"other").unwrap(), PublishedBytes::Other);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

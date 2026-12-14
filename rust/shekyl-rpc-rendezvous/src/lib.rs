@@ -24,8 +24,8 @@
 //!   record, and what it says.
 //! - [`PresenceAt`] and [`Presence`]: whether this computer's service node
 //!   for a network is there, the one check a run-as-me daemon and every
-//!   client read, and the only way a client reads the service's record
-//!   ([`Present::record`]; RT-W14 D5).
+//!   client read. A client opens the record through [`Present`], which
+//!   reads only the place the check named (RT-W14 D5).
 //!
 //! The derivation's bytes are pinned by the vectors in
 //! `docs/test_vectors/RPC_CHANNEL_NAMES_V1/`, which an independent generator
@@ -42,7 +42,7 @@ mod presence;
 
 pub use place::{
     account_dir, console_leg_place, file_name, network_key, service_file_name, service_record_at,
-    service_record_path, service_rendezvous, Record, ServiceChannel, ServiceRecord,
+    service_record_path, service_rendezvous, PublishedBytes, Record, ServiceChannel, ServiceRecord,
     ServiceRecordAt, CHANNEL_BUNDLE_FILE, CHANNEL_KEY_FILE, CONSOLE_KEY_FILE, CONSOLE_PIPE_FILE,
     CONSOLE_PIPE_PREFIX, CONSOLE_SOCKET_FILE, PIPE_PREFIX, RECORD_FORMAT, RENDEZVOUS_DIR,
     RENDEZVOUS_KEY, SERVICE_DATA_HOME, SERVICE_RECORD_FORMAT,
@@ -51,7 +51,7 @@ pub use place::{
 pub use presence::StandIn;
 pub use presence::{
     daemon_service_name, presence_at, presence_file_name, service_presence_path, Held, Presence,
-    PresenceAt, PresenceFault, Present, ServiceState, Unconfirmed, DAEMON_SERVICE_PREFIX,
+    PresenceAt, PresenceFault, Present, Seen, ServiceState, Unconfirmed, DAEMON_SERVICE_PREFIX,
     PRESENCE_ANSWER_WITHIN, PRESENCE_WATCH_EVERY,
 };
 
