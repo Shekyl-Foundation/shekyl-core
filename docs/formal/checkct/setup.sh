@@ -18,7 +18,8 @@
 #   helio          helioselene (rust/shekyl-helioselene, first-party since 2026-11-29)
 #   fpprobe        CA-3's probe: can BINSEC model FN-DSA's SSE2 floating point?
 #   fips204-tag    CA-3: fips204's coefficient helpers at tag v0.5.0 (the control)
-#   fips204-fix    the same driver on the Shekyl fork, which must be secure
+#   fips204-fix    the same driver on the release rust/Cargo.toml pins, which
+#                  must be secure
 #   ctl75, ctl76   crypto-bigint =0.7.5 / =0.7.6 with drivers/ctl.rs (controls)
 #   ctlpre         upstream's own checkct driver against the crypto-bigint tree
 #                  just before the 0.7.6 constant-time fixes (#1358's parent)
@@ -41,11 +42,14 @@ CRYPTO_BIGINT_PREFIX=eeaabbe
 # that the ctlpre workspace runs against the pre-fix tree. Pinned so a fresh
 # setup tests the same entrypoints the records name.
 CRYPTO_BIGINT_DRIVER_REV=f8d9dfcc06c9cc2b69890fed5d2cabad44d3d1d0
-# fips204 for CA-3's helper row. One clone serves the control and the fork.
-# The control is upstream tag v0.5.0, at this commit. The fork revision is
-# rust/Cargo.toml's [patch], the same source the crypto-closure record holds.
-FIPS204_REPO=https://github.com/Shekyl-Foundation/fips204
+# fips204 for CA-3's helper row. One clone of upstream serves the control and
+# the subject. The control is tag v0.5.0, at this commit. The subject is the
+# tag of the version rust/Cargo.toml pins, which the crypto-closure record
+# holds from crates.io, at the commit that crates.io package names in its
+# .cargo_vcs_info.json (FIPS204_RELEASE; a pin move updates it).
+FIPS204_REPO=https://github.com/integritychain/fips204
 FIPS204_TAG=66129c49273f3daa1338f9634acdf84ee8d1faf8
+FIPS204_RELEASE=b7d86472455be1cd6209fc4f403f8690e1c38225
 IMAGE=shekyl-checkct:85271e5
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -256,7 +260,7 @@ mkws fpprobe       "x86_64-unknown-linux-gnu" "" abort "fpprobe:"
 # helpers.rs, high_low.rs and types.rs, unchanged, as their own crate. The
 # driver's crate root is the checkct harness, and `crate::` in those files
 # would not name it. Q, D and ZETA are read from that revision's lib.rs.
-fips204_fix_rev() {
+fips204_pinned_version() {
     python3 - "$REPO" <<'PY'
 import re
 import sys
@@ -264,40 +268,38 @@ import tomllib
 from pathlib import Path
 
 root = Path(sys.argv[1])
-spec = tomllib.loads((root / "rust/Cargo.toml").read_text()).get("patch", {}).get("crates-io", {}).get("fips204")
-if not isinstance(spec, dict):
-    raise SystemExit("fips204: rust/Cargo.toml has no [patch] for fips204")
-rev, git = str(spec.get("rev", "")), str(spec.get("git", ""))
-if not re.fullmatch(r"[0-9a-f]{40}", rev) or not git.startswith("https://"):
-    raise SystemExit("fips204: the patch must be an https git URL and one full rev")
-want = f"git+{git}?rev={rev}#{rev}"
+spec = tomllib.loads((root / "rust/Cargo.toml").read_text())["workspace"]["dependencies"].get("fips204")
+pinned = re.fullmatch(r"=([0-9]+\.[0-9]+\.[0-9]+)", str(spec))
+if not pinned:
+    raise SystemExit(f"fips204: rust/Cargo.toml pins {spec!r}, not one exact version")
+version = pinned.group(1)
 record = tomllib.loads((root / "rust/.cargo/crypto-closure.toml").read_text())
-got = [str(e.get("source", "")) for e in record.get("package", [])
-       if e.get("name") == "fips204" and e.get("version") == "0.5.0"]
-if got != [want]:
-    raise SystemExit(f"fips204: the crypto-closure source is {got}, not {want}")
-print(rev)
+got = [(e.get("version"), e.get("source")) for e in record.get("package", []) if e.get("name") == "fips204"]
+if got != [(version, None)]:
+    raise SystemExit(f"fips204: the crypto-closure record holds {got}, not {version} from crates.io")
+print(version)
 PY
 }
 fips204_wanted() {
     [ -z "${CHECKCT_ONLY:-}" ] || [[ " $CHECKCT_ONLY " == *" fips204-tag "* || " $CHECKCT_ONLY " == *" fips204-fix "* ]]
 }
 if fips204_wanted; then
-    FIPS204_FIX=$(fips204_fix_rev)
+    fips204_version=$(fips204_pinned_version)
     if [ ! -d "$BUILD/fips204/.git" ]; then
         git clone -q "$FIPS204_REPO" "$BUILD/fips204"
     fi
-    git -C "$BUILD/fips204" fetch -q origin tag v0.5.0
-    tag=$(git -C "$BUILD/fips204" rev-parse "v0.5.0^{commit}")
-    if [ "$tag" != "$FIPS204_TAG" ]; then
-        echo "fips204: tag v0.5.0 is $tag; the recorded control is $FIPS204_TAG" >&2
-        exit 1
-    fi
-    for rev in "$FIPS204_TAG" "$FIPS204_FIX"; do
-        if ! git -C "$BUILD/fips204" cat-file -e "$rev^{commit}" 2>/dev/null; then
-            git -C "$BUILD/fips204" fetch -q origin "$rev"
+    while read -r name want; do
+        git -C "$BUILD/fips204" fetch -q origin tag "$name"
+        tag=$(git -C "$BUILD/fips204" rev-parse "$name^{commit}")
+        if [ "$tag" != "$want" ]; then
+            echo "fips204: tag $name is $tag; the recorded commit is $want" >&2
+            exit 1
         fi
-    done
+    done <<EOF_TAGS
+v0.5.0 $FIPS204_TAG
+v$fips204_version $FIPS204_RELEASE
+EOF_TAGS
+    FIPS204_FIX=$FIPS204_RELEASE
 fi
 fips204_ws() {
     local name=$1 rev=$2
