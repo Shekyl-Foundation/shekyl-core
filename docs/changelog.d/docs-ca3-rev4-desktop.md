@@ -1,0 +1,1 @@
+- **ML-DSA signing timing on fips204 0.5.1 passes on the Windows desktop too.** CA-3's revision 4 re-run, owed on the physical Core i9-13900K after the floor device's pass, reads a signing pair of 3.12 (null 2.98, control 98.10, delta10 159 ns) against the 4.5 line, so the transaction signer's constant-time evidence holds on both devices on the new release.

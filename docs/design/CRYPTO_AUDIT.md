@@ -46,7 +46,7 @@ bump's commit is its record.
 | --- | --- | --- |
 | `CA-1` | `crypto-bigint` 0.5.5, RUSTSEC-2026-0387 (timing variability) | **CLOSED with the removal's merge (#1632)**: `Field25519` on fiat-crypto, `HelioseleneField` on its own limbs, crypto-bigint 0.5 in no shipped, fuzz or harness lock but the equivalence test's oracle, and the `cargo audit` ignore dropped (§1, §1.1) |
 | `CA-2` | Operand-dependent timing in `HelioseleneField` (`shekyl-helioselene`) on x86_64, outside BINSEC's model | **CLOSED with the fix's merge (#1599)**, by Rick's ruling of 2026-11-30: mechanism named, masks behind a value barrier, the shipped-binary branch gate holding it on every release target (§2.2) |
-| `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). |
+| `CA-3` | No constant-time evidence for post-quantum signing: FN-DSA (receipt countersignature), ML-DSA-65 (transactions), SLH-DSA-192s (messages) | **CLOSED 2026-11-25**. FN-DSA (§3.1) and SLH-DSA (§3.3) passed their registered runs. Post-fork ML-DSA-65 passed on the floor (pair 3.57, delta10 657 ns) and the physical Windows desktop (pair 3.33, delta10 139 ns), meeting the final signing criterion (§3.2). On fips204 0.5.1, revision 4 passed on both: the floor (pair 3.52, delta10 400 ns) and the desktop (pair 3.12, delta10 159 ns). |
 | `CA-5` | The prover's own code (`shekyl-gbp`, `shekyl-fcmp-membership`), the rest of fips204 and multiexp (`shekyl-multiexp`) under the shipped-binary branch gate | **CLOSED with #1610's merge (2026-12-04)**: reviewed 2026-11-30 (1,066 lines, one finding, CA-7); the three subjects enforce on every release target, after #1609, CA-7's prover fix (§5) |
 | `CA-6` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 (AVX-512 backend: a scalar multiplication on an attacker-chosen point can be wrong) | **IGNORED BY RULING 2026-11-29; owner the structural lane since 2026-12-08** — no shipped build compiles the backend in; 5.x cannot be taken yet, because its `Scalar` gives no bit access, which the stack's multiexp needs (§6). Reopens on a 4.x fix, a 5.x bit accessor, upstream's direction, or a build that compiles the backend in (§6) |
 | `CA-7` | The spent output's position in the curve tree decided branches and durations while the wallet builds a spend: the prover's leaf-chunk scan, the wallet's path check, and every chunk processed at its fill | **CLOSED 2026-12-09 on the registered pass lines** (Rick's ruling): the prover's fix (#1609) and the storage fix (#1625) at dev, where registered sessions on the x86 host and the floor device read flat on every pass line, every null flat and every control crossing (§7). One floor sub-step diagnostic, `leaf_select`, sits at the threshold's edge, unexplained and not ordered by position; it is recorded with its reopen criterion (§7). An outside review (2026-12-10) found the GUI wallet's spend path outside the branch gate: the gate now holds every subject in every binary that contains its region, the GUI wallet's MSVC exe passes with the spend path required there, and the re-gate under that rule found and reviewed the one branch it had left ungated, in the MinGW daemon (§2.2) |
@@ -900,9 +900,10 @@ above. None is chosen before then.
 
 ### 3.2 ML-DSA-65, transaction authorisation
 
-**CLOSED 2026-11-25 on the fork; revision 4, on fips204 0.5.1, registered
-2026-12-14: PASSED on the floor device (pair 3.52, null 2.46, control 252.54,
-delta10 400 ns); the physical Windows desktop's run is owed.** Post-fork revision 3 passed the registered signing
+**CLOSED 2026-11-25 on the fork, and stays closed on fips204 0.5.1:
+revision 4, registered 2026-12-14, PASSED on the floor device (pair 3.52,
+null 2.46, control 252.54, delta10 400 ns) and on the physical Windows desktop
+(pair 3.12, null 2.98, control 98.10, delta10 159 ns).** Post-fork revision 3 passed the registered signing
 line on both devices. The floor recorded pair 3.57, null 2.16, control
 160.82 and delta10 657 ns. The physical Windows desktop recorded pair
 3.33, null 2.04, control 96.68 and delta10 139 ns. Both used 50,000
