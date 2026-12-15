@@ -68,3 +68,9 @@ shekyl-wire = { path = "../shekyl-wire" }
 
 [lints]
 workspace = true
+
+# The binary is also the `shekyl-cli` stand-in each Windows shell runs, so it
+# has its own `main` (Rick, 2026-12-15).
+[[test]]
+name = "windows_shells"
+harness = false

@@ -544,10 +544,12 @@ mod tests {
     }
 
     /// A one-shot's printed line, read back by a shell and loaded, is the
-    /// run it came from: the same target, the command's words, and no
-    /// option the target does not carry. Its paths hold a space and a
-    /// quote, so the line is read by `sh`, not split here. Red edit: drop
-    /// the quoting from `operator::word`, and the folder splits in two.
+    /// run it came from: the same target, the configuration file it named,
+    /// the command's words, and no option the target does not carry. Its
+    /// paths hold a space and a quote, so the line is read by `sh`, not
+    /// split here. Red edits: drop the quoting from `operator::word`, and
+    /// the folder splits in two; drop the named configuration file from the
+    /// target, and the next run reads the default one.
     #[cfg(unix)]
     #[test]
     fn a_one_shots_line_loads_as_the_run_it_came_from() {
@@ -558,9 +560,15 @@ mod tests {
         let password = "/w/pass word";
         let key = "/w/key";
         let bundle = "/w/bundle";
+        let dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        let file = dir.path().join("shekyl-cli.toml");
+        shekyl_os_account::private_file::write_private(&file, b"").expect("the configuration file");
+        let config = file.to_str().expect("a UTF-8 fixture path");
         let (first, _) = run(&[
             "--network",
             "testnet",
+            "--config-file",
+            config,
             "--wallet-dir",
             folder,
             "--daemon-endpoint",
@@ -584,6 +592,7 @@ mod tests {
         );
         let line = replies.command(Command::TxResend { txid: &txid });
         assert!(!line.contains("--debug"), "{line}");
+        assert!(line.contains("--config-file "), "{line}");
 
         let shell = std::process::Command::new("sh")
             .arg("-c")

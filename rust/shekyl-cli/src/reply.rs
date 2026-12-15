@@ -13,8 +13,9 @@
 //! reaches what this run did. [`Replies::for_source`] is the one place the
 //! choice is made.
 //!
-//! The target holds this run's resolved network, wallet file or folder,
-//! wallet server, daemon target and password file, never its argv. It is
+//! The target holds this run's resolved network, the configuration file it
+//! named, its wallet file or folder, wallet server, daemon target and
+//! password file, never its argv. It is
 //! read from the resolved values through [`given`], which admits only
 //! [`RUN_TARGET_OPTIONS`]: no other option, `--yes` included, can reach a
 //! line, and no row that holds a secret is among them (pinned by
@@ -38,6 +39,7 @@ use crate::table::PASSWORD_STDIN;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     network: Network,
+    config_file: Option<PathBuf>,
     wallet: Option<Wallet>,
     server: Option<Server>,
     daemon_endpoint: Option<String>,
@@ -101,6 +103,7 @@ impl Target {
     pub fn on(network: Network) -> Self {
         Self {
             network,
+            config_file: None,
             wallet: None,
             server: None,
             daemon_endpoint: None,
@@ -113,7 +116,9 @@ impl Target {
 
     /// This run's target, from its resolved values on `network`. A
     /// `wallet-file` names the wallet; without one a `wallet-dir` names
-    /// its folder.
+    /// its folder. `config-file` has a value only when the command line
+    /// named one: a run that read its default carries none, and the
+    /// reader's next run reads the same default.
     #[must_use]
     pub fn of(resolved: &Resolved, network: Network) -> Self {
         let wallet = path(resolved, "wallet-file")
@@ -129,6 +134,7 @@ impl Target {
         };
         Self {
             network,
+            config_file: path(resolved, "config-file"),
             wallet,
             server,
             daemon_endpoint: endpoint(resolved, "daemon-endpoint"),
@@ -143,6 +149,7 @@ impl Target {
     fn borrowed(&self) -> RunTarget<'_> {
         RunTarget {
             network: self.network,
+            config_file: self.config_file.as_deref(),
             wallet: self.wallet.as_ref().map(|wallet| match wallet {
                 Wallet::File(path) => WalletPlace::File(path),
                 Wallet::Dir(path) => WalletPlace::Dir(path),

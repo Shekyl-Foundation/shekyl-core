@@ -188,6 +188,9 @@ pub struct DaemonPlace<'a> {
 pub struct RunTarget<'a> {
     /// The run's network.
     pub network: Network,
+    /// The configuration file the run named. `None` when it read its
+    /// default, which the reader's next run reads too (IG-Q87).
+    pub config_file: Option<&'a Path>,
     /// Its wallet, when not the default folder.
     pub wallet: Option<WalletPlace<'a>>,
     /// Its wallet server, when not the hosted one.
@@ -205,6 +208,7 @@ impl RunTarget<'_> {
     pub fn on(network: Network) -> Self {
         Self {
             network,
+            config_file: None,
             wallet: None,
             wallet_server: None,
             daemon: DaemonPlace::default(),
@@ -217,6 +221,9 @@ impl RunTarget<'_> {
         let mut options = Vec::new();
         if self.network != DEFAULT_NETWORK {
             options.push((NETWORK, Cow::Borrowed(self.network.name())));
+        }
+        if let Some(path) = self.config_file {
+            options.push((CONFIG_FILE, path_text(path)));
         }
         match self.wallet {
             Some(WalletPlace::File(path)) => options.push((WALLET_FILE, path_text(path))),
@@ -276,6 +283,7 @@ fn path_text(path: &Path) -> Cow<'_, str> {
 }
 
 const NETWORK: &str = "network";
+const CONFIG_FILE: &str = "config-file";
 const WALLET_FILE: &str = "wallet-file";
 const WALLET_DIR: &str = "wallet-dir";
 const WALLET_RPC_ENDPOINT: &str = "wallet-rpc-endpoint";
@@ -288,8 +296,9 @@ const WALLET_PASSWORD_FILE: &str = "wallet-password-file";
 
 /// Every option a [`RunTarget`] can carry: the CLI's rows a test holds to
 /// its table, so a row that holds a secret never becomes one.
-pub const RUN_TARGET_OPTIONS: [&str; 10] = [
+pub const RUN_TARGET_OPTIONS: [&str; 11] = [
     NETWORK,
+    CONFIG_FILE,
     WALLET_FILE,
     WALLET_DIR,
     WALLET_RPC_ENDPOINT,
@@ -327,14 +336,32 @@ fn posix_word(value: &str) -> Cow<'_, str> {
     }
 }
 
-/// [`word`] for Windows, by the rule its programs split a command line by
-/// (`CommandLineToArgvW`): double quotes, a double quote as `\"`, and the
+/// The characters a Windows shell reads inside double quotes: cmd expands
+/// `%NAME%`, and PowerShell expands `$name` and `$(...)` and escapes with a
+/// backtick.
+const WINDOWS_EXPANDED: [char; 3] = ['%', '$', '`'];
+
+/// [`word`] for Windows (Rick, 2026-12-15). A plain value is bare, unless
+/// it starts with `@`, which PowerShell reads as a splat. A value holding
+/// `%`, `$` or a backtick is in PowerShell's single quotes, inside which
+/// PowerShell 5.1 and 7 read nothing, a single quote doubled. No quoting is
+/// literal in both cmd and PowerShell; in cmd such a line fails, the single
+/// quotes reaching the program as part of the value, which then names no
+/// file, where double quotes would let cmd expand `%NAME%` into another
+/// path. A cmd operator (`&`, `|`, `<`, `>`) in such a value still ends
+/// cmd's command there. Any other value is in double quotes, which cmd and
+/// both PowerShells read alike, by the rule Windows programs split a
+/// command line by (`CommandLineToArgvW`): a double quote as `\"`, and the
 /// backslashes before a double quote, the closing one included, doubled,
-/// so `C:\a b\` stays one word that ends in its backslash. `%`, `$` and a
-/// backtick are not plain: a shell may read them, so the word is quoted.
+/// so `C:\a b\` stays one word that ends in its backslash.
+/// `tests/windows_shells.rs` runs each form through all three shells.
 fn windows_word(value: &str) -> Cow<'_, str> {
-    if !value.is_empty() && value.chars().all(|c| plain(c) || c == '\\') {
+    if !value.is_empty() && !value.starts_with('@') && value.chars().all(|c| plain(c) || c == '\\')
+    {
         return Cow::Borrowed(value);
+    }
+    if value.contains(WINDOWS_EXPANDED) {
+        return Cow::Owned(format!("'{}'", value.replace('\'', "''")));
     }
     let mut quoted = String::with_capacity(value.len() + 2);
     quoted.push('"');
@@ -580,6 +607,7 @@ mod tests {
         );
         let target = RunTarget {
             network: Network::Stagenet,
+            config_file: Some(Path::new("/w/cli.toml")),
             wallet: Some(WalletPlace::File(Path::new("/w/alice.wallet"))),
             wallet_server: None,
             daemon: DaemonPlace {
@@ -592,8 +620,8 @@ mod tests {
         };
         assert_eq!(
             Command::TxResend { txid: TXID }.invocation_for(&target),
-            "shekyl-cli --network stagenet --wallet-file /w/alice.wallet --daemon-endpoint \
-             203.0.113.7:13029 --daemon-socks 127.0.0.1:9050 --daemon-bundle-file \
+            "shekyl-cli --network stagenet --config-file /w/cli.toml --wallet-file \
+             /w/alice.wallet --daemon-endpoint 203.0.113.7:13029 --daemon-socks 127.0.0.1:9050 --daemon-bundle-file \
              /w/node.bundle --rpc-key-file /w/rpc.key --wallet-password-file /w/password tx \
              resend <txid>"
         );
@@ -631,6 +659,7 @@ mod tests {
 
         let every = RunTarget {
             network: Network::Testnet,
+            config_file: Some(Path::new("/w/cli.toml")),
             wallet: Some(WalletPlace::Dir(Path::new("/w"))),
             wallet_server: Some(WalletServer::Endpoint("127.0.0.1:29500")),
             daemon: target.daemon,
@@ -663,7 +692,16 @@ mod tests {
         assert_eq!(windows_word(r"C:\w\alice.wallet"), r"C:\w\alice.wallet");
         assert_eq!(windows_word(r"C:\My Wallets"), r#""C:\My Wallets""#);
         assert_eq!(windows_word(r"C:\a b\"), r#""C:\a b\\""#);
-        assert_eq!(windows_word(r"C:\100%"), r#""C:\100%""#);
+        // What a Windows shell expands inside double quotes is in
+        // PowerShell's single quotes, a single quote doubled.
+        assert_eq!(windows_word(r"C:\100%"), r"'C:\100%'");
+        assert_eq!(windows_word(r"C:\a$b c"), r"'C:\a$b c'");
+        assert_eq!(windows_word(r"C:\a`b"), r"'C:\a`b'");
+        assert_eq!(windows_word(r"C:\it's $x"), r"'C:\it''s $x'");
+        assert_eq!(windows_word(r"C:\it's here"), r#""C:\it's here""#);
+        assert_eq!(windows_word(r"C:\a&b(c)"), r#""C:\a&b(c)""#);
+        assert_eq!(windows_word("@x.wallet"), r#""@x.wallet""#);
+        assert_eq!(windows_word(r"C:\a@b,c"), r"C:\a@b,c");
         assert_eq!(windows_word(r#"a\"b"#), r#""a\\\"b""#);
         assert_eq!(windows_word(""), r#""""#);
     }
