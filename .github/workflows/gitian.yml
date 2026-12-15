@@ -2,8 +2,12 @@ name: ci/gh-actions/gitian
 
 on:
   push:
+    # Release tags only. Other tags are not releases: a signed Tor bundle's
+    # release (`tor-macos-<version>-signed`, TOR_BUNDLE_DISTRIBUTION.md) is
+    # tagged too, and under '*' each one started this build and failed at
+    # the genesis gate.
     tags:
-      - '*'
+      - 'v[0-9]*'
   workflow_dispatch:
     inputs:
       tag:
