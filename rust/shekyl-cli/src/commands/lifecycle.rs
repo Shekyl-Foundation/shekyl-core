@@ -476,7 +476,7 @@ pub(crate) fn show_password(_val: &Value) {
 
 #[cfg(test)]
 mod tests {
-    use crate::reply::{Replies, Target};
+    use crate::reply::{Replies, RunTarget};
     use shekyl_rpc_types::operator::{Command, NAME};
     use shekyl_wallet_rpc::Network;
 
@@ -498,7 +498,7 @@ mod tests {
         for network in Network::ALL {
             let one = Replies::for_source(
                 &crate::commands::CommandSource::One(vec!["wallet".to_owned()]),
-                Target::on(network),
+                RunTarget::on(network),
             );
             let hint = super::seed_file_hint(&one);
             assert!(

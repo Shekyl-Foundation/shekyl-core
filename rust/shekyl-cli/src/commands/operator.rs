@@ -506,7 +506,7 @@ mod tests {
         );
         let one = Replies::for_source(
             &crate::commands::CommandSource::One(vec!["operator".to_owned()]),
-            crate::reply::Target::on(shekyl_wallet_rpc::Network::Testnet),
+            crate::reply::RunTarget::on(shekyl_wallet_rpc::Network::Testnet),
         );
         let text = operator_alarm_lines(&board, &one).join("\n");
         assert!(

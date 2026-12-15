@@ -5,119 +5,26 @@
 
 //! A one-shot's whole line, typed into each Windows shell, reaches the file
 //! it names (Rick, 2026-12-15): Windows PowerShell 5.1, PowerShell 7 and
-//! `cmd` each run the line [`Command::invocation_for`] renders, with this
-//! test's own binary standing in for `shekyl-cli`, and the binary reports
-//! the words it received. PowerShell must deliver every value exactly.
-//! `cmd` must deliver a bare or double-quoted value exactly, and a value in
-//! PowerShell's single quotes must fail closed there: the word `cmd` passes
-//! names no file, so the run opens nothing.
+//! `cmd` each run the line [`Command::invocation_for`] renders, with
+//! `windows-shell-echo` standing in for `shekyl-cli`, and the stand-in
+//! reports the words it received. PowerShell must deliver every value
+//! exactly. `cmd` must deliver a bare or double-quoted value exactly, and a
+//! value in PowerShell's single quotes must fail closed there: the word
+//! `cmd` passes names no file, so the run opens nothing.
 //!
 //! The files are real and their names hold what each shell reads: spaces,
 //! `%`, `$`, `$(...)`, a backtick, a single quote, `&`, `^`, `;`, `#`, a
-//! comma and a leading `@`. It runs on a Windows host; elsewhere there is
-//! no Windows shell, and the binary lists no test.
-//!
-//! Not a libtest harness: the binary is also the stand-in it runs. It
-//! reads libtest's arguments, answers the listing a test runner asks every
-//! test binary for (`--list --format terse`, which cargo-nextest runs before
-//! any test), and runs its one test when the arguments select it.
+//! comma and a leading `@`. It runs on a Windows host. Elsewhere there is
+//! no Windows shell, and this file lists no test: a test that ran nothing
+//! would read as a pass.
 
-/// The first word that makes this binary the stand-in for `shekyl-cli`.
+/// The stand-in's first word, the same word `windows-shell-echo` reads.
+#[cfg(windows)]
 const ECHO: &str = "--echo";
 
-/// The file the stand-in writes the words it received to, in its working
-/// folder, as a JSON array.
+/// The file the stand-in writes, in the working folder.
+#[cfg(windows)]
 const RECEIVED: &str = "received.json";
-
-/// The one test's name, as a runner lists and selects it.
-const TEST: &str = "each_shell_delivers_the_line_as_written";
-
-/// libtest's options that take a value, as `--name value` or
-/// `--name=value` (`-Z value` or `-Zvalue`): the value is the option's,
-/// never a filter.
-const VALUED: [&str; 7] = [
-    "--format",
-    "--logfile",
-    "--test-threads",
-    "--skip",
-    "--color",
-    "--shuffle-seed",
-    "-Z",
-];
-
-/// What libtest's arguments ask of the binary's one test.
-#[derive(Default)]
-struct Asked {
-    list: bool,
-    exact: bool,
-    ignored: bool,
-    include_ignored: bool,
-    filters: Vec<String>,
-    skips: Vec<String>,
-}
-
-impl Asked {
-    fn read(args: &[String]) -> Self {
-        let mut asked = Self::default();
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            let (name, inline) = match arg.split_once('=') {
-                Some((name, value)) if name.starts_with('-') => (name, Some(value)),
-                _ => (arg.as_str(), None),
-            };
-            if VALUED.contains(&name) {
-                let value = inline.or_else(|| args.next().map(String::as_str));
-                if let (true, Some(value)) = (name == "--skip", value) {
-                    asked.skips.push(value.to_owned());
-                }
-                continue;
-            }
-            match name {
-                "--list" => asked.list = true,
-                "--exact" => asked.exact = true,
-                "--ignored" => asked.ignored = true,
-                "--include-ignored" => asked.include_ignored = true,
-                _ if !arg.starts_with('-') => asked.filters.push(arg.clone()),
-                _ => {}
-            }
-        }
-        asked
-    }
-
-    fn names_the_test(&self, pattern: &str) -> bool {
-        if self.exact {
-            pattern == TEST
-        } else {
-            TEST.contains(pattern)
-        }
-    }
-
-    /// Whether the test is selected: it is never an ignored one.
-    fn selects(&self) -> bool {
-        (!self.ignored || self.include_ignored)
-            && (self.filters.is_empty() || self.filters.iter().any(|f| self.names_the_test(f)))
-            && !self.skips.iter().any(|skip| self.names_the_test(skip))
-    }
-}
-
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some(ECHO) {
-        let words = serde_json::to_string(&args[1..]).expect("words encode");
-        std::fs::write(RECEIVED, words).expect("the stand-in writes what it received");
-        return;
-    }
-    let asked = Asked::read(&args);
-    let selected = cfg!(windows) && asked.selects();
-    if asked.list {
-        if selected {
-            println!("{TEST}: test");
-        }
-    } else if selected {
-        #[cfg(windows)]
-        windows::run();
-    }
-}
 
 #[cfg(windows)]
 mod windows {
@@ -204,12 +111,12 @@ mod windows {
             .unwrap_or_else(|error| panic!("{} did not start: {error}", self.name()))
         }
 
-        /// The line with `program` in `shekyl-cli`'s place.
+        /// The line with the stand-in in `shekyl-cli`'s place.
         fn line(self, rendered: &str, program: &Path) -> String {
             let rest = rendered
                 .strip_prefix(PROGRAM)
                 .expect("a line starts with the program");
-            let program = program.to_str().expect("the test binary's path is text");
+            let program = program.to_str().expect("the stand-in's path is text");
             match self {
                 Self::PowerShell51 | Self::PowerShell7 => {
                     format!("& '{}' {ECHO}{rest}", program.replace('\'', "''"))
@@ -219,8 +126,11 @@ mod windows {
         }
     }
 
-    pub(super) fn run() {
-        let program = std::env::current_exe().expect("the test binary's path");
+    /// Each shell delivers the line as it was written, or, in `cmd` for a
+    /// value only PowerShell can quote, passes a word that names no file.
+    #[test]
+    fn each_shell_delivers_the_line_as_written() {
+        let program = PathBuf::from(env!("CARGO_BIN_EXE_windows_shell_echo"));
         let root = std::env::temp_dir().join(format!("shekyl-windows-shells-{}", process::id()));
         std::fs::create_dir_all(&root).expect("scratch folder");
         let work = root.join("work");
@@ -264,9 +174,9 @@ mod windows {
         let mut checked = 0_usize;
         for (option, path, expected) in &targets {
             let place = if *option == "wallet-file" {
-                WalletPlace::File(path)
+                WalletPlace::File(path.clone())
             } else {
-                WalletPlace::Dir(path)
+                WalletPlace::Dir(path.clone())
             };
             let target = RunTarget {
                 wallet: Some(place),

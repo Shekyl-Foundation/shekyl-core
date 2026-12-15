@@ -28,20 +28,25 @@
 //!   whose reader types a new command line: the program, this run's
 //!   [`RunTarget`] (its resolved network, wallet, wallet server, daemon and
 //!   password file, each left out where it is the default), then the
-//!   command. The run's argv is never echoed, and no other option is
-//!   carried, `--yes` included (IG-Q87).
+//!   command. The target and the quoting of its values are [`RunTarget`]'s.
+//!   The run's argv is never echoed, and no other
+//!   option is carried, `--yes` included (IG-Q87).
 //!
 //! `scripts/ci/check_operator_commands.py` refuses command text written
 //! anywhere else in the Rust tree, and refuses this module in the daemon
 //! and in the service installer, which return typed refusals for the
 //! program the operator types into to render.
 
-use std::borrow::Cow;
-use std::path::Path;
-
 use shekyl_rpc_grants::{GrantSet, Preset};
 
+use crate::run_target::word;
 use crate::Network;
+
+pub use crate::run_target::{
+    DaemonPlace, PasswordPlace, RunTarget, WalletPlace, WalletServer, CONFIG_FILE,
+    DAEMON_BUNDLE_FILE, DAEMON_ENDPOINT, DAEMON_SOCKS, RPC_KEY_FILE, RUN_TARGET_OPTIONS,
+    WALLET_DIR, WALLET_FILE, WALLET_PASSWORD_FILE, WALLET_RPC_ENDPOINT, WALLET_RPC_SOCKET_FILE,
+};
 
 /// The program every printed command is typed to.
 pub const PROGRAM: &str = "shekyl-cli";
@@ -139,255 +144,6 @@ pub enum Command<'a> {
     },
 }
 
-/// Where a run's wallet is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WalletPlace<'a> {
-    /// `wallet-file`: the wallet the run opened at start.
-    File(&'a Path),
-    /// `wallet-dir`: the folder the run's wallets are named in.
-    Dir(&'a Path),
-}
-
-/// Which wallet server a run used, when it was not the one the CLI hosts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WalletServer<'a> {
-    /// `wallet-rpc-endpoint`.
-    Endpoint(&'a str),
-    /// `wallet-rpc-socket-file`.
-    SocketFile(&'a Path),
-}
-
-/// Where a run's wallet password came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PasswordPlace<'a> {
-    /// `wallet-password-file <path>`.
-    File(&'a Path),
-    /// `wallet-password-file` read from standard input.
-    Stdin(&'a str),
-}
-
-/// The node a run reached, as the options that name it. Each `None` is
-/// the run's default: this computer's node, its own key file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DaemonPlace<'a> {
-    /// `daemon-endpoint`: a node on another computer.
-    pub endpoint: Option<&'a str>,
-    /// `daemon-socks`: the proxy that reaches it.
-    pub socks: Option<&'a str>,
-    /// `daemon-bundle-file`: its public bundle.
-    pub bundle_file: Option<&'a Path>,
-    /// `rpc-key-file`: this client's key, when not the default one.
-    pub key_file: Option<&'a Path>,
-}
-
-/// A run's resolved target, which a whole line for a one-shot's reply
-/// carries so the reader's next command reaches what this one did. Every
-/// field is a resolved value, never a word of the run's argv; a value that
-/// is its row's default is `None` and is left out, as mainnet is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RunTarget<'a> {
-    /// The run's network.
-    pub network: Network,
-    /// The configuration file the run named. `None` when it read its
-    /// default, which the reader's next run reads too (IG-Q87).
-    pub config_file: Option<&'a Path>,
-    /// Its wallet, when not the default folder.
-    pub wallet: Option<WalletPlace<'a>>,
-    /// Its wallet server, when not the hosted one.
-    pub wallet_server: Option<WalletServer<'a>>,
-    /// Its node.
-    pub daemon: DaemonPlace<'a>,
-    /// Its password file.
-    pub password: Option<PasswordPlace<'a>>,
-}
-
-impl RunTarget<'_> {
-    /// A target that is `network` and every default: what
-    /// [`Command::invocation`] renders for a reader with no run in hand.
-    #[must_use]
-    pub fn on(network: Network) -> Self {
-        Self {
-            network,
-            config_file: None,
-            wallet: None,
-            wallet_server: None,
-            daemon: DaemonPlace::default(),
-            password: None,
-        }
-    }
-
-    /// The target's options, in the order a line gives them.
-    fn options(&self) -> Vec<(&'static str, Cow<'_, str>)> {
-        let mut options = Vec::new();
-        if self.network != DEFAULT_NETWORK {
-            options.push((NETWORK, Cow::Borrowed(self.network.name())));
-        }
-        if let Some(path) = self.config_file {
-            options.push((CONFIG_FILE, path_text(path)));
-        }
-        match self.wallet {
-            Some(WalletPlace::File(path)) => options.push((WALLET_FILE, path_text(path))),
-            Some(WalletPlace::Dir(path)) => options.push((WALLET_DIR, path_text(path))),
-            None => {}
-        }
-        match self.wallet_server {
-            Some(WalletServer::Endpoint(endpoint)) => {
-                options.push((WALLET_RPC_ENDPOINT, Cow::Borrowed(endpoint)));
-            }
-            Some(WalletServer::SocketFile(path)) => {
-                options.push((WALLET_RPC_SOCKET_FILE, path_text(path)));
-            }
-            None => {}
-        }
-        if let Some(endpoint) = self.daemon.endpoint {
-            options.push((DAEMON_ENDPOINT, Cow::Borrowed(endpoint)));
-        }
-        if let Some(socks) = self.daemon.socks {
-            options.push((DAEMON_SOCKS, Cow::Borrowed(socks)));
-        }
-        if let Some(path) = self.daemon.bundle_file {
-            options.push((DAEMON_BUNDLE_FILE, path_text(path)));
-        }
-        if let Some(path) = self.daemon.key_file {
-            options.push((RPC_KEY_FILE, path_text(path)));
-        }
-        match self.password {
-            Some(PasswordPlace::File(path)) => {
-                options.push((WALLET_PASSWORD_FILE, path_text(path)));
-            }
-            Some(PasswordPlace::Stdin(word)) => {
-                options.push((WALLET_PASSWORD_FILE, Cow::Borrowed(word)));
-            }
-            None => {}
-        }
-        options
-    }
-}
-
-/// `path` as a line gives it: its own text, less any trailing separator
-/// that names nothing, the text's other separators kept as written. A
-/// quoted word that ends in a backslash has no spelling every Windows
-/// shell reads alike: `cmd` and Windows PowerShell 5.1 take `"C:\a b\\"`
-/// as `C:\a b\`, and PowerShell 7 passes both backslashes (measured on a
-/// Windows host). A separator is dropped only when the path's components
-/// stay the same without it, so a root (`/`, `C:\`) keeps its own.
-fn path_text(path: &Path) -> Cow<'_, str> {
-    let mut text = path.to_string_lossy();
-    while let Some(shorter) = text.strip_suffix(std::path::is_separator) {
-        if !Path::new(shorter).components().eq(path.components()) {
-            break;
-        }
-        text = Cow::Owned(shorter.to_owned());
-    }
-    text
-}
-
-const NETWORK: &str = "network";
-const CONFIG_FILE: &str = "config-file";
-const WALLET_FILE: &str = "wallet-file";
-const WALLET_DIR: &str = "wallet-dir";
-const WALLET_RPC_ENDPOINT: &str = "wallet-rpc-endpoint";
-const WALLET_RPC_SOCKET_FILE: &str = "wallet-rpc-socket-file";
-const DAEMON_ENDPOINT: &str = "daemon-endpoint";
-const DAEMON_SOCKS: &str = "daemon-socks";
-const DAEMON_BUNDLE_FILE: &str = "daemon-bundle-file";
-const RPC_KEY_FILE: &str = "rpc-key-file";
-const WALLET_PASSWORD_FILE: &str = "wallet-password-file";
-
-/// Every option a [`RunTarget`] can carry: the CLI's rows a test holds to
-/// its table, so a row that holds a secret never becomes one.
-pub const RUN_TARGET_OPTIONS: [&str; 11] = [
-    NETWORK,
-    CONFIG_FILE,
-    WALLET_FILE,
-    WALLET_DIR,
-    WALLET_RPC_ENDPOINT,
-    WALLET_RPC_SOCKET_FILE,
-    DAEMON_ENDPOINT,
-    DAEMON_SOCKS,
-    DAEMON_BUNDLE_FILE,
-    RPC_KEY_FILE,
-    WALLET_PASSWORD_FILE,
-];
-
-/// `value` as one word of a command line the reader types on this
-/// platform: as it is when it holds nothing a shell reads, quoted
-/// otherwise.
-fn word(value: &str) -> Cow<'_, str> {
-    if cfg!(windows) {
-        windows_word(value)
-    } else {
-        posix_word(value)
-    }
-}
-
-/// The characters a word keeps unquoted on every platform.
-fn plain(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "_-./:@+=,".contains(c)
-}
-
-/// [`word`] for a POSIX shell: single quotes, inside which the shell reads
-/// nothing, and a single quote as `'\''`.
-fn posix_word(value: &str) -> Cow<'_, str> {
-    if !value.is_empty() && value.chars().all(|c| plain(c) || c == '%') {
-        Cow::Borrowed(value)
-    } else {
-        Cow::Owned(format!("'{}'", value.replace('\'', "'\\''")))
-    }
-}
-
-/// The characters a Windows shell reads inside double quotes: cmd expands
-/// `%NAME%`, and PowerShell expands `$name` and `$(...)` and escapes with a
-/// backtick.
-const WINDOWS_EXPANDED: [char; 3] = ['%', '$', '`'];
-
-/// [`word`] for Windows (Rick, 2026-12-15). A plain value is bare, unless
-/// it starts with `@`, which PowerShell reads as a splat. A value holding
-/// `%`, `$` or a backtick is in PowerShell's single quotes, inside which
-/// PowerShell 5.1 and 7 read nothing, a single quote doubled. No quoting is
-/// literal in both cmd and PowerShell; in cmd such a line fails, the single
-/// quotes reaching the program as part of the value, which then names no
-/// file, where double quotes would let cmd expand `%NAME%` into another
-/// path. A cmd operator (`&`, `|`, `<`, `>`) in such a value still ends
-/// cmd's command there. Any other value is in double quotes, which cmd and
-/// both PowerShells read alike, by the rule Windows programs split a
-/// command line by (`CommandLineToArgvW`): a double quote as `\"`, and the
-/// backslashes before a double quote, the closing one included, doubled,
-/// so `C:\a b\` stays one word that ends in its backslash.
-/// `tests/windows_shells.rs` runs each form through all three shells.
-fn windows_word(value: &str) -> Cow<'_, str> {
-    if !value.is_empty() && !value.starts_with('@') && value.chars().all(|c| plain(c) || c == '\\')
-    {
-        return Cow::Borrowed(value);
-    }
-    if value.contains(WINDOWS_EXPANDED) {
-        return Cow::Owned(format!("'{}'", value.replace('\'', "''")));
-    }
-    let mut quoted = String::with_capacity(value.len() + 2);
-    quoted.push('"');
-    let mut backslashes = 0;
-    for c in value.chars() {
-        if c == '\\' {
-            backslashes += 1;
-            continue;
-        }
-        // Backslashes before a double quote are doubled, and the quote
-        // escaped; anywhere else they stand as they are.
-        let run = if c == '"' {
-            backslashes * 2 + 1
-        } else {
-            backslashes
-        };
-        quoted.extend(std::iter::repeat_n('\\', run));
-        quoted.push(c);
-        backslashes = 0;
-    }
-    // The closing quote is a double quote too.
-    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
-    quoted.push('"');
-    Cow::Owned(quoted)
-}
-
 impl Command<'_> {
     /// Whether the command's whole line needs a password file: its words
     /// read the seed from a file, so the password cannot be asked for.
@@ -454,7 +210,7 @@ impl Command<'_> {
     /// program, the target's options, a password file's placeholder when
     /// the command needs one and the target names none, then the words.
     #[must_use]
-    pub fn invocation_for(&self, target: &RunTarget<'_>) -> String {
+    pub fn invocation_for(&self, target: &RunTarget) -> String {
         let mut line = PROGRAM.to_owned();
         for (name, value) in target.options() {
             line.push_str(" --");
@@ -536,6 +292,8 @@ pub const VARIANTS: usize = 14;
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     /// The one place the spelling is pinned: every other test reads the
@@ -607,16 +365,16 @@ mod tests {
         );
         let target = RunTarget {
             network: Network::Stagenet,
-            config_file: Some(Path::new("/w/cli.toml")),
-            wallet: Some(WalletPlace::File(Path::new("/w/alice.wallet"))),
+            config_file: Some(PathBuf::from("/w/cli.toml")),
+            wallet: Some(WalletPlace::File(PathBuf::from("/w/alice.wallet"))),
             wallet_server: None,
             daemon: DaemonPlace {
-                endpoint: Some("203.0.113.7:13029"),
-                socks: Some("127.0.0.1:9050"),
-                bundle_file: Some(Path::new("/w/node.bundle")),
-                key_file: Some(Path::new("/w/rpc.key")),
+                endpoint: Some("203.0.113.7:13029".to_owned()),
+                socks: Some("127.0.0.1:9050".to_owned()),
+                bundle_file: Some(PathBuf::from("/w/node.bundle")),
+                key_file: Some(PathBuf::from("/w/rpc.key")),
             },
-            password: Some(PasswordPlace::File(Path::new("/w/password"))),
+            password: Some(PasswordPlace::File(PathBuf::from("/w/password"))),
         };
         assert_eq!(
             Command::TxResend { txid: TXID }.invocation_for(&target),
@@ -636,7 +394,7 @@ mod tests {
             ("/my wallets/", "--wallet-dir '/my wallets' tx alarm")
         };
         let in_folder = RunTarget {
-            wallet: Some(WalletPlace::Dir(Path::new(folder))),
+            wallet: Some(WalletPlace::Dir(PathBuf::from(folder))),
             ..RunTarget::on(DEFAULT_NETWORK)
         };
         assert!(
@@ -659,11 +417,11 @@ mod tests {
 
         let every = RunTarget {
             network: Network::Testnet,
-            config_file: Some(Path::new("/w/cli.toml")),
-            wallet: Some(WalletPlace::Dir(Path::new("/w"))),
-            wallet_server: Some(WalletServer::Endpoint("127.0.0.1:29500")),
-            daemon: target.daemon,
-            password: Some(PasswordPlace::Stdin("stdin")),
+            config_file: Some(PathBuf::from("/w/cli.toml")),
+            wallet: Some(WalletPlace::Dir(PathBuf::from("/w"))),
+            wallet_server: Some(WalletServer::Endpoint("127.0.0.1:29500".to_owned())),
+            daemon: target.daemon.clone(),
+            password: Some(PasswordPlace::Stdin("stdin".to_owned())),
         };
         for command in Command::every() {
             let line = command.invocation_for(&every);
@@ -678,50 +436,6 @@ mod tests {
                     "{name} in {line}"
                 );
             }
-        }
-    }
-
-    /// A value a shell would split or read is one quoted word.
-    #[test]
-    fn a_value_a_shell_reads_is_quoted() {
-        assert_eq!(posix_word("/w/alice.wallet"), "/w/alice.wallet");
-        assert_eq!(posix_word("/my wallets/a"), "'/my wallets/a'");
-        assert_eq!(posix_word("/it's"), r"'/it'\''s'");
-        assert_eq!(posix_word("/a$HOME"), "'/a$HOME'");
-        assert_eq!(posix_word(""), "''");
-        assert_eq!(windows_word(r"C:\w\alice.wallet"), r"C:\w\alice.wallet");
-        assert_eq!(windows_word(r"C:\My Wallets"), r#""C:\My Wallets""#);
-        assert_eq!(windows_word(r"C:\a b\"), r#""C:\a b\\""#);
-        // What a Windows shell expands inside double quotes is in
-        // PowerShell's single quotes, a single quote doubled.
-        assert_eq!(windows_word(r"C:\100%"), r"'C:\100%'");
-        assert_eq!(windows_word(r"C:\a$b c"), r"'C:\a$b c'");
-        assert_eq!(windows_word(r"C:\a`b"), r"'C:\a`b'");
-        assert_eq!(windows_word(r"C:\it's $x"), r"'C:\it''s $x'");
-        assert_eq!(windows_word(r"C:\it's here"), r#""C:\it's here""#);
-        assert_eq!(windows_word(r"C:\a&b(c)"), r#""C:\a&b(c)""#);
-        assert_eq!(windows_word("@x.wallet"), r#""@x.wallet""#);
-        assert_eq!(windows_word(r"C:\a@b,c"), r"C:\a@b,c");
-        assert_eq!(windows_word(r#"a\"b"#), r#""a\\\"b""#);
-        assert_eq!(windows_word(""), r#""""#);
-    }
-
-    /// A printed path is its own text less a trailing separator that names
-    /// nothing: the other separators stay as written, and a root keeps its
-    /// own. Red edit: rebuild the path from its components, and on Windows
-    /// `C:/w/x` prints as `C:\w\x`.
-    #[test]
-    fn a_path_prints_as_written_less_its_trailing_separator() {
-        let text = |path: &str| path_text(Path::new(path)).into_owned();
-        assert_eq!(text("/w/alice.wallet"), "/w/alice.wallet");
-        assert_eq!(text("/w/my wallets/"), "/w/my wallets");
-        assert_eq!(text("/w//"), "/w");
-        assert_eq!(text("/"), "/");
-        if cfg!(windows) {
-            assert_eq!(text(r"C:\a b\"), r"C:\a b");
-            assert_eq!(text("C:/w/x/"), "C:/w/x");
-            assert_eq!(text(r"C:\"), r"C:\");
-            assert_eq!(text("C:/"), "C:/");
         }
     }
 

@@ -9,63 +9,32 @@
 //! In an interactive session or a script the reader's next command is a
 //! line in that session or script, so a reply gives the command's words. A
 //! one-shot has no session: its reply gives a whole line, rendered by
-//! [`shekyl_rpc_types::operator`] from this run's [`Target`], so the line
+//! [`shekyl_rpc_types::operator`] from this run's [`RunTarget`], so the line
 //! reaches what this run did. [`Replies::for_source`] is the one place the
 //! choice is made.
 //!
 //! The target holds this run's resolved network, the configuration file it
 //! named, its wallet file or folder, wallet server, daemon target and
-//! password file, never its argv. It is
-//! read from the resolved values through [`given`], which admits only
-//! [`RUN_TARGET_OPTIONS`]: no other option, `--yes` included, can reach a
-//! line, and no row that holds a secret is among them (pinned by
-//! `no_run_target_row_holds_a_secret`).
+//! password file, never its argv. [`from_resolved`] reads it through
+//! [`given`], which admits only [`RUN_TARGET_OPTIONS`]: no other option,
+//! `--yes` included, can reach a line, and no row that holds a secret is
+//! among them (pinned by `no_run_target_row_holds_a_secret`).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use shekyl_daemon_config::resolve::Resolved;
 use shekyl_options::Value;
 use shekyl_rpc_types::operator::{
-    Command, DaemonPlace, PasswordPlace, RunTarget, WalletPlace, WalletServer, RUN_TARGET_OPTIONS,
+    Command, DaemonPlace, PasswordPlace, WalletPlace, WalletServer, CONFIG_FILE,
+    DAEMON_BUNDLE_FILE, DAEMON_ENDPOINT, DAEMON_SOCKS, RPC_KEY_FILE, RUN_TARGET_OPTIONS,
+    WALLET_DIR, WALLET_FILE, WALLET_PASSWORD_FILE, WALLET_RPC_ENDPOINT, WALLET_RPC_SOCKET_FILE,
 };
 use shekyl_wallet_rpc::Network;
 
 use crate::commands::CommandSource;
 use crate::table::PASSWORD_STDIN;
 
-/// A run's resolved target, owned: what a one-shot's whole line carries.
-/// Each `None` is a row this run left unset.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-    network: Network,
-    config_file: Option<PathBuf>,
-    wallet: Option<Wallet>,
-    server: Option<Server>,
-    daemon_endpoint: Option<String>,
-    daemon_socks: Option<String>,
-    daemon_bundle_file: Option<PathBuf>,
-    rpc_key_file: Option<PathBuf>,
-    password: Option<Password>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Wallet {
-    File(PathBuf),
-    Dir(PathBuf),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Server {
-    Endpoint(String),
-    SocketFile(PathBuf),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Password {
-    File(PathBuf),
-    Stdin,
-}
+pub use shekyl_rpc_types::operator::RunTarget;
 
 /// The value of `name`, one of [`RUN_TARGET_OPTIONS`]: the only way the
 /// target reads the resolved values.
@@ -97,78 +66,39 @@ fn endpoint(resolved: &Resolved, name: &str) -> Option<String> {
     }
 }
 
-impl Target {
-    /// `network` and nothing else: a run that names no other row.
-    #[must_use]
-    pub fn on(network: Network) -> Self {
-        Self {
-            network,
-            config_file: None,
-            wallet: None,
-            server: None,
-            daemon_endpoint: None,
-            daemon_socks: None,
-            daemon_bundle_file: None,
-            rpc_key_file: None,
-            password: None,
+/// This run's target, from its resolved values on `network`. A
+/// `wallet-file` names the wallet; without one a `wallet-dir` names its
+/// folder. An endpoint names the wallet server; without one a socket file
+/// does. `config-file` has a value only when the command line named one: a
+/// run that read its default carries none, and the reader's next run reads
+/// the same default.
+#[must_use]
+pub fn from_resolved(resolved: &Resolved, network: Network) -> RunTarget {
+    let wallet = path(resolved, WALLET_FILE)
+        .map(WalletPlace::File)
+        .or_else(|| path(resolved, WALLET_DIR).map(WalletPlace::Dir));
+    let wallet_server = endpoint(resolved, WALLET_RPC_ENDPOINT)
+        .map(WalletServer::Endpoint)
+        .or_else(|| path(resolved, WALLET_RPC_SOCKET_FILE).map(WalletServer::SocketFile));
+    let password = match given(resolved, WALLET_PASSWORD_FILE) {
+        Some(Value::Path(path)) => Some(PasswordPlace::File(path.clone())),
+        Some(Value::Word(word)) if *word == PASSWORD_STDIN => {
+            Some(PasswordPlace::Stdin((*word).to_owned()))
         }
-    }
-
-    /// This run's target, from its resolved values on `network`. A
-    /// `wallet-file` names the wallet; without one a `wallet-dir` names
-    /// its folder. `config-file` has a value only when the command line
-    /// named one: a run that read its default carries none, and the
-    /// reader's next run reads the same default.
-    #[must_use]
-    pub fn of(resolved: &Resolved, network: Network) -> Self {
-        let wallet = path(resolved, "wallet-file")
-            .map(Wallet::File)
-            .or_else(|| path(resolved, "wallet-dir").map(Wallet::Dir));
-        let server = endpoint(resolved, "wallet-rpc-endpoint")
-            .map(Server::Endpoint)
-            .or_else(|| path(resolved, "wallet-rpc-socket-file").map(Server::SocketFile));
-        let password = match given(resolved, "wallet-password-file") {
-            Some(Value::Path(path)) => Some(Password::File(path.clone())),
-            Some(Value::Word(word)) if *word == PASSWORD_STDIN => Some(Password::Stdin),
-            _ => None,
-        };
-        Self {
-            network,
-            config_file: path(resolved, "config-file"),
-            wallet,
-            server,
-            daemon_endpoint: endpoint(resolved, "daemon-endpoint"),
-            daemon_socks: endpoint(resolved, "daemon-socks"),
-            daemon_bundle_file: path(resolved, "daemon-bundle-file"),
-            rpc_key_file: path(resolved, "rpc-key-file"),
-            password,
-        }
-    }
-
-    /// The target as the owner renders it.
-    fn borrowed(&self) -> RunTarget<'_> {
-        RunTarget {
-            network: self.network,
-            config_file: self.config_file.as_deref(),
-            wallet: self.wallet.as_ref().map(|wallet| match wallet {
-                Wallet::File(path) => WalletPlace::File(path),
-                Wallet::Dir(path) => WalletPlace::Dir(path),
-            }),
-            wallet_server: self.server.as_ref().map(|server| match server {
-                Server::Endpoint(endpoint) => WalletServer::Endpoint(endpoint),
-                Server::SocketFile(path) => WalletServer::SocketFile(path),
-            }),
-            daemon: DaemonPlace {
-                endpoint: self.daemon_endpoint.as_deref(),
-                socks: self.daemon_socks.as_deref(),
-                bundle_file: self.daemon_bundle_file.as_deref(),
-                key_file: self.rpc_key_file.as_deref(),
-            },
-            password: self.password.as_ref().map(|password| match password {
-                Password::File(path) => PasswordPlace::File(path),
-                Password::Stdin => PasswordPlace::Stdin(PASSWORD_STDIN),
-            }),
-        }
+        _ => None,
+    };
+    RunTarget {
+        network,
+        config_file: path(resolved, CONFIG_FILE),
+        wallet,
+        wallet_server,
+        daemon: DaemonPlace {
+            endpoint: endpoint(resolved, DAEMON_ENDPOINT),
+            socks: endpoint(resolved, DAEMON_SOCKS),
+            bundle_file: path(resolved, DAEMON_BUNDLE_FILE),
+            key_file: path(resolved, RPC_KEY_FILE),
+        },
+        password,
     }
 }
 
@@ -177,17 +107,18 @@ impl Target {
 pub enum Replies {
     /// An interactive session or a script: the command's words.
     Words,
-    /// A one-shot: a whole line carrying the run's target.
-    Lines(Arc<Target>),
+    /// A one-shot: a whole line carrying the run's target. Boxed so the
+    /// words arm, which carries nothing, stays the size of a discriminant.
+    Lines(Box<RunTarget>),
 }
 
 impl Replies {
     /// The replies for a run whose commands come from `source`: whole lines
     /// for a one-shot, words for every other source.
     #[must_use]
-    pub fn for_source(source: &CommandSource, target: Target) -> Self {
+    pub fn for_source(source: &CommandSource, target: RunTarget) -> Self {
         match source {
-            CommandSource::One(_) => Self::Lines(Arc::new(target)),
+            CommandSource::One(_) => Self::Lines(Box::new(target)),
             CommandSource::Terminal | CommandSource::Stdin | CommandSource::File(_) => Self::Words,
         }
     }
@@ -197,7 +128,7 @@ impl Replies {
     pub fn command(&self, command: Command<'_>) -> String {
         match self {
             Self::Words => command.words(),
-            Self::Lines(target) => command.invocation_for(&target.borrowed()),
+            Self::Lines(target) => command.invocation_for(target),
         }
     }
 
@@ -214,8 +145,11 @@ impl Replies {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::net::SocketAddr;
+
     use super::*;
-    use shekyl_options::{Kind, Table};
+    use shekyl_options::{Kind, Source, Table};
 
     /// Every run-target option is a row of `table` whose kind holds no secret.
     ///
@@ -244,7 +178,7 @@ mod tests {
 
         let mut rows: Vec<shekyl_options::Row> = crate::table::TABLE.rows.to_vec();
         for row in &mut rows {
-            if row.name == "daemon-socks" {
+            if row.name == DAEMON_SOCKS {
                 row.kind = Kind::Secret;
             }
         }
@@ -264,9 +198,90 @@ mod tests {
     #[should_panic(expected = "is not a run-target option")]
     fn the_target_reads_its_own_rows_alone() {
         let resolved = Resolved {
-            values: std::collections::BTreeMap::new(),
+            values: BTreeMap::new(),
         };
         assert!(given(&resolved, "yes").is_none());
+    }
+
+    /// Each resolved row the target carries is that row's value, under the
+    /// target's own name. A wallet file wins over a wallet folder, and an
+    /// endpoint wins over a socket file. Red edit: read `wallet-dir` first,
+    /// and the file is not the wallet the line names.
+    #[test]
+    fn the_resolved_values_are_the_target() {
+        let endpoint: SocketAddr = "192.0.2.7:11029".parse().expect("an endpoint");
+        let server: SocketAddr = "127.0.0.1:29500".parse().expect("an endpoint");
+        let endpoint_text = endpoint.to_string();
+        let server_text = server.to_string();
+        let mut values = BTreeMap::new();
+        let set = |values: &mut BTreeMap<&'static str, (Value, Source)>, name, value| {
+            values.insert(name, (value, Source::Cli));
+        };
+        set(
+            &mut values,
+            CONFIG_FILE,
+            Value::Path(PathBuf::from("/w/cli.toml")),
+        );
+        set(
+            &mut values,
+            WALLET_FILE,
+            Value::Path(PathBuf::from("/w/alice.wallet")),
+        );
+        set(&mut values, WALLET_DIR, Value::Path(PathBuf::from("/w")));
+        set(&mut values, WALLET_RPC_ENDPOINT, Value::Endpoint(server));
+        set(
+            &mut values,
+            WALLET_RPC_SOCKET_FILE,
+            Value::Path(PathBuf::from("/w/rpc.socket")),
+        );
+        set(&mut values, DAEMON_ENDPOINT, Value::Endpoint(endpoint));
+        set(&mut values, DAEMON_SOCKS, Value::Endpoint(server));
+        set(
+            &mut values,
+            DAEMON_BUNDLE_FILE,
+            Value::Path(PathBuf::from("/w/node.bundle")),
+        );
+        set(
+            &mut values,
+            RPC_KEY_FILE,
+            Value::Path(PathBuf::from("/w/rpc.key")),
+        );
+        set(
+            &mut values,
+            WALLET_PASSWORD_FILE,
+            Value::Word(PASSWORD_STDIN),
+        );
+        let target = from_resolved(&Resolved { values }, Network::Testnet);
+        assert_eq!(target.network, Network::Testnet);
+        assert_eq!(
+            target.config_file.as_deref(),
+            Some(std::path::Path::new("/w/cli.toml"))
+        );
+        assert_eq!(
+            target.wallet,
+            Some(WalletPlace::File(PathBuf::from("/w/alice.wallet")))
+        );
+        assert_eq!(
+            target.wallet_server,
+            Some(WalletServer::Endpoint(server_text.clone()))
+        );
+        assert_eq!(
+            target.daemon.endpoint.as_deref(),
+            Some(endpoint_text.as_str())
+        );
+        assert_eq!(target.daemon.socks.as_deref(), Some(server_text.as_str()));
+        assert_eq!(
+            target.daemon.bundle_file.as_deref(),
+            Some(std::path::Path::new("/w/node.bundle"))
+        );
+        assert_eq!(
+            target.daemon.key_file.as_deref(),
+            Some(std::path::Path::new("/w/rpc.key"))
+        );
+        assert_eq!(
+            target.password,
+            Some(PasswordPlace::Stdin(PASSWORD_STDIN.to_owned()))
+        );
     }
 
     /// One reply per presentation: an interactive session and a script
@@ -274,9 +289,12 @@ mod tests {
     /// give `Lines` for `Stdin`, and the script's reply is a line.
     #[test]
     fn each_presentation_names_the_command_its_own_way() {
-        let target = Target {
-            daemon_endpoint: Some("192.0.2.7:11029".to_owned()),
-            ..Target::on(Network::Testnet)
+        let target = RunTarget {
+            daemon: DaemonPlace {
+                endpoint: Some("192.0.2.7:11029".to_owned()),
+                ..DaemonPlace::default()
+            },
+            ..RunTarget::on(Network::Testnet)
         };
         let command = Command::TxResend { txid: "ab" };
         for source in [
@@ -291,16 +309,8 @@ mod tests {
                 format!("`{}`, with the same options,", command.words())
             );
         }
-        let one = Replies::for_source(&CommandSource::One(vec!["tx".to_owned()]), target);
-        // The owner pins the line's spelling; here, that the one-shot's
-        // reply is the owner's line on this run's target.
-        let line = command.invocation_for(&RunTarget {
-            daemon: DaemonPlace {
-                endpoint: Some("192.0.2.7:11029"),
-                ..DaemonPlace::default()
-            },
-            ..RunTarget::on(Network::Testnet)
-        });
+        let one = Replies::for_source(&CommandSource::One(vec!["tx".to_owned()]), target.clone());
+        let line = command.invocation_for(&target);
         assert_ne!(line, command.invocation(Network::Testnet));
         assert_eq!(one.command(command), line);
         assert_eq!(one.subject(command), format!("`{line}`"));

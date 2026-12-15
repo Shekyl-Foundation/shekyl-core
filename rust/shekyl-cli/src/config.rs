@@ -76,7 +76,7 @@ pub struct Options {
     /// The effective-configuration line (IG-14), shown by `config-verify`.
     pub effective: String,
     /// What a one-shot's whole line carries (`crate::reply`).
-    pub reply_target: crate::reply::Target,
+    pub reply_target: crate::reply::RunTarget,
 }
 
 fn conflict(option: &str, with: &str) -> Diagnostic {
@@ -215,7 +215,7 @@ fn service_run(
             script_file: None,
             tor_file: TorFile::discover(),
             effective: String::new(),
-            reply_target: crate::reply::Target::on(network),
+            reply_target: crate::reply::RunTarget::on(network),
         }),
         logging: Box::new(shekyl_logging::Config::default()),
         words,
@@ -281,7 +281,7 @@ fn build(
             script_file,
             tor_file,
             effective,
-            reply_target: crate::reply::Target::of(resolved, network),
+            reply_target: crate::reply::from_resolved(resolved, network),
         }),
         _ => None,
     }
@@ -611,7 +611,7 @@ mod tests {
         assert_eq!(second.reply_target, first.reply_target, "{line}");
         assert_ne!(
             first.reply_target,
-            crate::reply::Target::on(Network::Testnet)
+            crate::reply::RunTarget::on(Network::Testnet)
         );
         assert_eq!(command, ["tx", "resend", txid.as_str()], "{line}");
         assert!(!second.debug, "{line}");
