@@ -13,7 +13,7 @@
 //! The files are real and their names hold what PowerShell reads: spaces,
 //! `%`, `$`, `$(...)`, `$x&calc`, a backtick, a single quote, the
 //! typographic quotes PowerShell also takes for one (`‘ ’ ‚ ‛`), `&`, `^`,
-//! `;`, `#`, a comma and `@`. It runs on a Windows host. Elsewhere there is
+//! `;`, `#`, a comma and `@`, the last two also at a value's start. It runs on a Windows host. Elsewhere there is
 //! no Windows shell, and this file lists no test: a test that ran nothing
 //! would read as a pass.
 
@@ -55,6 +55,11 @@ mod windows {
         "\u{2018}a\u{2019} \u{201A}b\u{201B}.wallet",
         "a=b+c.wallet",
     ];
+
+    /// Relative wallet paths, so a value can start with what PowerShell
+    /// reads at a word's start: `@`, a splat, and `,`, the array operator
+    /// (Rick, 2026-12-15). The stand-in reports words, so no file is needed.
+    const RELATIVE: [&str; 3] = ["@lead.wallet", ",lead.wallet", "a,b,c.wallet"];
 
     /// Wallet folders, one whose path ends in a separator.
     const DIRS: [&str; 2] = ["a b dir", "dir $x"];
@@ -146,6 +151,9 @@ mod windows {
             std::fs::write(&path, b"").expect("wallet file created");
             let text = path.to_str().expect("text path").to_owned();
             targets.push(("wallet-file", path, text));
+        }
+        for name in RELATIVE {
+            targets.push(("wallet-file", PathBuf::from(name), name.to_owned()));
         }
         for name in DIRS {
             let path = root.join(name);

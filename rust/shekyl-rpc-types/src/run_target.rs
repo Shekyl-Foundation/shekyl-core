@@ -214,15 +214,18 @@ pub(crate) fn word(value: &str) -> Cow<'_, str> {
     }
 }
 
-/// The characters a word keeps unquoted on every platform.
+/// The characters a word keeps unquoted, on every platform (Rick,
+/// 2026-12-15): alphanumerics and `_ - . / : +`. Not `@`, which PowerShell
+/// reads as a splat at a word's start; not `,`, PowerShell's array operator
+/// anywhere in a bare word; not `=`, which zsh expands at a word's start.
 fn plain(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "_-./:@+=,".contains(c)
+    c.is_ascii_alphanumeric() || "_-./:+".contains(c)
 }
 
 /// [`word`] for a POSIX shell: single quotes, inside which the shell reads
 /// nothing, and a single quote as `'\''`.
 fn posix_word(value: &str) -> Cow<'_, str> {
-    if !value.is_empty() && value.chars().all(|c| plain(c) || c == '%') {
+    if !value.is_empty() && value.chars().all(plain) {
         Cow::Borrowed(value)
     } else {
         Cow::Owned(format!("'{}'", value.replace('\'', "'\\''")))
@@ -241,7 +244,7 @@ const POWERSHELL_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', 
 /// character PowerShell takes for one is doubled.
 /// `tests/windows_shells.rs` runs each form through both PowerShells.
 fn windows_word(value: &str) -> Cow<'_, str> {
-    if !value.is_empty() && value.chars().all(|c| plain(c) || c == '\\') {
+    if !value.is_empty() && value.chars().all(plain) {
         return Cow::Borrowed(value);
     }
     let mut quoted = String::with_capacity(value.len() + 2);
@@ -311,14 +314,26 @@ mod tests {
     #[test]
     fn a_value_a_shell_reads_is_quoted() {
         assert_eq!(posix_word("/w/alice.wallet"), "/w/alice.wallet");
+        assert_eq!(posix_word("203.0.113.7:13029"), "203.0.113.7:13029");
+        assert_eq!(posix_word("/w/a+b_c-d"), "/w/a+b_c-d");
         assert_eq!(posix_word("/my wallets/a"), "'/my wallets/a'");
         assert_eq!(posix_word("/it's"), r"'/it'\''s'");
         assert_eq!(posix_word("/a$HOME"), "'/a$HOME'");
+        assert_eq!(posix_word("/w/100%"), "'/w/100%'");
+        // `@`, `,` and `=` are quoted on every platform.
+        assert_eq!(posix_word("@w/a"), "'@w/a'");
+        assert_eq!(posix_word("a,b"), "'a,b'");
+        assert_eq!(posix_word("=w/a"), "'=w/a'");
         assert_eq!(posix_word(""), "''");
-        assert_eq!(windows_word(r"C:\w\alice.wallet"), r"C:\w\alice.wallet");
-        assert_eq!(windows_word(r"C:\a@b,c"), r"C:\a@b,c");
+        assert_eq!(windows_word("w/alice.wallet"), "w/alice.wallet");
+        assert_eq!(windows_word("203.0.113.7:13029"), "203.0.113.7:13029");
         // Anything else is in PowerShell's single quotes, each character
-        // PowerShell reads as a single quote doubled.
+        // PowerShell reads as a single quote doubled; a backslash is not
+        // plain, so a Windows path is quoted.
+        assert_eq!(windows_word(r"C:\w\alice.wallet"), r"'C:\w\alice.wallet'");
+        assert_eq!(windows_word("@w.wallet"), "'@w.wallet'");
+        assert_eq!(windows_word("a,b.wallet"), "'a,b.wallet'");
+        assert_eq!(windows_word("=w.wallet"), "'=w.wallet'");
         assert_eq!(windows_word(r"C:\My Wallets"), r"'C:\My Wallets'");
         assert_eq!(windows_word(r"C:\a b\"), r"'C:\a b\'");
         assert_eq!(windows_word(r"C:\100%"), r"'C:\100%'");

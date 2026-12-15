@@ -43,20 +43,28 @@ pub fn root(platform: &Platform, mode: RunMode, option: &str) -> Result<PathBuf,
             .service_parent
             .as_deref()
             .map(|parent| parent.join(SERVICE_DATA_HOME))
-            .ok_or_else(|| {
-                Diagnostic::new(Code::ServiceRoot, Source::Machine)
-                    .option(option)
-                    .param(
-                        "path",
-                        if cfg!(windows) {
-                            "%ProgramData%"
-                        } else {
-                            "(none)"
-                        },
-                    )
-                    .param("found", "no machine-wide data root is reported")
-            }),
+            .ok_or_else(|| no_service_parent(option)),
     }
+}
+
+/// `config.service.root` when the machine reports no parent for a
+/// service's data home. There is no resolved path to print, so the
+/// refusal names the folder that is missing rather than a variable's
+/// spelling (Rick, 2026-12-15): on Windows the ProgramData known folder,
+/// which Windows did not report.
+fn no_service_parent(option: &str) -> Diagnostic {
+    let (path, found) = if cfg!(windows) {
+        (
+            format!("{SERVICE_DATA_HOME} in the ProgramData folder"),
+            "Windows reported no ProgramData folder",
+        )
+    } else {
+        ("(none)".to_owned(), "no machine-wide data root is reported")
+    };
+    Diagnostic::new(Code::ServiceRoot, Source::Machine)
+        .option(option)
+        .param("path", path)
+        .param("found", found)
 }
 
 /// A service's data home, checked and never created (Rick, 2026-11-14): the
@@ -514,6 +522,30 @@ mod tests {
     }
 
     use super::*;
+
+    /// A machine that reports no parent for a service's data home has no
+    /// path to print, so the refusal names the folder that is missing and
+    /// never a variable's spelling such as `%ProgramData%` (Rick,
+    /// 2026-12-15).
+    #[test]
+    fn a_missing_service_parent_is_named_not_spelled_as_a_variable() {
+        let d = root(&Platform::default(), RunMode::Service, "service").expect_err("refused");
+        assert_eq!(d.code, Code::ServiceRoot);
+        let path = d.get("path").expect("a path").to_owned();
+        assert!(!path.contains('%'), "{path}");
+        if cfg!(windows) {
+            assert_eq!(
+                path,
+                format!("{SERVICE_DATA_HOME} in the ProgramData folder")
+            );
+            assert_eq!(
+                d.get("found"),
+                Some("Windows reported no ProgramData folder")
+            );
+        } else {
+            assert_eq!(path, "(none)");
+        }
+    }
 
     fn platform() -> Platform {
         Platform {
