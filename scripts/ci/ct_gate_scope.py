@@ -23,7 +23,10 @@ when the change touches any of:
 - `rust/Cargo.lock`, `rust/rust-toolchain.toml`, `rust/Cargo.toml` (the profiles), any Cargo
   config (`.cargo/config*`), `rust/xtask/matrix.toml`;
 - the gate itself: this script, `ct_branch_gate.py`, its allowlists, the Memcheck probe, the
-  workflow.
+  workflow;
+- the crypto closure the job holds the probe's lock to: its record
+  (`rust/.cargo/crypto-closure.toml`) and its script (`check_crypto_closure.py`). The job is the
+  only check of that lock, so a change that can move its verdict runs it.
 
 It fails closed: anything it cannot compute (no base, a git or cargo failure) prints `run=true`.
 
@@ -61,6 +64,8 @@ ALWAYS = (
     "scripts/ci/ct_gate_scope.py",
     "scripts/ci/ct_branch_gate.py",
     ".github/workflows/ct-gate.yml",
+    "rust/.cargo/crypto-closure.toml",
+    "scripts/ci/check_crypto_closure.py",
 )
 ALWAYS_PREFIXES = ("scripts/ci/ct-branch-gate/", "docs/formal/checkct/ctprobe/")
 
@@ -154,6 +159,8 @@ def selftest():
         ("the toolchain", decide(["rust/rust-toolchain.toml"], dirs)[0]),
         ("a cargo config", decide([".cargo/config.toml"], dirs)[0] and decide(["rust/.cargo/config.toml"], dirs)[0]),
         ("the gate's allowlist", decide(["scripts/ci/ct-branch-gate/allowlist.tsv"], dirs)[0]),
+        ("the crypto closure record", decide(["rust/.cargo/crypto-closure.toml"], dirs)[0]),
+        ("the crypto closure script", decide(["scripts/ci/check_crypto_closure.py"], dirs)[0]),
         ("a docs-only change", not decide(["docs/README.md"], dirs)[0]),
     ]
     ok = True
