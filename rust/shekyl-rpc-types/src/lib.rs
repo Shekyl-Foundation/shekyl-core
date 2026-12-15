@@ -31,6 +31,7 @@ pub mod identity;
 pub mod kinds;
 pub mod method;
 pub mod nullable;
+pub mod operator;
 pub mod options;
 pub mod schema;
 pub mod version;

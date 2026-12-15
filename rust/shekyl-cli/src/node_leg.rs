@@ -75,6 +75,17 @@ impl std::fmt::Display for LegError {
     }
 }
 
+impl LegError {
+    /// The method's refusal code, when the node refused the call.
+    pub(crate) fn refusal_code(&self) -> Option<&str> {
+        match self {
+            Self::Owner(JsonRpcError::Refusal(refusal))
+            | Self::Channel(JsonRpcError::Refusal(refusal)) => Some(&refusal.diagnostic.code),
+            Self::Owner(_) | Self::Channel(_) => None,
+        }
+    }
+}
+
 impl NodeLeg {
     /// This computer's node: its service's console leg when a service runs
     /// here, otherwise the owner's leg of the daemon this account runs.

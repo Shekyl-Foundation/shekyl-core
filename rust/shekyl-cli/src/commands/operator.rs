@@ -13,6 +13,7 @@
 //! reads the board when the operator asks, and at no other time.
 
 use serde_json::{json, Value};
+use shekyl_rpc_types::operator::Command;
 use shekyl_rpc_types::Nullable;
 use shekyl_wallet_rpc::types::{
     AlarmConditionView, AlarmView, ArmingView, DisarmedReasonView, OperatorAlarmAcknowledgeResult,
@@ -123,11 +124,16 @@ fn operator_alarm_lines(board: &OperatorAlarmResult) -> Vec<String> {
                 .to_owned(),
         );
         for fault in &board.unacknowledged {
+            // A reply to the session's own run: its words, which the
+            // session's options already put on its network.
             lines.push(format!(
-                "  {}: {} Run `operator alarm acknowledge {}`.",
+                "  {}: {} Run `{}`.",
                 condition_name(fault.condition),
                 alarm_sentence(&fault.alarm, serving_full),
-                fault.incident,
+                Command::OperatorAlarmAcknowledge {
+                    incident: fault.incident
+                }
+                .words(),
             ));
         }
     }
@@ -487,7 +493,10 @@ mod tests {
         assert!(text.contains("Check that your node is running"), "{text}");
         assert!(text.contains("[incident 4]"), "{text}");
         assert!(
-            text.contains("Run `operator alarm acknowledge 2`."),
+            text.contains(&format!(
+                "Run `{}`.",
+                Command::OperatorAlarmAcknowledge { incident: 2 }.words()
+            )),
             "{text}"
         );
     }

@@ -9,7 +9,7 @@
 # command line wins over the same key here. The data directory is
 # the daemon's default, /var/lib/shekyl/mainnet. The file is read at
 # start; a runtime option changes while the daemon runs with
-# `shekyl-cli option set`.
+#   shekyl-cli --network mainnet option set <name> <value>
 #
 # The package placed this file root:shekyl 0640 and never overwrites
 # it; the shipped copy is /usr/share/shekyl/shekyld-mainnet.toml. A secret

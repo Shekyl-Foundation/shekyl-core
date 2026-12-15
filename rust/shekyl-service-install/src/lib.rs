@@ -628,12 +628,7 @@ pub enum Refusal {
         writers: Vec<String>,
     },
     /// The service is already installed.
-    Installed {
-        /// The service's name.
-        name: String,
-        /// Its network, whose removal the refusal names.
-        network: Network,
-    },
+    Installed(String),
     /// No service of that name is installed, and nothing of it is left.
     NotInstalled(String),
     /// A registry key this install would create already exists.
@@ -680,7 +675,7 @@ impl Refusal {
             Self::NotElevated => "service.elevation",
             Self::NoExecutable(_) => "service.executable",
             Self::Path { .. } | Self::Aside { .. } | Self::Writable { .. } => "service.path",
-            Self::Installed { .. } => "service.installed",
+            Self::Installed(_) => "service.installed",
             Self::NotInstalled(_) => "service.not-installed",
             Self::KeyExists(_) | Self::KeyDescriptor(_) => "service.registry",
             Self::Mismatch { .. } => "service.read-back",
@@ -725,11 +720,10 @@ impl fmt::Display for Refusal {
                 path.display(),
                 writers.join(", ")
             ),
-            Self::Installed { name, network } => write!(
+            Self::Installed(name) => write!(
                 f,
                 "The service {name} is already installed. To install it again, remove it \
-                 first with: {}",
-                remove_command(*network)
+                 first."
             ),
             Self::NotInstalled(name) => write!(f, "No service {name} is installed."),
             Self::KeyExists(key) => write!(
@@ -778,20 +772,10 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// The word that removes `network`'s node service, spelled with its
-/// network: the CLI's default is mainnet, so a bare word would remove
-/// mainnet's service after a testnet install failed.
-pub fn remove_command(network: Network) -> String {
-    format!("shekyl-cli --network {network} service daemon remove")
-}
-
 /// An install that did not finish: why, what it moved aside before it
 /// stopped, and whatever the undo of what it made could not remove.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failed {
-    /// The network whose service it was installing: the removal it names
-    /// is that network's, one service per network (D3).
-    pub network: Network,
     /// Why it stopped.
     pub refusal: Refusal,
     /// Each data home it found in place and moved aside.
@@ -816,9 +800,8 @@ impl fmt::Display for Failed {
         if !self.left.is_empty() {
             write!(
                 f,
-                " The install could not undo {}; take them away with: {}",
-                self.left.join(", "),
-                remove_command(self.network)
+                " The install could not undo {}; removing the service takes them away.",
+                self.left.join(", ")
             )
         } else if self.undone {
             f.write_str(" The install was undone.")

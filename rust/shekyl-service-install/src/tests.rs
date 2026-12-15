@@ -491,10 +491,7 @@ fn each_refusal_kind_has_its_own_code() {
             path: PathBuf::new(),
             writers: Vec::new(),
         },
-        Refusal::Installed {
-            name: String::new(),
-            network: Network::Testnet,
-        },
+        Refusal::Installed(String::new()),
         Refusal::NotInstalled(String::new()),
         Refusal::KeyExists(String::new()),
         Refusal::Mismatch {
@@ -523,23 +520,6 @@ fn each_refusal_kind_has_its_own_code() {
     assert_eq!(codes.len(), before);
 }
 
-/// A service already installed names the removal on its own network: the
-/// CLI's default is mainnet, so a bare removal after a testnet refusal
-/// would remove mainnet's service. Red edit: spell the removal without the
-/// network, and every network but mainnet fails here.
-#[test]
-fn an_installed_service_names_its_networks_removal() {
-    for network in Network::ALL {
-        let refusal = Refusal::Installed {
-            name: shekyl_rpc_rendezvous::daemon_service_name(network),
-            network,
-        };
-        let text = refusal.to_string();
-        assert!(text.ends_with(&remove_command(network)), "{text}");
-        assert!(text.contains(&format!("--network {network} ")), "{text}");
-    }
-}
-
 /// A failed install says what the person must do about what is left: a
 /// refusal before anything was made says nothing more; one after says the
 /// install was undone, or names what the undo could not remove and the
@@ -549,7 +529,6 @@ fn an_installed_service_names_its_networks_removal() {
 fn a_failed_install_says_what_it_left() {
     let refusal = Refusal::NotElevated;
     let before = Failed {
-        network: Network::Testnet,
         refusal: refusal.clone(),
         report: Report::default(),
         undone: false,
@@ -578,8 +557,9 @@ fn a_failed_install_says_what_it_left() {
         text.contains("could not undo the service shekyld-testnet"),
         "{text}"
     );
+    // The removal is the CLI's to spell, with its network (IG-Q87).
     assert!(
-        text.ends_with("shekyl-cli --network testnet service daemon remove"),
+        text.ends_with("; removing the service takes them away."),
         "{text}"
     );
     assert!(!text.contains("was undone"), "{text}");

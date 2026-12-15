@@ -9,7 +9,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use shekyl_network::Network;
 use shekyl_win_sec::install::{
     account_sid, canonical_sddl, create_directory, create_key, delete_key, foreign_writers,
     is_elevated, key_exists, key_sddl, move_aside, path_kind, path_sddl, CreateFault, Entry,
@@ -44,7 +43,7 @@ enum Made {
 ///
 /// [`Failed`]: the step's [`Refusal`], and what the undo left.
 pub fn install(plan: &Plan) -> Result<Report, Box<Failed>> {
-    undoing(plan.network, |made, report| {
+    undoing(|made, report| {
         prepare(plan, made, report)?;
         start(plan)
     })
@@ -52,7 +51,6 @@ pub fn install(plan: &Plan) -> Result<Report, Box<Failed>> {
 
 /// Run `steps`, undoing what they made when they fail.
 fn undoing(
-    network: Network,
     steps: impl FnOnce(&mut Vec<Made>, &mut Report) -> Result<(), Refusal>,
 ) -> Result<Report, Box<Failed>> {
     let mut made = Vec::new();
@@ -60,7 +58,6 @@ fn undoing(
     match steps(&mut made, &mut report) {
         Ok(()) => Ok(report),
         Err(refusal) => Err(Box::new(Failed {
-            network,
             refusal,
             report,
             undone: !made.is_empty(),
@@ -81,10 +78,7 @@ fn prepare(plan: &Plan, made: &mut Vec<Made>, report: &mut Report) -> Result<(),
         .map_err(os("reading the services"))?
         .is_some()
     {
-        return Err(Refusal::Installed {
-            name: plan.name.clone(),
-            network: plan.network,
-        });
+        return Err(Refusal::Installed(plan.name.clone()));
     }
     check_keys(plan)?;
     make(plan, &manager, &command_line, made, report)
@@ -106,10 +100,7 @@ fn make(
             account: &account,
         })
         .map_err(|fault| match fault {
-            scm::CreateFault::Exists => Refusal::Installed {
-                name: plan.name.clone(),
-                network: plan.network,
-            },
+            scm::CreateFault::Exists => Refusal::Installed(plan.name.clone()),
             scm::CreateFault::Os(error) => os("registering the service")(error),
         })?;
     made.push(Made::Service(plan.name.clone()));

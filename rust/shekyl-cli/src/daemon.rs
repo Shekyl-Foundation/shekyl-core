@@ -782,8 +782,12 @@ mod tests {
             fingerprint: [9; 32],
         });
         let shown = enrolled.to_string();
+        let command = shekyl_rpc_types::operator::Command::ClientAdd {
+            fingerprint: &hex::encode([9; 32]),
+        }
+        .invocation(super::Network::Testnet);
         assert!(
-            shown.contains("shekyl-cli --network testnet rpc client add"),
+            shown.contains(&command),
             "the enrollment command is the sentence: {shown}"
         );
         assert!(

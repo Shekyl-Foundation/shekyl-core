@@ -25,6 +25,8 @@
 
 use serde_json::json;
 use shekyl_daemon_config::exit::EXIT_FAILED;
+#[cfg(any(windows, test))]
+use shekyl_rpc_types::operator::{Ceiling, Command, FINGERPRINT};
 use shekyl_service_install::Refusal;
 #[cfg(any(windows, test))]
 use shekyl_service_install::{Failed, Plan, Released, Report, STOP_WITHIN};
@@ -37,12 +39,6 @@ use crate::resolve::Service;
 /// Its own status, so an installer can tell it from a success and from an
 /// install that did not happen (`EXIT_FAILED`).
 pub const EXIT_NOT_ENROLLED: i32 = 3;
-
-/// The code the daemon refuses an `rpc_client_add` of an enrolled
-/// fingerprint with (`shekyl_daemon_rpc::channel::codes::ENROLLED`, which a
-/// test holds this to).
-#[cfg(any(windows, test))]
-const ENROLLED: &str = "rpc.client.enrolled";
 
 /// How an enrollment ended that left the fingerprint enrolled.
 #[cfg(any(windows, test))]
@@ -139,7 +135,7 @@ fn enroll(plan: &Plan, network: Network, fingerprint: &str) -> Result<Enrollment
     }) {
         Ok(_) => Ok(Enrollment::Added),
         Err(LegError::Channel(JsonRpcError::Refusal(refusal)))
-            if refusal.diagnostic.code == ENROLLED =>
+            if refusal.diagnostic.code == shekyl_rpc_types::wire::rpc::codes::ENROLLED =>
         {
             Ok(Enrollment::Held)
         }
@@ -161,7 +157,7 @@ fn installed(
         Ok(report) => report,
         Err(failed) => {
             return Ended {
-                result: Err(failure(failed.refusal.code(), failed.to_string())),
+                result: Err(failure(failed.refusal.code(), stopped(network, &failed))),
                 status: EXIT_FAILED,
             }
         }
@@ -169,12 +165,18 @@ fn installed(
     let mut said = moved_aside(&report);
     said.push_str(&format!("The node runs as the service {}.", plan.name));
     let Some(fingerprint) = fingerprint else {
+        // The wallet's account and the administrator have no invocation of
+        // this one in hand: each line is whole, its network named.
         said.push_str(&format!(
             " No one was enrolled. A wallet shows its fingerprint with `{}`, run as the \
-             wallet's account (`rpc key create` makes the key if it has none); enroll it \
-             here, as an administrator, with: {}",
-            shekyl_rpc_client::key_show_command(network),
-            shekyl_rpc_client::enrollment_command(network, "<fingerprint>")
+             wallet's account (`{}` makes the key if it has none); enroll it here, as an \
+             administrator, with: {}",
+            Command::KeyShow.invocation(network),
+            Command::KeyCreate.invocation(network),
+            Command::ClientAdd {
+                fingerprint: FINGERPRINT
+            }
+            .invocation(network)
         ));
         return Ended {
             result: Ok(said),
@@ -186,8 +188,13 @@ fn installed(
             said.push_str(&match enrollment {
                 Enrollment::Added => format!(" {fingerprint} is enrolled as a wallet."),
                 Enrollment::Held => format!(
-                    " {fingerprint} was already enrolled; its ceiling is as it was \
-                     (`rpc client set` changes it)."
+                    " {fingerprint} was already enrolled; its ceiling is as it was. Change it, \
+                     as an administrator, with: {}",
+                    Command::ClientSet {
+                        fingerprint,
+                        ceiling: Ceiling::Chosen
+                    }
+                    .invocation(network)
                 ),
             });
             Ended {
@@ -199,7 +206,7 @@ fn installed(
             said.push_str(&format!(
                 " Enrolling {fingerprint} failed: {error}. Enroll it, as an administrator, \
                  with: {}",
-                shekyl_rpc_client::enrollment_command(network, fingerprint)
+                Command::ClientAdd { fingerprint }.invocation(network)
             ));
             Ended {
                 result: Err(failure("service.enroll", said)),
@@ -247,6 +254,22 @@ fn removed(plan: &Plan, data: bool, remove: Result<Option<Released>, Refusal>) -
         }
         Err(refusal) => refused(&refusal),
     }
+}
+
+#[cfg(any(windows, test))]
+/// What an install that stopped says. A service it left in place, or one
+/// already installed, is removed before an install runs again: the line
+/// that removes it is whole, its network named, since the removal is a run
+/// of its own (IG-Q87).
+fn stopped(network: Network, failed: &Failed) -> String {
+    let mut said = failed.to_string();
+    if matches!(failed.refusal, Refusal::Installed(_)) || !failed.left.is_empty() {
+        said.push_str(&format!(
+            " Remove it with: {}",
+            Command::ServiceDaemonRemove.invocation(network)
+        ));
+    }
+    said
 }
 
 /// A word refused or failed, with its code.

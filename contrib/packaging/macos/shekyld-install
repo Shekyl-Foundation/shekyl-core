@@ -588,7 +588,8 @@ echo "shekyld-install: $label started; its log is /var/log/shekyl/$network/sheky
 enroll_command="sudo shekyl-cli --network $network rpc client add ${fingerprint:-<fingerprint>} wallet"
 if [ -z "$fingerprint" ]; then
 	echo "shekyld-install: no one is enrolled. As the wallet's account, print its fingerprint with" \
-		"shekyl-cli --network $network rpc key show (rpc key create makes the key if there is none);" \
+		"shekyl-cli --network $network rpc key show" \
+		"(shekyl-cli --network $network rpc key create makes the key if there is none);" \
 		"enroll it with: $enroll_command"
 	exit 0
 fi

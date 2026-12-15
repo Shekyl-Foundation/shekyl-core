@@ -18,6 +18,7 @@ use shekyl_options::{read_cli, Code, Diagnostic, Source, Value};
 use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_transport::channel::{Leg, PeerRoute};
+use shekyl_rpc_types::operator::Command;
 use shekyl_rpc_types::wire::rpc::CeilingWord;
 
 use crate::table::TABLE;
@@ -153,7 +154,10 @@ fn build(
         None => {
             faults.push(requires(
                 "daemon-bundle-file",
-                "a value: the node's bundle, as `rpc bundle show` prints it",
+                &format!(
+                    "a value: the node's bundle, as `{}` prints it on the node",
+                    Command::BundleShow.invocation(network)
+                ),
             ));
             None
         }
@@ -175,9 +179,10 @@ fn build(
                         .param(
                             "found",
                             format!(
-                                "{} does not hold a node's bundle as `rpc bundle show` \
-                                 prints one",
-                                path.display()
+                                "{} does not hold a node's bundle as `{}` prints one on \
+                                 the node",
+                                path.display(),
+                                Command::BundleShow.invocation(network)
                             ),
                         ),
                 );

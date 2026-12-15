@@ -14,6 +14,7 @@ use std::net::Ipv4Addr;
 
 use shekyl_network::Network;
 use shekyl_options::{Default, Dimension, Kind, PeerRule, Surface, Table, Visibility};
+use shekyl_rpc_types::operator::{Command, NAME, VALUE};
 
 use crate::sections::listen_default;
 
@@ -111,6 +112,13 @@ pub const PACKAGED_NETWORKS: [Network; 3] = [Network::Mainnet, Network::Testnet,
 #[must_use]
 pub fn packaged_toml(table: &Table, network: Network) -> String {
     let n = network.name();
+    // The reader is the node's operator, with no invocation in hand: the
+    // line is whole, its network named (IG-Q87).
+    let option_set = Command::OptionSet {
+        name: NAME,
+        value: VALUE,
+    }
+    .invocation(network);
     let mut out = format!(
         "# /etc/shekyl/shekyld-{n}.toml: the settings of shekyld@{n}, the {n}\n\
          # daemon the packaged unit runs (`systemctl enable --now shekyld@{n}`).\n\
@@ -123,7 +131,7 @@ pub fn packaged_toml(table: &Table, network: Network) -> String {
          # command line wins over the same key here. The data directory is\n\
          # the daemon's default, /var/lib/shekyl/{n}. The file is read at\n\
          # start; a runtime option changes while the daemon runs with\n\
-         # `shekyl-cli option set`.\n\
+         #   {option_set}\n\
          #\n\
          # The package placed this file root:shekyl 0640 and never overwrites\n\
          # it; the shipped copy is /usr/share/shekyl/shekyld-{n}.toml. A secret\n\

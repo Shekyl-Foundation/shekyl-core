@@ -24,71 +24,10 @@ use zeroize::Zeroize;
 use serde_json::{json, Value};
 
 use shekyl_rpc_types::core_rpc_version_string;
+use shekyl_rpc_types::operator::Command;
 use shekyl_types::{BlockHash, ChainCount};
 
 pub mod tx_fee;
-
-/// `shekyl-cli` on `network`: the start of every operator command this crate
-/// spells. The network is always named, mainnet included: the CLI's default
-/// is mainnet, so a command printed without it reaches mainnet's node
-/// whatever network the client is on, and naming it on every network keeps
-/// one spelling with no branch on which network it is.
-fn cli_on(network: Network) -> String {
-    format!("shekyl-cli --network {network}")
-}
-
-/// The node command that prints `network`'s node bundle, the file a
-/// remote client's `daemon-bundle-file` holds.
-#[must_use]
-pub fn bundle_show_command(network: Network) -> String {
-    format!("{} rpc bundle show", cli_on(network))
-}
-
-/// The operator command that enrolls `fingerprint` as a wallet on
-/// `network`'s node. `fingerprint` is the client's 64 hex digits, or a
-/// placeholder the operator fills in (`<fingerprint>`).
-///
-/// One spelling: the wallet wire, the channel's own sentence, a revocation
-/// and the service installer all name this command.
-#[must_use]
-pub fn enrollment_command(network: Network, fingerprint: &str) -> String {
-    format!("{} rpc client add {fingerprint} wallet", cli_on(network))
-}
-
-/// The command that shows this account's client fingerprint on `network`:
-/// the client key is per network, so the network is named, as
-/// [`enrollment_command`].
-#[must_use]
-pub fn key_show_command(network: Network) -> String {
-    format!("{} rpc key show", cli_on(network))
-}
-
-/// The operator command that sets `fingerprint`'s ceiling to `ceiling` on
-/// `network`'s node: `shekyl-cli --network <network> rpc client set
-/// <fingerprint> --ceiling <grant>...`, one word per grant in the grant
-/// table's order.
-///
-/// `rpc client set` replaces the ceiling, so a client asking for a grant it
-/// lacks passes the ceiling the node reported plus that grant; the command
-/// keeps the operator's other grants. One spelling, as
-/// [`enrollment_command`].
-#[must_use]
-pub fn ceiling_command(
-    network: Network,
-    fingerprint: &[u8; 32],
-    ceiling: shekyl_rpc_grants::GrantSet,
-) -> String {
-    let mut command = format!(
-        "{} rpc client set {}",
-        cli_on(network),
-        hex::encode(fingerprint)
-    );
-    for grant in ceiling.iter() {
-        command.push_str(" --ceiling ");
-        command.push_str(grant.name());
-    }
-    command
-}
 
 /// What the operator is told when a call exceeds the bound it was opened under.
 ///
@@ -103,7 +42,7 @@ pub enum WalletChannelFault {
     /// This client key needs enrollment on the wallet’s node.
     #[error(
         "Enroll this wallet on your node with: {}",
-        enrollment_command(*.network, &hex::encode(.fingerprint))
+        Command::ClientAdd { fingerprint: &hex::encode(.fingerprint) }.invocation(*.network)
     )]
     NotEnrolled {
         /// The network the wallet is on, whose node enrolls it.
@@ -142,7 +81,7 @@ pub enum WalletChannelFault {
     /// The node revoked this client's enrollment. Enroll it again with the command.
     #[error(
         "The node revoked this client's enrollment. Enroll it again with: {}",
-        enrollment_command(*.network, &hex::encode(.fingerprint))
+        Command::ClientAdd { fingerprint: &hex::encode(.fingerprint) }.invocation(*.network)
     )]
     Revoked {
         /// The network the wallet is on, whose node enrolls it again.

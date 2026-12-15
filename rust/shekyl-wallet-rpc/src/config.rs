@@ -404,7 +404,7 @@ pub fn daemon_of(
                     "daemon-endpoint",
                     &format!(
                         "daemon-bundle-file exported by the node with {}",
-                        shekyl_rpc_client::bundle_show_command(network)
+                        shekyl_rpc_types::operator::Command::BundleShow.invocation(network)
                     ),
                 ));
                 return None;

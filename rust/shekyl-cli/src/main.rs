@@ -27,11 +27,6 @@ use shekyl_wallet_rpc::Network;
 
 const PROGRAM: &str = "shekyl-cli";
 
-/// The note `--help` prints above the options.
-const HELP_NOTE: &str = "Shekyl wallet. Options come before the command; `shekyl-cli help` lists \
-                         the commands. Values come from the command line, then the \
-                         configuration file, then the defaults.";
-
 /// Every endpoint this invocation opens, decided once from the options.
 ///
 /// The wallet server and the daemon are separately configurable, and the
@@ -145,7 +140,7 @@ fn main() {
                 PROGRAM,
                 shekyl_version::RELEASE_NAME,
                 shekyl_version::VERSION_FULL,
-                HELP_NOTE,
+                &shekyl_cli::table::help_note(),
             )
         ),
         Action::Version => {

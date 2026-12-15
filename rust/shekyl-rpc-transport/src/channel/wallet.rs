@@ -12,6 +12,7 @@ use std::time::Duration;
 use shekyl_network::Network;
 use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_grants::GrantSet;
+use shekyl_rpc_types::operator::Command;
 
 use super::{
     load_or_create_client_key, read_bundle_file, read_client_key, BundleFileFault, ChannelFault,
@@ -63,7 +64,7 @@ impl RemoteNode {
             BundleFileFault::NotABundle => ChannelFault::Local(format!(
                 "daemon-bundle-file {} is not a public bundle exported by {}",
                 path.display(),
-                shekyl_rpc_client::bundle_show_command(network)
+                Command::BundleShow.invocation(network)
             )),
         })
     }
@@ -217,8 +218,8 @@ impl WalletChannel {
 
     /// The key's ceiling and the grant the node gave, once a session has
     /// opened; `None` before. A refusal for a grant outside the ceiling
-    /// names the grant (`grant`), and [`shekyl_rpc_client::ceiling_command`]
-    /// spells the operator's command from this ceiling plus it.
+    /// names the grant (`grant`), and the operator's
+    /// [`Command::ClientSet`] is this ceiling plus it.
     #[must_use]
     pub fn granted(&self) -> Option<(GrantSet, GrantSet)> {
         self.pool.granted()
@@ -281,7 +282,7 @@ mod tests {
                 panic!("a file that is no bundle is a local refusal");
             };
             assert!(
-                text.ends_with(&shekyl_rpc_client::bundle_show_command(network)),
+                text.ends_with(&Command::BundleShow.invocation(network)),
                 "{text}"
             );
         }

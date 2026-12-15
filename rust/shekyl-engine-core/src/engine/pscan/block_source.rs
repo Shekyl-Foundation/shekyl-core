@@ -362,8 +362,12 @@ mod tests {
         let source = BlockSourceError::from(err);
         assert_eq!(source.own_remedy(), Some(DaemonFault::Channel(refused)));
         let shown = source.to_string();
+        let command = shekyl_rpc_types::operator::Command::ClientAdd {
+            fingerprint: &hex::encode([7_u8; 32]),
+        }
+        .invocation(shekyl_rpc_client::Network::Testnet);
         assert!(
-            shown.contains("shekyl-cli --network testnet rpc client add"),
+            shown.contains(&command),
             "the enrollment command is the sentence: {shown}"
         );
         assert!(
