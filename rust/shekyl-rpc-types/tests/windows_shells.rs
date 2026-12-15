@@ -18,9 +18,9 @@
 //! no Windows shell, and the binary lists no test.
 //!
 //! Not a libtest harness: the binary is also the stand-in it runs. It
-//! answers the listing a test runner asks every test binary for (libtest's
-//! `--list --format terse`, which cargo-nextest runs before any test), and
-//! runs its one test when no filter is given or a filter matches its name.
+//! reads libtest's arguments, answers the listing a test runner asks every
+//! test binary for (`--list --format terse`, which cargo-nextest runs before
+//! any test), and runs its one test when the arguments select it.
 
 /// The first word that makes this binary the stand-in for `shekyl-cli`.
 const ECHO: &str = "--echo";
@@ -32,6 +32,74 @@ const RECEIVED: &str = "received.json";
 /// The one test's name, as a runner lists and selects it.
 const TEST: &str = "each_shell_delivers_the_line_as_written";
 
+/// libtest's options that take a value, as `--name value` or
+/// `--name=value` (`-Z value` or `-Zvalue`): the value is the option's,
+/// never a filter.
+const VALUED: [&str; 7] = [
+    "--format",
+    "--logfile",
+    "--test-threads",
+    "--skip",
+    "--color",
+    "--shuffle-seed",
+    "-Z",
+];
+
+/// What libtest's arguments ask of the binary's one test.
+#[derive(Default)]
+struct Asked {
+    list: bool,
+    exact: bool,
+    ignored: bool,
+    include_ignored: bool,
+    filters: Vec<String>,
+    skips: Vec<String>,
+}
+
+impl Asked {
+    fn read(args: &[String]) -> Self {
+        let mut asked = Self::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            let (name, inline) = match arg.split_once('=') {
+                Some((name, value)) if name.starts_with('-') => (name, Some(value)),
+                _ => (arg.as_str(), None),
+            };
+            if VALUED.contains(&name) {
+                let value = inline.or_else(|| args.next().map(String::as_str));
+                if let (true, Some(value)) = (name == "--skip", value) {
+                    asked.skips.push(value.to_owned());
+                }
+                continue;
+            }
+            match name {
+                "--list" => asked.list = true,
+                "--exact" => asked.exact = true,
+                "--ignored" => asked.ignored = true,
+                "--include-ignored" => asked.include_ignored = true,
+                _ if !arg.starts_with('-') => asked.filters.push(arg.clone()),
+                _ => {}
+            }
+        }
+        asked
+    }
+
+    fn names_the_test(&self, pattern: &str) -> bool {
+        if self.exact {
+            pattern == TEST
+        } else {
+            TEST.contains(pattern)
+        }
+    }
+
+    /// Whether the test is selected: it is never an ignored one.
+    fn selects(&self) -> bool {
+        (!self.ignored || self.include_ignored)
+            && (self.filters.is_empty() || self.filters.iter().any(|f| self.names_the_test(f)))
+            && !self.skips.iter().any(|skip| self.names_the_test(skip))
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some(ECHO) {
@@ -39,24 +107,13 @@ fn main() {
         std::fs::write(RECEIVED, words).expect("the stand-in writes what it received");
         return;
     }
-    let given = |flag: &str| args.iter().any(|arg| arg == flag);
-    // The test is never an ignored one.
-    let only_ignored = given("--ignored") && !given("--include-ignored");
-    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with('-')).collect();
-    let selected = filters.is_empty()
-        || filters.iter().any(|filter| {
-            if given("--exact") {
-                filter.as_str() == TEST
-            } else {
-                TEST.contains(filter.as_str())
-            }
-        });
-    let listed = cfg!(windows) && !only_ignored && selected;
-    if given("--list") {
-        if listed {
+    let asked = Asked::read(&args);
+    let selected = cfg!(windows) && asked.selects();
+    if asked.list {
+        if selected {
             println!("{TEST}: test");
         }
-    } else if listed {
+    } else if selected {
         #[cfg(windows)]
         windows::run();
     }
