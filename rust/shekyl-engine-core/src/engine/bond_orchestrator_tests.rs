@@ -833,6 +833,61 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
     );
 }
 
+/// **A wallet that has not synced a block is refused as not synced**, never
+/// as an internal fault: the stake is priced against the tree's tip, and a
+/// fresh wallet has none. The refusal comes before anything is built. Red
+/// edit: map the missing tip to `StakeError::State` (the old fold), and the
+/// stake answers `-32603` and this fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wallet_with_no_synced_block_is_refused_as_not_synced() {
+    use super::{bond_fee_estimates, refuse_unbondable, StakeError};
+    use crate::engine::traits::FeeEstimates;
+    use shekyl_rpc_client::FeeRate;
+
+    let (_tmp, engine) = crate::engine::test_support::non_staker_engine(3);
+    let estimates = bond_fee_estimates(FeeEstimates {
+        economy: FeeRate::new(333).expect("economy"),
+        standard: FeeRate::new(1_332).expect("standard"),
+        high: FeeRate::new(66_666).expect("high"),
+    })
+    .expect("an honest snapshot");
+    let err = refuse_unbondable(&engine.curve_tree, estimates, AMOUNT)
+        .await
+        .expect_err("a fresh wallet has no tip to price against");
+    assert!(matches!(err, StakeError::NotSynced), "got {err:?}");
+}
+
+/// **A tree that cannot be read is this wallet's fault, never "not
+/// synced"**: telling a wallet whose curve-tree actor has stopped to sync
+/// would send its owner after a remedy that cannot work. The refusal is
+/// `StakeError::State`, carrying the read's failure. Red edit: map the tip
+/// read's error to `StakeError::NotSynced`, and this fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tree_that_cannot_be_read_is_a_fault_not_an_unsynced_wallet() {
+    use super::{bond_fee_estimates, refuse_unbondable, StakeError};
+    use crate::engine::traits::FeeEstimates;
+    use shekyl_rpc_client::FeeRate;
+
+    let (_tmp, engine) = crate::engine::test_support::non_staker_engine(3);
+    let estimates = bond_fee_estimates(FeeEstimates {
+        economy: FeeRate::new(333).expect("economy"),
+        standard: FeeRate::new(1_332).expect("standard"),
+        high: FeeRate::new(66_666).expect("high"),
+    })
+    .expect("an honest snapshot");
+    engine.curve_tree.kill_and_wait_for_test().await;
+    let err = refuse_unbondable(&engine.curve_tree, estimates, AMOUNT)
+        .await
+        .expect_err("a stopped tree cannot price a stake");
+    match err {
+        StakeError::State(detail) => assert!(
+            detail.contains("tip could not be read") && detail.contains("Unavailable"),
+            "the refusal names the failed read: {detail}"
+        ),
+        other => panic!("a stopped tree is a fault, not an unsynced wallet: {other:?}"),
+    }
+}
+
 /// The P-lane bond fee obeys the SAME ceiling the send path obeys.
 ///
 /// Until 2026-08-17 this was the one production `get_fee_estimates`

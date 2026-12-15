@@ -578,7 +578,7 @@ async fn stake(rig: &Rig) -> u32 {
     loop {
         match rig.server.call("stake", request(&required.to_string())) {
             Ok(staked) => {
-                assert_eq!(staked["state"], "pending_dispatch", "{staked}");
+                assert_eq!(staked["state"], "pending", "{staked}");
                 let slot = staked["slot"]
                     .as_u64()
                     .and_then(|slot| u32::try_from(slot).ok())

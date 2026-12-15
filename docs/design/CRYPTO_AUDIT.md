@@ -60,7 +60,7 @@ The audit's rows close; these checks keep their results true. Each has one owner
 | Check | When | Owner |
 | --- | --- | --- |
 | The shipped-binary branch gate on every release target (§2.2): `depends.yml` with `ct_gate` on, and the GUI wallet's MSVC exe in the GUI's release job | every release commit | the release checklist (`docs/RELEASE_CHECKLIST.md`, "The constant-time gate passes") |
-| Memcheck: the field's batch loops on every pull request (`ct-gate.yml`), and the divisor path in the `ct_gate` dispatch (§2.2) | every pull request; every release and toolchain bump | required CI. `ct-gate.yml`'s job becomes a required check on `dev` and `main` once the release-time Memcheck step runs; the CI lane's FOLLOWUPS row on that step comes first (Rick, 2026-12-08). The release-time step has not yet reached valgrind in CI and must before the next release (Rick, 2026-12-10). Until it does, the evidence at rustc 1.97.1 is manual: the probe run at `ca945578e4` (2026-12-05; valgrind 3.18.1), control detected, the field clean, each curve's 25 jumps on reviewed lines (§5) |
+| Memcheck: the field's batch loops on every pull request (`ct-gate.yml`), and the divisor path in the `ct_gate` dispatch (§2.2) | every pull request; every release and toolchain bump | required CI. `ct-gate.yml`'s job becomes a required check on `dev` and `main` once the release-time Memcheck step runs; the CI lane's FOLLOWUPS row on that step comes first (Rick, 2026-12-08). The release-time step must pass in CI before the next release (Rick, 2026-12-10). It reached valgrind in the alpha.13 pre-flight (dispatch run 49409003792, 2026-12-14): control detected, the field clean, Selene's only unreviewed jumps fiat-crypto's overflow checks, and Helios past Memcheck's default 1,000-context limit; the fiat rows and `--error-limit=no` (§2.2) answer both. The manual record before fiat is the probe run at `ca945578e4` (2026-12-05; valgrind 3.18.1), each curve's 25 jumps on reviewed lines (§5) |
 | `shekyl-ct-barrier`'s assembly check (`ct-barrier.yml`, `check-asm`): it runs by itself on a pull request or push that changes `rust/rust-toolchain.toml`; dispatched by hand when it did not run | every toolchain bump (its run present and green), and every release commit (dispatched) | the structural lane |
 | The laptop timing harness: RT-P4's ML-KEM decapsulation harness (`rust/shekyl-rpc-channel/examples/rt_p4_decaps_timing.rs`) read against CA-4's band (§4) | every release commit, and every toolchain bump | the release gate and the toolchain bump: whoever cuts the release or moves the pin runs it |
 | A version change of fips203, fips204, fips205 or the `fn-dsa` packages: that crate's registered timing re-run (`CA-3` §3.1 for `fn-dsa`, §3.2 for fips204, §3.3 for fips205; `CA-4` for fips203) and the branch gate on every target; for fips204 also `docs/formal/checkct`'s `fips204ct` pair (`rust/.cargo/crypto-closure.toml`). A fail reopens that crate's row | every move of the pin. The upstream watch (`rust/UPSTREAM_WATCH.toml`, `[[dependency]]`) fails the weekly run on each unread release, and the grep gates refuse a lock newer than the release read | whoever moves the pin |
@@ -541,7 +541,14 @@ that no LLVM pass sees through:
 - `invert`'s `a_is_odd`, `a_lt_b`, `u_sub_v_neg` and `result_is_odd`.
 
 The divisor code gets no barrier: a Memcheck taint probe of the divisor path
-found only validity exits and overflow checks that are never taken. The probe's
+found only validity exits and overflow checks that are never taken. Since
+Field25519 moved to fiat-crypto (#1632), that includes fiat's own limb arithmetic:
+under `overflow-checks = true` each of its additions, subtractions and multiplies
+carries a jump to core's overflow panic, which fiat's proven bounds keep from
+being taken. Those are the 48 fiat-crypto lines the branch gate already holds
+(`allowlist-field25519.tsv`), with the same line hashes; read at rustc 1.97.1
+under valgrind 3.18.1 with `--error-limit=no` (2026-12-14), Selene reports 50
+jump contexts and Helios 1,085, and every fiat one is such a jump. The probe's
 release and toolchain-bump run reads each such report against the reviewed lines
 in `docs/formal/checkct/ctprobe/memcheck-reviewed.tsv`, keyed and hash-bound as
 the branch gate keys a line: a report on any other line, or on an edited one,
