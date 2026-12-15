@@ -4,8 +4,9 @@
 # All rights reserved.
 # BSD-3-Clause
 #
-# Every command a Shekyl program prints for a person to type is spelled by
-# one owner, `shekyl_rpc_types::operator`, which always names the network.
+# Every `shekyl-cli` command a Shekyl program prints for a person to type is
+# spelled by one owner, `shekyl_rpc_types::operator`, which always names the
+# network.
 #
 # `shekyl-cli` acts on mainnet unless `--network` names another network. A
 # command written out by hand anywhere else, without the network, sends a
@@ -31,7 +32,8 @@
 # so a test pins a command through the owner too. A string continued over
 # lines with a trailing `\` is read as one line.
 #
-# Not covered: shell scripts under contrib/, documents under docs/, and the
+# Not covered: other programs' commands (`shekyld --...`), shell scripts
+# under contrib/, documents under docs/, and the
 # GUI's sources, which live in their own repository and spell commands
 # through the same owner. A command path bare in a string ("rpc key
 # create") is not read: the grammar's own parsing tests are made of them,

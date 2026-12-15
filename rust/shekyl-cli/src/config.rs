@@ -563,8 +563,9 @@ mod tests {
                 ]));
         let txid = "cd".repeat(32);
         let loaded = |printed: &str| {
-            // A path the reader fills in is a path here.
-            let filled = printed.replace(PATH, "/wallets/file");
+            // A path the reader fills in is an absolute path here, on
+            // every platform.
+            let filled = printed.replace(PATH, &absolute("file"));
             let args: Vec<&str> = filled
                 .strip_prefix("shekyl-cli ")
                 .unwrap_or_else(|| panic!("the CLI's command: {printed}"))

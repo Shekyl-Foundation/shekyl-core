@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Every command a Shekyl program prints for a person to type: one owner,
+//! Every `shekyl-cli` command a Shekyl program prints for a person to type: one owner,
 //! so every program spells a command the same way and names its network
 //! the same way (`INPUT_GRAMMAR.md` IG-Q87).
 //!
