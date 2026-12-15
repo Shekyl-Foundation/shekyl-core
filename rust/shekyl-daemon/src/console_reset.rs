@@ -5,11 +5,11 @@
 
 //! The console key's reset (IG-Q88; Rick, 2026-12-15).
 //!
-//! A start's arguments are their own grammar ([`read_start_arguments`]):
+//! A start's arguments are their own grammar (`read_start_arguments`):
 //! none is the node, exactly the reset switch is the reset, and anything
 //! else is refused. The reset runs in the network's service
-//! ([`reset_in_service`]) and reports through the result record. The
-//! administrator's console run ([`console_key_reset`]) holds the network's
+//! (`reset_in_service`) and reports through the result record. The
+//! administrator's console run (`console_key_reset`) holds the network's
 //! reset lock, starts that service, and prints the record. The service
 //! module reports status; it does not own this protocol.
 

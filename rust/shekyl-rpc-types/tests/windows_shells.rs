@@ -130,7 +130,7 @@ mod windows {
     /// value only PowerShell can quote, passes a word that names no file.
     #[test]
     fn each_shell_delivers_the_line_as_written() {
-        let program = PathBuf::from(env!("CARGO_BIN_EXE_windows_shell_echo"));
+        let program = PathBuf::from(env!("CARGO_BIN_EXE_windows-shell-echo"));
         let root = std::env::temp_dir().join(format!("shekyl-windows-shells-{}", process::id()));
         std::fs::create_dir_all(&root).expect("scratch folder");
         let work = root.join("work");

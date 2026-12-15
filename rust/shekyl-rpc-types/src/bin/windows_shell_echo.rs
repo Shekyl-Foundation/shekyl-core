@@ -9,6 +9,8 @@
 //! binary writes the words it received, so the test can see what the shell
 //! delivered. It is not a program anyone runs.
 
+#![deny(unsafe_code)]
+
 /// The first word that makes this binary the stand-in.
 const ECHO: &str = "--echo";
 
